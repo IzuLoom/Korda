@@ -1,0 +1,16 @@
+* text=auto eol=lf
+
+*.java text diff=java
+*.py text diff=python
+mvnw text eol=lf
+*.cmd text eol=crlf
+
+*.class binary
+*.jar binary
+*.zip binary
+*.gz binary
+*.png binary
+*.jpg binary
+*.dll binary
+*.dylib binary
+*.so binary

@@ -1,0 +1,28 @@
+name: Forward product release tag
+
+on:
+  push:
+    tags: ['*/v*']
+
+permissions: {}
+
+jobs:
+  forward:
+    if: >-
+      github.repository == 'IzuLoom/Korda' && github.event.created &&
+      !github.event.forced && !github.event.deleted && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Forward the annotated tag to the release workflow on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")
+          tag_oid=$(jq -er 'select(.object.type == "tag") | .object.sha' <<< "$object")
+          jq --arg sha "$GITHUB_SHA" --arg tag_oid "$tag_oid" \
+            '{event_type:"product-tag-pushed", client_payload:{push:({ref, before, after, created, deleted, forced} + {$sha, $tag_oid})}}' \
+            "$GITHUB_EVENT_PATH" | gh api "repos/$GITHUB_REPOSITORY/dispatches" --method POST --input -

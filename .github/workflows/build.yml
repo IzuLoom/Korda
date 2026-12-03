@@ -1,0 +1,142 @@
+name: Verify Maven packages
+
+on:
+  workflow_call:
+    inputs:
+      release_tag_oid:
+        description: Verified annotation object for a live release request
+        type: string
+        default: ''
+      module:
+        description: Package selected by the diff planner
+        type: string
+        default: ''
+      product:
+        description: Product selected for a release or PR rehearsal
+        type: string
+        default: ''
+      smoke:
+        description: Executable package outputs from the diff planner
+        type: string
+        default: '{}'
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      MODULE: ${{ inputs.module }}
+      PRODUCT: ${{ inputs.product }}
+      VERSION: ${{ inputs.version }}
+      CONTROLS: ${{ github.workspace }}/scripts/ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: ${{ inputs.release_tag_oid && '0' || '1' }}
+          persist-credentials: false
+      - name: Resolve the live release tag from the triggering main revision
+        id: tag
+        if: inputs.release_tag_oid != ''
+        env:
+          EXPECTED_TAG_OID: ${{ inputs.release_tag_oid }}
+        run: python3 scripts/ci/release_tag.py check
+      - name: Build the verified product at its tagged main commit
+        if: inputs.release_tag_oid != ''
+        env:
+          TAGGED_COMMIT: ${{ steps.tag.outputs.commit }}
+          TAGGED_PRODUCT: ${{ steps.tag.outputs.product }}
+          TAGGED_VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          test "$PRODUCT" = "$TAGGED_PRODUCT"
+          test "$VERSION" = "$TAGGED_VERSION"
+          git worktree add --detach "$RUNNER_TEMP/release-control" "$GITHUB_SHA"
+          echo "CONTROLS=$RUNNER_TEMP/release-control/scripts/ci" >> "$GITHUB_ENV"
+          git switch --detach "$TAGGED_COMMIT"
+      - id: jdk
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          check-latest: true
+          cache: ${{ inputs.release_tag_oid == '' && 'maven' || '' }}
+          cache-dependency-path: |
+            .mvn/wrapper/maven-wrapper.properties
+            pom.xml
+            modules/*/pom.xml
+      - name: Select Maven projects and executable checks
+        id: selection
+        env:
+          SMOKE: ${{ inputs.smoke }}
+        shell: bash
+        run: |
+          selection="$RUNNER_TEMP/package-selection.json"
+          if [[ -n "$PRODUCT" ]]; then
+            python3 "$CONTROLS/products.py" "$PRODUCT" > "$selection"
+            python3 "$CONTROLS/check_release_pom.py" "$PRODUCT" "$VERSION"
+          else
+            jq -cn --arg package "$MODULE" --argjson smoke "$SMOKE" \
+              '{packages: [$package], smoke: ($smoke | with_entries(select(.key == $package)))}' > "$selection"
+          fi
+          jq -er '"projects=" + (.packages | map("modules/" + .) | join(",")), "smoke=" + (.smoke | length | tostring)' \
+            "$selection" >> "$GITHUB_OUTPUT"
+      - name: Test and package the selected Maven projects
+        env:
+          PROJECTS: ${{ steps.selection.outputs.projects }}
+        run: |
+          java --version
+          flags=()
+          if [[ -n "$MODULE" ]]; then flags+=(-am); fi
+          ./mvnw -B -ntp -pl "$PROJECTS" "${flags[@]}" verify
+      - name: Set up GraalVM for executable checks
+        if: steps.selection.outputs.smoke != '0'
+        uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
+        with:
+          distribution: graalvm
+          version: '25.0' # Use Oracle's GDS catalog for the latest GraalVM 25 LTS patch.
+          github-token: ${{ github.token }}
+      - name: Run the registered examples on the JVM and as native executables
+        if: steps.selection.outputs.smoke != '0'
+        env:
+          TEMURIN: ${{ steps.jdk.outputs.path }}
+        shell: bash
+        run: |
+          checks="$RUNNER_TEMP/package-selection.json"
+          while IFS= read -r package; do
+            expected=$(jq -er --arg package "$package" '.smoke[$package]' "$checks")
+            jar="modules/$package/target/$package-$VERSION.jar"
+            output=$("$TEMURIN/bin/java" -jar "$jar")
+            test "$output" = "$expected"
+            native-image --no-fallback -jar "$jar" -o "$RUNNER_TEMP/$package"
+            output=$("$RUNNER_TEMP/$package")
+            test "$output" = "$expected"
+          done < <(jq -r '.smoke | keys[]' "$checks")
+      - name: Collect the verified product in Maven repository layout
+        if: inputs.product != ''
+        run: python3 "$CONTROLS/product_release.py" collect "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate"
+      - name: Retain the verified product
+        if: inputs.product != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: product-${{ inputs.product }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+      - name: Retain the verified development package
+        if: inputs.module != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ inputs.module }}
+          path: |
+            modules/${{ inputs.module }}/pom.xml
+            modules/${{ inputs.module }}/target/*.jar
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
