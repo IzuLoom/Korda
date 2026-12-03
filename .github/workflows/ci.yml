@@ -97,7 +97,9 @@ jobs:
             pom.xml
             modules/*/pom.xml
       - name: Test and package the module
-        run: ./mvnw -B -ntp -pl "modules/$MODULE" -am verify
+        run: |
+          java --version
+          ./mvnw -B -ntp -pl "modules/$MODULE" -am verify
       - name: Run the packaged example on the JVM
         if: matrix.module == 'mxc'
         run: |
@@ -108,7 +110,7 @@ jobs:
         uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
         with:
           distribution: graalvm
-          java-version: '25'
+          version: '25.0' # Use Oracle's GDS catalog for the latest GraalVM 25 LTS patch.
           github-token: ${{ github.token }}
       - name: Compile and run the packaged example as a native executable
         if: matrix.module == 'mxc'
