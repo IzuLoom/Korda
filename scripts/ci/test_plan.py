@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import plan
+from products import load_products
 
 
 class ModulePlanTests(unittest.TestCase):
@@ -48,6 +49,7 @@ class ModulePlanTests(unittest.TestCase):
     def register_products(self, extra=""):
         poms = sorted(Path("modules").glob("*/pom.xml"))
         members = "".join(f"<module>{p.parent.as_posix()}</module>" for p in poms)
+        self.write("products.json", json.dumps({p.parent.name: {"packages": [p.parent.name]} for p in poms}))
         self.write("pom.xml", (
             '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
             f"<modules>{members}</modules>{extra}</project>"
@@ -64,7 +66,7 @@ class ModulePlanTests(unittest.TestCase):
         self.product("mxc")
         head = self.commit()
         self.product("mxc", "9.9.9")
-        expected = {"modules": ["mxc"], "versions": {"mxc": "0-SNAPSHOT"}}
+        expected = {"modules": ["mxc"], "versions": {"mxc": "0-SNAPSHOT"}, "products": ["mxc"], "smoke": {}}
         self.assertEqual(expected, plan.plan(self.initial, head))
         self.assertEqual(expected, plan.plan(None, head, full=True))
         output = Path("step-output")
@@ -134,6 +136,39 @@ class ModulePlanTests(unittest.TestCase):
         self.write("modules/orphan/src/main/resources/file", "no POM")
         with self.assertRaisesRegex(ValueError, "no owning product"):
             plan.plan(revision, self.commit())
+
+    def test_product_registry_and_plan_support_multiple_packages(self):
+        self.product("base")
+        self.product("api", dependency="base")
+        self.product("other")
+        initial = self.commit()
+        spec = {"packages": ["base", "api"], "smoke": {"api": "Example output"}}
+        self.write("products.json", json.dumps({"example": spec, "other": {"packages": ["other"]}}))
+        base = self.commit(register=False)
+        self.assertEqual(["api", "base"], plan.plan(initial, base)["modules"])
+        self.assertEqual(spec, load_products(base)["example"])
+        self.write("modules/base/src/main/resources/input", "change")
+        result = plan.plan(base, self.commit(register=False))
+        self.assertEqual(["example"], result["products"])
+        self.assertEqual({"api": "Example output"}, result["smoke"])
+        self.assertEqual(["api", "base"], result["modules"])
+
+    def test_registry_rejects_invalid_ownership_and_smoke_declarations(self):
+        self.product("api")
+        self.commit()
+        for invalid in (
+            {}, {"suite": {"packages": []}}, {"Suite!": {"packages": ["api"]}},
+            {"suite": {"packages": ["missing"]}}, {"suite": {"packages": ["api", "api"]}},
+            {"one": {"packages": ["api"]}, "two": {"packages": ["api"]}},
+            {"suite": {"packages": ["api"], "smoke": {"other": "test"}}},
+            {"suite": {"packages": ["api"], "smoke": {"api": "one\ntwo"}}},
+        ):
+            self.write("products.json", json.dumps(invalid))
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                load_products(self.commit(register=False))
+        self.write("products.json", '{"suite":{"packages":["api"]},"suite":{"packages":["api"]}}')
+        with self.assertRaisesRegex(ValueError, "Duplicate key"):
+            load_products(self.commit(register=False))
 
 
 if __name__ == "__main__":

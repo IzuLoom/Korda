@@ -3,6 +3,14 @@ name: Security
 on:
   workflow_call:
     inputs:
+      commit:
+        description: Tagged commit to scan during a release
+        type: string
+        default: ''
+      tag_ref:
+        description: Full product tag reference for attributing the CodeQL analysis
+        type: string
+        default: ''
       analyze:
         description: Run code scanning for changes that affect builds or tooling
         required: true
@@ -23,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
@@ -37,18 +46,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
       - name: Scan the changed commits with Gitleaks
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           archive="$RUNNER_TEMP/gitleaks.tar.gz"
           curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$archive"
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
-          args=()
-          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then args+=("--log-opts=$BASE..$GITHUB_SHA"); fi
-          "$RUNNER_TEMP/gitleaks" git . --redact --no-banner "${args[@]}"
+          commits="$HEAD_COMMIT"
+          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then commits="$BASE..$HEAD_COMMIT"; fi
+          "$RUNNER_TEMP/gitleaks" git . --redact --no-banner --log-opts="$commits"
 
   codeql:
     name: CodeQL (${{ matrix.language }})
@@ -65,6 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
@@ -72,4 +84,6 @@ jobs:
           build-mode: none
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
+          ref: ${{ inputs.tag_ref }}
+          sha: ${{ inputs.commit }}
           category: korda/${{ matrix.language }}

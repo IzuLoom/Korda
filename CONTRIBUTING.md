@@ -1,6 +1,6 @@
 # Contributing to Korda
 
-Start a topic branch from `mxc` and open your pull request against `mxc`. Keep changes to a product in its directory under `modules/`. Use English for documentation, code comments, CI messages, and pull request titles and descriptions.
+Start a topic branch from `mxc` and open your MXC pull request against `mxc`. Each Maven package lives in `modules/<artifactId>/`. The root reactor lists the packages, and the [product catalog](products.json) groups them into independently released products. Use English for documentation, code comments, CI messages, and pull request titles and descriptions.
 
 ## Build and test
 
@@ -30,4 +30,4 @@ python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 
 Describe the observable behavior and how you tested it. Update the Javadoc, tests and consumer example when changing a public API. For FFM code, document which side owns the memory or handle, when it can be released and how native errors reach the caller. Include platform and measurement details for performance claims.
 
-After the change lands on `mxc`, a maintainer reviews the `mxc` → `main` promotion in a separate pull request. Merging runs ordinary CI with the development version `0-SNAPSHOT`. A subsequent annotated MXC release tag selects the public version and starts publication. See the [CI guide](AGENTS.md) and [release procedure](docs/releasing.md).
+After the change lands on `mxc`, a maintainer reviews the `mxc` → `main` promotion in a separate pull request. Both merges run ordinary CI with the development version `0-SNAPSHOT`. To publish a reviewed product, use **Actions → Release Product** on `main` and select its name and version. Its registered packages ship together. See the [CI guide](AGENTS.md) and [release procedure](docs/releasing.md).

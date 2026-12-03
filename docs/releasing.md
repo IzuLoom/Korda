@@ -1,10 +1,47 @@
 # Publishing a product
 
-The first planned MXC tag, `v0.1.0`, publishes `io.github.izuloom.korda:mxc:0.1.0`. The verified Central namespace `io.github.izuloom` covers the group `io.github.izuloom.korda`. [Central namespace rules](https://central.sonatype.org/faq/namespaces-vs-groupids/)
+**Release Product** publishes all Maven packages registered to the selected product at one version. The first planned release, `mxc/v0.1.0`, contains `io.github.izuloom.korda:mxc:0.1.0`. The verified Central namespace `io.github.izuloom` covers the group `io.github.izuloom.korda`. [Central namespace rules](https://central.sonatype.org/faq/namespaces-vs-groupids/)
+
+## Publish from GitHub Actions
+
+1. Review the implementation PR into `mxc`. Once it lands, review the separate promotion PR from `mxc` into `main`. Both merges run validation with the checked-in `0-SNAPSHOT` version.
+2. Once the workflow is on `main`, open **Actions → Release Product → Run workflow**. Under **Use workflow from**, select `main`. For the first release, choose product `mxc` from the dropdown and enter version `0.1.0`. Use three decimal numbers with no leading zeroes, such as `1.0.1` for a later release.
+3. Click **Run workflow**. The run pins the selected `main` commit, creates the annotated tag `mxc/v0.1.0` and sets the package versions in its checkout. Follow the run through Maven Central verification and the GitHub Release.
+
+The [product catalog](../products.json) lists each product's Maven packages. When registering a product, add its packages to the root reactor, update the catalog and run `python3 scripts/ci/sync_product_choices.py` to refresh the dropdown. CI checks that it matches the catalog. For subsequent releases, enter the new version in the workflow form. The source POMs keep their development versions.
+
+## Publish by pushing a tag
+
+A maintainer can also push a new annotated `<product>/vX.Y.Z` tag pointing directly to a reviewed commit in `main` history. These commands start the first MXC release from the current `main`.
+
+```sh
+git switch main
+git pull --ff-only origin main
+git tag -a mxc/v0.1.0 -m "Release mxc 0.1.0"
+git push origin refs/tags/mxc/v0.1.0
+```
+
+The tag push forwards the tag identity to **Release Product** on `main` for verification and publication. Repository rules protect product tags against updates and deletions. Both entry points use GitHub's built-in workflow token to manage the release. To preview the first version locally, run the following in a disposable checkout.
+
+```sh
+scripts/ci/set-release-version.sh mxc 0.1.0
+./mvnw -f modules/mxc/pom.xml verify
+java -jar modules/mxc/target/mxc-0.1.0.jar
+```
+
+## Verify publication and release notes
+
+The workflow builds and tests the versioned packages. For MXC it runs the packaged entry point on the JVM and as a GraalVM native executable. It signs the POM, binary JAR, sources JAR and Javadoc JAR of each package and compares the deliverables with the tested build before upload.
+
+After the Central Portal publishes the version, CI compares every package's public files with the tested artifacts. For MXC, it also runs the JAR downloaded from Maven Central. Once all checks pass, CI creates the GitHub Release for the product tag. For the first release, verify the [public MXC POM](https://repo.maven.apache.org/maven2/io/github/izuloom/korda/mxc/0.1.0/mxc-0.1.0.pom) and [MXC GitHub Release](https://github.com/IzuLoom/Korda/releases/tag/mxc/v0.1.0).
+
+The changelog covers changes to the product's registry entry and package directories, the shared Maven Wrapper and the repository license. It lists relevant merged pull requests, direct commits and contributors since the highest lower published version of the same product in the tagged commit's history. The first release covers the product's full history.
+
+If publication is interrupted, inspect the Portal deployment and public coordinates first. Allow an in-progress deployment to finish, then rerun the original Actions run to keep the same commit and tag. CI checks existing public artifacts before completing the GitHub Release. If the public files differ from the tested build, investigate and release a corrected version under a new tag. [Portal deployment states](https://central.sonatype.org/publish/publish-portal-guide/) · [Central immutability](https://central.sonatype.org/publish/requirements/immutability/)
 
 ## Configure the publishing identity
 
-Open the `maven-central` environment in the repository's **Settings → Environments**. Under **Deployment branches and tags**, allow only the tag pattern `v*`. Set these four **Environment secrets** before pushing a release tag.
+Open the `maven-central` environment in **Settings → Environments**. Under **Deployment branches and tags**, allow only the `main` branch. Both release entry points use that branch's workflow to access these four **Environment secrets**.
 
 | Secret | Value |
 | --- | --- |
@@ -28,39 +65,3 @@ gh secret list --repo IzuLoom/Korda --env maven-central
 ```
 
 The last command lists names and update times. Verify the public fingerprint independently on the keyserver before the first release.
-
-## Promote the reviewed changes
-
-1. Open the implementation PR against `mxc` and review its selected module checks. Keep `0-SNAPSHOT` in the MXC POM.
-2. After the maintainer merges that PR and requests promotion, open a separate PR from `mxc` into `main`. Review the full diff and CI results. The merge runs ordinary CI.
-
-## Publish an MXC version
-
-MXC owns stable tags of the form `vMAJOR.MINOR.PATCH`, using three decimal numbers with no leading zeroes. Repository admins can create these tags. Repository rules block updates and deletions after creation. The version always comes from the tag. For example, `v1.0.1` selects `io.github.izuloom.korda:mxc:1.0.1`.
-
-To publish the first version from the current `main`, run the following commands. For a later release, replace `0.1.0` with the new version.
-
-```sh
-git switch main
-git pull --ff-only origin main
-git tag -a v0.1.0 -m "Release 0.1.0"
-git push origin v0.1.0
-```
-
-The release workflow checks that the push created a new annotated tag pointing directly at the intended commit in `main` history. In each build checkout it synchronizes the product POM with the tag version. The source branch keeps its development version. To preview the first release locally, run the following in a disposable checkout.
-
-```sh
-scripts/ci/set-release-version.sh mxc 0.1.0
-./mvnw -f modules/mxc/pom.xml verify
-java -jar modules/mxc/target/mxc-0.1.0.jar
-```
-
-## Verify publication and release notes
-
-The tag workflow builds and tests the versioned MXC package on the JVM and as a GraalVM native executable. It uses the `maven-central` environment to sign the POM, binary JAR, sources JAR and Javadoc JAR. Before upload, it compares all four deliverables with the verified build.
-
-After the Central Portal publishes the version, CI downloads the four files from Maven Central, checks them against the tested artifacts and runs the downloaded MXC JAR. Only then does it create the GitHub Release for the same tag. GitHub generates notes from merged pull requests, credits contributors and links to the changelog. [GitHub release notes](https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes)
-
-For the first release, check the public POM and GitHub Release after the run completes. [MXC 0.1.0 POM](https://repo.maven.apache.org/maven2/io/github/izuloom/korda/mxc/0.1.0/mxc-0.1.0.pom) · [MXC v0.1.0 Release](https://github.com/IzuLoom/Korda/releases/tag/v0.1.0)
-
-If publication is interrupted, inspect the Portal deployment and public coordinate before rerunning the original workflow. Allow an in-progress deployment to finish. On a rerun, CI verifies an existing public version against the tested files before completing the GitHub Release. If published bytes differ, investigate the discrepancy and use a fresh tag for a corrected version. Central releases are immutable. [Portal deployment states](https://central.sonatype.org/publish/publish-portal-guide/) · [Immutability](https://central.sonatype.org/publish/requirements/immutability/)

@@ -162,9 +162,8 @@
             <version>0.12.0</version>
             <extensions>true</extensions>
             <configuration>
-              <publishingServerId>central</publishingServerId>
-              <autoPublish>true</autoPublish>
-              <waitUntil>published</waitUntil>
+              <!-- CI checks the entire signed product bundle before uploading it. -->
+              <skipUpload>true</skipUpload>
             </configuration>
           </plugin>
         </plugins>

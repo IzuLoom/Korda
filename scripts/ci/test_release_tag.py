@@ -1,4 +1,4 @@
-"""Validate release events against real annotated tags in a temporary origin."""
+"""Validate product release events against annotated tags in a temporary origin."""
 
 import json
 import os
@@ -25,21 +25,31 @@ class ReleaseTagTests(unittest.TestCase):
         self.git("config", "user.email", "ci@example.invalid")
         self.git("config", "commit.gpgsign", "false")
         self.git("config", "tag.gpgsign", "false")
+        self.git("config", "advice.nestedTag", "false")
         self.git("remote", "add", "origin", "../origin.git")
+        packages = ["api", "engine", "tool"]
+        products = {"suite": {"packages": ["engine", "api"], "smoke": {"api": "OK"}}, "other": {"packages": ["tool"]}}
+        Path("products.json").write_text(json.dumps(products))
+        header = '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+        members = "".join(f"<module>modules/{p}</module>" for p in packages)
+        Path("pom.xml").write_text(header + f"<modules>{members}</modules></project>")
+        for package in packages:
+            folder = Path("modules", package)
+            folder.mkdir(parents=True)
+            (folder / "pom.xml").write_text(header + "<groupId>io.github.izuloom.korda</groupId>"
+                                           f"<artifactId>{package}</artifactId><version>0-SNAPSHOT</version></project>")
         self.commit = self.new_commit()
         self.git("push", "-q", "origin", "main")
-        self.ref = "refs/tags/v0.1.0"
-        self.tag_oid = self.annotate("v0.1.0")
-        self.event = {
-            "ref": self.ref, "before": "0" * 40, "after": self.tag_oid,
-            "created": True, "deleted": False, "forced": False,
-        }
+        self.tag = "suite/v0.1.0"
+        self.ref = "refs/tags/" + self.tag
+        self.oid = self.annotate(self.tag)
+        self.push = {"ref": self.ref, "before": "0" * 40, "after": self.oid, "sha": self.commit, "tag_oid": self.oid,
+                     "created": True, "deleted": False, "forced": False}
 
-    @staticmethod
-    def git(*args):
-        return release_tag.git(*args)
+    git = staticmethod(release_tag.git)
 
     def new_commit(self):
+        self.git("add", "-A")
         self.git("commit", "--allow-empty", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
 
@@ -48,70 +58,97 @@ class ReleaseTagTests(unittest.TestCase):
         self.git("push", "-q", "origin", "refs/tags/" + name)
         return self.git("rev-parse", "refs/tags/" + name)
 
-    def test_exact_github_outputs_for_tag_on_main_history(self):
-        self.new_commit()
-        self.git("push", "-q", "origin", "main")
-        self.git("checkout", "-q", "--detach", self.commit)
-        for sha, after in ((self.commit, self.tag_oid), (self.tag_oid, self.commit), (self.commit, self.commit)):
-            with self.subTest(sha=sha, after=after):
-                Path("event.json").write_text(json.dumps(dict(self.event, after=after)))
-                output = Path("step-output")
-                output.write_text("")
-                env = dict(os.environ, GITHUB_EVENT_NAME="push", GITHUB_EVENT_PATH="event.json",
-                           GITHUB_REF=self.ref, GITHUB_SHA=sha, GITHUB_OUTPUT=str(output),
-                           EXPECTED_TAG_OID=self.tag_oid)
-                stdout = subprocess.check_output([sys.executable, release_tag.__file__, "check"], env=env, text=True)
-                info = {"version": "0.1.0", "tag_oid": self.tag_oid, "commit": self.commit}
-                self.assertEqual(info, json.loads(stdout))
-                self.assertEqual(info, dict(line.split("=", 1) for line in output.read_text().splitlines()))
+    def forward(self, fields=None, pin=None):
+        event = {"action": "product-tag-pushed", "client_payload": {"push": dict(self.push, **(fields or {}))}}
+        return release_tag.check("refs/heads/main", self.git("rev-parse", "HEAD"), event, pin, kind="repository_dispatch")
 
-    def test_ref_format_event_and_checkout_must_match(self):
-        for name in ("0.1.0", "v0.1", "v01.2.3", "v1.2.3-rc1", "v1.2.3+build", "v1.x.2", "v١.٢.٣"):
-            ref = "refs/tags/" + name
-            with self.subTest(tag=name), self.assertRaisesRegex(ValueError, "MAJOR.MINOR.PATCH"):
-                release_tag.check(ref, self.commit, dict(self.event, ref=ref))
+    def dispatch(self, product="suite", version="0.1.0", prepare=False, pin=None, ref="refs/heads/main", sha=None):
+        event = {"ref": ref.removeprefix("refs/heads/"), "inputs": {"product": product, "version": version}}
+        return release_tag.check(ref, sha or self.commit, event, pin, kind="workflow_dispatch", prepare=prepare)
+
+    def test_forwarded_push_uses_tagged_catalog_and_commit_even_after_main_changes(self):
+        registry = json.loads(Path("products.json").read_text())
+        registry["successor"] = registry.pop("suite")
+        Path("products.json").write_text(json.dumps(registry))
+        tip = self.new_commit()
+        self.git("push", "-q", "origin", "main")
+        self.assertNotEqual(tip, self.commit)
+        for sha, after in ((self.commit, self.oid), (self.oid, self.commit), (self.commit, self.commit)):
+            result = self.forward({"sha": sha, "after": after}, self.oid)
+            self.assertEqual({"product": "suite", "tag": self.tag, "version": "0.1.0", "tag_oid": self.oid,
+                              "commit": self.commit, "packages": ["engine", "api"], "smoke": {"api": "OK"}}, result)
+
+    def test_workflow_outputs_are_usable_json_and_pin_both_events_to_same_tag(self):
+        event = {"ref": "main", "inputs": {"product": "suite", "version": "0.1.0"}}
+        Path("event.json").write_text(json.dumps(event))
+        output = Path("outputs")
+        env = dict(os.environ, GITHUB_REF="refs/heads/main", GITHUB_SHA=self.commit, GITHUB_EVENT_NAME="workflow_dispatch",
+                   GITHUB_EVENT_PATH="event.json", GITHUB_OUTPUT=str(output), EXPECTED_TAG_OID=self.oid)
+        data = json.loads(subprocess.check_output([sys.executable, release_tag.__file__, "check"], env=env, text=True))
+        self.assertEqual(self.forward(), data)
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(self.oid, values["tag_oid"])
+        self.assertEqual(data["packages"], json.loads(values["packages"]))
+        self.assertEqual(data["smoke"], json.loads(values["smoke"]))
+
+    def test_dispatch_creates_one_annotated_tag_and_reuses_it(self):
+        ref = "refs/tags/other/v0.1.0"  # An independent product can use the same version.
+        with self.assertRaisesRegex(ValueError, "annotated"):
+            self.dispatch("other")
+        self.assertEqual({}, release_tag.remote_tag(ref))
+        first = self.dispatch("other", prepare=True)
+        self.assertEqual(["tool"], first["packages"])
+        self.assertEqual(self.commit, release_tag.remote_tag(ref)[ref + "^{}"])
+        self.assertEqual(first, self.dispatch("other", prepare=True))
+        self.assertEqual(first, self.dispatch("other", pin=first["tag_oid"]))
+        self.assertEqual(self.oid, release_tag.remote_tag(self.ref)[self.ref])
+        advanced = self.new_commit()
+        self.git("push", "-q", "origin", "main")
+        with self.assertRaisesRegex(ValueError, "exact selected commit"):
+            self.dispatch("other", prepare=True, sha=advanced)
+        self.assertEqual(first["tag_oid"], release_tag.remote_tag(ref)[ref])
+
+    def test_invalid_or_unqualified_tag_and_events_are_rejected(self):
+        for tag in ("v0.1.0", "suite/0.1.0", "suite/v0.1", "suite/v01.2.3", "suite/v1.0.0-rc1",
+                    "suite/v1.0.0+foo", "suite/v١.٢.٣", "Suite/v1.2.3", "suite/sub/v1.2.3"):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, "MAJOR.MINOR.PATCH"):
+                self.forward({"ref": "refs/tags/" + tag})
         for fields in ({"created": False}, {"forced": True}, {"deleted": True}, {"before": self.commit},
-                       {"ref": "refs/heads/main"}, {"after": "1" * 40}):
+                       {"ref": "refs/heads/main"}, {"tag_oid": self.commit}, {"after": "1" * 40}, {"sha": "2" * 40}):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
-                release_tag.check(self.ref, self.commit, dict(self.event, **fields))
-        with self.assertRaisesRegex(ValueError, "triggering push"):
-            release_tag.check(self.ref, "1" * 40, self.event)
-        self.new_commit()
-        with self.assertRaisesRegex(ValueError, "exact tagged commit"):
-            release_tag.check(self.ref, self.commit, self.event)
+                self.forward(fields)
+        with self.assertRaises(ValueError):
+            self.dispatch(ref="refs/heads/feature", prepare=True)
+        for product, version in (("unknown", "0.4.0"), ("suite", "v1.2.3"), ("bad/other", "0.1.0")):
+            with self.subTest(product=product, version=version), self.assertRaises(ValueError):
+                self.dispatch(product, version, prepare=True)
+        self.assertEqual({}, release_tag.remote_tag("refs/tags/unknown/v0.4.0"))
 
     def test_lightweight_nested_and_aliased_tags_are_rejected(self):
-        self.git("tag", "v1.0.0")
-        self.git("push", "-q", "origin", "refs/tags/v1.0.0")
-        self.annotate("v2.0.0", self.ref)
-        self.git("update-ref", "refs/tags/v3.0.0", self.tag_oid)
-        self.git("push", "-q", "origin", "refs/tags/v3.0.0")
-        for name in ("v1.0.0", "v2.0.0", "v3.0.0"):
-            ref = "refs/tags/" + name
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                release_tag.check(ref, self.commit, dict(self.event, ref=ref, after=self.commit))
+        self.git("tag", "suite/v1.0.0")
+        self.git("push", "-q", "origin", "refs/tags/suite/v1.0.0")
+        self.annotate("suite/v2.0.0", self.ref)
+        self.git("update-ref", "refs/tags/suite/v3.0.0", self.oid)
+        self.git("push", "-q", "origin", "refs/tags/suite/v3.0.0")
+        for version in ("1.0.0", "2.0.0", "3.0.0"):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                self.dispatch(version=version, prepare=True)
 
-    def test_origin_tag_moved_after_checkout_and_after_review(self):
-        # Replace only the remote annotation, keeping the same target commit.
-        self.git("tag", "-fam", "new annotation", "v0.1.0")
+    def test_replaced_annotation_and_unmerged_commit_are_rejected(self):
+        self.git("tag", "-fam", "different annotation", self.tag)
         self.git("push", "-qf", "origin", self.ref)
-        updated = self.git("rev-parse", self.ref)
-        self.git("update-ref", self.ref, self.tag_oid)
-        with self.assertRaisesRegex(ValueError, "unchanged"):
-            release_tag.check(self.ref, self.commit, self.event)
-        self.git("update-ref", self.ref, updated)
-        with self.assertRaisesRegex(ValueError, "verified annotation"):
-            release_tag.check(self.ref, self.commit, dict(self.event, after=self.commit), self.tag_oid)
         with self.assertRaisesRegex(ValueError, "triggering push"):
-            release_tag.check(self.ref, self.commit, self.event)
-
-    def test_tag_on_unmerged_commit_is_rejected(self):
+            self.forward()
+        with self.assertRaisesRegex(ValueError, "verified annotation"):
+            self.dispatch(pin=self.oid)
         self.git("checkout", "-qb", "feature")
         revision = self.new_commit()
-        self.annotate("v1.0.1")
-        ref = "refs/tags/v1.0.1"
         with self.assertRaisesRegex(ValueError, "already belong to origin/main"):
-            release_tag.check(ref, revision, dict(self.event, ref=ref, after=revision))
+            self.dispatch(version="1.0.0", prepare=True, sha=revision)
+        self.assertEqual({}, release_tag.remote_tag("refs/tags/suite/v1.0.0"))
+        oid = self.annotate("suite/v1.0.1")
+        with self.assertRaisesRegex(ValueError, "already belong to origin/main"):
+            self.forward({"ref": "refs/tags/suite/v1.0.1", "after": oid, "sha": revision, "tag_oid": oid})
 
 
 if __name__ == "__main__":

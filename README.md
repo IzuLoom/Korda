@@ -1,6 +1,6 @@
 # Korda
 
-Korda is a family of modular, high-performance infrastructure libraries for Java and Kotlin. Applications choose the products they need and consume each one as an independently versioned Maven dependency.
+Korda is a family of modular, high-performance infrastructure libraries for Java and Kotlin. Applications choose the Maven packages they need. Each product has its own release schedule, and its packages share one version.
 
 Java is the implementation language and defines the strongly typed public APIs. Kotlin DSLs can express operations in the vocabulary of a particular domain. When a mature implementation already exists in C++, Go, Rust or another language, a product can expose a C ABI and call it through Java's Foreign Function & Memory API (FFM). Qt/QML is one possible application of this approach. Each product documents its performance characteristics, resource ownership and supported platforms, and is designed for both the JVM and GraalVM Native Image.
 
@@ -19,7 +19,7 @@ Expected output is `Hello, World!`.
 
 ## Use it in an application
 
-The first planned release is `io.github.izuloom.korda:mxc:0.1.0`. Once `v0.1.0` is published, add this dependency to your application. To try the development build now, run `./mvnw -f modules/mxc/pom.xml install` and use `0-SNAPSHOT` as the dependency version.
+The first planned release is `io.github.izuloom.korda:mxc:0.1.0`. Once `mxc/v0.1.0` is published, add this dependency to your application. To try the development build now, run `./mvnw -f modules/mxc/pom.xml install` and use `0-SNAPSHOT` as the dependency version.
 
 ```xml
 <dependency>
@@ -41,7 +41,7 @@ class Example {
 
 ## Development
 
-MXC changes go through a pull request into `mxc` and a separate promotion pull request into `main`. Both merges run CI. Publication starts only when a maintainer pushes a new annotated release tag on the reviewed `main` history. For MXC, `v1.0.1` would publish version `1.0.1` and create a GitHub Release after Maven Central verification.
+MXC changes go through a pull request into `mxc` and a separate promotion pull request into `main`. Merges run validation. To publish the first version, a maintainer runs **Release Product** from `main`, selects `mxc` and enters `0.1.0`. Pushing the annotated tag `mxc/v0.1.0` on reviewed `main` history is the command-line alternative. CI verifies the public Maven artifacts before creating the GitHub Release with MXC's changelog.
 
 Implementation and tests live together under [modules/mxc](modules/mxc). See the [contribution guide](CONTRIBUTING.md), [module and CI instructions](AGENTS.md), [release guide](docs/releasing.md) and [security policy](SECURITY.md). Project designs and plans have their own repositories. [Korda-Design](https://github.com/IzuLoom/Korda-Design) · [Korda-Plan](https://github.com/IzuLoom/Korda-Plan)
 
