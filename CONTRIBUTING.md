@@ -1,6 +1,6 @@
 # Contributing to Korda
 
-Start a topic branch from `mxc` and open your pull request against `mxc`. Keep changes to a product in its directory under `modules/`. Write repository documentation and code comments in English.
+Start a topic branch from `mxc` and open your pull request against `mxc`. Keep changes to a product in its directory under `modules/`. Use English for documentation, code comments, CI messages, and pull request titles and descriptions.
 
 ## Build and test
 
