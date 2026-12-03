@@ -15,6 +15,8 @@ Open the `maven-central` environment in the repository's **Settings → Environm
 
 The two token fields authenticate the uploader. The OpenPGP key signs the POM, binary JAR, sources JAR and Javadoc JAR. Register the corresponding public key with a keyserver supported by Central. [Portal token instructions](https://central.sonatype.org/publish/generate-portal-token/) · [Central signing requirements](https://central.sonatype.org/publish/requirements/gpg/)
 
+The initial MXC signing key is **IzuLoom Korda Release Signing**. Its full fingerprint is `3AC5 AAAA DB4A 7585 72F9 179C B01C D5FC 77FF 362A` and its expiry date is 2028-12-02 (UTC). [Public key on Ubuntu's keyserver](https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x3AC5AAAADB4A758572F9179CB01CD5FC77FF362A)
+
 For an existing signing key, get its full fingerprint with `gpg --list-secret-keys --keyid-format long`. If you need a new one, create a passphrase-protected signing key with `gpg --full-generate-key` and keep a private backup. With the full primary-key fingerprint assigned to `signing_fingerprint`, these commands register the public key and transfer the armored private key directly to the GitHub environment.
 
 ```sh
