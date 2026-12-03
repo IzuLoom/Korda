@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, mxc]
+  merge_group:
+  workflow_dispatch:
+  schedule:
+    - cron: '13 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan module checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      merged_pr: ${{ steps.merge.outputs.pr }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the planner
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+      - name: Select affected modules and release versions
+        id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          TARGET: ${{ github.base_ref || github.ref_name }}
+        run: |
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
+            python3 scripts/ci/plan.py --full
+          else
+            git diff --check "$BASE" "$GITHUB_SHA"
+            flags=()
+            if [[ "$TARGET" == main ]]; then flags+=(--check-versions); fi
+            python3 scripts/ci/plan.py "$BASE" "$GITHUB_SHA" "${flags[@]}"
+          fi
+      - name: Identify the merged PR that introduced this exact main commit
+        id: merge
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          github.repository == 'IzuLoom/Korda' && !github.event.forced &&
+          fromJSON(steps.plan.outputs.plan).releases[0] != null
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            pr=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+              jq -rs --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+                [ .[][] | select(.merged_at != null and .merge_commit_sha == $sha and
+                  .base.ref == "main" and .base.repo.full_name == $repo and
+                  .head.ref == "mxc" and .head.repo.full_name == $repo) ]
+                | first.number // empty')
+            if [[ -n "$pr" ]]; then
+              echo "pr=$pr" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$attempt" != 3 ]]; then sleep 10; fi
+          done
+          echo "No merged mxc → main pull request for $GITHUB_SHA. This push will only be verified." >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build ${{ matrix.module }}
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).modules[0] != null
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.plan.outputs.plan).modules }}
+    env:
+      MODULE: ${{ matrix.module }}
+      VERSION: ${{ fromJSON(needs.plan.outputs.plan).versions[matrix.module] }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: |
+            .mvn/wrapper/maven-wrapper.properties
+            pom.xml
+            modules/*/pom.xml
+      - name: Test and package the module
+        run: ./mvnw -B -ntp -pl "modules/$MODULE" -am verify
+      - name: Run the packaged example on the JVM
+        if: matrix.module == 'mxc'
+        run: |
+          output=$(java -jar "modules/mxc/target/mxc-$VERSION.jar")
+          test "$output" = 'Hello, World!'
+      - name: Set up GraalVM for the example
+        if: matrix.module == 'mxc'
+        uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
+        with:
+          distribution: graalvm
+          java-version: '25'
+          github-token: ${{ github.token }}
+      - name: Compile and run the packaged example as a native executable
+        if: matrix.module == 'mxc'
+        run: |
+          native-image --no-fallback -jar "modules/mxc/target/mxc-$VERSION.jar" -o "$RUNNER_TEMP/mxc"
+          output=$("$RUNNER_TEMP/mxc")
+          test "$output" = 'Hello, World!'
+      - name: Retain the verified package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.module }}
+          path: |
+            modules/${{ matrix.module }}/pom.xml
+            modules/${{ matrix.module }}/target/*.jar
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  security:
+    needs: plan
+    uses: ./.github/workflows/security.yml
+    with:
+      analyze: ${{ fromJSON(needs.plan.outputs.plan).modules[0] != null }}
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: write
+
+  verify:
+    name: Verify
+    needs: [plan, build, security]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every planned check
+        env:
+          PLAN_STATUS: ${{ needs.plan.result }}
+          BUILD_STATUS: ${{ needs.build.result }}
+          SECURITY_STATUS: ${{ needs.security.result }}
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: |
+          test "$PLAN_STATUS" = success
+          test "$SECURITY_STATUS" = success
+          expected=$(jq -er 'if (.modules | length) == 0 then "skipped" else "success" end' <<< "$PLAN")
+          test "$BUILD_STATUS" = "$expected"
+
+  publish:
+    name: Release ${{ matrix.module }}
+    needs: [plan, verify]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' && needs.plan.outputs.merged_pr != '' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'IzuLoom/Korda'
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.plan.outputs.plan).releases }}
+    uses: ./.github/workflows/release.yml
+    with:
+      module: ${{ matrix.module }}
+      version: ${{ fromJSON(needs.plan.outputs.plan).versions[matrix.module] }}

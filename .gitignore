@@ -1,0 +1,37 @@
+# Maven, the JVM and Native Image
+target/
+*.class
+.m2/
+dependency-reduced-pom.xml
+hs_err_pid*.log
+replay_pid*.log
+
+# Python CI tooling
+__pycache__/
+*.py[cod]
+.venv/
+
+# IDE, worktree and OS files
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.vscode/
+.worktrees/
+.DS_Store
+Thumbs.db
+
+# Local credentials and signing material
+.env
+.env.*
+!.env.example
+/settings.xml
+settings-security.xml
+*.key
+*.pem
+*.p12
+*.pfx
+.gnupg/
+private-key.asc
+signing-key.asc
