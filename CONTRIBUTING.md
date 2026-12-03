@@ -31,3 +31,9 @@ python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 Describe the observable behavior and how you tested it. Update the Javadoc, tests and consumer example when changing a public API. For FFM code, document which side owns the memory or handle, when it can be released and how native errors reach the caller. Include platform and measurement details for performance claims.
 
 After the change lands on `mxc`, a maintainer reviews the `mxc` → `main` promotion in a separate pull request. Both merges run ordinary CI with the development version `0-SNAPSHOT`. To publish a reviewed product, use **Actions → Release Product** on `main` and select its name and version. Its registered packages ship together. See the [CI guide](AGENTS.md) and [release procedure](docs/releasing.md).
+
+### Required merge check
+
+Korda repositories use **CI / Verification** as the single required GitHub Actions check on integration and default branches. It runs for every pull request and merge group. Pushes, schedules and manual runs report **Branch verification** under a separate name.
+
+The gate compares the diff plan with the actual jobs from that workflow run. Documentation-only PRs still require planning, dependency review and secret scanning. Affected modules also require their builds, product rehearsals and language scans. On scanned PRs, the gate waits for GitHub's separate CodeQL verdict. A required result must be present and successful. Only skips authorized by the plan are accepted.

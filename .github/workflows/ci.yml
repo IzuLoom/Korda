@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: ['*']
   merge_group:
@@ -57,7 +58,7 @@ jobs:
   rehearse:
     name: Rehearse ${{ matrix.product }} release
     needs: plan
-    if: github.event_name == 'pull_request' && fromJSON(needs.plan.outputs.plan).products[0] != null
+    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON(needs.plan.outputs.plan).products[0] != null
     strategy:
       fail-fast: false
       matrix:
@@ -78,27 +79,24 @@ jobs:
       pull-requests: read
       security-events: write
 
-  verify:
-    name: Verify
+  verification:
+    # Rulesets match the job name. A push on a PR head must have its own context.
+    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'CI / Verification' || 'Branch verification' }}
     needs: [plan, build, rehearse, security]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
     steps:
-      - name: Require every planned check
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Verify every planned check for this run
         env:
-          PLAN_STATUS: ${{ needs.plan.result }}
-          BUILD_STATUS: ${{ needs.build.result }}
-          REHEARSAL_STATUS: ${{ needs.rehearse.result }}
-          SECURITY_STATUS: ${{ needs.security.result }}
-          PLAN: ${{ needs.plan.outputs.plan }}
-        run: |
-          test "$PLAN_STATUS" = success
-          test "$SECURITY_STATUS" = success
-          expected=$(jq -er 'if (.modules | length) == 0 then "skipped" else "success" end' <<< "$PLAN")
-          test "$BUILD_STATUS" = "$expected"
-          rehearsal=skipped
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] && jq -e '.products | length > 0' <<< "$PLAN" > /dev/null; then
-            rehearsal=success
-          fi
-          test "$REHEARSAL_STATUS" = "$rehearsal"
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/verification.py
