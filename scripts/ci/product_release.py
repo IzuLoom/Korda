@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 
 from check_release_pom import check
 from products import GROUP, STABLE_VERSION, load_products
+from release_tag import check as check_tag
 
 GROUP_PATH = Path(*GROUP.split("."))
 SUFFIXES = (".pom", ".jar", "-sources.jar", "-javadoc.jar")
@@ -69,11 +70,14 @@ def signed_bundle(product, packages, version, candidate, files):
     selection = ",".join(f"modules/{package}" for package in packages)
     # Only selected projects execute the signing and staging goals. Maven resolves
     # dependencies within that reactor and Sonatype assembles one bundle at the end.
+    build_env = os.environ.copy()
+    for key in ("CENTRAL_USERNAME", "CENTRAL_PASSWORD"):
+        build_env.pop(key, None)
     subprocess.run([
         "./mvnw", "-B", "-ntp", "-pl", selection, "-Prelease", "clean", "verify",
         "org.sonatype.central:central-publishing-maven-plugin:0.12.0:publish",
         "-DskipUpload=true", f"-DoutputDirectory={output}",
-    ], check=True)
+    ], check=True, env=build_env)
     bundle = output / "central-bundle.zip"
     validate_bundle(bundle, candidate, files)
     print(f"Verified signed product bundle at {bundle}", flush=True)
@@ -178,6 +182,12 @@ def main():
         if args.command in ("bundle", "publish"):
             bundle = signed_bundle(args.product, packages, args.version, args.candidate, files)
             if args.command == "publish":
+                event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+                live = check_tag(os.environ["GITHUB_REF"], os.environ["GITHUB_SHA"], event,
+                                 os.environ["EXPECTED_TAG_OID"], kind=os.environ["GITHUB_EVENT_NAME"])
+                commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                if (live["product"], live["version"], live["commit"]) != (args.product, args.version, commit):
+                    raise ValueError("The signed checkout and coordinates must match the live release tag")
                 upload(args.product, args.version, bundle)
         elif args.command in ("status", "verify"):
             verify_public(args, spec, files)
