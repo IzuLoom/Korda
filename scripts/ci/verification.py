@@ -101,19 +101,21 @@ def verify_codeql(checks, number):
     # The code-scanning app can publish different verdicts for PRs with the
     # same head SHA. Its summary links to the specific PR even when the Checks
     # API omits pull_requests (for example, for a fork or protected branch).
-    matches = []
-    for check in checks:
+    # Examine the newest verdict first. An unfinished, unassigned check may
+    # belong to this PR and must not be masked by an older successful verdict.
+    for check in sorted(checks, key=lambda item: item["id"], reverse=True):
         if check["name"] != "CodeQL" or check["app"]["slug"] != "github-advanced-security":
             continue
+        numbers = {pr["number"] for pr in check["pull_requests"]}
         summary = unquote_plus(check["output"]["summary"] or "")
-        if (any(pr["number"] == number for pr in check["pull_requests"])
-                or re.search(rf"(?:[?=&\s])pr:{number}(?![0-9])", summary)):
-            matches.append(check)
-    if not matches:
+        numbers.update(int(value) for value in re.findall(r"/security/code-scanning\?query=pr:(\d+)\b", summary))
+        if numbers and number not in numbers:
+            continue
+        if check["status"] != "completed" or not numbers:
+            raise Pending("Waiting for a completed CodeQL verdict attributed to this pull request")
+        break
+    else:
         raise Pending("Waiting for the CodeQL verdict for this pull request")
-    check = max(matches, key=lambda item: item["id"])
-    if check["status"] != "completed":
-        raise Pending("CodeQL is still evaluating this pull request")
     if check["conclusion"] != "success":
         raise ValueError(f"CodeQL verdict: {check['conclusion']} ({check['details_url']})")
 

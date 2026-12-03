@@ -94,3 +94,6 @@ class VerificationTests(unittest.TestCase):
         pending["status"] = "in_progress"
         with self.assertRaises(Pending):
             verify_codeql([passed, pending], 1)
+        pending["output"]["summary"] = None
+        with self.assertRaises(Pending):
+            verify_codeql([passed, pending], 1)
