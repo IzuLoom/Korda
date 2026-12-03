@@ -6,6 +6,6 @@
 
 <!-- List the commands you ran and their results. Identify JVM, Native Image or consumer checks where applicable. -->
 
-## Compatibility and release
+## Compatibility
 
-<!-- Describe any API, ABI, resource ownership or performance contract changes. For a release, list the Maven coordinates and versions. -->
+<!-- Describe any API, ABI, resource ownership or performance contract changes. -->

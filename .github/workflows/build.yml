@@ -1,0 +1,88 @@
+name: Build module
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      module:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      release:
+        description: Materialize the validated tag version in this checkout
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      MODULE: ${{ inputs.module }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          check-latest: true
+          cache: maven
+          cache-dependency-path: |
+            .mvn/wrapper/maven-wrapper.properties
+            pom.xml
+            modules/*/pom.xml
+      - name: Set the product version from the validated release tag
+        if: inputs.release
+        run: scripts/ci/set-release-version.sh "$MODULE" "$VERSION"
+      - name: Test and package the module
+        run: |
+          java --version
+          ./mvnw -B -ntp -pl "modules/$MODULE" -am verify
+      - name: Run the packaged example on the JVM
+        if: inputs.module == 'mxc'
+        run: |
+          output=$(java -jar "modules/mxc/target/mxc-$VERSION.jar")
+          test "$output" = 'Hello, World!'
+      - name: Rehearse building the release POM in a clean worktree
+        if: github.event_name == 'pull_request' && inputs.module == 'mxc'
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/version-rehearsal" HEAD
+          cd "$RUNNER_TEMP/version-rehearsal"
+          scripts/ci/set-release-version.sh mxc 0.0.0
+          ./mvnw -B -ntp -DskipTests -f modules/mxc/pom.xml package
+          output=$(java -jar modules/mxc/target/mxc-0.0.0.jar)
+          test "$output" = 'Hello, World!'
+      - name: Set up GraalVM for the example
+        if: inputs.module == 'mxc'
+        uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
+        with:
+          distribution: graalvm
+          version: '25.0' # Use Oracle's GDS catalog for the latest GraalVM 25 LTS patch.
+          github-token: ${{ github.token }}
+      - name: Compile and run the packaged example as a native executable
+        if: inputs.module == 'mxc'
+        run: |
+          native-image --no-fallback -jar "modules/mxc/target/mxc-$VERSION.jar" -o "$RUNNER_TEMP/mxc"
+          output=$("$RUNNER_TEMP/mxc")
+          test "$output" = 'Hello, World!'
+      - name: Retain the verified package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ inputs.module }}
+          path: |
+            modules/${{ inputs.module }}/pom.xml
+            modules/${{ inputs.module }}/target/*.jar
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true

@@ -1,10 +1,10 @@
 # Publishing a product
 
-The first release is `io.github.izuloom.korda:mxc:0.1.0`. The verified Central namespace `io.github.izuloom` covers the group `io.github.izuloom.korda`. [Central namespace rules](https://central.sonatype.org/faq/namespaces-vs-groupids/)
+The first planned MXC tag, `v0.1.0`, publishes `io.github.izuloom.korda:mxc:0.1.0`. The verified Central namespace `io.github.izuloom` covers the group `io.github.izuloom.korda`. [Central namespace rules](https://central.sonatype.org/faq/namespaces-vs-groupids/)
 
 ## Configure the publishing identity
 
-Open the `maven-central` environment in the repository's **Settings → Environments**. Its deployment branch rule allows `main`. Set these four **Environment secrets** before merging the promotion PR.
+Open the `maven-central` environment in the repository's **Settings → Environments**. Under **Deployment branches and tags**, allow only the tag pattern `v*`. Set these four **Environment secrets** before pushing a release tag.
 
 | Secret | Value |
 | --- | --- |
@@ -29,11 +29,38 @@ gh secret list --repo IzuLoom/Korda --env maven-central
 
 The last command lists names and update times. Verify the public fingerprint independently on the keyserver before the first release.
 
-## Promote a version
+## Promote the reviewed changes
 
-1. Prepare the product POM, public example and tests on a topic branch. Open a PR into `mxc` and review the selected module checks.
-2. After the maintainer merges that PR, open a separate promotion PR from `mxc` into `main`. Review the full promotion diff, coordinates and CI results. Give each product with changed deliverables a fresh version.
-3. When the maintainer approves and merges the promotion, main CI verifies the merged revision and its associated PR. The publication job uses `maven-central` to sign the selected product. In the same Maven session it compares all four deliverables with the checksums from the tested build, then submits them to the Central Portal for automatic publication.
-4. Follow the publishing job and the Portal deployment to completion. Verify the [published POM](https://repo.maven.apache.org/maven2/io/github/izuloom/korda/mxc/0.1.0/mxc-0.1.0.pom) and resolve the coordinate from a clean consumer.
+1. Open the implementation PR against `mxc` and review its selected module checks. Keep `0-SNAPSHOT` in the MXC POM.
+2. After the maintainer merges that PR and requests promotion, open a separate PR from `mxc` into `main`. Review the full diff and CI results. The merge runs ordinary CI.
 
-If publication is interrupted, check the Portal deployment state and the public coordinate before retrying the original run. A deployment that is still processing may already own that version. Central releases are immutable. [Portal deployment states](https://central.sonatype.org/publish/publish-portal-guide/) · [Immutability](https://central.sonatype.org/publish/requirements/immutability/)
+## Publish an MXC version
+
+MXC owns stable tags of the form `vMAJOR.MINOR.PATCH`, using three decimal numbers with no leading zeroes. Repository admins can create these tags. Repository rules block updates and deletions after creation. The version always comes from the tag. For example, `v1.0.1` selects `io.github.izuloom.korda:mxc:1.0.1`.
+
+To publish the first version from the current `main`, run the following commands. For a later release, replace `0.1.0` with the new version.
+
+```sh
+git switch main
+git pull --ff-only origin main
+git tag -a v0.1.0 -m "Release 0.1.0"
+git push origin v0.1.0
+```
+
+The release workflow checks that the push created a new annotated tag pointing directly at the intended commit in `main` history. In each build checkout it synchronizes the product POM with the tag version. The source branch keeps its development version. To preview the first release locally, run the following in a disposable checkout.
+
+```sh
+scripts/ci/set-release-version.sh mxc 0.1.0
+./mvnw -f modules/mxc/pom.xml verify
+java -jar modules/mxc/target/mxc-0.1.0.jar
+```
+
+## Verify publication and release notes
+
+The tag workflow builds and tests the versioned MXC package on the JVM and as a GraalVM native executable. It uses the `maven-central` environment to sign the POM, binary JAR, sources JAR and Javadoc JAR. Before upload, it compares all four deliverables with the verified build.
+
+After the Central Portal publishes the version, CI downloads the four files from Maven Central, checks them against the tested artifacts and runs the downloaded MXC JAR. Only then does it create the GitHub Release for the same tag. GitHub generates notes from merged pull requests, credits contributors and links to the changelog. [GitHub release notes](https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes)
+
+For the first release, check the public POM and GitHub Release after the run completes. [MXC 0.1.0 POM](https://repo.maven.apache.org/maven2/io/github/izuloom/korda/mxc/0.1.0/mxc-0.1.0.pom) · [MXC v0.1.0 Release](https://github.com/IzuLoom/Korda/releases/tag/v0.1.0)
+
+If publication is interrupted, inspect the Portal deployment and public coordinate before rerunning the original workflow. Allow an in-progress deployment to finish. On a rerun, CI verifies an existing public version against the tested files before completing the GitHub Release. If published bytes differ, investigate the discrepancy and use a fresh tag for a corrected version. Central releases are immutable. [Portal deployment states](https://central.sonatype.org/publish/publish-portal-guide/) · [Immutability](https://central.sonatype.org/publish/requirements/immutability/)

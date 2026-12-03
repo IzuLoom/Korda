@@ -31,7 +31,7 @@ class ModulePlanTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data, encoding="utf-8")
 
-    def product(self, name, version="0.1.0", dependency=None):
+    def product(self, name, version="0-SNAPSHOT", dependency=None):
         dependencies = ""
         if dependency:
             dependencies = (
@@ -60,13 +60,13 @@ class ModulePlanTests(unittest.TestCase):
         plan.git("commit", "-qm", "fixture")
         return plan.git("rev-parse", "HEAD").decode().strip()
 
-    def test_first_release_and_full_check_use_only_committed_content(self):
+    def test_new_product_and_full_check_use_only_committed_content(self):
         self.product("mxc")
         head = self.commit()
         self.product("mxc", "9.9.9")
-        expected = {"modules": ["mxc"], "releases": ["mxc"], "versions": {"mxc": "0.1.0"}}
-        self.assertEqual(expected, plan.plan(self.initial, head, check_versions=True))
-        self.assertEqual(dict(expected, releases=[]), plan.plan(None, head, full=True))
+        expected = {"modules": ["mxc"], "versions": {"mxc": "0-SNAPSHOT"}}
+        self.assertEqual(expected, plan.plan(self.initial, head))
+        self.assertEqual(expected, plan.plan(None, head, full=True))
         output = Path("step-output")
         with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
             stdout = subprocess.check_output([sys.executable, plan.__file__, self.initial], text=True)
@@ -80,7 +80,7 @@ class ModulePlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Register these modules"):
             plan.plan(base, self.commit(register=False))
         added = self.commit()
-        self.assertEqual(["second"], plan.plan(base, added, check_versions=True)["modules"])
+        self.assertEqual(["second"], plan.plan(base, added)["modules"])
         self.register_products("<properties><example>shared</example></properties>")
         changed = self.commit(register=False)
         self.assertEqual(["first", "second"], plan.plan(added, changed)["modules"])
@@ -93,15 +93,10 @@ class ModulePlanTests(unittest.TestCase):
         base = self.commit()
         self.write("modules/mxc/src/test/java/ExampleTest.java", "v1")
         tests = self.commit()
-        self.assertEqual(["mxc"], plan.plan(base, tests, check_versions=True)["modules"])
+        self.assertEqual(["mxc"], plan.plan(base, tests)["modules"])
         self.write("modules/mxc/src/main/resources/README.md", "this is shipped")
         source = self.commit()
         self.assertEqual(["app", "client", "mxc"], plan.plan(tests, source)["modules"])
-        self.assertEqual([], plan.plan(tests, source)["releases"])
-        with self.assertRaisesRegex(ValueError, "Bump modules/mxc/pom.xml"):
-            plan.plan(tests, source, check_versions=True)
-        self.product("mxc", "0.2.0")
-        self.assertEqual(["mxc"], plan.plan(tests, self.commit(), check_versions=True)["releases"])
 
     def test_docs_infrastructure_and_shipped_license(self):
         self.product("first")
@@ -110,15 +105,13 @@ class ModulePlanTests(unittest.TestCase):
         self.write("docs/design.md", "design")
         self.write("modules/first/README.md", "example")
         docs = self.commit()
-        self.assertEqual([], plan.plan(base, docs, check_versions=True)["modules"])
+        self.assertEqual([], plan.plan(base, docs)["modules"])
         self.write(".github/workflows/ci.yml", "verification")
         shared = self.commit()
-        result = plan.plan(docs, shared, check_versions=True)
+        result = plan.plan(docs, shared)
         self.assertEqual(["first", "second"], result["modules"])
-        self.assertEqual([], result["releases"])
         self.write("LICENSE", "Updated license")
-        with self.assertRaisesRegex(ValueError, "Bump"):
-            plan.plan(shared, self.commit(), check_versions=True)
+        self.assertEqual(["first", "second"], plan.plan(shared, self.commit())["modules"])
 
     def test_rename_and_deleted_product_select_both_owners_and_old_consumers(self):
         self.product("old")
@@ -132,16 +125,12 @@ class ModulePlanTests(unittest.TestCase):
         moved = self.commit()
         self.assertEqual(["consumer", "new", "old"], plan.plan(base, moved)["modules"])
         Path("modules/old/pom.xml").unlink()
-        removed = plan.plan(moved, self.commit(), check_versions=True)
+        removed = plan.plan(moved, self.commit())
         self.assertEqual(["consumer"], removed["modules"])
-        self.assertEqual([], removed["releases"])
 
-    def test_orphan_source_and_snapshot_release_fail_closed(self):
+    def test_orphan_source_fails_closed(self):
         self.product("mxc", "0.1.0-SNAPSHOT")
         revision = self.commit()
-        self.assertEqual([], plan.plan(self.initial, revision)["releases"])
-        with self.assertRaisesRegex(ValueError, "Use a release version"):
-            plan.plan(self.initial, revision, check_versions=True)
         self.write("modules/orphan/src/main/resources/file", "no POM")
         with self.assertRaisesRegex(ValueError, "no owning product"):
             plan.plan(revision, self.commit())

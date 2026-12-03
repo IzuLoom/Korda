@@ -5,7 +5,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.izuloom.korda</groupId>
   <artifactId>mxc</artifactId>
-  <version>0.1.0</version>
+  <version>0-SNAPSHOT</version>
   <name>Korda MXC</name>
   <description>A standalone Hello World library and command-line example for Korda.</description>
   <url>https://github.com/IzuLoom/Korda</url>

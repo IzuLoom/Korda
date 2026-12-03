@@ -12,14 +12,14 @@ With JDK 25 installed, build and run it from the repository root. On Windows, us
 
 ```sh
 ./mvnw -f modules/mxc/pom.xml verify
-java -jar modules/mxc/target/mxc-0.1.0.jar
+java -jar modules/mxc/target/mxc-0-SNAPSHOT.jar
 ```
 
 Expected output is `Hello, World!`.
 
 ## Use it in an application
 
-The first release is prepared for Maven Central under `io.github.izuloom.korda:mxc:0.1.0`. Before publication, run `./mvnw -f modules/mxc/pom.xml install` to try the same dependency from your local Maven repository.
+The first planned release is `io.github.izuloom.korda:mxc:0.1.0`. Once `v0.1.0` is published, add this dependency to your application. To try the development build now, run `./mvnw -f modules/mxc/pom.xml install` and use `0-SNAPSHOT` as the dependency version.
 
 ```xml
 <dependency>
@@ -40,6 +40,8 @@ class Example {
 ```
 
 ## Development
+
+MXC changes go through a pull request into `mxc` and a separate promotion pull request into `main`. Both merges run CI. Publication starts only when a maintainer pushes a new annotated release tag on the reviewed `main` history. For MXC, `v1.0.1` would publish version `1.0.1` and create a GitHub Release after Maven Central verification.
 
 Implementation and tests live together under [modules/mxc](modules/mxc). See the [contribution guide](CONTRIBUTING.md), [module and CI instructions](AGENTS.md), [release guide](docs/releasing.md) and [security policy](SECURITY.md). Project designs and plans have their own repositories. [Korda-Design](https://github.com/IzuLoom/Korda-Design) · [Korda-Plan](https://github.com/IzuLoom/Korda-Plan)
 

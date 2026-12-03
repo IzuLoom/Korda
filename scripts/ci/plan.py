@@ -1,4 +1,4 @@
-"""Select Maven product checks and release candidates between committed Git trees."""
+"""Select Maven product checks between two committed Git trees."""
 
 import argparse
 import json
@@ -118,12 +118,12 @@ def reactor_settings(revision, products):
     return ET.canonicalize(ET.tostring(root, encoding="unicode"), strip_text=True)
 
 
-def plan(base, head, *, full=False, check_versions=False):
+def plan(base, head, *, full=False):
     head = tree(head)
     products = catalog(head)
     settings = reactor_settings(head, products)
     if full:
-        return {"modules": sorted(products), "releases": [], "versions": {n: p.version for n, p in products.items()}}
+        return {"modules": sorted(products), "versions": {n: p.version for n, p in products.items()}}
 
     base = tree(base)
     previous = catalog(base)
@@ -149,33 +149,20 @@ def plan(base, head, *, full=False, check_versions=False):
     selected.update(dependents(shipped, previous))
     selected.update(dependents(shipped, products))
     selected.intersection_update(products)
-    releases = []
-    for name in sorted(shipped & products.keys()):
-        version = products[name].version
-        if name in previous and previous[name].version == version:
-            if check_versions:
-                raise ValueError(f"Bump modules/{name}/pom.xml from {version} for its changed release contents")
-        elif version.upper().endswith("-SNAPSHOT"):
-            if check_versions:
-                raise ValueError(f"Use a release version in modules/{name}/pom.xml before merging to main")
-        else:
-            releases.append(name)
-
     modules = sorted(selected)
-    return {"modules": modules, "releases": releases, "versions": {n: products[n].version for n in modules}}
+    return {"modules": modules, "versions": {n: products[n].version for n in modules}}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", nargs="?", help="base commit of the change")
     parser.add_argument("head", nargs="?", default="HEAD", help="commit that CI builds")
-    parser.add_argument("--full", action="store_true", help="verify all products without publishing")
-    parser.add_argument("--check-versions", action="store_true", help="require release versions for changed products")
+    parser.add_argument("--full", action="store_true", help="verify all products")
     args = parser.parse_args()
     if not args.full and not args.base:
         parser.error("provide a base commit or use --full")
     try:
-        result = plan(args.base, args.head, full=args.full, check_versions=args.check_versions)
+        result = plan(args.base, args.head, full=args.full)
     except (ValueError, ET.ParseError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Cannot plan module CI: {exc}\n")
     data = json.dumps(result, separators=(",", ":"))
