@@ -6,12 +6,6 @@ Korda targets the JVM and GraalVM Native Image. Java defines the public APIs, wi
 
 ## MXC
 
-**Korda MXC** is the Java binding for Microsoft eXecution Container (MXC), Microsoft's Rust engine for running commands in a sandbox. An application specifies a command and its filesystem and network policy. The engine runs the command under those restrictions. [Microsoft MXC](https://github.com/microsoft/mxc)
+[Microsoft eXecution Container (MXC)](https://github.com/microsoft/mxc) is a Rust engine that runs commands in a sandbox with configurable filesystem and network access.
 
-The binding connects Java and Kotlin applications to the Rust engine through Java’s Foreign Function & Memory API (FFM) and MXC’s C ABI.
-
-```mermaid
-flowchart LR
-    app["Java or Kotlin application"] --> binding["Korda MXC"]
-    binding -->|"FFM · C ABI"| engine["Microsoft MXC (Rust)"]
-```
+Korda MXC is its Java binding.
