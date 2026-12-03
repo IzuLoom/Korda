@@ -11,6 +11,15 @@ Use JDK 25 and the checked-in Maven Wrapper. From the repository root, verify th
 java -jar modules/mxc/target/mxc-0.1.0.jar
 ```
 
+On macOS with Homebrew, install the same JDK distributions used in CI and verify the native executable locally.
+
+```sh
+brew install --cask temurin@25 graalvm-jdk@25
+/Library/Java/JavaVirtualMachines/graalvm-25.jdk/Contents/Home/bin/native-image \
+  --no-fallback -jar modules/mxc/target/mxc-0.1.0.jar -o modules/mxc/target/mxc
+modules/mxc/target/mxc
+```
+
 Run `./mvnw verify` to build all registered modules. For changes to CI module selection, run the planner tests with Python 3. If you use pre-commit, `pre-commit install` also runs these tests when planner files change.
 
 ```sh

@@ -31,7 +31,7 @@ The last command lists names and update times. Verify the public fingerprint ind
 
 1. Prepare the product POM, public example and tests on a topic branch. Open a PR into `mxc` and review the selected module checks.
 2. After the maintainer merges that PR, open a separate promotion PR from `mxc` into `main`. Review the full promotion diff, coordinates and CI results. Give each product with changed deliverables a fresh version.
-3. When the maintainer approves and merges the promotion, main CI verifies the merged revision and its associated PR. Only the publication job can access `maven-central`. It signs the selected product and submits its bundle to the Central Portal for automatic publication.
+3. When the maintainer approves and merges the promotion, main CI verifies the merged revision and its associated PR. The publication job uses `maven-central` to sign the selected product. In the same Maven session it compares all four deliverables with the checksums from the tested build, then submits them to the Central Portal for automatic publication.
 4. Follow the publishing job and the Portal deployment to completion. Verify the [published POM](https://repo.maven.apache.org/maven2/io/github/izuloom/korda/mxc/0.1.0/mxc-0.1.0.pom) and resolve the coordinate from a clean consumer.
 
 If publication is interrupted, check the Portal deployment state and the public coordinate before retrying the original run. A deployment that is still processing may already own that version. Central releases are immutable. [Portal deployment states](https://central.sonatype.org/publish/publish-portal-guide/) · [Immutability](https://central.sonatype.org/publish/requirements/immutability/)

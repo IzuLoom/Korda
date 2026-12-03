@@ -37,17 +37,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          check-latest: true
           server-id: central
           server-username-env-var: CENTRAL_USERNAME
           server-password-env-var: CENTRAL_PASSWORD
-      - name: Check the release build against the tested POM and JARs
-        run: |
-          ./mvnw -B -ntp -f "modules/$MODULE/pom.xml" verify
-          cmp "$RUNNER_TEMP/candidate/pom.xml" "modules/$MODULE/pom.xml"
-          for suffix in .jar -sources.jar -javadoc.jar; do
-            name="$MODULE-$VERSION$suffix"
-            cmp "$RUNNER_TEMP/candidate/target/$name" "modules/$MODULE/target/$name"
-          done
       - name: Check whether the version is already public
         id: registry
         run: |
@@ -68,7 +61,15 @@ jobs:
         run: |
           : "${CENTRAL_USERNAME:?Missing Central token username}" "${CENTRAL_PASSWORD:?Missing Central token password}"
           : "${MAVEN_GPG_KEY:?Missing signing key}" "${MAVEN_GPG_PASSPHRASE:?Missing signing passphrase}"
-          ./mvnw -B -ntp -f "modules/$MODULE/pom.xml" -Prelease deploy
+          prefix="$MODULE-$VERSION"
+          (cd "$RUNNER_TEMP/candidate" && sha256sum pom.xml \
+            "target/$prefix.jar" "target/$prefix-sources.jar" "target/$prefix-javadoc.jar") \
+            > "$RUNNER_TEMP/candidate.sha256"
+          # Keep the signed artifacts attached to the same Maven session through upload.
+          ./mvnw -B -ntp -f "modules/$MODULE/pom.xml" -Prelease verify \
+            org.codehaus.mojo:exec-maven-plugin:3.8.0:exec \
+            -Dexec.executable=sha256sum "-Dexec.args=--check --strict $RUNNER_TEMP/candidate.sha256" \
+            central-publishing:publish
       - name: Verify the immutable public artifacts against the tested package
         run: |
           prefix="$MODULE-$VERSION"
