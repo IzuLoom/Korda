@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/IzuLoom/Korda/security/advisories/new
+    about: Send the affected version, impact and reproduction details directly to the maintainers.

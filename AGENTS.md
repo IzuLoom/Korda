@@ -1,0 +1,6 @@
+# Repository guidelines
+
+- Register standalone packages in the root reactor. In `products.json`, assign each package to one product. Run `python3 scripts/ci/sync_product_choices.py` when registering a product. Its packages share one release version.
+- Use English for documentation, comments, CI messages and pull requests. Run `./mvnw verify` to check the reactor.
+- `python3 scripts/ci/plan.py BASE HEAD` selects changed modules and affected consumers. Shared build changes check all modules. Documentation-only changes skip product builds.
+- Review integration and promotion separately. On the default branch, run **Release Product**, select the product and enter its version. Alternatively, push an annotated `<product>/vX.Y.Z` tag on default branch history. CI verifies every package on Maven Central before publishing the product changelog in a GitHub Release. See the [release guide](docs/releasing.md).
