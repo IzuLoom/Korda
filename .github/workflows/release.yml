@@ -22,9 +22,7 @@ permissions:
 jobs:
   create-tag:
     name: Prepare the annotated product tag
-    if: >-
-      github.repository == 'IzuLoom/Korda' && github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/main'
+    if: github.repository == 'IzuLoom/Korda' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -32,7 +30,11 @@ jobs:
     outputs:
       tag_oid: ${{ steps.tag.outputs.tag_oid }}
     steps:
+      - name: Use the tag from the forwarded push
+        if: github.event_name == 'repository_dispatch'
+        run: echo 'An existing tag will be validated in the next job.'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'workflow_dispatch'
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -40,6 +42,7 @@ jobs:
           persist-credentials: true
       - name: Create or verify this product's tag on the selected main commit
         id: tag
+        if: github.event_name == 'workflow_dispatch'
         run: python3 scripts/ci/release_tag.py prepare
 
   tag:
