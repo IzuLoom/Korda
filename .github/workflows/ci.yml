@@ -50,7 +50,6 @@ jobs:
         module: ${{ fromJSON(needs.plan.outputs.plan).modules }}
     uses: ./.github/workflows/build.yml
     with:
-      commit: ${{ github.sha }}
       module: ${{ matrix.module }}
       version: ${{ fromJSON(needs.plan.outputs.plan).versions[matrix.module] }}
       smoke: ${{ toJSON(fromJSON(needs.plan.outputs.plan).smoke) }}
@@ -65,7 +64,6 @@ jobs:
         product: ${{ fromJSON(needs.plan.outputs.plan).products }}
     uses: ./.github/workflows/build.yml
     with:
-      commit: ${{ github.sha }}
       product: ${{ matrix.product }}
       # This preview version exists only in the rehearsal checkout and CI artifacts.
       version: ${{ format('0.0.{0}', github.run_number) }}

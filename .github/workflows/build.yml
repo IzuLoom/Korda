@@ -3,11 +3,8 @@ name: Verify Maven packages
 on:
   workflow_call:
     inputs:
-      commit:
-        type: string
-        required: true
-      control_commit:
-        description: Main revision containing the trusted release controls
+      release_tag_oid:
+        description: Verified annotation object for a live release request
         type: string
         default: ''
       module:
@@ -41,23 +38,34 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.commit }}
-          fetch-depth: ${{ inputs.control_commit && '0' || '1' }}
+          ref: ${{ github.sha }}
+          fetch-depth: ${{ inputs.release_tag_oid && '0' || '1' }}
           persist-credentials: false
-      - name: Load the release controls from the triggering main revision
-        if: inputs.control_commit != ''
+      - name: Resolve the live release tag from the triggering main revision
+        id: tag
+        if: inputs.release_tag_oid != ''
         env:
-          CONTROL_COMMIT: ${{ inputs.control_commit }}
+          EXPECTED_TAG_OID: ${{ inputs.release_tag_oid }}
+        run: python3 scripts/ci/release_tag.py check
+      - name: Build the verified product at its tagged main commit
+        if: inputs.release_tag_oid != ''
+        env:
+          TAGGED_COMMIT: ${{ steps.tag.outputs.commit }}
+          TAGGED_PRODUCT: ${{ steps.tag.outputs.product }}
+          TAGGED_VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          git worktree add --detach "$RUNNER_TEMP/release-control" "$CONTROL_COMMIT"
+          test "$PRODUCT" = "$TAGGED_PRODUCT"
+          test "$VERSION" = "$TAGGED_VERSION"
+          git worktree add --detach "$RUNNER_TEMP/release-control" "$GITHUB_SHA"
           echo "CONTROLS=$RUNNER_TEMP/release-control/scripts/ci" >> "$GITHUB_ENV"
+          git switch --detach "$TAGGED_COMMIT"
       - id: jdk
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
           check-latest: true
-          cache: maven
+          cache: ${{ inputs.release_tag_oid == '' && 'maven' || '' }}
           cache-dependency-path: |
             .mvn/wrapper/maven-wrapper.properties
             pom.xml

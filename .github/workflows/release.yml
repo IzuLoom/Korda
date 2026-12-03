@@ -84,8 +84,7 @@ jobs:
     with:
       product: ${{ needs.tag.outputs.product }}
       version: ${{ needs.tag.outputs.version }}
-      commit: ${{ needs.tag.outputs.commit }}
-      control_commit: ${{ github.sha }}
+      release_tag_oid: ${{ needs.tag.outputs.tag_oid }}
 
   security:
     needs: tag
