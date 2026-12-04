@@ -27,13 +27,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check the release product dropdown against the catalog
-        run: python3 scripts/ci/sync_product_choices.py --check
+        run: python3 eng/ci/sync_product_choices.py --check
       - name: Select checks from the actual Git event
         id: plan
         run: python3 eng/ci/run.py --github-event --list
 
   checks:
-    name: Check ${{ matrix.check }}
+    name: Check ${{ matrix.check }} (${{ matrix.machine }})
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).lanes[0] != null
     strategy:
@@ -63,13 +63,16 @@ jobs:
       - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
         if: matrix.graalvm
         with:
-          distribution: graalvm
-          version: '25.0'
+          distribution: graalvm-community
+          version: '25.6.5.1'
+          java-version: '25'
+          check-for-updates: false
           github-token: ${{ github.token }}
       - name: Execute the task-owned acceptance driver
         env:
           CHECK: ${{ matrix.check }}
-        run: python3 eng/ci/run.py --check "$CHECK"
+          MACHINE: ${{ matrix.machine }}
+        run: python3 eng/ci/run.py --check "$CHECK" --machine "$MACHINE"
 
   security:
     needs: plan

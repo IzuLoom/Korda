@@ -99,8 +99,8 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
         changed = paths("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, head)
     else:
         changed = sorted(head_files)
-    current, current_rules = checks_registry.read_registry(head)
-    previous, previous_rules = checks_registry.read_registry(base) if base else (current, current_rules)
+    current, current_rules, machines = checks_registry.read_registry(head)
+    previous, previous_rules, _ = checks_registry.read_registry(base) if base else (current, current_rules, machines)
     if full:
         selected = set(current)
     else:
@@ -126,9 +126,7 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
         name: "not_run: real component inputs are absent; limited FOUNDATION/CI bootstrap integration"
         for name in sorted(selected - checks_registry.BOOTSTRAP_CHECKS) if bootstrap
     }
-    lanes = [{"check": name, "runner": current[name]["runner"],
-              "java": current[name]["java"], "graalvm": current[name]["graalvm"]}
-             for name in sorted(selected - deferred.keys())]
+    lanes = checks_registry.lanes_for(selected - deferred.keys(), current, machines)
     metadata_only = bootstrap and checks_registry.reviewed_java_metadata(head, head_files)
     retirements = [checks_registry.RETIRED_JAVA_CONFIGURATION] if selected and metadata_only else []
     languages = checks_registry.languages_for(head_files, selected, metadata_only=metadata_only)
@@ -137,6 +135,11 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
                    "changed_paths": sorted(changed), "bootstrap_base": bootstrap_base, "affected_checks": sorted(selected),
                    "deferred": deferred, "lanes": lanes, "codeql_languages": languages,
                    "codeql_retirements": retirements,
+                   "machine_requirements": {lane["machine"]: machines[lane["machine"]] for lane in lanes},
+                   "artifact_cohort_requirement": (
+                       "Both matching-CPU JVM/AOT lanes must consume the same inspected main-JAR SHA-256; "
+                       "packaging assembles one JAR. Real component evidence is required, never inferred from scheduling."
+                       if any(current[name].get("same_main_jar") for name in selected) else None),
                    "job_plan": checks_registry.jobs_for(event, lanes, languages)})
     return result
 
@@ -151,7 +154,15 @@ def emit(result):
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
             print("## MXC check plan\n", file=summary)
             print("Event: `" + result["event"] + "`; head: `" + result["head"] + "`.\n", file=summary)
-            print("Scheduled: " + (", ".join(lane["check"] for lane in result["lanes"]) or "none") + ".\n", file=summary)
+            print("Scheduled: " + (", ".join(checks_registry.job_name(lane) for lane in result["lanes"]) or "none") + ".\n", file=summary)
+            if result["artifact_cohort_requirement"]:
+                print(result["artifact_cohort_requirement"] + "\n", file=summary)
+            for machine, requirements in result["machine_requirements"].items():
+                print(f"- Machine `{machine}`: `{json.dumps(requirements, sort_keys=True)}`", file=summary)
+            profiles = sorted({profile for lane in result["lanes"] for profile in lane["backends"]})
+            if profiles:
+                print("\nRequired backend profiles: " + ", ".join(profiles) +
+                      ". Tool availability is not positive/negative execution evidence.\n", file=summary)
             if result["codeql_retirements"]:
                 print("### CodeQL applicability\n", file=summary)
                 print("Retired configuration: `korda/java-kotlin`. Java analysis was not run: "

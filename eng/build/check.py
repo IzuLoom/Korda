@@ -69,9 +69,9 @@ def text(element: ET.Element, path: str, default: str = "") -> str:
     return element.findtext(path, default, NS).strip()
 
 
-def run(command: list[str | Path], *, negative: bool = False) -> str:
+def run(command: list[str | Path], *, negative: bool = False, environment: dict[str, str] | None = None) -> str:
     process = subprocess.run([str(x) for x in command], cwd=ROOT, text=True,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment)
     if negative:
         require(process.returncode != 0, "Expected command rejection, but it succeeded")
     elif process.returncode:
@@ -86,7 +86,12 @@ def maven(*arguments: str | Path) -> str:
     # Per-invocation settings/cache flags are supplied by the caller. Never
     # persist proxy credentials or host-specific paths in this repository.
     options = shlex.split(os.environ.get("MXC_MAVEN_ARGS", ""))
-    return run([ROOT / "mvnw", *options, "--batch-mode", "--no-transfer-progress", *arguments])
+    environment = os.environ.copy()
+    # The retained wrapper hides wget/curl diagnostics by default. Verbose mode
+    # preserves DNS/HTTP/TLS failures without enabling shell tracing (debug).
+    environment["MVNW_VERBOSE"] = "true"
+    return run([ROOT / "mvnw", *options, "--batch-mode", "--no-transfer-progress", *arguments],
+               environment=environment)
 
 
 def toolchain() -> Path:
@@ -132,7 +137,9 @@ def wrapper() -> None:
     require(re.search(r"Apache Maven 3\.10\.2(?:\s|\()", version) is not None,
             "The wrapper did not execute Maven 3.10.2")
     require("Java version: 25" in version, "Maven is not running on Java 25")
-    print(version.strip(), flush=True)
+    # Keep successful cold-download progress out of the acceptance summary;
+    # run() retains the complete diagnostics when a command fails.
+    print("Apache Maven " + version.split("Apache Maven ", 1)[1].strip(), flush=True)
     passed("F02", "Retained Wrapper 3.3.4 executes checksum-pinned Maven 3.10.2")
 
 

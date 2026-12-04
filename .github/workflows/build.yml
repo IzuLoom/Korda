@@ -30,20 +30,22 @@ jobs:
       MODULE: ${{ inputs.module }}
       PRODUCT: ${{ inputs.product }}
       VERSION: ${{ inputs.version }}
-      CONTROLS: ${{ github.workspace }}/scripts/ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: ${{ inputs.release_tag_oid && '0' || '1' }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Resolve the live release tag from the triggering main revision
         id: tag
         if: inputs.release_tag_oid != ''
         env:
           EXPECTED_TAG_OID: ${{ inputs.release_tag_oid }}
-        run: python3 scripts/ci/release_tag.py check
-      - name: Build the verified product at its tagged main commit
+        run: python3 eng/ci/release_tag.py check
+      - name: Retain all controls and task drivers from the triggering revision
+        # Keep the complete tree: canonical CI invokes task-owned drivers too.
+        run: git worktree add --detach "$RUNNER_TEMP/release-control" "$GITHUB_SHA"
+      - name: Select the verified tagged product as candidate input
         if: inputs.release_tag_oid != ''
         env:
           TAGGED_COMMIT: ${{ steps.tag.outputs.commit }}
@@ -52,52 +54,32 @@ jobs:
         run: |
           test "$PRODUCT" = "$TAGGED_PRODUCT"
           test "$VERSION" = "$TAGGED_VERSION"
-          git worktree add --detach "$RUNNER_TEMP/release-control" "$GITHUB_SHA"
-          echo "CONTROLS=$RUNNER_TEMP/release-control/scripts/ci" >> "$GITHUB_ENV"
           git switch --detach "$TAGGED_COMMIT"
-      - id: jdk
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
           check-latest: true
-          cache: ${{ inputs.release_tag_oid == '' && 'maven' || '' }}
-          cache-dependency-path: |
-            .mvn/wrapper/maven-wrapper.properties
-            pom.xml
-            modules/*/pom.xml
-      - name: Select Maven projects
-        id: selection
-        shell: bash
-        run: |
-          selection="$RUNNER_TEMP/package-selection.json"
-          if [[ -n "$PRODUCT" ]]; then
-            python3 "$CONTROLS/products.py" "$PRODUCT" > "$selection"
-            python3 "$CONTROLS/check_release_pom.py" "$PRODUCT" "$VERSION"
-          else
-            jq -cn --arg package "$MODULE" '{packages: [$package]}' > "$selection"
-          fi
-          jq -er '"projects=" + (.packages | map("modules/" + .) | join(","))' \
-            "$selection" >> "$GITHUB_OUTPUT"
-      - name: Test and package the selected Maven projects
-        env:
-          PROJECTS: ${{ steps.selection.outputs.projects }}
-        run: |
-          java --version
-          flags=()
-          if [[ -n "$MODULE" ]]; then flags+=(-am); fi
-          ./mvnw -B -ntp -pl "$PROJECTS" "${flags[@]}" verify
-      - name: Set up GraalVM for independent consumer acceptance
+      - name: Set up the documented GraalVM Community toolchain
         uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
         with:
-          distribution: graalvm
-          version: '25.0' # Use Oracle's GDS catalog for the latest GraalVM 25 LTS patch.
+          distribution: graalvm-community
+          version: '25.6.5.1'
+          java-version: '25'
+          check-for-updates: false
           github-token: ${{ github.token }}
-      - name: Run independent SDK consumer gates
-        run: python3 eng/ci/run.py --check mxc-consumers --check mxc-jvm-tests --check mxc-aot --check mxc-packaging
-      - name: Collect the verified product in Maven repository layout
-        if: inputs.product != ''
-        run: python3 "$CONTROLS/product_release.py" collect "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate"
+      - name: Run full candidate acceptance using trusted controls
+        working-directory: ${{ runner.temp }}/release-control
+        env:
+          MXC_RELEASE_SOURCE_ROOT: ${{ github.workspace }}
+          MXC_RELEASE_SOURCE: ${{ steps.tag.outputs.commit || github.sha }}
+          MXC_RELEASE_PRODUCT: ${{ inputs.product }}
+          MXC_RELEASE_MODULE: ${{ inputs.module }}
+          MXC_RELEASE_VERSION: ${{ inputs.version }}
+          MXC_RELEASE_CANDIDATE: ${{ runner.temp }}/candidate
+        # The owner validates source, stamps once, generates and tests the exact
+        # candidate. Its absence is BLOCKED before any candidate mutation.
+        run: python3 eng/ci/run.py --check mxc-release-acceptance
       - name: Retain the verified product
         if: inputs.product != '' && inputs.release_tag_oid != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

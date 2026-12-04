@@ -9,7 +9,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from registry import CHECKS, RETIRED_JAVA_CONFIGURATION, jobs_for
+from registry import CHECKS, MACHINES, RETIRED_JAVA_CONFIGURATION, jobs_for, lanes_for
 from verification import GATE, Pending, expected_jobs, latest_jobs, verify_codeql, verify_jobs
 
 SCOPE = {"head": "a" * 40, "repository": "IzuLoom/Korda"}
@@ -22,9 +22,10 @@ def job(name, conclusion="success", *, attempt=1, status="completed"):
 
 def needs(checks=(), *, event="pull_request", languages=None):
     languages = list(languages if languages is not None else (["actions", "python"] if checks else []))
-    lanes = [{"check": name, **{key: CHECKS[name][key] for key in ("runner", "java", "graalvm")}} for name in checks]
+    lanes = lanes_for(checks)
     plan = {"schema_version": 1, "event": event, "affected_checks": list(checks), "deferred": {},
             "lanes": lanes, "codeql_languages": languages, "codeql_retirements": [],
+            "machine_requirements": {lane["machine"]: MACHINES[lane["machine"]] for lane in lanes},
             "job_plan": jobs_for(event, lanes, languages)}
     groups = {name: {"result": result} for name, result in plan["job_plan"]["groups"].items()}
     groups["plan"]["outputs"] = {"plan": json.dumps(plan)}
@@ -49,12 +50,12 @@ class VerificationTests(unittest.TestCase):
     def test_each_planned_matrix_member_must_finish(self):
         required, skips, codeql = expected_jobs("pull_request", needs(["mxc-foundation", "mxc-ci"]))
         self.assertTrue(codeql)
-        self.assertIn("Check mxc-foundation", required)
+        self.assertIn("Check mxc-foundation (linux)", required)
         self.assertNotIn("Build mxc / build", required)
         self.assertNotIn("Rehearse mxc release / build", required)
         jobs = [job(name) for name in required]
         verify_jobs(jobs, required, skips, GATE)
-        for name in ("Check mxc-foundation", "security / CodeQL (actions)", "Check mxc-ci"):
+        for name in ("Check mxc-foundation (linux)", "security / CodeQL (actions)", "Check mxc-ci (linux)"):
             others = [row for row in jobs if row["name"] != name]
             with self.assertRaises(Pending):
                 verify_jobs(others, required, skips, GATE)
@@ -94,6 +95,26 @@ class VerificationTests(unittest.TestCase):
             groups["plan"]["outputs"]["plan"] = json.dumps(plan)
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 expected_jobs("pull_request", groups)
+
+    def test_each_native_cpu_lane_and_its_requirements_are_mandatory(self):
+        groups = needs(["mxc-aot"])
+        required, skips, _ = expected_jobs("pull_request", groups)
+        for cpu in ("x86_64", "aarch64"):
+            name = f"Check mxc-aot (linux-{cpu})"
+            self.assertIn(name, required)
+            with self.assertRaises(Pending):
+                verify_jobs([job(value) for value in required if value != name], required, skips, GATE)
+        for mutation in ("omit_machine", "runner", "backend", "cohort", "floor"):
+            changed = copy.deepcopy(groups)
+            plan = json.loads(changed["plan"]["outputs"]["plan"])
+            if mutation == "omit_machine": plan["lanes"].pop()
+            if mutation == "runner": plan["lanes"][1]["runner"] = "ubuntu-24.04"
+            if mutation == "backend": plan["lanes"][0]["backends"] = []
+            if mutation == "cohort": plan["lanes"][0]["same_main_jar"] = False
+            if mutation == "floor": plan["machine_requirements"]["linux-aarch64"]["libc_version"] = "2.41"
+            changed["plan"]["outputs"]["plan"] = json.dumps(plan)
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                expected_jobs("pull_request", changed)
 
     def test_merge_queue_and_non_pr_runs(self):
         for event in ("merge_group", "push", "schedule", "workflow_dispatch"):

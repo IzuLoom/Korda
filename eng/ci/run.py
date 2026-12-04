@@ -10,7 +10,7 @@ import sys
 
 from checks import ROOT as PRODUCT_ROOT, execute
 from plan import commit, emit, plan_checks
-from registry import CHECKS
+from registry import CHECKS, MACHINES, lanes_for
 
 
 def github_bounds():
@@ -45,16 +45,28 @@ def main():
     parser.add_argument("--base")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--target", default="mxc")
+    parser.add_argument("--machine", choices=sorted(MACHINES), help="execute one declared matching-host lane with --check")
     parser.add_argument("--list", action="store_true", help="print the committed change plan without executing it")
     args = parser.parse_args()
     if not any((args.check, args.all, args.github_event, args.event)):
         parser.error("select --check, --all, --github-event or --event")
+    if args.machine and not args.check:
+        parser.error("--machine requires an explicit --check")
     try:
         if args.check or args.all:
             names = list(dict.fromkeys(args.check or CHECKS))
             if args.list:
-                print(json.dumps({"checks": names}))
+                lanes = lanes_for(names)
+                if args.machine:
+                    lanes = [lane for lane in lanes if lane["machine"] == args.machine]
+                    if {lane["check"] for lane in lanes} != set(names):
+                        raise ValueError("The requested machine is not registered for every selected check")
+                print(json.dumps({"checks": names, "lanes": lanes}))
                 return 0
+            # --all names the complete declared machine matrix. A local x86
+            # run cannot quietly omit required AArch64 execution evidence.
+            execution = ([(lane["check"], lane["machine"]) for lane in lanes_for(names)]
+                         if args.all else [(name, args.machine) for name in names])
         else:
             if not args.list:
                 caller_root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()).resolve()
@@ -70,8 +82,8 @@ def main():
             emit(result)
             if args.list:
                 return 0
-            names = [lane["check"] for lane in result["lanes"]]
-        results = {name: execute(name) for name in names}
+            execution = [(lane["check"], lane["machine"]) for lane in result["lanes"]]
+        results = {(name, machine): execute(name, machine=machine) for name, machine in execution}
         return 1 if 1 in results.values() else (2 if 2 in results.values() else 0)
     except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         print(f"FAILED CI planning: {exc}", file=sys.stderr)
