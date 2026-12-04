@@ -43,7 +43,7 @@ jobs:
       - name: Create or verify this product's tag on the selected main commit
         id: tag
         if: github.event_name == 'workflow_dispatch'
-        run: python3 scripts/ci/release_tag.py prepare
+        run: python3 eng/ci/release_tag.py prepare
 
   tag:
     name: Validate release request on main
@@ -73,9 +73,9 @@ jobs:
         id: tag
         env:
           EXPECTED_TAG_OID: ${{ needs.create-tag.outputs.tag_oid }}
-        run: python3 scripts/ci/release_tag.py check
+        run: python3 eng/ci/release_tag.py check
       - name: Test CI planning and release controls
-        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+        run: python3 eng/ci/run.py --check mxc-ci
 
   build:
     name: Verify ${{ needs.tag.outputs.product }} ${{ needs.tag.outputs.version }}
@@ -129,20 +129,18 @@ jobs:
           distribution: temurin
           java-version: '25'
           check-latest: true
-      - name: Materialize this product's tagged POMs
-        run: python3 "$RUNNER_TEMP/release-control/scripts/ci/check_release_pom.py" "$PRODUCT" "$VERSION"
       - name: Check all coordinates against the tested product
         id: registry
         shell: bash
         run: |
-          state=$(python3 "$RUNNER_TEMP/release-control/scripts/ci/product_release.py" status "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate")
+          state=$(python3 "$RUNNER_TEMP/release-control/eng/ci/product_release.py" status "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate")
           case "$state" in
             missing|published) echo "state=$state" >> "$GITHUB_OUTPUT" ;;
             *) echo '::error::Unrecognized Central publication state'; exit 1 ;;
           esac
       - name: Recheck the live tag and main history before publishing
         working-directory: ${{ runner.temp }}/release-control
-        run: python3 scripts/ci/release_tag.py check
+        run: python3 eng/ci/release_tag.py check
       - name: Sign and publish the verified product bundle to Maven Central
         if: steps.registry.outputs.state == 'missing'
         env:
@@ -153,9 +151,9 @@ jobs:
         run: |
           : "${CENTRAL_USERNAME:?Missing Central token username}" "${CENTRAL_PASSWORD:?Missing Central token password}"
           : "${MAVEN_GPG_KEY:?Missing signing key}" "${MAVEN_GPG_PASSPHRASE:?Missing signing passphrase}"
-          python3 "$RUNNER_TEMP/release-control/scripts/ci/product_release.py" publish "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate"
-      - name: Read back every public artifact and run the registered examples
-        run: python3 "$RUNNER_TEMP/release-control/scripts/ci/product_release.py" verify "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate"
+          python3 "$RUNNER_TEMP/release-control/eng/ci/product_release.py" publish "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate"
+      - name: Read back every public artifact and run the independent SDK consumer
+        run: python3 "$RUNNER_TEMP/release-control/eng/ci/product_release.py" verify "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate"
 
   github-release:
     name: Create the product's GitHub Release
@@ -185,7 +183,7 @@ jobs:
           EXPECTED_TAG_OID: ${{ needs.tag.outputs.tag_oid }}
         run: |
           git worktree add --detach "$RUNNER_TEMP/release-control" "$GITHUB_SHA"
-          (cd "$RUNNER_TEMP/release-control" && python3 scripts/ci/release_tag.py check)
+          (cd "$RUNNER_TEMP/release-control" && python3 eng/ci/release_tag.py check)
       - name: Publish the product's changes and contributors
         run: |
           result="$RUNNER_TEMP/release.json"
@@ -199,7 +197,7 @@ jobs:
               ;;
             404)
               notes="$RUNNER_TEMP/release-notes.md"
-              python3 "$RUNNER_TEMP/release-control/scripts/ci/release_notes.py" "$PRODUCT" "$TAG" > "$notes"
+              python3 "$RUNNER_TEMP/release-control/eng/ci/release_notes.py" "$PRODUCT" "$TAG" > "$notes"
               gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file "$notes" --title "$PRODUCT $VERSION"
               ;;
             *) echo "::error::GitHub returned HTTP $code checking release $TAG"; exit 1 ;;

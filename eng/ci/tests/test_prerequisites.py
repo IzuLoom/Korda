@@ -1,0 +1,123 @@
+"""Controlled scheduling outcomes never stand in for native/backend acceptance."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import checks
+from registry import CHECKS, MACHINES
+
+
+class PrerequisiteTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def driver(self, name):
+        driver = self.root / CHECKS[name]["driver"]
+        driver.parent.mkdir(parents=True, exist_ok=True)
+        driver.write_text("# Controlled dispatcher fixture, not a product acceptance driver.\n")
+
+    @contextlib.contextmanager
+    def host(self, *, cpu="x86_64", system="Linux", distribution="ubuntu", version="24.04",
+             libc=("glibc", "2.39"), openssl="OpenSSL 3.0.13", missing=(), outcome=0):
+        executed = []
+
+        def command(arguments, **options):
+            if arguments == ["openssl", "version"]:
+                return subprocess.CompletedProcess(arguments, 0, stdout=openssl, stderr="")
+            executed.append((arguments, options))
+            return subprocess.CompletedProcess(arguments, outcome)
+
+        with contextlib.ExitStack() as stack:
+            for target, result in (("platform.system", system), ("platform.machine", cpu),
+                                   ("platform.freedesktop_os_release", {"ID": distribution, "VERSION_ID": version}),
+                                   ("platform.libc_ver", libc)):
+                stack.enter_context(patch("checks." + target, return_value=result))
+            stack.enter_context(patch("checks.shutil.which", side_effect=lambda name: None if name in missing else "/usr/bin/" + name))
+            stack.enter_context(patch("checks.subprocess.run", side_effect=command))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            yield executed
+
+    def test_required_host_floor_failures_block_before_the_driver(self):
+        self.driver("mxc-native-build")
+        variants = ({"system": "Windows"}, {"cpu": "aarch64"}, {"distribution": "debian", "version": "13"},
+                    {"version": "22.04"}, {"libc": ("glibc", "2.41")}, {"libc": ("musl", "1.2.5")},
+                    {"openssl": "OpenSSL 1.1.1"}, {"missing": ("openssl",)})
+        for values in variants:
+            with self.subTest(values=values), self.host(**values) as executed, contextlib.redirect_stderr(io.StringIO()) as output:
+                self.assertEqual(2, checks.execute("mxc-native-build", self.root, machine="linux-x86_64"))
+            self.assertEqual([], executed)
+            self.assertIn("BLOCKED", output.getvalue())
+
+    def test_matching_cpu_lane_and_context_reach_the_exact_driver(self):
+        self.driver("mxc-jvm-tests")
+        for cpu in ("x86_64", "aarch64"):
+            machine = "linux-" + cpu
+            with self.subTest(cpu=cpu), self.host(cpu=cpu) as executed, patch.dict(os.environ, {"MXC_CANDIDATE_VERSION": "0.0.123"}):
+                self.assertEqual(0, checks.execute("mxc-jvm-tests", self.root, machine=machine))
+            self.assertEqual(1, len(executed))
+            command, options = executed[0]
+            self.assertEqual([sys.executable, "tests/integration/jvm/check.py"], command)
+            self.assertEqual(self.root, options["cwd"])
+            environment = options["env"]
+            self.assertEqual(machine, environment["MXC_CI_MACHINE"])
+            self.assertEqual(MACHINES[machine], json.loads(environment["MXC_CI_MACHINE_REQUIREMENTS"]))
+            self.assertEqual(["bubblewrap", "lxc-unprivileged", "lxc-privileged"], json.loads(environment["MXC_CI_BACKEND_PROFILES"]))
+            self.assertEqual("true", environment["MXC_CI_SAME_MAIN_JAR_REQUIRED"])
+            self.assertEqual("0.0.123", environment["MXC_CANDIDATE_VERSION"])
+
+    def test_backend_presence_does_not_convert_a_blocked_or_failed_driver_to_success(self):
+        self.driver("mxc-jvm-tests")
+        with self.host(missing=("bwrap",)) as executed, contextlib.redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(2, checks.execute("mxc-jvm-tests", self.root))
+        self.assertEqual([], executed)
+        self.assertIn("bwrap", output.getvalue())
+        for outcome, expected in ((2, "BLOCKED"), (1, "FAILED")):
+            with self.subTest(outcome=outcome), self.host(outcome=outcome) as executed, contextlib.redirect_stderr(io.StringIO()) as output:
+                self.assertEqual(outcome, checks.execute("mxc-jvm-tests", self.root))
+            self.assertEqual(1, len(executed))
+            self.assertIn(expected, output.getvalue())
+
+    def test_pure_and_native_compilation_checks_do_not_require_sandbox_tools(self):
+        self.driver("mxc-foundation")
+        self.driver("mxc-native-build")
+        self.driver("mxc-loader")
+        with self.host(distribution="debian", version="13", libc=("glibc", "2.41"),
+                       missing=("openssl", "bwrap", "lxc-start", "lxc-stop", "lxc-info")) as executed:
+            self.assertEqual(0, checks.execute("mxc-foundation", self.root))
+        self.assertEqual(1, len(executed))
+        for name in ("mxc-native-build", "mxc-loader"):
+            with self.subTest(name=name), self.host(missing=("bwrap", "lxc-start", "lxc-stop", "lxc-info")) as executed:
+                self.assertEqual(0, checks.execute(name, self.root))
+            self.assertEqual([], json.loads(executed[0][1]["env"]["MXC_CI_BACKEND_PROFILES"]))
+
+    def test_unknown_or_wrong_native_machine_cannot_execute(self):
+        self.driver("mxc-aot")
+        with self.host(cpu="riscv64") as executed, contextlib.redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(2, checks.execute("mxc-aot", self.root))
+        self.assertEqual([], executed)
+        self.assertIn("matching registered native CPU", output.getvalue())
+        with self.assertRaisesRegex(ValueError, "not registered"):
+            checks.execute("mxc-aot", self.root, machine="linux")
+
+    def test_native_image_setup_covers_every_packet_with_explicit_aot_execution(self):
+        # These gates' pinned Validation sections explicitly execute Native Image.
+        required = {"mxc-schema", "mxc-loader", "mxc-ownership", "mxc-streams", "mxc-async",
+                    "mxc-pty", "mxc-telemetry", "mxc-dev", "mxc-aot", "mxc-linux-tests",
+                    "mxc-security-tests", "mxc-performance", "mxc-packaging", "mxc-compatibility",
+                    "mxc-consumer-docs", "mxc-release-acceptance"}
+        self.assertTrue(all(CHECKS[name]["graalvm"] for name in required))
+        self.assertEqual([], CHECKS["mxc-schema"]["backends"])
+        self.assertEqual(["linux"], CHECKS["mxc-schema"]["machines"])
+        for name in ("mxc-ci", "mxc-foundation", "mxc-api", "mxc-consumers", "mxc-review"):
+            self.assertFalse(CHECKS[name]["graalvm"])

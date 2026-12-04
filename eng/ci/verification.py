@@ -11,7 +11,7 @@ from urllib.parse import unquote_plus
 
 from products import PRODUCT_ID
 from plan import plan_checks
-from registry import CHECKS, RETIRED_JAVA_CONFIGURATION, jobs_for
+from registry import CHECKS, MACHINES, RETIRED_JAVA_CONFIGURATION, jobs_for, lanes_for
 from run import github_bounds
 
 
@@ -39,18 +39,16 @@ def expected_jobs(event, needs):
     if plan["schema_version"] != 1 or plan["event"] != event:
         raise ValueError("Unexpected CI plan schema or event")
     lanes = plan["lanes"]
-    names = [lane["check"] for lane in lanes]
-    if len(names) != len(set(names)) or set(names) - CHECKS.keys():
-        raise ValueError("Duplicate or unknown planned check")
-    for lane in lanes:
-        spec = CHECKS[lane["check"]]
-        expected = {"check": lane["check"], **{key: spec[key] for key in ("runner", "java", "graalvm")}}
-        if lane != expected:
-            raise ValueError("A planned lane differs from the canonical registry")
+    names = {lane["check"] for lane in lanes}
+    if names - CHECKS.keys() or lanes != lanes_for(names):
+        raise ValueError("Duplicate, missing or noncanonical machine/check lane")
+    machines = {lane["machine"]: MACHINES[lane["machine"]] for lane in lanes}
+    if plan["machine_requirements"] != machines:
+        raise ValueError("Machine prerequisites differ from the canonical registry")
     affected = plan["affected_checks"]
     deferred = plan["deferred"]
     if (not isinstance(deferred, dict) or len(affected) != len(set(affected))
-            or set(affected) != set(names) | deferred.keys() or set(names) & deferred.keys()
+            or set(affected) != names | deferred.keys() or names & deferred.keys()
             or set(affected) - CHECKS.keys()):
         raise ValueError("Incomplete or inconsistent affected-check disposition")
     languages = plan["codeql_languages"]

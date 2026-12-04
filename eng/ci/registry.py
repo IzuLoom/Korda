@@ -12,56 +12,96 @@ from pathlib import PurePosixPath
 
 from products import documentation, git, paths
 
+MACHINES = {
+    "linux": {"runner": "ubuntu-24.04", "system": "Linux"},
+    "linux-x86_64": {"runner": "ubuntu-24.04", "system": "Linux", "cpu": "x86_64",
+                     "distribution": "ubuntu", "distribution_version": "24.04",
+                     "libc": "glibc", "libc_version": "2.39", "openssl_major": 3},
+    "linux-aarch64": {"runner": "ubuntu-24.04-arm", "system": "Linux", "cpu": "aarch64",
+                     "distribution": "ubuntu", "distribution_version": "24.04",
+                     "libc": "glibc", "libc_version": "2.39", "openssl_major": 3},
+}
+
+# Availability is a prerequisite only. The real task driver must independently
+# prove each applicable profile's successful allow and matching deny controls.
+BACKENDS = {
+    "bubblewrap": {"commands": ["bwrap"], "privilege": "usable user/network namespaces and policy helpers"},
+    "lxc-unprivileged": {"commands": ["lxc-start", "lxc-stop", "lxc-info"],
+                         "privilege": "explicit configured unprivileged no-network LXC profile"},
+    "lxc-privileged": {"commands": ["lxc-start", "lxc-stop", "lxc-info"],
+                       "privilege": "explicit authorized privileged LXC network profile"},
+}
+
 CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                     'dependencies': [],
                     'java': True,
                     'graalvm': False,
-                    'runner': 'ubuntu-24.04'},
+                    'machines': ['linux'],
+                    'backends': [],
+                    'same_main_jar': False},
  'mxc-ci': {'driver': None,
             'dependencies': ['mxc-foundation'],
             'java': False,
             'graalvm': False,
-            'runner': 'ubuntu-24.04'},
+            'machines': ['linux'],
+            'backends': [],
+            'same_main_jar': False},
  'mxc-abi-generator': {'driver': 'tests/abi/check.py',
                        'dependencies': ['mxc-native-build', 'mxc-ci', 'mxc-foundation'],
                        'java': True,
                        'graalvm': False,
-                       'runner': 'ubuntu-24.04'},
+                       'machines': ['linux-x86_64', 'linux-aarch64'],
+                       'backends': [],
+                       'same_main_jar': False},
  'mxc-native-build': {'driver': 'eng/native/check.py',
                       'dependencies': ['mxc-ci', 'mxc-foundation'],
                       'java': True,
                       'graalvm': False,
-                      'runner': 'ubuntu-24.04'},
+                      'machines': ['linux-x86_64', 'linux-aarch64'],
+                      'backends': [],
+                      'same_main_jar': False},
  'mxc-loader': {'driver': 'tests/loader/check.py',
                 'dependencies': ['mxc-native-build', 'mxc-abi-generator', 'mxc-ci', 'mxc-foundation'],
                 'java': True,
-                'graalvm': False,
-                'runner': 'ubuntu-24.04'},
+                'graalvm': True,
+                'machines': ['linux-x86_64', 'linux-aarch64'],
+                'backends': [],
+                'same_main_jar': False},
  'mxc-schema': {'driver': 'tests/schema/check.py',
                 'dependencies': ['mxc-ci', 'mxc-foundation'],
                 'java': True,
-                'graalvm': False,
-                'runner': 'ubuntu-24.04'},
+                'graalvm': True,
+                'machines': ['linux'],
+                'backends': [],
+                'same_main_jar': False},
  'mxc-api': {'driver': 'tests/api/check.py',
              'dependencies': ['mxc-schema', 'mxc-ci', 'mxc-foundation'],
              'java': True,
              'graalvm': False,
-             'runner': 'ubuntu-24.04'},
+             'machines': ['linux'],
+             'backends': [],
+             'same_main_jar': False},
  'mxc-errors': {'driver': 'tests/errors/check.py',
                 'dependencies': ['mxc-abi-generator', 'mxc-api', 'mxc-ci', 'mxc-foundation'],
                 'java': True,
                 'graalvm': False,
-                'runner': 'ubuntu-24.04'},
+                'machines': ['linux-x86_64', 'linux-aarch64'],
+                'backends': [],
+                'same_main_jar': False},
  'mxc-ownership': {'driver': 'tests/lifetime/check.py',
                    'dependencies': ['mxc-abi-generator', 'mxc-loader', 'mxc-ci', 'mxc-foundation'],
                    'java': True,
-                   'graalvm': False,
-                   'runner': 'ubuntu-24.04'},
+                   'graalvm': True,
+                   'machines': ['linux-x86_64', 'linux-aarch64'],
+                   'backends': [],
+                   'same_main_jar': False},
  'mxc-platform': {'driver': 'tests/platform/check.py',
                   'dependencies': ['mxc-loader', 'mxc-errors', 'mxc-ci', 'mxc-foundation'],
                   'java': True,
                   'graalvm': False,
-                  'runner': 'ubuntu-24.04'},
+                  'machines': ['linux-x86_64', 'linux-aarch64'],
+                  'backends': [],
+                  'same_main_jar': False},
  'mxc-container': {'driver': 'tests/container/check.py',
                    'dependencies': ['mxc-api',
                                     'mxc-ownership',
@@ -72,32 +112,56 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                                     'mxc-foundation'],
                    'java': True,
                    'graalvm': False,
-                   'runner': 'ubuntu-24.04'},
+                   'machines': ['linux-x86_64', 'linux-aarch64'],
+                   'backends': ['lxc-unprivileged', 'lxc-privileged'],
+                   'same_main_jar': False},
  'mxc-process': {'driver': 'tests/process/check.py',
-                 'dependencies': ['mxc-container', 'mxc-ownership', 'mxc-errors', 'mxc-ci', 'mxc-foundation'],
+                 'dependencies': ['mxc-container',
+                                  'mxc-ownership',
+                                  'mxc-errors',
+                                  'mxc-ci',
+                                  'mxc-foundation'],
                  'java': True,
                  'graalvm': False,
-                 'runner': 'ubuntu-24.04'},
+                 'machines': ['linux-x86_64', 'linux-aarch64'],
+                 'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+                 'same_main_jar': False},
  'mxc-streams': {'driver': 'tests/io/check.py',
                  'dependencies': ['mxc-process', 'mxc-ownership', 'mxc-ci', 'mxc-foundation'],
                  'java': True,
-                 'graalvm': False,
-                 'runner': 'ubuntu-24.04'},
+                 'graalvm': True,
+                 'machines': ['linux-x86_64', 'linux-aarch64'],
+                 'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+                 'same_main_jar': False},
  'mxc-async': {'driver': 'tests/async/check.py',
-               'dependencies': ['mxc-process', 'mxc-streams', 'mxc-ownership', 'mxc-ci', 'mxc-foundation'],
+               'dependencies': ['mxc-process',
+                                'mxc-streams',
+                                'mxc-ownership',
+                                'mxc-ci',
+                                'mxc-foundation'],
                'java': True,
-               'graalvm': False,
-               'runner': 'ubuntu-24.04'},
+               'graalvm': True,
+               'machines': ['linux-x86_64', 'linux-aarch64'],
+               'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+               'same_main_jar': False},
  'mxc-pty': {'driver': 'tests/pty/check.py',
              'dependencies': ['mxc-process', 'mxc-streams', 'mxc-async', 'mxc-ci', 'mxc-foundation'],
              'java': True,
-             'graalvm': False,
-             'runner': 'ubuntu-24.04'},
+             'graalvm': True,
+             'machines': ['linux-x86_64', 'linux-aarch64'],
+             'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+             'same_main_jar': False},
  'mxc-policy': {'driver': 'tests/policy/check.py',
-                'dependencies': ['mxc-schema', 'mxc-container', 'mxc-platform', 'mxc-ci', 'mxc-foundation'],
+                'dependencies': ['mxc-schema',
+                                 'mxc-container',
+                                 'mxc-platform',
+                                 'mxc-ci',
+                                 'mxc-foundation'],
                 'java': True,
                 'graalvm': False,
-                'runner': 'ubuntu-24.04'},
+                'machines': ['linux-x86_64', 'linux-aarch64'],
+                'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+                'same_main_jar': False},
  'mxc-telemetry': {'driver': 'tests/diagnostics/check.py',
                    'dependencies': ['mxc-abi-generator',
                                     'mxc-ownership',
@@ -105,13 +169,17 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                                     'mxc-ci',
                                     'mxc-foundation'],
                    'java': True,
-                   'graalvm': False,
-                   'runner': 'ubuntu-24.04'},
+                   'graalvm': True,
+                   'machines': ['linux-x86_64', 'linux-aarch64'],
+                   'backends': [],
+                   'same_main_jar': False},
  'mxc-dev': {'driver': 'tests/dev/check.py',
              'dependencies': ['mxc-api', 'mxc-schema', 'mxc-container', 'mxc-ci', 'mxc-foundation'],
              'java': True,
-             'graalvm': False,
-             'runner': 'ubuntu-24.04'},
+             'graalvm': True,
+             'machines': ['linux-x86_64', 'linux-aarch64'],
+             'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+             'same_main_jar': False},
  'mxc-aot': {'driver': 'tests/native-image/check.py',
              'dependencies': ['mxc-loader',
                               'mxc-abi-generator',
@@ -124,12 +192,16 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                               'mxc-foundation'],
              'java': True,
              'graalvm': True,
-             'runner': 'ubuntu-24.04'},
+             'machines': ['linux-x86_64', 'linux-aarch64'],
+             'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+             'same_main_jar': True},
  'mxc-consumers': {'driver': 'tests/consumer/check.py',
                    'dependencies': ['mxc-api', 'mxc-schema', 'mxc-dev', 'mxc-ci', 'mxc-foundation'],
                    'java': True,
                    'graalvm': False,
-                   'runner': 'ubuntu-24.04'},
+                   'machines': ['linux'],
+                   'backends': [],
+                   'same_main_jar': False},
  'mxc-jvm-tests': {'driver': 'tests/integration/jvm/check.py',
                    'dependencies': ['mxc-process',
                                     'mxc-streams',
@@ -142,12 +214,20 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                                     'mxc-foundation'],
                    'java': True,
                    'graalvm': False,
-                   'runner': 'ubuntu-24.04'},
+                   'machines': ['linux-x86_64', 'linux-aarch64'],
+                   'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+                   'same_main_jar': True},
  'mxc-linux-tests': {'driver': 'tests/integration/linux/check.py',
-                     'dependencies': ['mxc-jvm-tests', 'mxc-policy', 'mxc-aot', 'mxc-ci', 'mxc-foundation'],
+                     'dependencies': ['mxc-jvm-tests',
+                                      'mxc-policy',
+                                      'mxc-aot',
+                                      'mxc-ci',
+                                      'mxc-foundation'],
                      'java': True,
                      'graalvm': True,
-                     'runner': 'ubuntu-24.04'},
+                     'machines': ['linux-x86_64', 'linux-aarch64'],
+                     'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+                     'same_main_jar': True},
  'mxc-security-tests': {'driver': 'tests/security/check.py',
                         'dependencies': ['mxc-linux-tests',
                                          'mxc-policy',
@@ -155,13 +235,17 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                                          'mxc-ci',
                                          'mxc-foundation'],
                         'java': True,
-                        'graalvm': False,
-                        'runner': 'ubuntu-24.04'},
+                        'graalvm': True,
+                        'machines': ['linux-x86_64', 'linux-aarch64'],
+                        'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+                        'same_main_jar': True},
  'mxc-performance': {'driver': 'tests/performance/check.py',
                      'dependencies': ['mxc-linux-tests', 'mxc-aot', 'mxc-ci', 'mxc-foundation'],
                      'java': True,
                      'graalvm': True,
-                     'runner': 'ubuntu-24.04'},
+                     'machines': ['linux-x86_64', 'linux-aarch64'],
+                     'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+                     'same_main_jar': True},
  'mxc-packaging': {'driver': 'eng/package/check.py',
                    'dependencies': ['mxc-native-build',
                                     'mxc-loader',
@@ -170,8 +254,10 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                                     'mxc-ci',
                                     'mxc-foundation'],
                    'java': True,
-                   'graalvm': False,
-                   'runner': 'ubuntu-24.04'},
+                   'graalvm': True,
+                   'machines': ['linux'],
+                   'backends': [],
+                   'same_main_jar': False},
  'mxc-compatibility': {'driver': 'tests/compatibility/check.py',
                        'dependencies': ['mxc-abi-generator',
                                         'mxc-schema',
@@ -180,8 +266,10 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                                         'mxc-ci',
                                         'mxc-foundation'],
                        'java': True,
-                       'graalvm': False,
-                       'runner': 'ubuntu-24.04'},
+                       'graalvm': True,
+                       'machines': ['linux'],
+                       'backends': [],
+                       'same_main_jar': False},
  'mxc-consumer-docs': {'driver': 'tests/consumer/documentation/check.py',
                        'dependencies': ['mxc-api',
                                         'mxc-consumers',
@@ -190,8 +278,10 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                                         'mxc-ci',
                                         'mxc-foundation'],
                        'java': True,
-                       'graalvm': False,
-                       'runner': 'ubuntu-24.04'},
+                       'graalvm': True,
+                       'machines': ['linux-x86_64', 'linux-aarch64'],
+                       'backends': ['bubblewrap', 'lxc-unprivileged', 'lxc-privileged'],
+                       'same_main_jar': False},
  'mxc-review': {'driver': 'eng/release/check-review.py',
                 'dependencies': ['mxc-security-tests',
                                  'mxc-performance',
@@ -201,12 +291,16 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                                  'mxc-foundation'],
                 'java': True,
                 'graalvm': False,
-                'runner': 'ubuntu-24.04'},
+                'machines': ['linux'],
+                'backends': [],
+                'same_main_jar': False},
  'mxc-release-acceptance': {'driver': 'eng/release/check.py',
                             'dependencies': ['mxc-review', 'mxc-packaging', 'mxc-ci', 'mxc-foundation'],
                             'java': True,
                             'graalvm': True,
-                            'runner': 'ubuntu-24.04'}}
+                            'machines': ['linux'],
+                            'backends': [],
+                            'same_main_jar': True}}
 
 PATH_RULES = [('pom.xml', ['mxc-foundation']),
  ('modules/mxc/pom.xml', ['mxc-foundation']),
@@ -328,26 +422,49 @@ def read_registry(revision):
     source = "eng/ci/registry.py"
     if not git("ls-tree", revision, "--", source):
         # The preceding Hello bootstrap did not have a component registry.
-        return CHECKS, PATH_RULES
+        return CHECKS, PATH_RULES, MACHINES
     parsed = ast.parse(git("cat-file", "blob", revision + ":" + source))
     values = {}
     for node in parsed.body:
         if isinstance(node, ast.Assign):
             for name in node.targets:
-                if isinstance(name, ast.Name) and name.id in {"CHECKS", "PATH_RULES"}:
+                if isinstance(name, ast.Name) and name.id in {"CHECKS", "PATH_RULES", "MACHINES", "BACKENDS"}:
                     values[name.id] = ast.literal_eval(node.value)
     checks, rules = values["CHECKS"], values["PATH_RULES"]
-    if not isinstance(checks, dict) or not isinstance(rules, list):
+    machines = values.get("MACHINES", {"linux": MACHINES["linux"]})
+    backends = values.get("BACKENDS", {})
+    if (not isinstance(checks, dict) or not isinstance(rules, list)
+            or not isinstance(machines, dict) or not isinstance(backends, dict)):
         raise ValueError("The committed CI registry must contain literal check and path tables")
     for name, spec in checks.items():
         if not name.startswith("mxc-") or not isinstance(spec, dict):
             raise ValueError("Invalid registered MXC check")
         if set(spec["dependencies"]) - set(checks):
             raise ValueError(f"Unknown dependency of {name}")
+        profiles = spec.get("machines", ["linux"])
+        if not profiles or len(profiles) != len(set(profiles)) or set(profiles) - machines.keys():
+            raise ValueError(f"Unknown or duplicate machine profile for {name}")
+        if set(spec.get("backends", [])) - backends.keys():
+            raise ValueError(f"Unknown backend prerequisite for {name}")
     for pattern, owners in rules:
         if not isinstance(pattern, str) or set(owners) - set(checks):
             raise ValueError("Invalid source-to-check ownership")
-    return checks, rules
+    return checks, rules, machines
+
+
+def lanes_for(names, checks=None, machines=None):
+    checks = CHECKS if checks is None else checks
+    machines = MACHINES if machines is None else machines
+    return [
+        {"check": name, "machine": machine, "runner": machines[machine]["runner"],
+         "java": checks[name]["java"], "graalvm": checks[name]["graalvm"],
+         "backends": checks[name].get("backends", []), "same_main_jar": checks[name].get("same_main_jar", False)}
+        for name in sorted(set(names)) for machine in checks[name].get("machines", ["linux"])
+    ]
+
+
+def job_name(lane):
+    return f"Check {lane['check']} ({lane['machine']})"
 
 
 def classify(changed, checks, rules):
@@ -432,9 +549,9 @@ def jobs_for(event, lanes, languages):
     else:
         skips.append("security / Dependency review")
     if lanes:
-        required.extend("Check " + lane["check"] for lane in lanes)
+        required.extend(job_name(lane) for lane in lanes)
     else:
-        skips.append("Check ${{ matrix.check }}")
+        skips.append("Check ${{ matrix.check }} (${{ matrix.machine }})")
     if languages:
         required.extend(f"security / CodeQL ({language})" for language in languages)
     else:

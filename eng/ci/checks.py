@@ -1,12 +1,16 @@
 """Execute the registered task-owned drivers; unavailable required gates fail closed."""
 
+import json
+import os
 from pathlib import Path
 import platform
+import re
+import shutil
 import subprocess
 import sys
 import unittest
 
-from registry import CHECKS
+from registry import BACKENDS, CHECKS, MACHINES
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,17 +32,70 @@ def command_for(name, root=ROOT):
     return [sys.executable, driver]
 
 
-def execute(name, root=ROOT):
+def selected_machine(name, requested=None):
+    profiles = CHECKS[name]["machines"]
+    if requested is not None:
+        if requested not in profiles:
+            raise ValueError(f"Machine {requested} is not registered for {name}")
+        return requested
+    if profiles == ["linux"]:
+        return "linux"
+    cpu = platform.machine().lower()
+    cpu = {"amd64": "x86_64", "arm64": "aarch64"}.get(cpu, cpu)
+    matches = [profile for profile in profiles if MACHINES[profile].get("cpu") == cpu]
+    if len(matches) != 1:
+        raise FileNotFoundError(f"{name} requires a matching registered native CPU; observed {cpu}")
+    return matches[0]
+
+
+def prerequisites(name, machine):
+    required = MACHINES[machine]
+    if platform.system() != required["system"]:
+        raise FileNotFoundError("The registered MXC execution host must be Linux")
+    if "cpu" in required:
+        cpu = platform.machine().lower()
+        cpu = {"amd64": "x86_64", "arm64": "aarch64"}.get(cpu, cpu)
+        if cpu != required["cpu"]:
+            raise FileNotFoundError(f"Machine {machine} requires matching CPU {required['cpu']}; observed {cpu}. Cross-builds do not satisfy execution.")
+        try:
+            release = platform.freedesktop_os_release()
+        except OSError as error:
+            raise FileNotFoundError("Cannot establish the required Ubuntu 24.04 host identity") from error
+        if (release.get("ID"), release.get("VERSION_ID")) != (required["distribution"], required["distribution_version"]):
+            raise FileNotFoundError(f"Machine {machine} requires the actual Ubuntu 24.04 release floor; observed {release.get('ID')} {release.get('VERSION_ID')}")
+        libc = platform.libc_ver()
+        if libc != (required["libc"], required["libc_version"]):
+            raise FileNotFoundError(f"Machine {machine} requires glibc 2.39; observed {libc}")
+        if not shutil.which("openssl"):
+            raise FileNotFoundError("OpenSSL 3 prerequisite probe requires the openssl executable")
+        result = subprocess.run(["openssl", "version"], capture_output=True, text=True)
+        if result.returncode or not re.match(rf"OpenSSL {required['openssl_major']}\.", result.stdout):
+            raise FileNotFoundError(f"Machine {machine} requires a usable OpenSSL {required['openssl_major']} installation")
+    profiles = CHECKS[name]["backends"]
+    commands = {command for profile in profiles for command in BACKENDS[profile]["commands"]}
+    missing = sorted(command for command in commands if not shutil.which(command))
+    if missing:
+        raise FileNotFoundError("Missing required backend prerequisites: " + ", ".join(missing))
+    if profiles:
+        print("Required backend profiles: " + ", ".join(profiles) +
+              "; executable availability does not prove working isolation. The driver must execute each applicable positive and negative control.", flush=True)
+
+
+def execute(name, root=ROOT, *, machine=None):
     try:
         command = command_for(name, root)
-        if platform.system() != "Linux":
-            raise FileNotFoundError("The registered MXC execution host must be Linux")
-        code = subprocess.run(command, cwd=root).returncode
+        machine = selected_machine(name, machine)
+        prerequisites(name, machine)
+        environment = dict(os.environ, MXC_CI_MACHINE=machine,
+                           MXC_CI_MACHINE_REQUIREMENTS=json.dumps(MACHINES[machine], sort_keys=True),
+                           MXC_CI_BACKEND_PROFILES=json.dumps(CHECKS[name]["backends"]),
+                           MXC_CI_SAME_MAIN_JAR_REQUIRED=str(CHECKS[name]["same_main_jar"]).lower())
+        code = subprocess.run(command, cwd=root, env=environment).returncode
     except FileNotFoundError as exc:
         print(f"BLOCKED {name}: {exc}", file=sys.stderr, flush=True)
         return 2
     if code:
         print(f"{'BLOCKED' if code == 2 else 'FAILED'} {name}: driver exited {code}", file=sys.stderr, flush=True)
         return 2 if code == 2 else 1
-    print(f"PASSED {name}: task-owned driver completed", flush=True)
+    print(f"PASSED {name} ({machine}): task-owned driver completed", flush=True)
     return 0

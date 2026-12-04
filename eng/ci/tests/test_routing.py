@@ -115,8 +115,42 @@ class RoutingTests(unittest.TestCase):
         self.write("tests/abi/check.py", "# driver")
         result = self.selected(head=self.commit())
         names = [lane["check"] for lane in result["lanes"]]
-        self.assertEqual(len(names), len(set(names)))
+        identities = [(lane["check"], lane["machine"]) for lane in result["lanes"]]
+        self.assertEqual(len(identities), len(set(identities)))
         self.assertTrue({"mxc-abi-generator", "mxc-native-build", "mxc-loader", "mxc-ownership", "mxc-jvm-tests", "mxc-aot", "mxc-packaging"} <= set(names))
+
+    def test_real_sdk_change_requires_both_runtime_cpu_lanes_and_one_jar_assembly(self):
+        self.write("upstream/source.lock", "Fixed native input\n")
+        result = self.selected(head=self.commit())
+        for name in ("mxc-native-build", "mxc-loader", "mxc-jvm-tests", "mxc-aot"):
+            lanes = [lane for lane in result["lanes"] if lane["check"] == name]
+            self.assertEqual({"linux-x86_64", "linux-aarch64"}, {lane["machine"] for lane in lanes})
+            self.assertEqual({"ubuntu-24.04", "ubuntu-24.04-arm"}, {lane["runner"] for lane in lanes})
+            if name in {"mxc-jvm-tests", "mxc-aot"}:
+                self.assertTrue(all(lane["same_main_jar"] for lane in lanes))
+            else:
+                self.assertTrue(all(lane["backends"] == [] for lane in lanes))
+        self.assertEqual(1, sum(lane["check"] == "mxc-packaging" for lane in result["lanes"]))
+        self.assertIn("same inspected main-JAR SHA-256", result["artifact_cohort_requirement"])
+
+    def test_schema_propagates_to_real_jvm_aot_and_packages(self):
+        self.write("modules/mxc/src/main/java/io/github/izuloom/korda/mxc/config/Config.java", "class Config {}")
+        result = self.selected(head=self.commit())
+        self.assertTrue({"mxc-api", "mxc-policy", "mxc-dev", "mxc-jvm-tests", "mxc-aot", "mxc-packaging"} <= set(result["affected_checks"]))
+        self.assertNotIn("mxc-native-build", result["affected_checks"])
+
+    def test_event_dispatch_keeps_each_cpu_lane_and_its_blocked_result(self):
+        self.write("upstream/source.lock", "Fixed native input\n")
+        head = self.commit()
+        arguments = ["run.py", "--event", "push", "--base", self.base, "--head", head]
+        with patch.object(sys, "argv", arguments), patch("run.PRODUCT_ROOT", self.root), \
+                patch("run.execute", side_effect=lambda name, *, machine: 2 if machine == "linux-aarch64" else 0) as driver, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(2, run.main())
+        identities = [(call.args[0], call.kwargs["machine"]) for call in driver.call_args_list]
+        self.assertEqual(len(identities), len(set(identities)))
+        self.assertIn(("mxc-aot", "linux-x86_64"), identities)
+        self.assertIn(("mxc-aot", "linux-aarch64"), identities)
 
     def test_dev_only_source_does_not_select_unrelated_native_build(self):
         self.write("modules/mxc/src/main/java/io/github/izuloom/korda/mxc/dev/Dev.java", "package io.github.izuloom.korda.mxc.dev; class Dev {}")
@@ -165,6 +199,26 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("mxc-loader", result["affected_checks"])
         self.assertIn("mxc-jvm-tests", result["affected_checks"])
 
+    def test_backend_rename_or_removal_validates_each_committed_registry_independently(self):
+        for mutation in ("rename", "remove"):
+            with self.subTest(mutation=mutation):
+                self.git("reset", "--hard", "--quiet", self.base)
+                new_checks = copy.deepcopy(registry.CHECKS)
+                new_backends = copy.deepcopy(registry.BACKENDS)
+                old = new_backends.pop("bubblewrap")
+                if mutation == "rename": new_backends["bubblewrap-v2"] = old
+                for spec in new_checks.values():
+                    spec["backends"] = [("bubblewrap-v2" if name == "bubblewrap" else name)
+                                        for name in spec["backends"] if name != "bubblewrap" or mutation == "rename"]
+                values = {"CHECKS": new_checks, "PATH_RULES": registry.PATH_RULES,
+                          "MACHINES": registry.MACHINES, "BACKENDS": new_backends}
+                self.write("eng/ci/registry.py", "\n".join(f"{name} = {value!r}" for name, value in values.items()) + "\n")
+                head = self.commit()
+                with patch.object(registry, "BACKENDS", new_backends):
+                    result = self.selected(head=head)
+                self.assertEqual(set(registry.CHECKS) - {"mxc-foundation"}, set(result["affected_checks"]))
+                self.assertTrue({"mxc-process", "mxc-jvm-tests", "mxc-aot"} <= set(result["affected_checks"]))
+
     def test_first_push_and_missing_shallow_base(self):
         with self.assertRaisesRegex(ValueError, "requires fetched origin/mxc"):
             plan.plan_checks("0" * 40, self.base, event="push")
@@ -193,7 +247,7 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("FAILED", error.getvalue())
         with patch.object(sys, "argv", ["run.py", "--check", "mxc-aot", "--check", "mxc-aot"]), patch("run.execute", return_value=2) as driver:
             self.assertEqual(2, run.main())
-        driver.assert_called_once_with("mxc-aot")
+        driver.assert_called_once_with("mxc-aot", machine=None)
 
     def test_first_push_uses_known_mxc_ancestry_only_for_bootstrap_scope(self):
         self.write(".gitignore", "target/\n")
@@ -221,6 +275,9 @@ class RoutingTests(unittest.TestCase):
         with patch.object(sys, "argv", ["run.py", "--all"]), patch("run.execute", return_value=2) as driver:
             self.assertEqual(2, run.main())
         self.assertEqual(set(registry.CHECKS), {call.args[0] for call in driver.call_args_list})
+        identities = {(call.args[0], call.kwargs["machine"]) for call in driver.call_args_list}
+        self.assertIn(("mxc-aot", "linux-x86_64"), identities)
+        self.assertIn(("mxc-aot", "linux-aarch64"), identities)
 
     def test_manual_event_execution_requires_the_planned_checkout(self):
         self.write("eng/build/check.py", "# changed controlled fixture\n")

@@ -1,3 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-exec python3 scripts/ci/check_release_pom.py "$@"
+exec python3 "$(dirname -- "${BASH_SOURCE[0]}")/check_release_pom.py" "$@"
