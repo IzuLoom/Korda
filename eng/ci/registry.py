@@ -388,8 +388,9 @@ def languages_for(head_files, selected):
     if not selected:
         return []
     languages = ["actions", "python"]
-    if any(path.endswith((".java", ".kt")) and PurePosixPath(path).name not in
-           {"module-info.java", "package-info.java"} for path in head_files):
+    # Module descriptors and package annotations are real Java inputs too.
+    # Retain their analysis configuration while the product API is staged.
+    if any(path.endswith((".java", ".kt")) for path in head_files):
         languages.append("java-kotlin")
     return sorted(languages)
 

@@ -64,7 +64,7 @@ class RoutingTests(unittest.TestCase):
         for check in ("mxc-consumers", "mxc-jvm-tests", "mxc-aot", "mxc-packaging"):
             self.assertIn(check, result["affected_checks"])
             self.assertIn("not_run", result["deferred"][check])
-        self.assertEqual(["actions", "python"], result["codeql_languages"])
+        self.assertEqual(["actions", "java-kotlin", "python"], result["codeql_languages"])
         self.assertFalse(any("Build " in name or "Rehearse " in name for name in result["job_plan"]["required"]))
 
     def test_removing_hello_smoke_does_not_disable_jvm_or_aot_selection(self):
@@ -248,3 +248,10 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(0, run.main())
         driver.assert_not_called()
         self.assertEqual(head, json.loads(output.getvalue())["head"])
+
+    def test_descriptors_and_package_annotations_select_real_java_analysis(self):
+        for path in ("modules/mxc/src/main/java/module-info.java",
+                     "modules/mxc/src/main/java/io/github/izuloom/korda/mxc/package-info.java"):
+            self.assertIn("java-kotlin", registry.languages_for({path}, {"mxc-foundation"}))
+        self.assertNotIn("java-kotlin", registry.languages_for({"eng/ci/run.py"}, {"mxc-ci"}))
+        self.assertEqual([], registry.languages_for({"module-info.java"}, set()))
