@@ -57,15 +57,18 @@ def prerequisites(name, machine):
         cpu = {"amd64": "x86_64", "arm64": "aarch64"}.get(cpu, cpu)
         if cpu != required["cpu"]:
             raise FileNotFoundError(f"Machine {machine} requires matching CPU {required['cpu']}; observed {cpu}. Cross-builds do not satisfy execution.")
+        # Ubuntu is an example runner. The task driver verifies the produced
+        # binary's actual dependencies on this matching-CPU Linux host.
+        libc = platform.libc_ver()
+        if libc[0] != required["libc"]:
+            raise FileNotFoundError(f"Machine {machine} uses a GNU runtime; observed libc {libc}")
         try:
             release = platform.freedesktop_os_release()
-        except OSError as error:
-            raise FileNotFoundError("Cannot establish the required Ubuntu 24.04 host identity") from error
-        if (release.get("ID"), release.get("VERSION_ID")) != (required["distribution"], required["distribution_version"]):
-            raise FileNotFoundError(f"Machine {machine} requires the actual Ubuntu 24.04 release floor; observed {release.get('ID')} {release.get('VERSION_ID')}")
-        libc = platform.libc_ver()
-        if libc != (required["libc"], required["libc_version"]):
-            raise FileNotFoundError(f"Machine {machine} requires glibc 2.39; observed {libc}")
+        except OSError:
+            release = {}
+        print("Linux execution host: " + json.dumps({"distribution": release.get("ID", "unknown"),
+              "distribution_version": release.get("VERSION_ID", "unknown"), "kernel": platform.release(),
+              "cpu": cpu, "libc": libc}, sort_keys=True), flush=True)
         if not shutil.which("openssl"):
             raise FileNotFoundError("OpenSSL 3 prerequisite probe requires the openssl executable")
         result = subprocess.run(["openssl", "version"], capture_output=True, text=True)

@@ -15,11 +15,9 @@ from products import documentation, git, paths
 MACHINES = {
     "linux": {"runner": "ubuntu-24.04", "system": "Linux"},
     "linux-x86_64": {"runner": "ubuntu-24.04", "system": "Linux", "cpu": "x86_64",
-                     "distribution": "ubuntu", "distribution_version": "24.04",
-                     "libc": "glibc", "libc_version": "2.39", "openssl_major": 3},
+                     "libc": "glibc", "openssl_major": 3},
     "linux-aarch64": {"runner": "ubuntu-24.04-arm", "system": "Linux", "cpu": "aarch64",
-                     "distribution": "ubuntu", "distribution_version": "24.04",
-                     "libc": "glibc", "libc_version": "2.39", "openssl_major": 3},
+                     "libc": "glibc", "openssl_major": 3},
 }
 
 # Availability is a prerequisite only. The real task driver must independently
