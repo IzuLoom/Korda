@@ -41,6 +41,9 @@ class AdapterTests(unittest.TestCase):
 
     def test_sparse_verification_checkout_contains_canonical_controls(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        verification = workflow.split("  verification:\n", 1)[1]
+        self.assertIn("fetch-depth: 0", verification)
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", verification)
         sparse = workflow.split("sparse-checkout:", 1)[1].split("      - name:", 1)[0]
         self.assertIn("eng/ci", sparse)
         self.assertIn("scripts/ci", sparse)

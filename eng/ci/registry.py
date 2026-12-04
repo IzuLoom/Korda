@@ -7,6 +7,7 @@ old rules continue to protect surviving consumers after deletion or renaming.
 """
 
 import ast
+import hashlib
 from pathlib import PurePosixPath
 
 from products import documentation, git, paths
@@ -302,6 +303,17 @@ LEGACY_HELLO = {
     "modules/mxc/src/test/java/io/github/izuloom/korda/mxc/HelloWorldTest.java",
 }
 BOOTSTRAP_PREFIXES = (".mvn/", "eng/build/", "eng/ci/", "scripts/ci/", ".github/workflows/")
+JAVA_SUFFIXES = (".java", ".kt", ".kts")
+RETIRED_JAVA_CONFIGURATION = "korda/java-kotlin"
+# CodeQL 2.27.6 actually attempted these reviewed FOUNDATION inputs and exited
+# with no analyzable Java. Match committed bytes, not Java lexical heuristics:
+# even package-info.java can hide types or Unicode escapes that change meaning.
+BOOTSTRAP_JAVA_SHA256 = {
+    "modules/mxc/src/main/java/module-info.java":
+        "46296687f41c7047f5ac1d13ce87cf6966eb2b5dc9a789ac097451a8c95d342f",
+    "modules/mxc/src/main/java/io/github/izuloom/korda/mxc/package-info.java":
+        "ef6d0a475ec0ea1d187ab2a6508eb9de5d0aba9e9cd0fc977c55236c3d2eb05f",
+}
 
 
 def matches(path, pattern):
@@ -384,13 +396,30 @@ def bootstrap_change(changed, before_files, head_files):
             and all(bootstrap_path(path, head_files) for path in changed))
 
 
-def languages_for(head_files, selected):
+def reviewed_java_metadata(revision, head_files):
+    """Prove the exact reviewed metadata-only input set from immutable objects."""
+    if {path for path in head_files if path.endswith(JAVA_SUFFIXES)} != set(BOOTSTRAP_JAVA_SHA256):
+        return False
+    for path, digest in BOOTSTRAP_JAVA_SHA256.items():
+        entries = git("ls-tree", "-z", revision, "--", path).split(b"\0")
+        if len(entries) != 2 or entries[-1]:
+            return False
+        metadata, actual_path = entries[0].split(b"\t", 1)
+        mode, kind, object_id = metadata.split()
+        if mode != b"100644" or kind != b"blob" or actual_path != path.encode():
+            return False
+        if hashlib.sha256(git("cat-file", "blob", object_id.decode())).hexdigest() != digest:
+            return False
+    return True
+
+
+def languages_for(head_files, selected, *, metadata_only=False):
     if not selected:
         return []
     languages = ["actions", "python"]
-    # Module descriptors and package annotations are real Java inputs too.
-    # Retain their analysis configuration while the product API is staged.
-    if any(path.endswith((".java", ".kt")) for path in head_files):
+    # Any source or metadata drift restores normal Java analysis. The sole
+    # exception is the exact committed metadata proof above within bootstrap.
+    if not metadata_only and any(path.endswith(JAVA_SUFFIXES) for path in head_files):
         languages.append("java-kotlin")
     return sorted(languages)
 

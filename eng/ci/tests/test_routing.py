@@ -1,6 +1,7 @@
 """Real-Git regression cases for staged source/dependency routing and event bounds."""
 
 import contextlib
+import copy
 import io
 import json
 import os
@@ -18,6 +19,7 @@ import checks
 import plan
 import registry
 import run
+import verification
 
 
 class RoutingTests(unittest.TestCase):
@@ -35,8 +37,8 @@ class RoutingTests(unittest.TestCase):
         self.write("pom.xml", '<project xmlns="http://maven.apache.org/POM/4.0.0"><modules><module>modules/mxc</module></modules></project>')
         self.write("modules/mxc/pom.xml", '<project xmlns="http://maven.apache.org/POM/4.0.0"><groupId>io.github.izuloom.korda</groupId><artifactId>mxc</artifactId><version>0-SNAPSHOT</version></project>')
         self.write("products.json", '{"mxc":{"packages":["mxc"]}}')
-        self.write("modules/mxc/src/main/java/module-info.java", "module io.github.izuloom.korda.mxc {}")
-        self.write("modules/mxc/src/main/java/io/github/izuloom/korda/mxc/package-info.java", "package io.github.izuloom.korda.mxc;")
+        for path in registry.BOOTSTRAP_JAVA_SHA256:
+            self.write(path, (CI.parents[1] / path).read_text())
         self.write("eng/build/check.py", "# Controlled fixture driver; never product acceptance.\n")
         self.write("eng/ci/registry.py", (CI / "registry.py").read_text())
         self.base = self.commit()
@@ -64,7 +66,8 @@ class RoutingTests(unittest.TestCase):
         for check in ("mxc-consumers", "mxc-jvm-tests", "mxc-aot", "mxc-packaging"):
             self.assertIn(check, result["affected_checks"])
             self.assertIn("not_run", result["deferred"][check])
-        self.assertEqual(["actions", "java-kotlin", "python"], result["codeql_languages"])
+        self.assertEqual(["actions", "python"], result["codeql_languages"])
+        self.assertEqual([registry.RETIRED_JAVA_CONFIGURATION], result["codeql_retirements"])
         self.assertFalse(any("Build " in name or "Rehearse " in name for name in result["job_plan"]["required"]))
 
     def test_removing_hello_smoke_does_not_disable_jvm_or_aot_selection(self):
@@ -80,6 +83,7 @@ class RoutingTests(unittest.TestCase):
         result = self.selected(head=self.commit())
         self.assertEqual({}, result["deferred"])
         self.assertIn("java-kotlin", result["codeql_languages"])
+        self.assertEqual([], result["codeql_retirements"])
         scheduled = {lane["check"] for lane in result["lanes"]}
         self.assertTrue({"mxc-consumers", "mxc-jvm-tests", "mxc-aot"} <= scheduled)
         for name in ("mxc-consumers", "mxc-jvm-tests", "mxc-aot"):
@@ -94,6 +98,8 @@ class RoutingTests(unittest.TestCase):
         (self.root / "tests/native-image/check.py").unlink()
         result = self.selected(base, self.commit())
         self.assertEqual({}, result["deferred"])
+        self.assertIn("java-kotlin", result["codeql_languages"])
+        self.assertEqual([], result["codeql_retirements"])
         self.assertIn("mxc-aot", {lane["check"] for lane in result["lanes"]})
 
     def test_plain_markdown_selects_no_product_checks(self):
@@ -102,6 +108,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual([], result["lanes"])
         self.assertEqual([], result["affected_checks"])
         self.assertEqual([], result["codeql_languages"])
+        self.assertEqual([], result["codeql_retirements"])
 
     def test_overlapping_abi_paths_deduplicate_all_consumers(self):
         self.write("eng/generate/abi/generate.py", "# generator")
@@ -255,3 +262,80 @@ class RoutingTests(unittest.TestCase):
             self.assertIn("java-kotlin", registry.languages_for({path}, {"mxc-foundation"}))
         self.assertNotIn("java-kotlin", registry.languages_for({"eng/ci/run.py"}, {"mxc-ci"}))
         self.assertEqual([], registry.languages_for({"module-info.java"}, set()))
+
+    def test_java_retirement_requires_exact_committed_paths_modes_and_bytes(self):
+        package = "modules/mxc/src/main/java/io/github/izuloom/korda/mxc/package-info.java"
+        for mutation in ("hidden_class", "unicode_escape", "comment", "executable", "symlink",
+                         "move", "delete", "extra_java", "extra_kotlin", "extra_script"):
+            with self.subTest(mutation=mutation):
+                self.git("reset", "--hard", "--quiet", self.base)
+                self.write("eng/ci/changed.py", "# Select real CI checks.\n")
+                path = self.root / package
+                if mutation in {"hidden_class", "unicode_escape", "comment"}:
+                    suffix = {"hidden_class": "\nclass Hidden {}\n", "unicode_escape": r"\u0063lass Hidden {}",
+                              "comment": "\n// Metadata changed.\n"}[mutation]
+                    path.write_text(path.read_text() + suffix)
+                if mutation == "executable": path.chmod(0o755)
+                if mutation == "symlink":
+                    path.unlink()
+                    path.symlink_to("../../../../module-info.java")
+                if mutation == "move": path.rename(path.with_name("moved-package-info.java"))
+                if mutation == "delete": path.unlink()
+                if mutation.startswith("extra_"):
+                    extension = {"extra_java": "java", "extra_kotlin": "kt", "extra_script": "kts"}[mutation]
+                    self.write("docs/Example." + extension, "class Example {}")
+                result = self.selected(head=self.commit())
+                self.assertEqual([], result["codeql_retirements"])
+                self.assertIn("java-kotlin", result["codeql_languages"])
+
+    def test_java_metadata_proof_ignores_uncommitted_worktree_contents(self):
+        self.write("eng/ci/changed.py", "# Select real CI checks.\n")
+        head = self.commit()
+        package = next(path for path in registry.BOOTSTRAP_JAVA_SHA256 if path.endswith("package-info.java"))
+        self.write(package, "package wrong; class Hidden {}")
+        result = self.selected(head=head)
+        self.assertEqual([registry.RETIRED_JAVA_CONFIGURATION], result["codeql_retirements"])
+        self.assertEqual(["actions", "python"], result["codeql_languages"])
+
+    def verify_declared_plan(self, declared, base, head):
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"pull_request": {"base": {"sha": base, "ref": "mxc"}, "head": {"sha": head}}}))
+        groups = {name: {"result": result} for name, result in declared["job_plan"]["groups"].items()}
+        groups["plan"]["outputs"] = {"plan": json.dumps(declared)}
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)}):
+            verification.expected_jobs("pull_request", groups)
+            return verification.verify_event_plan(groups)
+
+    def test_verifier_independently_replans_event_and_rejects_forged_retirement(self):
+        self.write("eng/ci/changed.py", "# Select real CI checks.\n")
+        head = self.commit()
+        declared = self.selected(head=head, event="pull_request")
+        self.assertEqual(declared, self.verify_declared_plan(declared, self.base, head))
+        for key, value in (("head", self.base), ("base", head), ("codeql_retirements", [])):
+            forged = copy.deepcopy(declared)
+            forged[key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "independently verified"):
+                self.verify_declared_plan(forged, self.base, head)
+        with self.assertRaisesRegex(ValueError, "event head"):
+            self.verify_declared_plan(declared, self.base, self.base)
+        (self.root / "event.json").unlink()
+        self.write("modules/mxc/src/main/java/io/github/izuloom/korda/mxc/Mxc.java", "class Mxc {}")
+        head = self.commit()
+        forged = self.selected(head=head, event="pull_request")
+        self.assertEqual([], forged["codeql_retirements"])
+        forged["codeql_retirements"] = [registry.RETIRED_JAVA_CONFIGURATION]
+        forged["codeql_languages"] = ["actions", "python"]
+        forged["job_plan"] = registry.jobs_for("pull_request", forged["lanes"], forged["codeql_languages"])
+        with self.assertRaisesRegex(ValueError, "independently verified"):
+            self.verify_declared_plan(forged, self.base, head)
+
+    def test_verifier_uses_event_before_tree_for_deleted_component_guard(self):
+        self.write("tests/native-image/check.py", "# Existing real component driver.\n")
+        actual_base = self.commit()
+        (self.root / "tests/native-image/check.py").unlink()
+        self.write("eng/ci/changed.py", "# Changed CI input.\n")
+        head = self.commit()
+        forged = self.selected(head=head, event="pull_request")
+        self.assertEqual([registry.RETIRED_JAVA_CONFIGURATION], forged["codeql_retirements"])
+        with self.assertRaisesRegex(ValueError, "independently verified"):
+            self.verify_declared_plan(forged, actual_base, head)

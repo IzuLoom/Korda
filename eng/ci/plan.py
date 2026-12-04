@@ -129,11 +129,14 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
     lanes = [{"check": name, "runner": current[name]["runner"],
               "java": current[name]["java"], "graalvm": current[name]["graalvm"]}
              for name in sorted(selected - deferred.keys())]
-    languages = checks_registry.languages_for(head_files, selected)
+    metadata_only = bootstrap and checks_registry.reviewed_java_metadata(head, head_files)
+    retirements = [checks_registry.RETIRED_JAVA_CONFIGURATION] if selected and metadata_only else []
+    languages = checks_registry.languages_for(head_files, selected, metadata_only=metadata_only)
     result = plan(base, head, full=full)
     result.update({"schema_version": 1, "event": event, "base": base, "head": head,
                    "changed_paths": sorted(changed), "bootstrap_base": bootstrap_base, "affected_checks": sorted(selected),
                    "deferred": deferred, "lanes": lanes, "codeql_languages": languages,
+                   "codeql_retirements": retirements,
                    "job_plan": checks_registry.jobs_for(event, lanes, languages)})
     return result
 
@@ -149,6 +152,12 @@ def emit(result):
             print("## MXC check plan\n", file=summary)
             print("Event: `" + result["event"] + "`; head: `" + result["head"] + "`.\n", file=summary)
             print("Scheduled: " + (", ".join(lane["check"] for lane in result["lanes"]) or "none") + ".\n", file=summary)
+            if result["codeql_retirements"]:
+                print("### CodeQL applicability\n", file=summary)
+                print("Retired configuration: `korda/java-kotlin`. Java analysis was not run: "
+                      "the exact reviewed FOUNDATION metadata contains no analyzable Java; "
+                      "the committed path, mode and SHA-256 proof matched. Active Actions and Python analyses remain required.\n",
+                      file=summary)
             if result["deferred"]:
                 print("### Product acceptance not run\n", file=summary)
                 for name, reason in result["deferred"].items():

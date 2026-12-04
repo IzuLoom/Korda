@@ -1,13 +1,19 @@
 """Keep the final gate aligned with planned lanes and reject missing or stale jobs."""
 
+import contextlib
+import copy
+import io
 import json
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from registry import CHECKS, jobs_for
+from registry import CHECKS, RETIRED_JAVA_CONFIGURATION, jobs_for
 from verification import GATE, Pending, expected_jobs, latest_jobs, verify_codeql, verify_jobs
+
+SCOPE = {"head": "a" * 40, "repository": "IzuLoom/Korda"}
+OBSERVED = json.loads((Path(__file__).parent / "fixtures/codeql_retirement.json").read_text())
 
 
 def job(name, conclusion="success", *, attempt=1, status="completed"):
@@ -18,14 +24,16 @@ def needs(checks=(), *, event="pull_request", languages=None):
     languages = list(languages if languages is not None else (["actions", "python"] if checks else []))
     lanes = [{"check": name, **{key: CHECKS[name][key] for key in ("runner", "java", "graalvm")}} for name in checks]
     plan = {"schema_version": 1, "event": event, "affected_checks": list(checks), "deferred": {},
-            "lanes": lanes, "codeql_languages": languages, "job_plan": jobs_for(event, lanes, languages)}
+            "lanes": lanes, "codeql_languages": languages, "codeql_retirements": [],
+            "job_plan": jobs_for(event, lanes, languages)}
     groups = {name: {"result": result} for name, result in plan["job_plan"]["groups"].items()}
     groups["plan"]["outputs"] = {"plan": json.dumps(plan)}
     return groups
 
 
 def check(number, conclusion, check_id=1, slug="github-advanced-security"):
-    return {"id": check_id, "name": "CodeQL", "app": {"slug": slug}, "status": "completed",
+    return {"id": check_id, "name": "CodeQL", "head_sha": SCOPE["head"],
+            "app": {"id": 57789, "slug": slug, "owner": {"login": "github"}}, "status": "completed",
             "conclusion": conclusion, "details_url": "test", "pull_requests": [],
             "output": {"summary": f"[View alerts](/security/code-scanning?query=pr%3A{number}+tool%3ACodeQL)"}}
 
@@ -104,12 +112,113 @@ class VerificationTests(unittest.TestCase):
 
     def test_codeql_verdict_is_scoped_to_provider_and_pr(self):
         unrelated = [check(11, "success"), check(1, "success", slug="github-actions")]
-        with self.assertRaises(Pending): verify_codeql(unrelated, 1)
+        with self.assertRaises(Pending): verify_codeql(unrelated, 1, **SCOPE)
         passed = check(1, "success")
-        verify_codeql(unrelated + [passed], 1)
-        with self.assertRaises(ValueError): verify_codeql(unrelated + [passed, check(1, "failure", 2)], 1)
+        verify_codeql(unrelated + [passed], 1, **SCOPE)
+        with self.assertRaises(ValueError): verify_codeql(unrelated + [passed, check(1, "failure", 2)], 1, **SCOPE)
         pending = check(1, None, 3)
         pending["status"] = "in_progress"
-        with self.assertRaises(Pending): verify_codeql([passed, pending], 1)
+        with self.assertRaises(Pending): verify_codeql([passed, pending], 1, **SCOPE)
         pending["output"]["summary"] = None
-        with self.assertRaises(Pending): verify_codeql([passed, pending], 1)
+        with self.assertRaises(Pending): verify_codeql([passed, pending], 1, **SCOPE)
+
+    def test_observed_neutral_requires_explicit_retirement_and_reports_no_java_scan(self):
+        neutral = OBSERVED["neutral"]
+        scope = {**SCOPE, "head": neutral["head_sha"]}
+        with self.assertRaises(ValueError):
+            verify_codeql([neutral], 8, **scope)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            verify_codeql([neutral], 8, retirements=[RETIRED_JAVA_CONFIGURATION], **scope)
+        self.assertIn("Java analysis was not run", output.getvalue())
+        for retired in (["korda/python"], [RETIRED_JAVA_CONFIGURATION, "korda/actions"]):
+            with self.subTest(retired=retired), self.assertRaises(ValueError):
+                verify_codeql([neutral], 8, retirements=retired, **scope)
+
+    def test_observed_high_alert_cannot_be_disguised_as_retirement(self):
+        # These are the provider's actual paired outputs, linked by details_url.
+        # Both have the same title; only one is a missing-config-only disposition.
+        for conclusion, annotations in (("failure", 1), ("neutral", 1), ("failure", 0), ("neutral", 0)):
+            alert = copy.deepcopy(OBSERVED["prior_alert"])
+            alert["conclusion"] = conclusion
+            alert["output"]["annotations_count"] = annotations
+            with self.subTest(conclusion=conclusion, annotations=annotations), self.assertRaises(ValueError):
+                verify_codeql([alert], 8, head=alert["head_sha"], repository=SCOPE["repository"],
+                              retirements=[RETIRED_JAVA_CONFIGURATION])
+
+    def test_retirement_requires_the_complete_unaltered_provider_shape(self):
+        neutral = OBSERVED["neutral"]
+        summary = neutral["output"]["summary"]
+        mutations = [
+            ("summary", summary.replace("korda/java-kotlin", "korda/python")),
+            ("summary", summary.replace("ci.yml", "other.yml")),
+            ("summary", summary.replace("refs/heads/mxc", "refs/heads/main")),
+            ("summary", summary.replace("/IzuLoom/Korda/", "/other/repo/")),
+            ("summary", summary + "\n### New alerts\n1 high"),
+            ("summary", summary + "\n"),
+            ("title", "2 configurations not found"),
+            ("text", "Additional alerts"),
+            ("text", ""),
+            ("annotations_count", 1),
+            ("annotations_count", False),
+        ]
+        for field, value in mutations:
+            row = copy.deepcopy(neutral)
+            row["output"][field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                verify_codeql([row], 8, head=row["head_sha"], repository=SCOPE["repository"],
+                              retirements=[RETIRED_JAVA_CONFIGURATION])
+        for field in ("text", "annotations_count"):
+            row = copy.deepcopy(neutral)
+            del row["output"][field]
+            with self.subTest(missing=field), self.assertRaises(ValueError):
+                verify_codeql([row], 8, head=row["head_sha"], repository=SCOPE["repository"],
+                              retirements=[RETIRED_JAVA_CONFIGURATION])
+
+    def test_retirement_is_scoped_to_exact_provider_head_and_unambiguous_pr(self):
+        for mutation in ("provider_id", "provider_slug", "provider_owner", "head", "other_pr", "ambiguous_pr"):
+            row = copy.deepcopy(OBSERVED["neutral"])
+            scope = {**SCOPE, "head": row["head_sha"], "retirements": [RETIRED_JAVA_CONFIGURATION]}
+            if mutation == "provider_id": row["app"]["id"] = 1
+            if mutation == "provider_slug": row["app"]["slug"] = "github-actions"
+            if mutation == "provider_owner": row["app"]["owner"]["login"] = "other"
+            if mutation == "head": row["head_sha"] = "b" * 40
+            if mutation == "other_pr":
+                row["pull_requests"] = [{"number": 9}]
+                row["output"]["summary"] = row["output"]["summary"].replace("pr%3A8+", "pr%3A9+")
+            if mutation == "ambiguous_pr": row["pull_requests"].append({"number": 9})
+            with self.subTest(mutation=mutation), self.assertRaises((Pending, ValueError)):
+                verify_codeql([row], 8, **scope)
+
+    def test_newer_pending_or_failed_verdict_cannot_be_masked_by_retirement(self):
+        neutral = OBSERVED["neutral"]
+        scope = {**SCOPE, "head": neutral["head_sha"], "retirements": [RETIRED_JAVA_CONFIGURATION]}
+        for mutation in ("failure", "pending", "unattributed"):
+            newer = copy.deepcopy(neutral)
+            newer["id"] += 1
+            if mutation == "failure": newer["conclusion"] = "failure"
+            if mutation == "pending": newer["status"] = "in_progress"
+            if mutation == "unattributed":
+                newer["output"]["summary"] = None
+                newer["pull_requests"] = []
+            with self.subTest(mutation=mutation), self.assertRaises((Pending, ValueError)):
+                verify_codeql([neutral, newer], 8, **scope)
+        other = copy.deepcopy(neutral)
+        other["id"] += 1
+        other["pull_requests"] = [{"number": 9}]
+        other["output"]["summary"] = other["output"]["summary"].replace("pr%3A8+", "pr%3A9+")
+        with contextlib.redirect_stdout(io.StringIO()):
+            verify_codeql([neutral, other], 8, **scope)
+
+    def test_retirement_does_not_relax_active_job_success(self):
+        groups = needs(["mxc-foundation", "mxc-ci"])
+        declared = json.loads(groups["plan"]["outputs"]["plan"])
+        declared["codeql_retirements"] = [RETIRED_JAVA_CONFIGURATION]
+        groups["plan"]["outputs"]["plan"] = json.dumps(declared)
+        required, skips, _ = expected_jobs("pull_request", groups)
+        for language in ("actions", "python"):
+            name = f"security / CodeQL ({language})"
+            self.assertIn(name, required)
+            for result in ("neutral", "failure", "skipped", "cancelled"):
+                rows = [job(value, result if value == name else "success") for value in required]
+                with self.subTest(language=language, result=result), self.assertRaises(ValueError):
+                    verify_jobs(rows, required, skips, GATE)

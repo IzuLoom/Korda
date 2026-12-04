@@ -1,0 +1,54 @@
+{
+  "neutral": {
+    "id": 145039615770,
+    "name": "CodeQL",
+    "head_sha": "ac4d83d13ffd8c3ac951ae5341894893514c1edc",
+    "status": "completed",
+    "conclusion": "neutral",
+    "details_url": "https://github.com/IzuLoom/Korda/runs/145039615770",
+    "app": {
+      "id": 57789,
+      "slug": "github-advanced-security",
+      "owner": {
+        "login": "github"
+      }
+    },
+    "pull_requests": [
+      {
+        "number": 8
+      }
+    ],
+    "output": {
+      "title": "1 configuration not found",
+      "summary": "**Warning**: Code scanning cannot determine the alerts introduced by this pull request, because 1 configuration present on `refs/heads/mxc` was not found:\n\n### Actions workflow (`ci.yml`)\n\n* :question:&nbsp;&nbsp;`korda/java-kotlin`\n\n\n[View all branch alerts](/IzuLoom/Korda/security/code-scanning?query=pr%3A8+tool%3ACodeQL+is%3Aopen).",
+      "text": null,
+      "annotations_count": 0
+    }
+  },
+  "prior_alert": {
+    "id": 145037518093,
+    "name": "CodeQL",
+    "head_sha": "0749987953f73c7caa18ac841c3694428730b727",
+    "status": "completed",
+    "conclusion": "failure",
+    "details_url": "https://github.com/IzuLoom/Korda/runs/145037518093",
+    "app": {
+      "id": 57789,
+      "slug": "github-advanced-security",
+      "owner": {
+        "login": "github"
+      }
+    },
+    "pull_requests": [
+      {
+        "number": 8
+      }
+    ],
+    "output": {
+      "title": "1 configuration not found",
+      "summary": "**Warning**: Code scanning may not have found all the alerts introduced by this pull request, because 1 configuration present on `refs/heads/mxc` was not found:\n\n### Actions workflow (`ci.yml`)\n\n* :question:&nbsp;&nbsp;`korda/java-kotlin`\n\n\n### New alerts in code changed by this pull request\n\nSecurity Alerts:\n * 1 high\n\n\nSee annotations below for details.\n\n[View all branch alerts](/IzuLoom/Korda/security/code-scanning?query=pr%3A8+tool%3ACodeQL+is%3Aopen).",
+      "text": null,
+      "annotations_count": 1
+    }
+  }
+}
