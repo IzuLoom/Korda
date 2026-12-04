@@ -48,7 +48,7 @@ def selected_machine(name, requested=None):
     return matches[0]
 
 
-def prerequisites(name, machine):
+def prerequisites(name, machine, *, verify_tools=True):
     required = MACHINES[machine]
     if platform.system() != required["system"]:
         raise FileNotFoundError("The registered MXC execution host must be Linux")
@@ -69,11 +69,15 @@ def prerequisites(name, machine):
         print("Linux execution host: " + json.dumps({"distribution": release.get("ID", "unknown"),
               "distribution_version": release.get("VERSION_ID", "unknown"), "kernel": platform.release(),
               "cpu": cpu, "libc": libc}, sort_keys=True), flush=True)
+        if not verify_tools:
+            return
         if not shutil.which("openssl"):
             raise FileNotFoundError("OpenSSL 3 prerequisite probe requires the openssl executable")
         result = subprocess.run(["openssl", "version"], capture_output=True, text=True)
         if result.returncode or not re.match(rf"OpenSSL {required['openssl_major']}\.", result.stdout):
             raise FileNotFoundError(f"Machine {machine} requires a usable OpenSSL {required['openssl_major']} installation")
+    if not verify_tools:
+        return
     profiles = CHECKS[name]["backends"]
     commands = {command for profile in profiles for command in BACKENDS[profile]["commands"]}
     missing = sorted(command for command in commands if not shutil.which(command))
@@ -84,12 +88,25 @@ def prerequisites(name, machine):
               "; executable availability does not prove working isolation. The driver must execute each applicable positive and negative control.", flush=True)
 
 
-def execute(name, root=ROOT, *, machine=None):
+def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_system=False):
     try:
         command = command_for(name, root)
         machine = selected_machine(name, machine)
+        overrides = {}
+        if prepare_inputs:
+            prerequisites(name, machine, verify_tools=False)
+            try:
+                from prepare import prepare
+                overrides = prepare(check=name, install_system=install_system)
+            except PermissionError as error:
+                print("BLOCKED " + name + ": build-input provisioning permission: " + str(error), file=sys.stderr, flush=True)
+                return 2
+            except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+                print("FAILED " + name + ": build-input provisioning: " + str(error), file=sys.stderr, flush=True)
+                return 1
         prerequisites(name, machine)
-        environment = dict(os.environ, MXC_CI_MACHINE=machine,
+        environment = dict(os.environ, **overrides)
+        environment.update(MXC_CI_MACHINE=machine,
                            MXC_CI_MACHINE_REQUIREMENTS=json.dumps(MACHINES[machine], sort_keys=True),
                            MXC_CI_BACKEND_PROFILES=json.dumps(CHECKS[name]["backends"]),
                            MXC_CI_SAME_MAIN_JAR_REQUIRED=str(CHECKS[name]["same_main_jar"]).lower())

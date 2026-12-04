@@ -74,6 +74,12 @@ def commit(ref):
     return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
 
 
+def registry_identity(revision):
+    entry = git("ls-tree", revision, "--", "eng/ci/registry.py")
+    return {"commit": revision, "registry_blob": entry.split()[2].decode() if entry else None,
+            "source": "committed registry" if entry else "reviewed control registry for historical pre-migration tree"}
+
+
 def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", checkout=None):
     if event in {"pull_request", "merge_group"} and target != "mxc":
         raise ValueError("MXC integration pull requests must target mxc")
@@ -121,19 +127,48 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
             raise ValueError("Cannot establish origin/mxc ancestry; fetch complete target and head history") from exc
         previous_files = checks_registry.files_at(bootstrap_base)
         bootstrap_paths = paths("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", bootstrap_base, head)
+        previous, previous_rules, _ = checks_registry.read_registry(bootstrap_base)
     bootstrap = checks_registry.bootstrap_change(bootstrap_paths, previous_files, head_files)
-    deferred = {
-        name: "not_run: real component inputs are absent; limited FOUNDATION/CI bootstrap integration"
-        for name in sorted(selected - checks_registry.BOOTSTRAP_CHECKS) if bootstrap
-    }
+    # A first-push inventory includes unrelated repository scaffolding. Use its
+    # exact mxc-relative changed inputs for stage readiness, while retaining the
+    # complete first-push impact population above.
+    stage_changed = bootstrap_paths if base is None else changed
+    stage_roots = (checks_registry.classify(stage_changed, current, current_rules)
+                   | checks_registry.classify(stage_changed, previous, previous_rules))
+    control_checks = {}
+    if selected.intersection(checks_registry.POST_INTEGRATION_CHECKS) and any(
+            checks_registry.matches(path, pattern) and set(owners).intersection(checks_registry.POST_INTEGRATION_CHECKS)
+            for path in stage_changed for pattern, owners in previous_rules + current_rules):
+        selected.add("mxc-ci")
+        control_checks["mxc-ci"] = "regress changed review/release controls without asserting formal product acceptance"
+    deferred, stage_evidence = checks_registry.integration_deferred(selected, stage_roots, stage_changed,
+                  previous_files, head_files, previous, current, previous_rules, current_rules)
+    stage_base = bootstrap_base if base is None else base
+    stage_comparison = {"before": registry_identity(stage_base), "head": registry_identity(head)}
+    impact_reasons = {}
+    unknown_inputs = sorted(path for path in changed if not documentation(path) and not any(
+                            checks_registry.matches(path, pattern) for pattern, _ in previous_rules + current_rules))
+    for name in sorted(selected):
+        direct = sorted(path for path in changed if any(name in owners and checks_registry.matches(path, pattern)
+                        for pattern, owners in previous_rules + current_rules))
+        dependencies = set(previous.get(name, {}).get("dependencies", [])) | set(current[name]["dependencies"])
+        impact_reasons[name] = {"changed_inputs": direct, "affected_dependencies": sorted(dependencies & selected)}
+        if unknown_inputs:
+            impact_reasons[name]["unregistered_inputs"] = unknown_inputs
+        if name in control_checks:
+            impact_reasons[name]["control_regression"] = control_checks[name]
     lanes = checks_registry.lanes_for(selected - deferred.keys(), current, machines)
-    metadata_only = bootstrap and checks_registry.reviewed_java_metadata(head, head_files)
+    metadata_only = (checks_registry.reviewed_java_metadata(stage_base, previous_files)
+                     and checks_registry.reviewed_java_metadata(head, head_files))
     retirements = [checks_registry.RETIRED_JAVA_CONFIGURATION] if selected and metadata_only else []
-    languages = checks_registry.languages_for(head_files, selected, metadata_only=metadata_only)
+    # Whole-language removal remains an analyzed source change. The exact
+    # two-tree metadata exception above is the sole narrow retirement proof.
+    languages = checks_registry.languages_for(previous_files | head_files, selected, metadata_only=metadata_only)
     result = plan(base, head, full=full)
     result.update({"schema_version": 1, "event": event, "base": base, "head": head,
                    "changed_paths": sorted(changed), "bootstrap_base": bootstrap_base, "affected_checks": sorted(selected),
-                   "deferred": deferred, "lanes": lanes, "codeql_languages": languages,
+                   "deferred": deferred, "stage_comparison": stage_comparison, "stage_evidence": stage_evidence,
+                   "impact_reasons": impact_reasons, "control_checks": control_checks, "lanes": lanes, "codeql_languages": languages,
                    "codeql_retirements": retirements,
                    "machine_requirements": {lane["machine"]: machines[lane["machine"]] for lane in lanes},
                    "artifact_cohort_requirement": (

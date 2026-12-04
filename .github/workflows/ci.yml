@@ -72,7 +72,7 @@ jobs:
         env:
           CHECK: ${{ matrix.check }}
           MACHINE: ${{ matrix.machine }}
-        run: python3 eng/ci/run.py --check "$CHECK" --machine "$MACHINE"
+        run: python3 eng/ci/run.py --check "$CHECK" --machine "$MACHINE" --prepare --install-system
 
   security:
     needs: plan

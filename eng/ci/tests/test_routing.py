@@ -59,6 +59,12 @@ class RoutingTests(unittest.TestCase):
     def selected(self, base=None, head="HEAD", **kwargs):
         return plan.plan_checks(base or self.base, head, **kwargs)
 
+    def existing_components(self, *names):
+        # Source-presence fixtures exercise scheduling only, never acceptance.
+        for name in names:
+            self.write(registry.CHECKS[name]["driver"], "# Controlled scheduling input, not product evidence.\n")
+        return self.commit()
+
     def test_foundation_transition_selects_real_bootstrap_and_records_future_consumers(self):
         self.write("modules/mxc/pom.xml", (self.root / "modules/mxc/pom.xml").read_text().replace("</project>", "<description>SDK</description></project>"))
         result = self.selected(head=self.commit(), event="pull_request")
@@ -79,25 +85,30 @@ class RoutingTests(unittest.TestCase):
         self.assertTrue({"mxc-consumers", "mxc-jvm-tests", "mxc-aot"} <= set(result["affected_checks"]))
 
     def test_new_sdk_source_forces_missing_consumers_blocked(self):
+        self.write("tests/consumer/java/Probe.java", "class Probe {}")
+        self.write("tests/jvm/Probe.java", "class Probe {}")
+        self.write("tests/native-image/Probe.java", "class Probe {}")
+        base = self.commit()
         self.write("modules/mxc/src/main/java/io/github/izuloom/korda/mxc/Mxc.java", "package io.github.izuloom.korda.mxc; public class Mxc {}")
-        result = self.selected(head=self.commit())
-        self.assertEqual({}, result["deferred"])
+        result = self.selected(base, self.commit())
         self.assertIn("java-kotlin", result["codeql_languages"])
         self.assertEqual([], result["codeql_retirements"])
         scheduled = {lane["check"] for lane in result["lanes"]}
         self.assertTrue({"mxc-consumers", "mxc-jvm-tests", "mxc-aot"} <= scheduled)
         for name in ("mxc-consumers", "mxc-jvm-tests", "mxc-aot"):
+            self.assertNotIn(name, result["deferred"])
             with contextlib.redirect_stderr(io.StringIO()) as output:
                 self.assertEqual(2, checks.execute(name, self.root))
             self.assertIn("BLOCKED", output.getvalue())
             self.assertIn("Required task-owned driver", output.getvalue())
 
     def test_deleted_integrated_driver_cannot_return_to_bootstrap(self):
+        self.write("modules/mxc/src/main/java/io/github/izuloom/korda/mxc/Mxc.java", "package io.github.izuloom.korda.mxc; public class Mxc {}")
         self.write("tests/native-image/check.py", "raise SystemExit(0)\n")
         base = self.commit()
         (self.root / "tests/native-image/check.py").unlink()
         result = self.selected(base, self.commit())
-        self.assertEqual({}, result["deferred"])
+        self.assertNotIn("mxc-aot", result["deferred"])
         self.assertIn("java-kotlin", result["codeql_languages"])
         self.assertEqual([], result["codeql_retirements"])
         self.assertIn("mxc-aot", {lane["check"] for lane in result["lanes"]})
@@ -111,17 +122,19 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual([], result["codeql_retirements"])
 
     def test_overlapping_abi_paths_deduplicate_all_consumers(self):
+        base = self.existing_components("mxc-loader", "mxc-ownership", "mxc-jvm-tests", "mxc-aot", "mxc-packaging")
         self.write("eng/generate/abi/generate.py", "# generator")
         self.write("tests/abi/check.py", "# driver")
-        result = self.selected(head=self.commit())
+        result = self.selected(base, self.commit())
         names = [lane["check"] for lane in result["lanes"]]
         identities = [(lane["check"], lane["machine"]) for lane in result["lanes"]]
         self.assertEqual(len(identities), len(set(identities)))
         self.assertTrue({"mxc-abi-generator", "mxc-native-build", "mxc-loader", "mxc-ownership", "mxc-jvm-tests", "mxc-aot", "mxc-packaging"} <= set(names))
 
     def test_real_sdk_change_requires_both_runtime_cpu_lanes_and_one_jar_assembly(self):
+        base = self.existing_components("mxc-loader", "mxc-jvm-tests", "mxc-aot", "mxc-packaging")
         self.write("upstream/source.lock", "Fixed native input\n")
-        result = self.selected(head=self.commit())
+        result = self.selected(base, self.commit())
         for name in ("mxc-native-build", "mxc-loader", "mxc-jvm-tests", "mxc-aot"):
             lanes = [lane for lane in result["lanes"] if lane["check"] == name]
             self.assertEqual({"linux-x86_64", "linux-aarch64"}, {lane["machine"] for lane in lanes})
@@ -140,9 +153,10 @@ class RoutingTests(unittest.TestCase):
         self.assertNotIn("mxc-native-build", result["affected_checks"])
 
     def test_event_dispatch_keeps_each_cpu_lane_and_its_blocked_result(self):
+        base = self.existing_components("mxc-aot")
         self.write("upstream/source.lock", "Fixed native input\n")
         head = self.commit()
-        arguments = ["run.py", "--event", "push", "--base", self.base, "--head", head]
+        arguments = ["run.py", "--event", "push", "--base", base, "--head", head]
         with patch.object(sys, "argv", arguments), patch("run.PRODUCT_ROOT", self.root), \
                 patch("run.execute", side_effect=lambda name, *, machine: 2 if machine == "linux-aarch64" else 0) as driver, \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -263,8 +277,98 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual({"mxc-ci", "mxc-foundation"}, {lane["check"] for lane in result["lanes"]})
         self.write("modules/mxc/src/main/java/io/github/izuloom/korda/mxc/New.java", "class New {}")
         result = plan.plan_checks("0" * 40, self.commit(), event="push")
-        self.assertEqual({}, result["deferred"])
-        self.assertIn("mxc-aot", {lane["check"] for lane in result["lanes"]})
+        self.assertNotIn("mxc-api", result["deferred"])
+        self.assertIn("mxc-api", {lane["check"] for lane in result["lanes"]})
+        self.assertIn("mxc-aot", result["affected_checks"])
+        self.assertIn("future component", result["deferred"]["mxc-aot"])
+
+    def test_upstream_component_runs_both_cpus_without_preaccepting_future_consumers(self):
+        self.write("eng/native/build.py", "# Controlled native source fixture.\n")
+        self.write("eng/native/check.py", "# Controlled native handler fixture.\n")
+        result = self.selected(head=self.commit(), event="pull_request")
+        actual = {(lane["check"], lane["machine"]) for lane in result["lanes"]}
+        self.assertEqual({("mxc-native-build", "linux-x86_64"), ("mxc-native-build", "linux-aarch64")}, actual)
+        self.assertIn("mxc-loader", result["affected_checks"])
+        self.assertIn("future component", result["deferred"]["mxc-loader"])
+        self.assertIn("formal post-integration", result["deferred"]["mxc-review"])
+        self.assertEqual([registry.RETIRED_JAVA_CONFIGURATION], result["codeql_retirements"])
+
+    def test_future_owner_with_source_but_missing_driver_is_required(self):
+        self.write("tests/loader/ExistingProbe.java", "class ExistingProbe {}")
+        base = self.commit()
+        self.write("eng/native/build.py", "# Changed upstream input.\n")
+        result = self.selected(base, self.commit())
+        self.assertNotIn("mxc-loader", result["deferred"])
+        self.assertIn("mxc-loader", {lane["check"] for lane in result["lanes"]})
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, checks.execute("mxc-loader", self.root))
+
+    def test_complete_component_population_keeps_every_functional_lane(self):
+        names = [name for name, spec in registry.CHECKS.items() if spec["driver"]]
+        base = self.existing_components(*names)
+        self.write("eng/ci/changed.py", "# Actual control-plane change.\n")
+        result = self.selected(base, self.commit())
+        scheduled = {lane["check"] for lane in result["lanes"]}
+        self.assertEqual(set(registry.CHECKS) - {"mxc-foundation"} - registry.POST_INTEGRATION_CHECKS, scheduled)
+        self.assertEqual(registry.POST_INTEGRATION_CHECKS, set(result["deferred"]))
+
+    def test_post_integration_source_selects_control_regressions_not_self_approval(self):
+        self.write("eng/release/check-review.py", "# Controlled formal-review handler fixture.\n")
+        self.write("eng/release/check.py", "# Controlled release handler fixture.\n")
+        result = self.selected(head=self.commit(), event="pull_request")
+        self.assertEqual({"mxc-ci"}, {lane["check"] for lane in result["lanes"]})
+        self.assertEqual({"mxc-ci"}, set(result["control_checks"]))
+        self.assertEqual(registry.POST_INTEGRATION_CHECKS, set(result["deferred"]))
+        with patch.object(sys, "argv", ["run.py", "--check", "mxc-review", "--check", "mxc-release-acceptance"]), \
+                patch("run.execute", return_value=2) as driver:
+            self.assertEqual(2, run.main())
+        self.assertEqual(registry.POST_INTEGRATION_CHECKS, {call.args[0] for call in driver.call_args_list})
+
+    def test_deleted_post_integration_handler_still_blocks_ordinary_integration(self):
+        base = self.existing_components("mxc-review")
+        (self.root / registry.CHECKS["mxc-review"]["driver"]).unlink()
+        result = self.selected(base, self.commit())
+        self.assertNotIn("mxc-review", result["deferred"])
+        self.assertIn("mxc-review", {lane["check"] for lane in result["lanes"]})
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, checks.execute("mxc-review", self.root))
+
+    def test_unknown_build_inputs_cannot_hide_missing_required_checks(self):
+        self.write("unregistered-build-input.py", "# Owner registration is required.\n")
+        result = self.selected(head=self.commit())
+        self.assertEqual(registry.POST_INTEGRATION_CHECKS, set(result["deferred"]))
+        self.assertEqual(set(registry.CHECKS) - registry.POST_INTEGRATION_CHECKS,
+                         {lane["check"] for lane in result["lanes"]})
+
+    def test_first_push_uses_old_ownership_when_driver_and_rule_move(self):
+        known = self.existing_components("mxc-aot")
+        self.git("update-ref", "refs/remotes/origin/mxc", known)
+        (self.root / registry.CHECKS["mxc-aot"]["driver"]).unlink()
+        changed_checks = copy.deepcopy(registry.CHECKS)
+        changed_checks["mxc-aot"]["driver"] = "tests/relocated-aot/check.py"
+        changed_rules = [(pattern, ["mxc-api"] if pattern == "tests/native-image/" else owners)
+                         for pattern, owners in registry.PATH_RULES]
+        values = {"CHECKS": changed_checks, "PATH_RULES": changed_rules,
+                  "MACHINES": registry.MACHINES, "BACKENDS": registry.BACKENDS}
+        self.write("eng/ci/registry.py", "\n".join(f"{name} = {value!r}" for name, value in values.items()) + "\n")
+        result = plan.plan_checks("0" * 40, self.commit(), event="push")
+        self.assertNotIn("mxc-aot", result["deferred"])
+        self.assertEqual({"linux-x86_64", "linux-aarch64"},
+                         {lane["machine"] for lane in result["lanes"] if lane["check"] == "mxc-aot"})
+
+    def test_final_verifier_rejects_forged_future_or_formal_disposition(self):
+        base = self.existing_components("mxc-loader")
+        self.write("eng/native/build.py", "# Changed native input.\n")
+        head = self.commit()
+        declared = self.selected(base, head, event="pull_request")
+        self.assertEqual(declared, self.verify_declared_plan(declared, base, head))
+        for reason in ("not_run: future component", "not_run: formal post-integration acceptance"):
+            forged = copy.deepcopy(declared)
+            forged["deferred"]["mxc-loader"] = reason
+            forged["lanes"] = [lane for lane in forged["lanes"] if lane["check"] != "mxc-loader"]
+            forged["job_plan"] = registry.jobs_for("pull_request", forged["lanes"], forged["codeql_languages"])
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "independently verified"):
+                self.verify_declared_plan(forged, base, head)
 
     def test_empty_selftest_suite_and_explicit_all_fail_closed(self):
         (self.root / "eng/ci/tests").mkdir()
