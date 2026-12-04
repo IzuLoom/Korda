@@ -117,9 +117,13 @@ bootstrap does not weaken exports or install dummy classes to make an incomplete
 SDK build green. JVM engine execution, Native Image and backend acceptance remain
 separate gates and cannot be satisfied by F01–F08.
 
-The complete product Linux floor is Ubuntu 24.04 LTS, glibc 2.39 and OpenSSL 3,
-with matching-host x86_64 and AArch64 JVM/AOT execution against the same main JAR.
-A newer local glibc or a descriptor compile is not that floor's acceptance.
-Bubblewrap/LXC require their actual tools, services, namespace and security
-permissions. Missing capabilities remain blocked and never trigger host security
-changes or unsandboxed fallback execution.
+The product accepts matching-CPU Linux hosts satisfying the produced GNU binary
+and backend prerequisites. Ubuntu 24.04 remains an example CI runner, not a
+distribution-name or additional minimum-image gate (user clarification,
+2026-12-04; Design C06 revision 4/C07 revision 3). Record actual distribution,
+kernel, CPU, libc, OpenSSL and measured ELF symbol requirements. Both x86_64 and
+AArch64 still require their own real execution against the same main JAR;
+a cross-build does not establish the other CPU's behavior. Bubblewrap/LXC require
+their actual tools, services, namespace and security permissions. Missing
+capabilities remain blocked and never trigger host security changes or
+unsandboxed fallback execution.

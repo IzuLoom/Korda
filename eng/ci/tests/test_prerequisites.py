@@ -48,16 +48,28 @@ class PrerequisiteTests(unittest.TestCase):
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             yield executed
 
-    def test_required_host_floor_failures_block_before_the_driver(self):
+    def test_wrong_platform_or_binary_family_blocks_before_the_driver(self):
         self.driver("mxc-native-build")
-        variants = ({"system": "Windows"}, {"cpu": "aarch64"}, {"distribution": "debian", "version": "13"},
-                    {"version": "22.04"}, {"libc": ("glibc", "2.41")}, {"libc": ("musl", "1.2.5")},
+        variants = ({"system": "Windows"}, {"cpu": "aarch64"}, {"libc": ("musl", "1.2.5")},
                     {"openssl": "OpenSSL 1.1.1"}, {"missing": ("openssl",)})
         for values in variants:
             with self.subTest(values=values), self.host(**values) as executed, contextlib.redirect_stderr(io.StringIO()) as output:
                 self.assertEqual(2, checks.execute("mxc-native-build", self.root, machine="linux-x86_64"))
             self.assertEqual([], executed)
             self.assertIn("BLOCKED", output.getvalue())
+
+    def test_linux_distribution_and_glibc_version_are_evidence_not_equality_gates(self):
+        self.driver("mxc-native-build")
+        for distribution, version, libc_version in (("debian", "13", "2.41"),
+                                                   ("ubuntu", "22.04", "2.35"),
+                                                   ("fedora", "44", "2.43")):
+            with self.subTest(distribution=distribution), self.host(
+                    distribution=distribution, version=version, libc=("glibc", libc_version)) as executed:
+                self.assertEqual(0, checks.execute("mxc-native-build", self.root, machine="linux-x86_64"))
+            self.assertEqual(1, len(executed))
+        # The real driver still has to reject an unsatisfied measured binary dependency.
+        with self.host(distribution="debian", version="13", libc=("glibc", "2.41"), outcome=1), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, checks.execute("mxc-native-build", self.root, machine="linux-x86_64"))
 
     def test_matching_cpu_lane_and_context_reach_the_exact_driver(self):
         self.driver("mxc-jvm-tests")
