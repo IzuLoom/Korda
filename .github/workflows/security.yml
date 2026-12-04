@@ -88,6 +88,7 @@ jobs:
           build-mode: none
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          ref: ${{ inputs.tag_ref }}
-          sha: ${{ inputs.commit }}
+          # CodeQL requires a paired ref/SHA. PRs analyze the actual head checkout.
+          ref: ${{ inputs.tag_ref || (github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref) }}
+          sha: ${{ inputs.commit || github.sha }}
           category: korda/${{ matrix.language }}
