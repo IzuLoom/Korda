@@ -1,0 +1,182 @@
+"""Select Maven product checks between two committed Git trees."""
+
+import argparse
+import json
+import os
+import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from products import GROUP, documentation, git, maven_modules, paths, reactor_settings, registry, tree
+import registry as checks_registry
+
+
+def dependents(roots, products):
+    affected = set(roots)
+    while affected:
+        additions = {
+            name for name, product in products.items()
+            if product.dependencies & affected or "*" in product.dependencies
+        } - affected
+        if not additions:
+            break
+        affected.update(additions)
+    return affected
+
+
+def affected_modules(base, head, modules, settings, products):
+    previous = maven_modules(base)
+    known = modules.keys() | previous.keys()
+    selected = set()
+    shipped = set()
+    for path in paths("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, head):
+        parts = path.split("/", 2)
+        if len(parts) == 3 and parts[0] == "modules" and parts[1] in known:
+            name, relative = parts[1:]
+            if documentation(relative):
+                continue
+            selected.add(name)
+            if not relative.startswith("src/test/"):
+                shipped.add(name)
+        elif path == "LICENSE":  # Every product includes the repository license in its JAR.
+            shipped.update(modules)
+        elif path == "products.json":
+            old = registry(base, previous) if git("ls-tree", base, "--", "products.json") else {}
+            for product, spec in products.items():
+                if spec != old.get(product):
+                    selected.update(spec["packages"])
+        elif path == "pom.xml" and settings == reactor_settings(base, previous):
+            continue  # Product additions and removals are already routed through their own POMs.
+        elif not documentation(path):
+            selected.update(modules)
+
+    selected.update(dependents(shipped, previous))
+    selected.update(dependents(shipped, modules))
+    return selected & modules.keys()
+
+
+def plan(base, head, *, full=False):
+    head = tree(head)
+    modules = maven_modules(head)
+    settings = reactor_settings(head, modules)
+    products = registry(head, modules)
+    selected = set(modules) if full else affected_modules(tree(base), head, modules, settings, products)
+    return {
+        "modules": sorted(selected),
+        "versions": {name: modules[name].version for name in sorted(selected)},
+        "products": sorted(product for product, spec in products.items() if selected.intersection(spec["packages"])),
+        "smoke": {name: output for spec in products.values() for name, output in spec["smoke"].items() if name in selected},
+    }
+
+
+
+def commit(ref):
+    return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
+
+
+def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", checkout=None):
+    if event in {"pull_request", "merge_group"} and target != "mxc":
+        raise ValueError("MXC integration pull requests must target mxc")
+    head = commit(head)
+    if checkout is not None and commit(checkout) != head:
+        raise ValueError("The checked-out commit differs from the event head")
+    if base and not set(base) <= {"0"}:
+        try:
+            base = commit(base)
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("The event base is unavailable; fetch complete history before planning") from exc
+    else:
+        base = None
+        full = True
+    if event in {"pull_request", "merge_group"}:
+        if base is None:
+            raise ValueError("Pull request and merge queue events require the actual base commit")
+        base = git("merge-base", base, head).decode().strip()
+    head_files = checks_registry.files_at(head)
+    previous_files = checks_registry.files_at(base)
+    if base:
+        git("diff", "--check", base, head)
+        changed = paths("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, head)
+    else:
+        changed = sorted(head_files)
+    current, current_rules = checks_registry.read_registry(head)
+    previous, previous_rules = checks_registry.read_registry(base) if base else (current, current_rules)
+    if full:
+        selected = set(current)
+    else:
+        new = checks_registry.closure(checks_registry.classify(changed, current, current_rules), current)
+        old = checks_registry.closure(checks_registry.classify(changed, previous, previous_rules), previous)
+        selected = (new | old) & current.keys()
+    bootstrap_base = base
+    bootstrap_paths = changed
+    if base is None:
+        # A first push still selects the full suite. Its bootstrap exception uses
+        # only the explicitly authorized integration branch, never a guessed default.
+        reference = "refs/remotes/origin/mxc"
+        if subprocess.run(["git", "show-ref", "--verify", "--quiet", reference]).returncode != 0:
+            raise ValueError("First-push/full planning requires fetched origin/mxc; fetch the authorized target history")
+        try:
+            bootstrap_base = git("merge-base", reference, head).decode().strip()
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("Cannot establish origin/mxc ancestry; fetch complete target and head history") from exc
+        previous_files = checks_registry.files_at(bootstrap_base)
+        bootstrap_paths = paths("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", bootstrap_base, head)
+    bootstrap = checks_registry.bootstrap_change(bootstrap_paths, previous_files, head_files)
+    deferred = {
+        name: "not_run: real component inputs are absent; limited FOUNDATION/CI bootstrap integration"
+        for name in sorted(selected - checks_registry.BOOTSTRAP_CHECKS) if bootstrap
+    }
+    lanes = [{"check": name, "runner": current[name]["runner"],
+              "java": current[name]["java"], "graalvm": current[name]["graalvm"]}
+             for name in sorted(selected - deferred.keys())]
+    metadata_only = bootstrap and checks_registry.reviewed_java_metadata(head, head_files)
+    retirements = [checks_registry.RETIRED_JAVA_CONFIGURATION] if selected and metadata_only else []
+    languages = checks_registry.languages_for(head_files, selected, metadata_only=metadata_only)
+    result = plan(base, head, full=full)
+    result.update({"schema_version": 1, "event": event, "base": base, "head": head,
+                   "changed_paths": sorted(changed), "bootstrap_base": bootstrap_base, "affected_checks": sorted(selected),
+                   "deferred": deferred, "lanes": lanes, "codeql_languages": languages,
+                   "codeql_retirements": retirements,
+                   "job_plan": checks_registry.jobs_for(event, lanes, languages)})
+    return result
+
+
+def emit(result):
+    data = json.dumps(result, separators=(",", ":"))
+    print(data)
+    if "GITHUB_OUTPUT" in os.environ:
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+            print("plan=" + data, file=output)
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+            print("## MXC check plan\n", file=summary)
+            print("Event: `" + result["event"] + "`; head: `" + result["head"] + "`.\n", file=summary)
+            print("Scheduled: " + (", ".join(lane["check"] for lane in result["lanes"]) or "none") + ".\n", file=summary)
+            if result["codeql_retirements"]:
+                print("### CodeQL applicability\n", file=summary)
+                print("Retired configuration: `korda/java-kotlin`. Java analysis was not run: "
+                      "the exact reviewed FOUNDATION metadata contains no analyzable Java; "
+                      "the committed path, mode and SHA-256 proof matched. Active Actions and Python analyses remain required.\n",
+                      file=summary)
+            if result["deferred"]:
+                print("### Product acceptance not run\n", file=summary)
+                for name, reason in result["deferred"].items():
+                    print(f"- `{name}`: {reason}", file=summary)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base", nargs="?", help="base commit of the change")
+    parser.add_argument("head", nargs="?", default="HEAD", help="commit that CI builds")
+    parser.add_argument("--full", action="store_true", help="select all registered products")
+    args = parser.parse_args()
+    if not args.full and not args.base:
+        parser.error("provide a base commit or use --full")
+    try:
+        emit(plan_checks(args.base, args.head, full=args.full))
+    except (ValueError, KeyError, ET.ParseError, subprocess.CalledProcessError) as exc:
+        parser.exit(1, f"Cannot plan module CI: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()
