@@ -63,3 +63,10 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("format('refs/pull/{0}/head', github.event.pull_request.number)", analysis)
         self.assertIn("|| github.ref)", analysis)
         self.assertIn("sha: ${{ inputs.commit || github.sha }}", analysis)
+
+    def test_cache_writing_checks_checkout_only_the_triggering_event_commit(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        checks = workflow.split("  checks:\n", 1)[1].split("  security:\n", 1)[0]
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", checks)
+        self.assertNotIn("ref: ${{ fromJSON(needs.plan.outputs.plan).head }}", checks)
+        self.assertIn("persist-credentials: false", checks)
