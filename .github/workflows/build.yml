@@ -15,10 +15,6 @@ on:
         description: Product selected for a release or PR rehearsal
         type: string
         default: ''
-      smoke:
-        description: Executable package outputs from the diff planner
-        type: string
-        default: '{}'
       version:
         type: string
         required: true
@@ -70,10 +66,8 @@ jobs:
             .mvn/wrapper/maven-wrapper.properties
             pom.xml
             modules/*/pom.xml
-      - name: Select Maven projects and executable checks
+      - name: Select Maven projects
         id: selection
-        env:
-          SMOKE: ${{ inputs.smoke }}
         shell: bash
         run: |
           selection="$RUNNER_TEMP/package-selection.json"
@@ -81,10 +75,9 @@ jobs:
             python3 "$CONTROLS/products.py" "$PRODUCT" > "$selection"
             python3 "$CONTROLS/check_release_pom.py" "$PRODUCT" "$VERSION"
           else
-            jq -cn --arg package "$MODULE" --argjson smoke "$SMOKE" \
-              '{packages: [$package], smoke: ($smoke | with_entries(select(.key == $package)))}' > "$selection"
+            jq -cn --arg package "$MODULE" '{packages: [$package]}' > "$selection"
           fi
-          jq -er '"projects=" + (.packages | map("modules/" + .) | join(",")), "smoke=" + (.smoke | length | tostring)' \
+          jq -er '"projects=" + (.packages | map("modules/" + .) | join(","))' \
             "$selection" >> "$GITHUB_OUTPUT"
       - name: Test and package the selected Maven projects
         env:
@@ -94,49 +87,23 @@ jobs:
           flags=()
           if [[ -n "$MODULE" ]]; then flags+=(-am); fi
           ./mvnw -B -ntp -pl "$PROJECTS" "${flags[@]}" verify
-      - name: Set up GraalVM for executable checks
-        if: steps.selection.outputs.smoke != '0'
+      - name: Set up GraalVM for independent consumer acceptance
         uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
         with:
           distribution: graalvm
           version: '25.0' # Use Oracle's GDS catalog for the latest GraalVM 25 LTS patch.
           github-token: ${{ github.token }}
-      - name: Run the registered examples on the JVM and as native executables
-        if: steps.selection.outputs.smoke != '0'
-        env:
-          TEMURIN: ${{ steps.jdk.outputs.path }}
-        shell: bash
-        run: |
-          checks="$RUNNER_TEMP/package-selection.json"
-          while IFS= read -r package; do
-            expected=$(jq -er --arg package "$package" '.smoke[$package]' "$checks")
-            jar="modules/$package/target/$package-$VERSION.jar"
-            output=$("$TEMURIN/bin/java" -jar "$jar")
-            test "$output" = "$expected"
-            native-image --no-fallback -jar "$jar" -o "$RUNNER_TEMP/$package"
-            output=$("$RUNNER_TEMP/$package")
-            test "$output" = "$expected"
-          done < <(jq -r '.smoke | keys[]' "$checks")
+      - name: Run independent SDK consumer gates
+        run: python3 eng/ci/run.py --check mxc-consumers --check mxc-jvm-tests --check mxc-aot --check mxc-packaging
       - name: Collect the verified product in Maven repository layout
         if: inputs.product != ''
         run: python3 "$CONTROLS/product_release.py" collect "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate"
       - name: Retain the verified product
-        if: inputs.product != ''
+        if: inputs.product != '' && inputs.release_tag_oid != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: product-${{ inputs.product }}
           path: ${{ runner.temp }}/candidate/
-          if-no-files-found: error
-          retention-days: 14
-          overwrite: true
-      - name: Retain the verified development package
-        if: inputs.module != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package-${{ inputs.module }}
-          path: |
-            modules/${{ inputs.module }}/pom.xml
-            modules/${{ inputs.module }}/target/*.jar
           if-no-files-found: error
           retention-days: 14
           overwrite: true

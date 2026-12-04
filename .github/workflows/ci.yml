@@ -23,66 +23,69 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Check the release product dropdown against the catalog
         run: python3 scripts/ci/sync_product_choices.py --check
-      - name: Test CI planning and release controls
-        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
-      - name: Select affected modules
+      - name: Select checks from the actual Git event
         id: plan
+        run: python3 eng/ci/run.py --github-event --list
+
+  checks:
+    name: Check ${{ matrix.check }}
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).lanes[0] != null
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.plan).lanes }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ fromJSON(needs.plan.outputs.plan).head }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.java
+        with:
+          distribution: temurin
+          java-version: '25'
+          check-latest: true
+          cache: maven
+          cache-dependency-path: |
+            .mvn/wrapper/maven-wrapper.properties
+            pom.xml
+            modules/*/pom.xml
+      - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
+        if: matrix.graalvm
+        with:
+          distribution: graalvm
+          version: '25.0'
+          github-token: ${{ github.token }}
+      - name: Execute the task-owned acceptance driver
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: |
-          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
-            python3 scripts/ci/plan.py --full
-          else
-            git diff --check "$BASE" "$GITHUB_SHA"
-            python3 scripts/ci/plan.py "$BASE" "$GITHUB_SHA"
-          fi
-
-  build:
-    name: Build ${{ matrix.module }}
-    needs: plan
-    if: fromJSON(needs.plan.outputs.plan).modules[0] != null
-    strategy:
-      fail-fast: false
-      matrix:
-        module: ${{ fromJSON(needs.plan.outputs.plan).modules }}
-    uses: ./.github/workflows/build.yml
-    with:
-      module: ${{ matrix.module }}
-      version: ${{ fromJSON(needs.plan.outputs.plan).versions[matrix.module] }}
-      smoke: ${{ toJSON(fromJSON(needs.plan.outputs.plan).smoke) }}
-
-  rehearse:
-    name: Rehearse ${{ matrix.product }} release
-    needs: plan
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON(needs.plan.outputs.plan).products[0] != null
-    strategy:
-      fail-fast: false
-      matrix:
-        product: ${{ fromJSON(needs.plan.outputs.plan).products }}
-    uses: ./.github/workflows/build.yml
-    with:
-      product: ${{ matrix.product }}
-      # This preview version exists only in the rehearsal checkout and CI artifacts.
-      version: ${{ format('0.0.{0}', github.run_number) }}
+          CHECK: ${{ matrix.check }}
+        run: python3 eng/ci/run.py --check "$CHECK"
 
   security:
     needs: plan
     uses: ./.github/workflows/security.yml
     with:
-      analyze: ${{ fromJSON(needs.plan.outputs.plan).modules[0] != null }}
+      analyze: ${{ fromJSON(needs.plan.outputs.plan).codeql_languages[0] != null }}
+      languages: ${{ toJSON(fromJSON(needs.plan.outputs.plan).codeql_languages) }}
+      commit: ${{ fromJSON(needs.plan.outputs.plan).head }}
     permissions:
       contents: read
       pull-requests: read
       security-events: write
 
   verification:
-    # Rulesets match the job name. A push on a PR head must have its own context.
+    # Rulesets match the job name. Pushes retain a separate check context.
     name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'CI / Verification' || 'Branch verification' }}
-    needs: [plan, build, rehearse, security]
+    needs: [plan, checks, security]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -93,10 +96,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: |
+            eng/ci
+            scripts/ci
       - name: Verify every planned check for this run
         env:
           GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
-        run: python3 scripts/ci/verification.py
+        run: python3 eng/ci/verification.py
