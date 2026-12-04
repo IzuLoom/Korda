@@ -47,11 +47,15 @@ def main():
     parser.add_argument("--target", default="mxc")
     parser.add_argument("--machine", choices=sorted(MACHINES), help="execute one declared matching-host lane with --check")
     parser.add_argument("--list", action="store_true", help="print the committed change plan without executing it")
+    parser.add_argument("--prepare", action="store_true", help="provision pinned build inputs before the normal prerequisite checks")
+    parser.add_argument("--install-system", action="store_true", help="allow normal signed distribution package installation with --prepare")
     args = parser.parse_args()
     if not any((args.check, args.all, args.github_event, args.event)):
         parser.error("select --check, --all, --github-event or --event")
     if args.machine and not args.check:
         parser.error("--machine requires an explicit --check")
+    if args.install_system and not args.prepare:
+        parser.error("--install-system requires --prepare")
     try:
         if args.check or args.all:
             names = list(dict.fromkeys(args.check or CHECKS))
@@ -83,7 +87,8 @@ def main():
             if args.list:
                 return 0
             execution = [(lane["check"], lane["machine"]) for lane in result["lanes"]]
-        results = {(name, machine): execute(name, machine=machine) for name, machine in execution}
+        preparation = {"prepare_inputs": True, "install_system": args.install_system} if args.prepare else {}
+        results = {(name, machine): execute(name, machine=machine, **preparation) for name, machine in execution}
         return 1 if 1 in results.values() else (2 if 2 in results.values() else 0)
     except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         print(f"FAILED CI planning: {exc}", file=sys.stderr)

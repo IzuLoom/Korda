@@ -1,7 +1,7 @@
 """Canonical MXC check names, source ownership and dependency impact.
 
-Inputs: Plan 8e85b9db26627b55f848b61522680a04bfce6f79 and
-Design 302002758edd3a49a0dff7180820f0382f74d96f, C07 revision 2.
+Inputs: Plan aaef7b580f8202fb1ba6619429fca12c97d5403e and
+Design 5b55507403c5e32da17297d1091e66e4185b5b49, C07 revision 3.
 The literal tables can be read safely from either committed side of a diff;
 old rules continue to protect surviving consumers after deletion or renaming.
 """
@@ -384,7 +384,23 @@ PATH_RULES = [('pom.xml', ['mxc-foundation']),
  ('eng/generate/abi/', ['mxc-native-build']),
  ('modules/mxc/src/main/resources/META-INF/korda-mxc/', ['mxc-loader', 'mxc-packaging'])]
 
+# Plan fixes these identities independently of the editable dependency and
+# ownership tables. Removing a handler and its registry entry must fail before
+# old/new impact closures can discard the removed check.
+REQUIRED_CHECKS = frozenset({
+    "mxc-abi-generator", "mxc-aot", "mxc-api", "mxc-async", "mxc-ci",
+    "mxc-compatibility", "mxc-consumer-docs", "mxc-consumers", "mxc-container",
+    "mxc-dev", "mxc-errors", "mxc-foundation", "mxc-jvm-tests", "mxc-linux-tests",
+    "mxc-loader", "mxc-native-build", "mxc-ownership", "mxc-packaging",
+    "mxc-performance", "mxc-platform", "mxc-policy", "mxc-process", "mxc-pty",
+    "mxc-release-acceptance", "mxc-review", "mxc-schema", "mxc-security-tests",
+    "mxc-streams", "mxc-telemetry",
+})
+
 BOOTSTRAP_CHECKS = {"mxc-foundation", "mxc-ci"}
+# These remain explicit fail-closed commands. Their final evidence consumes the
+# integrated component results, so ordinary source PRs cannot preaccept them.
+POST_INTEGRATION_CHECKS = {"mxc-review", "mxc-release-acceptance"}
 FOUNDATION_FILES = {
     "pom.xml", "modules/mxc/pom.xml", "mvnw", "mvnw.cmd", "products.json",
     "modules/mxc/src/main/java/module-info.java",
@@ -434,6 +450,11 @@ def read_registry(revision):
     if (not isinstance(checks, dict) or not isinstance(rules, list)
             or not isinstance(machines, dict) or not isinstance(backends, dict)):
         raise ValueError("The committed CI registry must contain literal check and path tables")
+    if set(checks) != REQUIRED_CHECKS:
+        missing = sorted(REQUIRED_CHECKS - checks.keys())
+        unknown = sorted(checks.keys() - REQUIRED_CHECKS)
+        raise ValueError(f"The committed CI registry must retain all 29 Plan check identities; "
+                         f"missing={missing}, unknown={unknown}")
     for name, spec in checks.items():
         if not name.startswith("mxc-") or not isinstance(spec, dict):
             raise ValueError("Invalid registered MXC check")
@@ -509,6 +530,51 @@ def bootstrap_change(changed, before_files, head_files):
     # Any real component in either tree, including a deleted driver, disables it.
     return (not any(real_component(path) for path in before_files | head_files)
             and all(bootstrap_path(path, head_files) for path in changed))
+
+
+def component_inputs(files, checks, rules):
+    """Find actual committed inputs without treating shared scaffolding as SDKs."""
+    inputs = {name: set() for name in checks}
+    for name, spec in checks.items():
+        if spec["driver"] in files:
+            inputs[name].add(spec["driver"])
+    for path in files:
+        if (not real_component(path)
+                and not path.startswith(("docs/consumers/", "docs/reviews/", "docs/releases/", "upstream/"))):
+            continue
+        for pattern, owners in rules:
+            if matches(path, pattern):
+                for owner in owners:
+                    if owner in inputs:
+                        inputs[owner].add(path)
+    return {name: sorted(paths) for name, paths in inputs.items()}
+
+
+def integration_deferred(selected, roots, changed, before_files, head_files, previous, current, previous_rules, current_rules):
+    """Keep every actual consumer required; record future and formal stages."""
+    old_inputs = component_inputs(before_files, previous, previous_rules)
+    new_inputs = component_inputs(head_files, current, current_rules)
+    present = BOOTSTRAP_CHECKS | {name for name in current if old_inputs.get(name) or new_inputs.get(name)}
+    unknown = any(not documentation(path) and not any(matches(path, pattern)
+                  for pattern, _ in previous_rules + current_rules) for path in changed)
+    deferred = {}
+    evidence = {name: {"before_inputs": old_inputs.get(name, []), "head_inputs": new_inputs.get(name, []),
+                      "direct_owner_changed": name in roots,
+                      "before_rules": sorted(pattern for pattern, owners in previous_rules if name in owners),
+                      "head_rules": sorted(pattern for pattern, owners in current_rules if name in owners),
+                      "stage": "required_integration"} for name in sorted(selected)}
+    for name in sorted(selected):
+        if name in POST_INTEGRATION_CHECKS:
+            old_driver = previous.get(name, {}).get("driver")
+            new_driver = current[name]["driver"]
+            if old_driver in before_files and new_driver not in head_files:
+                continue  # Deleting or moving a required handler never hides it.
+            deferred[name] = "not_run: formal post-integration acceptance; explicit --check/--all still required"
+            evidence[name]["stage"] = "formal_post_integration"
+        elif name not in present and name not in roots and not unknown:
+            deferred[name] = "not_run: future component has no owned source, tests or driver in either committed tree"
+            evidence[name]["stage"] = "future_absent_in_both_trees"
+    return deferred, evidence
 
 
 def reviewed_java_metadata(revision, head_files):
