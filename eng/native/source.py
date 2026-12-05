@@ -5,8 +5,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 PINS = json.loads((Path(__file__).with_name("pins.json")).read_text())
@@ -114,12 +117,31 @@ def verify_source(source: Path) -> dict:
 
 def effective_version() -> str:
     """Read Maven's effective model, including a disposable candidate stamp."""
-    value = command([str(ROOT / "mvnw"), *shlex.split(os.environ.get("MXC_MAVEN_ARGS", "")),
-                     "-q", "-f", str(ROOT / "modules/mxc/pom.xml"),
-                     "org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate",
-                     "-Dexpression=project.version", "-DforceStdout"])
-    import re
-    value = re.sub(r"\x1b\[[0-9;]*m", "", value).strip()
+    # Help 3.5.1 EvaluateMojo resolves the literal prefix "help:evaluate" a
+    # second time, even after a fully qualified invocation. EffectivePomMojo
+    # serializes Maven's actual model without that unrelated metadata lookup.
+    with tempfile.TemporaryDirectory(prefix="korda-mxc-effective-pom-") as temporary:
+        output = Path(temporary) / "effective-pom.xml"
+        command([str(ROOT / "mvnw"), *shlex.split(os.environ.get("MXC_MAVEN_ARGS", "")),
+                 "-q", "-N", "-f", str(ROOT / "modules/mxc/pom.xml"),
+                 "org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom",
+                 "-Doutput=" + str(output)], cwd=ROOT)
+        try:
+            model = ET.parse(output).getroot()
+        except (OSError, ET.ParseError) as error:
+            raise RuntimeError("Maven did not produce a valid effective product POM") from error
+    namespace = "{http://maven.apache.org/POM/4.0.0}"
+    if model.tag != namespace + "project":
+        raise RuntimeError("Maven effective POM is not a single product model")
+    coordinates = {}
+    for name in ("groupId", "artifactId", "version"):
+        entries = model.findall(namespace + name)
+        if len(entries) != 1 or not entries[0].text:
+            raise RuntimeError("Maven effective product POM has missing or ambiguous " + name)
+        coordinates[name] = entries[0].text.strip()
+    if (coordinates["groupId"], coordinates["artifactId"]) != ("io.github.izuloom.korda", "mxc"):
+        raise RuntimeError("Maven effective POM belongs to a different product")
+    value = coordinates["version"]
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,255}", value):
         raise RuntimeError(f"Maven returned an invalid effective product version: {value!r}")
     return value

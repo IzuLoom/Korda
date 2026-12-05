@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import shlex
 import struct
+import sys
 import tempfile
 
 from build import compiler_environment, verify_runtime
@@ -24,6 +25,7 @@ def rejected(operation, label: str) -> None:
 
 
 def producer_rejections(output: Path, source: Path) -> None:
+    print(command([sys.executable, str(Path(__file__).with_name("effective_pom.py"))]).strip())
     for name in ("RUSTC", "CARGO_BUILD_RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
                  "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "RUSTC_BOOTSTRAP",
                  "HOST_CFLAGS", "TARGET_CFLAGS", "HOST_CXXFLAGS", "TARGET_CXXFLAGS",
