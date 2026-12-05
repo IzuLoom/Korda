@@ -1,0 +1,13 @@
+{
+  "read": {"returnType":"long","parameterTypes":["int","void*","size_t"],"options":{"captureCallState":true}},
+  "write": {"returnType":"long","parameterTypes":["int","void*","size_t"],"options":{"captureCallState":true}},
+  "poll": {"returnType":"int","parameterTypes":["void*","long","int"],"options":{"captureCallState":true}},
+  "fcntl": {"returnType":"int","parameterTypes":["int","int","int"],"options":{"captureCallState":true,"firstVariadicArg":2}},
+  "sigemptyset": {"returnType":"int","parameterTypes":["void*"],"options":{"captureCallState":true}},
+  "sigaddset": {"returnType":"int","parameterTypes":["void*","int"],"options":{"captureCallState":true}},
+  "sigpending": {"returnType":"int","parameterTypes":["void*"],"options":{"captureCallState":true}},
+  "sigismember": {"returnType":"int","parameterTypes":["void*","int"],"options":{"captureCallState":true}},
+  "pthread_sigmask": {"returnType":"int","parameterTypes":["int","void*","void*"]},
+  "sigtimedwait": {"returnType":"int","parameterTypes":["void*","void*","void*"],"options":{"captureCallState":true}},
+  "geteuid": {"returnType":"int","parameterTypes":[]}
+}
