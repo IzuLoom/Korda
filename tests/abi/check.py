@@ -17,6 +17,7 @@ from source import PINS, command, source_root
 from build import build
 from elf import inspect_elf
 from layout import native_layout_probe
+from metadata import validate_metadata, generated_options
 
 SPEC = importlib.util.spec_from_file_location("abi_generator", ROOT / "eng/generate/abi/generate.py")
 GEN = importlib.util.module_from_spec(SPEC)
@@ -108,17 +109,91 @@ def rejection_cases(header: str, preprocessed: str, abi: dict, raw: dict) -> Non
     print("ABI drift controls passed: generated C/Java shapes, unique manifest inventory and authoritative callback signature")
 
 
-def java_probe(output: Path, generated: Path, abi: dict, library: Path) -> None:
+def metadata_rejections(inventory: dict, abi: dict, source: str) -> None:
+    def rejected(changed, name):
+        try:
+            validate_metadata(changed, abi)
+        except ValueError as failure:
+            if name.startswith("union") and not str(failure).startswith("Foreign registrations"):
+                raise AssertionError("Union-only mutation failed an unrelated metadata check") from failure
+            return
+        raise AssertionError("AOT metadata drift was wrongly accepted: " + name)
+    for name in ("return", "arity", "mxc-options", "posix-capture", "posix-variadic",
+                 "posix-capture-type", "posix-variadic-type", "union-capture-type",
+                 "union-variadic-type", "union", "callback"):
+        # Match the emitted JSON: the generator's in-memory dictionaries can
+        # alias function/POSIX entries to the deduplicated registration union.
+        changed = json.loads(json.dumps(inventory))
+        if name == "return":
+            changed["functions"]["mxc_run_json"]["returnType"] = "long"
+        elif name == "arity":
+            changed["functions"]["mxc_run_json"]["parameterTypes"].append("int")
+        elif name == "mxc-options":
+            changed["functions"]["mxc_run_json"]["options"] = {"captureCallState": True}
+        elif name == "posix-capture":
+            changed["posix"]["read"].pop("options")
+        elif name == "posix-variadic":
+            changed["posix"]["fcntl"]["options"].pop("firstVariadicArg")
+        elif name == "posix-capture-type":
+            changed["posix"]["read"]["options"]["captureCallState"] = 1
+        elif name == "posix-variadic-type":
+            changed["posix"]["fcntl"]["options"]["firstVariadicArg"] = 2.0
+        elif name == "union-capture-type":
+            next(row for row in changed["foreign"]["downcalls"]
+                 if row.get("options", {}).get("captureCallState") is True)["options"]["captureCallState"] = 1
+        elif name == "union-variadic-type":
+            next(row for row in changed["foreign"]["downcalls"]
+                 if "firstVariadicArg" in row.get("options", {}))["options"]["firstVariadicArg"] = 2.0
+        elif name == "union":
+            changed["foreign"]["downcalls"].pop()
+        else:
+            changed["consentCallback"]["returnType"] = "long"
+        rejected(changed, name)
+    changed = source.replace("downcallHandle(ADDR, DESC)",
+                             "downcallHandle(ADDR, DESC, Linker.Option.critical(false))", 1)
+    if changed == source:
+        raise AssertionError("Generated-option mutation did not change its target")
+    try:
+        generated_options(changed)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("A changed generated linker option was wrongly accepted")
+    print("AOT metadata controls: independent 48-function/11-POSIX/callback/option union and twelve negatives passed")
+
+
+def java_probe(output: Path, generated: Path, abi: dict, library: Path, inventory: dict) -> None:
     body = ["package " + GEN.PACKAGE + ";", "import java.lang.foreign.*;", "import java.lang.reflect.Modifier;",
             "@SuppressWarnings(\"restricted\")", "public final class AbiProbe {",
             "  private static void require(boolean condition) { if (!condition) throw new AssertionError(); }",
-            "  public static void main(String[] args) {",
+            "  private static MemoryLayout plain(MemoryLayout value) {",
+            "    return (value instanceof AddressLayout address ? address.withoutTargetLayout() : value).withoutName();",
+            "  }",
+            "  private static FunctionDescriptor plain(FunctionDescriptor value) {",
+            "    MemoryLayout[] parameters = value.argumentLayouts().stream().map(AbiProbe::plain).toArray(MemoryLayout[]::new);",
+            "    return value.returnLayout().map(result -> FunctionDescriptor.of(plain(result), parameters)).orElseGet(() -> FunctionDescriptor.ofVoid(parameters));",
+            "  }",
+            "  private static FunctionDescriptor metadata(String result, String... parameters) {",
+            "    var layouts = Linker.nativeLinker().canonicalLayouts();",
+            "    MemoryLayout[] arguments = java.util.Arrays.stream(parameters).map(name -> plain(layouts.get(name))).toArray(MemoryLayout[]::new);",
+            '    return result.equals("void") ? FunctionDescriptor.ofVoid(arguments) : FunctionDescriptor.of(plain(layouts.get(result)), arguments);',
+            "  }",
+            "  private static void checkMetadata(String name, FunctionDescriptor expected) throws ReflectiveOperationException {",
+            '    if (!plain(NativeGateway.descriptor(name)).equals(expected)) throw new AssertionError("ABI metadata mismatch: " + name);',
+            "    require(NativeGateway.handle(name).type().equals(expected.toMethodType()));",
+            "    var wrapper = NativeGateway.class.getMethod(name, expected.toMethodType().parameterArray());",
+            "    require(wrapper.getReturnType().equals(expected.toMethodType().returnType()) && Modifier.isStatic(wrapper.getModifiers()));",
+            "  }",
+            "  public static void main(String[] args) throws ReflectiveOperationException {",
             "    require(AbiProbe.class.getModule().isNativeAccessEnabled());"]
     for entry in abi["entries"]:
         name = entry["id"]
         if entry["kind"] == "function" and entry["required_in_linux_runtime"]:
             body.append(f'    require(NativeGateway.handle("{name}") != null);')
             body.append(f'    require(NativeGateway.handle("{name}").type().equals(NativeGateway.descriptor("{name}").toMethodType()));')
+            row = inventory["functions"][name]
+            arguments = ", ".join(json.dumps(value) for value in [row["returnType"], *row["parameterTypes"]])
+            body.append(f'    checkMetadata("{name}", metadata({arguments}));')
         elif entry["kind"] == "constant":
             body.append(f'    require(NativeGateway.constant("{name}") == {entry["value"]});')
         elif entry["kind"] == "repr_c_struct":
@@ -132,6 +207,16 @@ def java_probe(output: Path, generated: Path, abi: dict, library: Path) -> None:
              '    require(!Modifier.isPublic(MxcAbi$shared.class.getModifiers()));',
              '    require(!Modifier.isPublic(MxcTelemetryConsentPresenter.class.getModifiers()));',
              '    require(NativeGateway.consentDescriptor().equals(FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS)));',
+             '    require(plain(NativeGateway.consentDescriptor()).equals(metadata("int", "void*", "void*")));',
+             '    for (FunctionDescriptor wrong : new FunctionDescriptor[] {metadata("long", "void*", "int", "void*"), metadata("int", "void*", "int")}) {',
+             '      boolean refused = false;',
+             '      try { checkMetadata("mxc_run_json", wrong); } catch (AssertionError failure) {',
+             '        if (!failure.getMessage().startsWith("ABI metadata mismatch: ")) throw failure;',
+             '        refused = true;',
+             '      }',
+             '      require(refused);',
+             '    }',
+             '    System.out.println("ABI metadata: all 48 actual descriptors/handles/gateway carriers match; two compiled drift controls passed");',
              '    require(NativeGateway.mxc_version().reinterpret(32).getString(0).equals("1.1.0"));',
              '    for (int iteration = 0; iteration < 256; iteration++) {',
              '      try (Arena arena = Arena.ofConfined()) {',
@@ -180,6 +265,10 @@ def main() -> int:
         preprocessed = command([os.environ.get("CC", "cc"), "-E", "-P", "-D__linux__", str(native / "mxc.h")])
         raw = {p.name: p.read_text() for p in (native / "jextract-raw" / GEN.PACKAGE.replace(".", "/")).glob("*.java")}
         rejection_cases(header, preprocessed, abi, raw)
+        validate_metadata(first, abi)
+        generated_source = (generated / GEN.PACKAGE.replace(".", "/") / "MxcAbi.java").read_text()
+        generated_options(generated_source)
+        metadata_rejections(first, abi, generated_source)
         runtime = {"x86_64": "linux-x86_64", "aarch64": "linux-aarch64"}.get(platform.machine())
         if runtime is None or platform.system() != "Linux":
             raise RuntimeError("ABI conformance requires a matching Linux x86_64 or AArch64 CPU")
@@ -197,7 +286,7 @@ def main() -> int:
             library = target / PINS["targets"][runtime] / "release/libmxc_ffi.so"
         inspect_elf(library, runtime, abi)
         native_layout_probes(output, native / "mxc.h", abi, library)
-        java_probe(output, generated, abi, library)
+        java_probe(output, generated, abi, library, first)
         print("ABI conformance passed on " + runtime + "; other CPU execution is a separate gate")
         return 0
     except (AssertionError, OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
