@@ -1,0 +1,9 @@
+{
+  "cbindgen": "0.29.4",
+  "jextract": {
+    "version": "25-jextract+2-4",
+    "url": "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_linux-x64_bin.tar.gz",
+    "sha256": "d0cc481abc1adb16fb9514e1c5e0bfc08d38c29228bece667fb5054ceaffaa42",
+    "outputClassCount": 8
+  }
+}
