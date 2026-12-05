@@ -14,6 +14,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "eng/native"))
 from source import PINS, command, source_root
+from build import build
 from elf import inspect_elf
 from layout import native_layout_probe
 
@@ -182,7 +183,18 @@ def main() -> int:
         runtime = {"x86_64": "linux-x86_64", "aarch64": "linux-aarch64"}.get(platform.machine())
         if runtime is None or platform.system() != "Linux":
             raise RuntimeError("ABI conformance requires a matching Linux x86_64 or AArch64 CPU")
-        library = Path(os.environ.get("MXC_NATIVE_LIBRARY", ROOT / "target/native-build" / runtime / PINS["targets"][runtime] / "release/libmxc_ffi.so")).resolve()
+        explicit_library = os.environ.get("MXC_NATIVE_LIBRARY")
+        if explicit_library:
+            # An explicit local input must already be a real matching build;
+            # the layout probe below also needs its adjacent Rust dependencies.
+            library = Path(explicit_library).resolve()
+        else:
+            # Matrix jobs have independent filesystems. Build with the already
+            # integrated native producer instead of assuming another job left
+            # its library and Rust layout-probe dependencies in this checkout.
+            target = Path(os.environ.get("MXC_NATIVE_TARGET_DIR", ROOT / "target/native-build" / runtime)).resolve()
+            build(source, runtime, target, output / "native-runtime")
+            library = target / PINS["targets"][runtime] / "release/libmxc_ffi.so"
         inspect_elf(library, runtime, abi)
         native_layout_probes(output, native / "mxc.h", abi, library)
         java_probe(output, generated, abi, library)
