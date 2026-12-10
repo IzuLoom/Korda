@@ -177,6 +177,7 @@ def hosted_backend_blockers(requested, lxc_blocker=None):
             print(f"Host probe {command[0]} timed out; the real test will run", file=sys.stderr, flush=True)
             return False
         if result.returncode == 0:
+            print(f"Host prerequisite {profile}: {command[0]} exited 0", flush=True)
             return True
         diagnostic = result.stderr + "\n" + result.stdout
         if log is not None and log.is_file():
