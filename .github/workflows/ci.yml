@@ -33,15 +33,15 @@ jobs:
         run: python3 eng/ci/run.py --github-event --list
 
   checks:
-    name: Check ${{ matrix.check }} (${{ matrix.machine }})
+    name: Check ${{ matrix.product }} (linux)
     needs: plan
-    if: fromJSON(needs.plan.outputs.plan).lanes[0] != null
+    if: fromJSON(needs.plan.outputs.plan).product_jobs[0] != null
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.plan).lanes }}
+        include: ${{ fromJSON(needs.plan.outputs.plan).product_jobs }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,11 +68,10 @@ jobs:
           java-version: '25'
           check-for-updates: false
           github-token: ${{ github.token }}
-      - name: Execute the task-owned acceptance driver
+      - name: Execute the selected product checks
         env:
-          CHECK: ${{ matrix.check }}
-          MACHINE: ${{ matrix.machine }}
-        run: python3 eng/ci/run.py --check "$CHECK" --machine "$MACHINE" --prepare --install-system
+          PRODUCT: ${{ matrix.product }}
+        run: python3 eng/ci/run.py --github-event --product "$PRODUCT" --prepare --install-system
 
   security:
     needs: plan

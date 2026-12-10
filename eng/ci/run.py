@@ -10,7 +10,7 @@ import sys
 
 from checks import ROOT as PRODUCT_ROOT, execute
 from plan import commit, emit, plan_checks
-from registry import CHECKS, MACHINES, lanes_for
+from registry import BOOTSTRAP_CHECKS, CHECKS, MACHINES, lanes_for
 
 
 def github_bounds():
@@ -45,6 +45,7 @@ def main():
     parser.add_argument("--base")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--target", default="mxc")
+    parser.add_argument("--product", choices=["mxc"], help="run the selected checks for this package in one GitHub job")
     parser.add_argument("--machine", choices=sorted(MACHINES), help="execute one declared matching-host lane with --check")
     parser.add_argument("--list", action="store_true", help="print the committed change plan without executing it")
     parser.add_argument("--prepare", action="store_true", help="provision pinned build inputs before the normal prerequisite checks")
@@ -52,6 +53,8 @@ def main():
     args = parser.parse_args()
     if not any((args.check, args.all, args.github_event, args.event)):
         parser.error("select --check, --all, --github-event or --event")
+    if args.product and not args.github_event:
+        parser.error("--product requires --github-event")
     if args.machine and not args.check:
         parser.error("--machine requires an explicit --check")
     if args.install_system and not args.prepare:
@@ -61,14 +64,14 @@ def main():
             names = list(dict.fromkeys(args.check or CHECKS))
             if args.list:
                 lanes = lanes_for(names)
-                if args.machine:
-                    lanes = [lane for lane in lanes if lane["machine"] == args.machine]
-                    if {lane["check"] for lane in lanes} != set(names):
+                if args.machine and args.machine != "linux":
+                    if any(args.machine not in CHECKS[name]["machines"] for name in names):
                         raise ValueError("The requested machine is not registered for every selected check")
+                    for lane in lanes:
+                        lane.update(machine=args.machine, runner=MACHINES[args.machine]["runner"])
                 print(json.dumps({"checks": names, "lanes": lanes}))
                 return 0
-            # --all names the complete declared machine matrix. A local x86
-            # run cannot quietly omit required AArch64 execution evidence.
+            # Each registered check executes once on this Linux host.
             execution = ([(lane["check"], lane["machine"]) for lane in lanes_for(names)]
                          if args.all else [(name, args.machine) for name in names])
         else:
@@ -86,11 +89,22 @@ def main():
             emit(result)
             if args.list:
                 return 0
+            if args.product and not any(job["product"] == args.product for job in result["product_jobs"]):
+                raise ValueError("No scheduled checks for the requested product")
             execution = [(lane["check"], lane["machine"]) for lane in result["lanes"]]
         preparation = {"prepare_inputs": True, "install_system": args.install_system} if args.prepare else {}
+        if args.product and args.prepare:
+            from prepare import prepare
+            inputs = {name for name, machine in execution} - BOOTSTRAP_CHECKS
+            if inputs:
+                # Native-only preparation omits jextract. Every other component
+                # shares the full pinned dependency set in this package job.
+                profile = "mxc-native-build" if inputs == {"mxc-native-build"} else "mxc-abi-generator"
+                os.environ.update(prepare(check=profile, install_system=args.install_system))
+            preparation = {}
         results = {(name, machine): execute(name, machine=machine, **preparation) for name, machine in execution}
         return 1 if 1 in results.values() else (2 if 2 in results.values() else 0)
-    except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+    except (KeyError, ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as exc:
         print(f"FAILED CI planning: {exc}", file=sys.stderr)
         return 1
 

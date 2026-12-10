@@ -34,7 +34,7 @@ def command_for(name, root=ROOT):
 
 def selected_machine(name, requested=None):
     profiles = CHECKS[name]["machines"]
-    if requested is not None:
+    if requested is not None and requested != "linux":
         if requested not in profiles:
             raise ValueError(f"Machine {requested} is not registered for {name}")
         return requested
