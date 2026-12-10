@@ -13,7 +13,8 @@ from pathlib import PurePosixPath
 from products import documentation, git, paths
 
 MACHINES = {
-    "linux": {"runner": "ubuntu-24.04", "system": "Linux"},
+    # The ordinary package job exercises PTYs with Ubuntu's LXC 6.0.6 complete-write fix.
+    "linux": {"runner": "ubuntu-26.04", "system": "Linux"},
     "linux-x86_64": {"runner": "ubuntu-24.04", "system": "Linux", "cpu": "x86_64",
                      "libc": "glibc", "openssl_major": 3},
     "linux-aarch64": {"runner": "ubuntu-24.04-arm", "system": "Linux", "cpu": "aarch64",

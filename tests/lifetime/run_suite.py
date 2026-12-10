@@ -276,6 +276,15 @@ def run_suite(name, *, native_image=False, backend=None):
     if name not in BACKEND_SUITES or independent:
         execute(command, environment=environment)
         return 0
+    if name == "pty":
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as pipe, os.fdopen(writer, "wb"):
+            capacity = fcntl.fcntl(pipe, fcntl.F_GETPIPE_SZ)
+        # Upstream creates the bridge with pipe2 and leaves the capacity unchanged.
+        # A user over the Linux pipe soft limit can temporarily receive a smaller pipe.
+        burst = 2 * max(capacity, 16 * os.sysconf("SC_PAGE_SIZE"))
+        environment["MXC_TEST_PTY_BURST_BYTES"] = str(burst)
+        print(f"Host default anonymous pipe capacity: {capacity} bytes; PTY burst: {burst} bytes", flush=True)
     blocked = []
     for profile in profiles:
         reason = backend_precondition(profile)

@@ -267,3 +267,12 @@ reader/sink errors as EOF without native diagnostics, so a complete-looking
 stream cannot certify every terminal byte was delivered. Closing PTY input
 requests canonical-mode VEOF; raw-mode applications need their own completion
 protocol and are not promised terminal EOF.
+
+LXC can also lose bytes before they reach the MXC bridge. With Ubuntu's
+`1:5.0.3-2ubuntu7.3` package, a child writing 24,576 bytes exited successfully
+after the LXC terminal relay discarded part of a short write. The SDK and the
+upstream C ABI both observed early EOF. For workloads that require complete
+PTY output, use an LXC package containing the terminal write-loop fix. Debian
+13's `1:6.0.4-4+deb13u4` backport delivered every byte in the same test.
+[LXC fix](https://github.com/lxc/lxc/commit/b964611b3f2453c9cc5027c0211caba6f92f1071) ·
+[Debian backport](https://sources.debian.org/patches/lxc/1%3A6.0.4-4%2Bdeb13u4/0105-cherry-pick-fix-heavy-io-pts.patch/)

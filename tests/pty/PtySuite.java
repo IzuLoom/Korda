@@ -7,7 +7,10 @@ import io.github.izuloom.korda.mxc.*;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.HexFormat;
 
 /** Actual native PTY merged output, resize and slow post-exit bridge draining. */
 public final class PtySuite {
@@ -33,16 +36,29 @@ public final class PtySuite {
                 check(child.waitFor().exitCode() == 0 && text.contains("40 100") && text.contains("stdout") && text.contains("stderr"),
                         "Native PTY dimensions and merged stdout/stderr reach the child and reader");
             }
-            try (MxcPtyProcess child = client.spawnPty(request("/usr/bin/head -c 24576 /dev/zero"), new PtySize(80,24))) {
-                InputStream output = child.stdout().orElseThrow();
-                Thread.sleep(1500); // Longer than the upstream bridge's one-second finalization cutoff.
-                byte[] bytes = output.readAllBytes();
-                check(bytes.length == 24576 && child.waitFor().exitCode() == 0,
-                        "Slow PTY reader drains all output before native wait/free; no one-second bridge truncation");
-            }
+            slowReader(client, 24576);
+            slowReader(client, Integer.parseInt(System.getenv("MXC_TEST_PTY_BURST_BYTES")));
         }
         drainTimeout();
         passed("Actual SDK PTY merged IO, resize and drain barrier");
+    }
+
+    private static void slowReader(Mxc client, int expected) throws Exception {
+        try (MxcPtyProcess child = client.spawnPty(request("/usr/bin/head -c " + expected + " /dev/zero"), new PtySize(80, 24))) {
+            InputStream output = child.stdout().orElseThrow();
+            Thread.sleep(1500); // Longer than the upstream bridge's one-second finalization cutoff.
+            byte[] bytes = output.readAllBytes();
+            WaitResult outcome = child.waitFor();
+            int mismatch = Arrays.mismatch(new byte[expected], bytes);
+            int offset = Math.max(0, mismatch);
+            String preview = new String(bytes, offset, Math.min(bytes.length - offset, 80),
+                    StandardCharsets.ISO_8859_1).replaceAll("[^ -~]", ".");
+            String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            System.out.println("Slow PTY reader after EOF: exit=" + outcome.exitCode() + ", timedOut=" + outcome.timedOut()
+                    + ", reason=" + outcome.reason() + ", received=" + bytes.length + "/" + expected + ", sha256=" + digest
+                    + ", firstMismatch=" + mismatch + ", mergedOutputAtMismatch=" + (mismatch < 0 ? "" : preview));
+            check(outcome.succeeded() && mismatch < 0, "Slow PTY reader must receive all " + expected + " NUL bytes and exit successfully");
+        }
     }
 
     private static void drainTimeout() throws Exception {

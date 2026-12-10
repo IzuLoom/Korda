@@ -152,7 +152,7 @@ class RoutingTests(unittest.TestCase):
         for name in ("mxc-native-build", "mxc-loader", "mxc-jvm-tests", "mxc-aot"):
             lanes = [lane for lane in result["lanes"] if lane["check"] == name]
             self.assertEqual({"linux"}, {lane["machine"] for lane in lanes})
-            self.assertEqual({"ubuntu-24.04"}, {lane["runner"] for lane in lanes})
+            self.assertEqual({"ubuntu-26.04"}, {lane["runner"] for lane in lanes})
             if name in {"mxc-jvm-tests", "mxc-aot"}:
                 self.assertTrue(all(lane["same_main_jar"] for lane in lanes))
             else:
