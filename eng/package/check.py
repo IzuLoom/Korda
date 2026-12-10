@@ -7,15 +7,33 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
+from candidate_identity import verify_candidate
 from inventory import inspect
 from maven_sbom import generate
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/api"))
 from support import sdk
+
+
+def check_sbom(jar, pom, version):
+    # Maven plugins may write relative to the POM. Keep the frozen artifact directory read-only.
+    with TemporaryDirectory(prefix="korda-mxc-sbom-") as directory:
+        model = Path(directory) / "pom.xml"
+        shutil.copyfile(pom, model)
+        verify_candidate(jar, pom=model, version=version)
+        original = generate(model, destination=model.parent / "first").read_bytes()
+        subject = json.loads(original)["metadata"]["component"]
+        if (subject.get("group"), subject["name"], subject["version"]) != (
+                "io.github.izuloom.korda", "mxc", version):
+            raise AssertionError("Candidate and Maven SBOM must belong to the same effective product POM version")
+        if generate(model, destination=model.parent / "second").read_bytes() != original:
+            raise AssertionError("Java SBOM regeneration is not byte deterministic")
 
 
 def main():
@@ -31,14 +49,7 @@ def main():
         if not pom.is_file():
             pom = ROOT / "modules/mxc/pom.xml"
     inventory = inspect(jar, pom, classpath)
-    first = generate()
-    subject = json.loads(first.read_text())["metadata"]["component"]
-    if (subject.get("group"), subject["name"], subject["version"]) != (
-            "io.github.izuloom.korda", "mxc", inventory["sdkVersion"]):
-        raise AssertionError("Candidate and Maven SBOM must belong to the same effective product POM version")
-    original = first.read_bytes()
-    if generate().read_bytes() != original:
-        raise AssertionError("Java SBOM regeneration is not byte deterministic")
+    check_sbom(jar, pom, inventory["sdkVersion"])
     environment = dict(os.environ, MXC_CANDIDATE_JAR=str(jar), MXC_CANDIDATE_POM=str(pom))
     environment.setdefault("MXC_CANDIDATE_VERSION", inventory["sdkVersion"])
     environment.setdefault("MXC_CANDIDATE_SHA256", inventory["jarSha256"])

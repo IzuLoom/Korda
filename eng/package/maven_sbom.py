@@ -17,17 +17,16 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def generate():
-    model = ET.parse(ROOT / "modules/mxc/pom.xml").getroot()
+def generate(pom=ROOT / "modules/mxc/pom.xml", *, destination=ROOT / "target/release/sbom"):
+    model = ET.parse(pom).getroot()
     ns = {"m": "http://maven.apache.org/POM/4.0.0"}
     if any(dependency.findtext("m:scope", namespaces=ns) == "system"
            for dependency in model.findall("m:dependencies/m:dependency", ns)):
         raise AssertionError("A real system dependency cannot be silently excluded from the production SBOM")
-    destination = ROOT / "target/release/sbom"
     destination.mkdir(parents=True, exist_ok=True)
     dependency_path = destination / "maven-classpath.txt"
     command = [str(ROOT / "mvnw"), "-B", "-ntp", *shlex.split(os.environ.get("MXC_MAVEN_ARGS", "")),
-               "-f", str(ROOT / "modules/mxc/pom.xml"), "org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom",
+               "-f", str(pom), "org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom",
                "org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath",
                "-DincludeScope=compile", "-Dmdep.outputFile=" + str(dependency_path),
                "-DschemaVersion=1.6", "-DoutputFormat=json", "-Dcyclonedx.skipAttach=true", "-Dcyclonedx.skipNotDeployed=false",
