@@ -1,0 +1,128 @@
+package io.github.izuloom.korda.mxc.internal.io;
+
+import java.io.IOException;
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+
+/** GNU LP64 pipe adapter. tests/io/posix_probe.c verifies its target ABI. */
+@SuppressWarnings("restricted")
+final class Posix implements AutoCloseable {
+    static final int POLLIN = 1, POLLOUT = 4, POLLERR = 8, POLLHUP = 16, POLLNVAL = 32;
+    static final int EINTR = 4, EIO = 5, EAGAIN = 11, EPIPE = 32;
+    private static final int F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4;
+    private static final int O_NONBLOCK = 2048, FD_CLOEXEC = 1, SIGPIPE = 13;
+    private static final int SIG_BLOCK = 0, SIG_SETMASK = 2;
+    private static final Linker LINKER = Linker.nativeLinker();
+    private static final SymbolLookup LIBC = LINKER.defaultLookup();
+    private static final Linker.Option ERRNO = Linker.Option.captureCallState("errno");
+    private static final MemoryLayout CAPTURE = Linker.Option.captureStateLayout();
+    private static final long ERRNO_OFFSET = CAPTURE.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
+    private static final MethodHandle READ = bind("read", FunctionDescriptor.of(ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT, ValueLayout.ADDRESS, LINKER.canonicalLayouts().get("size_t")), ERRNO);
+    private static final MethodHandle WRITE = bind("write", FunctionDescriptor.of(ValueLayout.JAVA_LONG,
+            ValueLayout.JAVA_INT, ValueLayout.ADDRESS, LINKER.canonicalLayouts().get("size_t")), ERRNO);
+    private static final MethodHandle POLL = bind("poll", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT), ERRNO);
+    private static final MethodHandle FCNTL = bind("fcntl", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT), ERRNO, Linker.Option.firstVariadicArg(2));
+    private static final MethodHandle SIGEMPTYSET = bind("sigemptyset", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS), ERRNO);
+    private static final MethodHandle SIGADDSET = bind("sigaddset", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_INT), ERRNO);
+    private static final MethodHandle SIGPENDING = bind("sigpending", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS), ERRNO);
+    private static final MethodHandle SIGISMEMBER = bind("sigismember", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_INT), ERRNO);
+    private static final MethodHandle SIGMASK = bind("pthread_sigmask", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+    private static final MethodHandle SIGTIMEDWAIT = bind("sigtimedwait", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), ERRNO);
+    private final MemorySegment errno;
+    final MemorySegment buffer;
+    final MemorySegment polls;
+    private final MemorySegment pipeSignals;
+    private final MemorySegment previousSignals;
+    private final MemorySegment pendingSignals;
+    private final MemorySegment noWait;
+    private boolean masked;
+
+    Posix(Arena arena) throws IOException {
+        errno = arena.allocate(CAPTURE);
+        buffer = arena.allocate(65536);
+        polls = arena.allocate(24, 4);
+        pipeSignals = arena.allocate(128, 8);
+        previousSignals = arena.allocate(128, 8);
+        pendingSignals = arena.allocate(128, 8);
+        noWait = arena.allocate(16, 8).fill((byte) 0);
+        try {
+            check((int) SIGEMPTYSET.invokeExact(errno, pipeSignals), "sigemptyset");
+            check((int) SIGADDSET.invokeExact(errno, pipeSignals, SIGPIPE), "sigaddset");
+            int error = (int) SIGMASK.invokeExact(SIG_BLOCK, pipeSignals, previousSignals);
+            if (error != 0) throw new IOException("pthread_sigmask failed with code " + error);
+            masked = true;
+        } catch (Throwable failure) { throw io(failure); }
+    }
+
+    void configure(int fd) throws IOException {
+        int flags = fcntl(fd, F_GETFL, 0);
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        int descriptorFlags = fcntl(fd, F_GETFD, 0);
+        fcntl(fd, F_SETFD, descriptorFlags | FD_CLOEXEC);
+    }
+    private int fcntl(int fd, int command, int value) throws IOException {
+        try {
+            int result = (int) FCNTL.invokeExact(errno, fd, command, value);
+            check(result, "fcntl");
+            return result;
+        } catch (Throwable failure) { throw io(failure); }
+    }
+    int poll(int count) throws IOException {
+        try { return (int) POLL.invokeExact(errno, polls, (long) count, 20); }
+        catch (Throwable failure) { throw io(failure); }
+    }
+    long read(int fd, int maximum) throws IOException {
+        try { return (long) READ.invokeExact(errno, fd, buffer, (long) maximum); }
+        catch (Throwable failure) { throw io(failure); }
+    }
+    long write(int fd, int length) throws IOException {
+        try {
+            check((int) SIGPENDING.invokeExact(errno, pendingSignals), "sigpending");
+            int pending = (int) SIGISMEMBER.invokeExact(errno, pendingSignals, SIGPIPE);
+            check(pending, "sigismember");
+            long result = (long) WRITE.invokeExact(errno, fd, buffer, (long) length);
+            int savedErrno = error();
+            if (result < 0 && savedErrno == EPIPE && pending == 0) {
+                int signal;
+                do { signal = (int) SIGTIMEDWAIT.invokeExact(errno, pipeSignals, MemorySegment.NULL, noWait); }
+                while (signal < 0 && error() == EINTR);
+                if (signal < 0 && error() != EAGAIN) throw new IOException("SIGPIPE draining failed with errno " + error());
+            }
+            errno.set(ValueLayout.JAVA_INT, ERRNO_OFFSET, savedErrno);
+            return result;
+        } catch (Throwable failure) { throw io(failure); }
+    }
+    int error() { return errno.get(ValueLayout.JAVA_INT, ERRNO_OFFSET); }
+    private void check(int result, String operation) throws IOException {
+        if (result < 0) throw new IOException(operation + " failed with errno " + error());
+    }
+    @Override public void close() throws IOException {
+        if (!masked) return;
+        masked = false;
+        try {
+            int error = (int) SIGMASK.invokeExact(SIG_SETMASK, previousSignals, MemorySegment.NULL);
+            if (error != 0) throw new IOException("Signal mask restoration failed with code " + error);
+        } catch (Throwable failure) { throw io(failure); }
+    }
+    private static MethodHandle bind(String name, FunctionDescriptor descriptor, Linker.Option... options) {
+        return LINKER.downcallHandle(LIBC.find(name).orElseThrow(), descriptor, options);
+    }
+    private static IOException io(Throwable failure) {
+        return failure instanceof IOException value ? value : new IOException("POSIX operation failed", failure);
+    }
+}

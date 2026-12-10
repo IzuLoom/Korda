@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Run real candidate-JAR runtime suites; controlled native fixtures are separately labelled."""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+# Each entry names only the tests this check executes. The optional suffix selects
+# a mechanism within a suite, keeping all registration static for Native Image.
+SUITES = {
+    "ownership": ["lifetime/LifetimeSuite", "lifetime/NativeOwnershipSuite", "lifetime/SandboxLeaseSuite", "lifetime/ReleaseFailureSuite"],
+    "errors": ["errors/ErrorSuite"],
+    "native-allocation": ["errors/NativeAllocationSuite"],
+    "platform": ["platform/PlatformSuite"],
+    "telemetry": ["diagnostics/TelemetrySuite", "diagnostics/ConsentFixtureSuite"],
+    "container": ["container/ContainerSuite"],
+    "process": ["process/ProcessSuite"],
+    "streams": ["io/IoSuite", "io/BackendIoSuite"],
+    "async": ["lifetime/LifetimeSuite", "async/AsyncSuite"],
+    "pty": ["pty/PtySuite"],
+    "policy": ["policy/PolicySuite"],
+    "io-mechanisms": ["io/IoSuite"],
+    "io-allocation-failure": ["io/IoSuite#allocationFailure"],
+    "callback-mechanisms": ["diagnostics/ConsentFixtureSuite"],
+    "policy-mechanisms": ["policy/PolicySuite#mechanisms"],
+    "lifecycle-errors": ["container/ContainerSuite#unsupported"],
+    "release-failure": ["lifetime/ReleaseFailureSuite"],
+}
+BACKEND_SUITES = {"container", "process", "streams", "async", "pty", "policy"}
+MAIN = "io.github.izuloom.korda.mxc.tests.RuntimeSuite"
+FIXTURES = {
+    "NativeLifetimeFixture": ("lifetime/lifetime_fixture.c", "MXC_TEST_LIFETIME_FIXTURE",
+        [("void*", []), ("int", ["void*", "void*"]), ("int", ["void*"]), ("void", ["void*"])]),
+    "NativeAllocationSuite": ("errors/allocation_fixture.c", "MXC_TEST_ALLOCATION_FIXTURE",
+        [("void*", []), ("void", ["void*"]), ("int", [])]),
+    "IoSuite": ("io/pipe_fixture.c", "MXC_TEST_IO_FIXTURE",
+        [("void*", ["int", "long", "int", "void*"]), ("int", ["void*"]), ("void", ["void*"]),
+         ("int", ["int"]), ("int", [])]),
+    "ConsentFixtureSuite": ("diagnostics/consent_fixture.c", "MXC_TEST_CONSENT_FIXTURE",
+        [("int", ["void*", "void*", "void*", "int"])]),
+    "ReleaseFailureSuite": (None, None, [("void", ["void*"])]),
+}
+
+
+def suite_inputs(name):
+    calls = []
+    files = {ROOT / "tests/lifetime/TestSupport.java"}
+    for entry in SUITES[name]:
+        source, _, method = entry.partition("#")
+        path = ROOT / "tests" / (source + ".java")
+        package = re.search(r"^package ([\w.]+);", path.read_text(), re.MULTILINE).group(1)
+        files.add(path)
+        calls.append(f"{package}.{path.stem}.{method + '()' if method else 'main(args)'};")
+    if name in BACKEND_SUITES or name in ("policy-mechanisms", "lifecycle-errors"):
+        files.add(ROOT / "tests/process/BackendSupport.java")
+    if name in ("ownership", "async"):
+        files.add(ROOT / "tests/lifetime/NativeLifetimeFixture.java")
+    return sorted(files), calls
+
+
+def launcher(output, name, calls):
+    body = "\n".join(calls)
+    if name in BACKEND_SUITES:
+        body = ("try {\n" + body + "\n} catch (BackendSupport.BackendUnavailable unavailable) {\n"
+                'System.err.println("BLOCKED actual SDK backend capability: " + unavailable.getMessage());\n'
+                "System.exit(2);\n}")
+    source = output / "RuntimeSuite.java"
+    source.write_text("package io.github.izuloom.korda.mxc.tests;\n"
+                      "public final class RuntimeSuite {\npublic static void main(String[] args) throws Throwable {\n"
+                      + body + "\n}\n}\n")
+    return source
+
+
+def execute(command, *, environment=None, timeout=300):
+    print("+ " + shlex.join(map(str, command)), flush=True)
+    return subprocess.run(list(map(str, command)), cwd=ROOT, env=environment, check=True, timeout=timeout)
+
+
+def support_module():
+    spec = importlib.util.spec_from_file_location("mxc_runtime_build_support", ROOT / "tests/api/support.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def fixtures(output, sources):
+    environment = dict(os.environ)
+    signatures = set()
+    inputs = {path.stem for path in sources}
+    for key, (source, variable, descriptors) in FIXTURES.items():
+        if key not in inputs:
+            continue
+        signatures.update((result, tuple(arguments)) for result, arguments in descriptors)
+        if source is None:
+            continue
+        target = output / (Path(source).stem + ".so")
+        if not target.is_file():
+            execute(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-pthread",
+                     ROOT / "tests" / source, "-o", target])
+        environment[variable] = str(target)
+    if "IoSuite" in inputs:
+        probe = output / "posix-probe"
+        if not probe.is_file():
+            execute(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", ROOT / "tests/io/posix_probe.c", "-o", probe])
+        execute([probe])
+    directory = output / "fixture-configuration"
+    directory.mkdir(exist_ok=True)
+    (directory / "reachability-metadata.json").write_text(json.dumps({"foreign": {"downcalls": [
+        {"returnType": result, "parameterTypes": list(parameters)} for result, parameters in sorted(signatures)
+    ]}}, indent=2) + "\n")
+    return environment, directory
+
+
+def backend_precondition(profile):
+    if profile == "bubblewrap":
+        required = ["bwrap"]
+    elif profile in ("lxc-unprivileged", "lxc-privileged"):
+        required = ["lxc-create", "lxc-start", "lxc-attach", "lxc-stop", "lxc-destroy"]
+        expected_root = profile == "lxc-privileged"
+        if (os.geteuid() == 0) != expected_root:
+            return f"{profile} needs {'a privileged' if expected_root else 'an unprivileged'} execution identity; actual euid={os.geteuid()}"
+    else:
+        return f"Unknown backend profile: {profile}"
+    missing = [command for command in required if not shutil.which(command)]
+    return "Missing backend tools: " + ", ".join(missing) if missing else None
+
+
+def run_suite(name, *, native_image=False, backend=None):
+    support = support_module()
+    jar, classpath = support.sdk()
+    fingerprint = hashlib.sha256(jar.read_bytes()).hexdigest()
+    sources, calls = suite_inputs(name)
+    fixtures_used = {path.stem for path in sources} & FIXTURES.keys()
+    inputs = [Path(__file__), *sources]
+    inputs.extend(ROOT / "tests" / FIXTURES[key][0] for key in sorted(fixtures_used) if FIXTURES[key][0])
+    if "IoSuite" in fixtures_used:
+        inputs.append(ROOT / "tests/io/posix_probe.c")
+    source_digest = hashlib.sha256(b"".join(path.read_bytes() for path in inputs)).hexdigest()[:16]
+    output = ROOT / "target/tests/runtime" / fingerprint / name / source_digest
+    output.mkdir(parents=True, exist_ok=True)
+    with (output / "build.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        marker = output / "compiled.txt"
+        if not marker.is_file():
+            support.compile_tests([*sources, launcher(output, name, calls)], classpath, output / "classes")
+            marker.write_text("compiled\n")
+        environment, configuration = fixtures(output, sources)
+    # Another check may install these identical bytes in a disposable repository.
+    # Reuse immutable compiled classes, never its mutable dependency locations.
+    full_classpath = os.pathsep.join([str(output / "classes"), classpath])
+    print(json.dumps({"candidateJar": str(jar), "candidateSha256": fingerprint, "suite": name,
+                      "mode": "native-image" if native_image else "jvm", "cpu": platform.machine(),
+                      "kernel": platform.release(), "libc": platform.libc_ver()}, sort_keys=True), flush=True)
+    if native_image:
+        binary = output / "runtime-suite"
+        with (output / "image.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not binary.is_file():
+                runtime_classes = []
+                for path in sources:
+                    if path.stem in fixtures_used:
+                        package = re.search(r"^package ([\w.]+);", path.read_text(), re.MULTILINE).group(1)
+                        runtime_classes.append(package + "." + path.stem)
+                execute([support.java_tool("native-image"), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g",
+                         "--enable-native-access=ALL-UNNAMED", "-H:ConfigurationFileDirectories=" + str(configuration),
+                         *(["--initialize-at-run-time=" + ",".join(runtime_classes)] if runtime_classes else []),
+                         "-cp", full_classpath, MAIN, binary], timeout=1800)
+        command = [binary, *(["-Xmx32m"] if name in ("io-allocation-failure", "native-allocation") else []), name]
+    else:
+        command = [support.java_tool("java"), *(["-Xmx32m"] if name in ("io-allocation-failure", "native-allocation") else []),
+                   "--enable-native-access=ALL-UNNAMED", "-cp", full_classpath, MAIN, name]
+    if name not in BACKEND_SUITES:
+        execute(command, environment=environment)
+        return 0
+    profiles = [backend] if backend else json.loads(os.environ.get("MXC_CI_BACKEND_PROFILES", "[]"))
+    if not profiles:
+        profiles = ["lxc-unprivileged", "lxc-privileged"] if name == "container" else ["bubblewrap", "lxc-unprivileged", "lxc-privileged"]
+    blocked = []
+    for profile in profiles:
+        reason = backend_precondition(profile)
+        if reason:
+            blocked.append(f"{profile}: {reason}")
+            continue
+        try:
+            execute(command, environment=dict(environment, MXC_TEST_BACKEND=profile), timeout=600)
+        except subprocess.CalledProcessError as failure:
+            if failure.returncode != 2:
+                raise
+            # The test process printed its concrete capability blocker. Keep exercising
+            # the other profiles and preserve a blocked aggregate exit status.
+            blocked.append(f"{profile}: candidate reported an unavailable backend capability")
+    if blocked:
+        for reason in blocked:
+            print("BLOCKED actual SDK backend evidence: " + reason, file=sys.stderr, flush=True)
+        return 2
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", required=True, choices=SUITES)
+    parser.add_argument("--native-image", action="store_true")
+    parser.add_argument("--backend", choices=("bubblewrap", "lxc-unprivileged", "lxc-privileged"),
+                        help="Explicit single-environment measurement; the full check still requires its other profiles")
+    arguments = parser.parse_args()
+    try:
+        return run_suite(arguments.suite, native_image=arguments.native_image, backend=arguments.backend)
+    except FileNotFoundError as failure:
+        print("BLOCKED runtime suite: " + str(failure), file=sys.stderr)
+        return 2
+    except subprocess.CalledProcessError as failure:
+        if failure.returncode == 2:
+            print("BLOCKED runtime suite: required backend capability is unavailable", file=sys.stderr)
+            return 2
+        print("FAILED runtime suite: " + str(failure), file=sys.stderr)
+        return 1
+    except subprocess.TimeoutExpired as failure:
+        print("FAILED runtime suite: " + str(failure), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

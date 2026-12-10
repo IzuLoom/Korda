@@ -1,0 +1,335 @@
+package io.github.izuloom.korda.mxc.internal.io;
+
+import static io.github.izuloom.korda.mxc.tests.TestSupport.*;
+
+import io.github.izuloom.korda.mxc.*;
+import io.github.izuloom.korda.mxc.internal.lifetime.ResourceCounters;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.io.OutputStream;
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Exercises actual libc IO and SDK pipe ownership with explicitly controlled C pipe fixtures. */
+@SuppressWarnings("restricted")
+public final class IoSuite {
+    private static final Linker LINKER = Linker.nativeLinker();
+    private static final SymbolLookup FIXTURE = SymbolLookup.libraryLookup(Path.of(System.getenv("MXC_TEST_IO_FIXTURE")), Arena.global());
+    private static final MethodHandle OPEN = function("fixture_open", FunctionDescriptor.of(ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT,ValueLayout.JAVA_LONG,ValueLayout.JAVA_INT,ValueLayout.ADDRESS));
+    private static final MethodHandle DONE = function("fixture_done", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+    private static final MethodHandle DESTROY = function("fixture_destroy", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+    private static final MethodHandle FD_OPEN = function("fixture_fd_open", FunctionDescriptor.of(ValueLayout.JAVA_INT,ValueLayout.JAVA_INT));
+    private static final MethodHandle DUPLICATE = function("fixture_duplicate", FunctionDescriptor.of(ValueLayout.JAVA_INT,ValueLayout.JAVA_INT));
+    private static final MethodHandle CLOSE = function("fixture_close", FunctionDescriptor.of(ValueLayout.JAVA_INT,ValueLayout.JAVA_INT));
+    private static final MethodHandle MOVE_TO_ZERO = function("fixture_move_to_zero", FunctionDescriptor.of(ValueLayout.JAVA_INT,ValueLayout.JAVA_INT));
+    private static final MethodHandle PENDING = function("fixture_sigpipe_pending", FunctionDescriptor.of(ValueLayout.JAVA_INT));
+    private static final MethodHandle RAISE = function("fixture_raise_sigpipe", FunctionDescriptor.of(ValueLayout.JAVA_INT));
+    private static final MethodHandle DRAIN = function("fixture_drain_sigpipe", FunctionDescriptor.of(ValueLayout.JAVA_INT));
+    private static final ClientOptions OPTIONS = new ClientOptions(8, 4096, Duration.ofSeconds(4), Duration.ofMillis(300), Optional.empty());
+    private IoSuite() {}
+
+    public static void main(String[] arguments) throws Throwable {
+        incrementalQueues();
+        fullDuplexCapture();
+        slowDirectReaders();
+        retainedLimits();
+        descendantDrainTimeout();
+        endpointInterruptAndClose();
+        writeCloseSuppression();
+        sigpipeIsolation();
+        partialTransfer();
+        descriptorZero();
+        var resources = ResourceCounters.snapshot();
+        check(resources.liveDescriptors() == 0 && resources.ioOwners() == 0 && resources.queuedBytes() == 0
+                && resources.endpointBufferBytes() == 0 && resources.captureBytes() == 0,
+                "SDK descriptor, IO owner, queued byte, queue allocation and retained capture counters return to zero");
+        check(resources.descriptorsAcquired() == resources.descriptorsReleased(), "Transferred descriptor accounting has exact acquire/release parity");
+        passed("Controlled POSIX pipe and bounded-IO mechanisms (not backend evidence)");
+    }
+
+    private static void incrementalQueues() {
+        long initial = ResourceCounters.snapshot().endpointBufferBytes();
+        StreamEndpoint endpoint = new StreamEndpoint(-1, false, 1024 * 1024, Duration.ofSeconds(1));
+        check(ResourceCounters.snapshot().endpointBufferBytes() == initial,
+                "An idle endpoint allocates no byte queue at its configured maximum");
+        byte[] first = bytes(4000), second = bytes(2000), third = bytes(7000);
+        endpoint.enqueue(first, 0, first.length);
+        check(ResourceCounters.snapshot().endpointBufferBytes() - initial == 4096,
+                "Small output allocates only an initial 4 KiB ring");
+        endpoint.remove(3900);
+        endpoint.enqueue(second, 0, second.length);
+        endpoint.enqueue(third, 0, third.length);
+        byte[] actual = new byte[9100], expected = new byte[9100];
+        System.arraycopy(first, 3900, expected, 0, 100);
+        System.arraycopy(second, 0, expected, 100, second.length);
+        System.arraycopy(third, 0, expected, 2100, third.length);
+        check(endpoint.peek(actual, actual.length) == actual.length && Arrays.equals(actual, expected),
+                "Demand growth preserves wrapped queued bytes in order");
+        check(ResourceCounters.snapshot().endpointBufferBytes() - initial < 32 * 1024,
+                "A partially occupied ring does not allocate its 1 MiB maximum");
+        int room = endpoint.remaining();
+        check(endpoint.enqueue(new byte[1024 * 1024], 0, 1024 * 1024) == room && endpoint.remaining() == 0,
+                "Demand growth retains the configured byte capacity and backpressure boundary");
+        check(endpoint.enqueue(new byte[] {1}, 0, 1) == 0, "A full ring cannot exceed its fixed byte budget");
+        endpoint.releasedByOwner();
+        check(ResourceCounters.snapshot().endpointBufferBytes() > initial,
+                "Unread output retains its backing bytes after native endpoint release");
+        endpoint.discard();
+        check(ResourceCounters.snapshot().endpointBufferBytes() == initial,
+                "Explicit consumer discard releases incrementally allocated backing bytes");
+    }
+
+    private static void writeCloseSuppression() throws Throwable {
+        try (Fixture fixture = new Fixture(2, 0, 50)) {
+            IoEngine io = fixture.engine(OPTIONS);
+            io.start(); io.awaitReady();
+            IOException primary = expect(IOException.class, () -> {
+                try (OutputStream input = io.stdin().orElseThrow()) { input.write(new byte[256 * 1024]); }
+            });
+            check(primary.getSuppressed().length == 1 && primary.getSuppressed()[0] instanceof IOException,
+                    "Write/close preserves the primary IOException and a separate suppressed close failure");
+            check(primary != primary.getSuppressed()[0], "Repeated observations never reuse a thrown IOException instance");
+            fixture.waitDone(); io.terminalObserved(); await(io.finished());
+            fixture.checkReleased();
+        }
+    }
+
+    private static void partialTransfer() throws Throwable {
+        IoEngine untransferred = IoEngine.pending(OPTIONS, false, error -> {});
+        untransferred.start(); untransferred.abandonTransfer();
+        await(untransferred.finished());
+        check(untransferred.drainBarrier(), "Abandoned transfer cannot strand a waiting IO owner");
+        try (Fixture fixture = new Fixture(4, 0, 30)) {
+            check((int) CLOSE.invokeExact((int) fixture.fds[1]) == 0, "Fixture owns its deliberately omitted descriptor");
+            IoEngine partial = IoEngine.pending(OPTIONS, false, error -> {});
+            partial.start();
+            partial.acceptDescriptors(new long[]{fixture.fds[0], -2, fixture.fds[2]});
+            check(expect(MxcException.class, partial::awaitReady).code() == ErrorCode.IO_ERROR, "Invalid transferred fd refuses process publication");
+            await(partial.finished());
+            fixture.checkReleased();
+            check(partial.drainBarrier(), "Partial-transfer failure releases every valid output before the drain barrier");
+        }
+    }
+
+    private static void descriptorZero() throws Throwable {
+        try (Fixture fixture = new Fixture(0, 0, 0)) {
+            int transferred = (int) MOVE_TO_ZERO.invokeExact((int) fixture.fds[0]);
+            check(transferred == 0, "The isolated fixture transfers its stdin endpoint to descriptor zero");
+            fixture.fds[0] = transferred;
+            byte[] input = bytes(65536);
+            IoEngine io = fixture.engine(OPTIONS);
+            io.capture(new CaptureOptions(input.length, input.length, CaptureOverflow.FAIL, Duration.ofSeconds(4), input));
+            io.start(); io.awaitReady(); await(io.finished());
+            check(Arrays.equals(input, io.capturedStdout()) && Arrays.equals(input, io.capturedStderr()),
+                    "Descriptor zero is a valid transferred stdin endpoint with binary byte fidelity");
+            io.releaseCapture();
+            fixture.checkReleased();
+            check(io.nativeResourcesReleased(), "Descriptor zero participates in exact physical cleanup");
+        }
+    }
+
+    public static void allocationFailure() throws Throwable {
+        // Production control owners initialize the verified gateway before transfer.
+        io.github.izuloom.korda.mxc.internal.ffi.generated.NativeGateway.handle("mxc_native_pipe_close");
+        ClientOptions large = new ClientOptions(1, 16 * 1024 * 1024, Duration.ofSeconds(1), Duration.ofMillis(200), Optional.empty());
+        try (Fixture fixture = new Fixture(4, 0, 30)) {
+            IoEngine engine = fixture.engine(large);
+            engine.start(); engine.awaitReady();
+            check(ResourceCounters.snapshot().endpointBufferBytes() == 0,
+                    "Three idle 16 MiB-capacity endpoints initialize under a constrained heap without preallocation");
+            fixture.waitDone(); engine.terminalObserved(); await(engine.finished()); fixture.checkReleased();
+        }
+        try (Fixture fixture = new Fixture(1, 32L * 1024 * 1024, 0)) {
+            IoEngine engine = fixture.engine(large);
+            engine.start(); engine.awaitReady();
+            await(engine.finished()); fixture.checkReleased();
+            check(engine.failureCode().orElseThrow() == ErrorCode.IO_ERROR
+                            && engine.failures().stream().anyMatch(failure -> failure.getCause() instanceof OutOfMemoryError),
+                    "Actual unread native output triggers demand-growth failure under the deliberately small heap");
+            engine.forceClose();
+            check(engine.drainBarrier() && engine.nativeResourcesReleased(),
+                    "Growth failure cannot leak acquired native endpoints or strand cleanup");
+            check(ResourceCounters.snapshot().endpointBufferBytes() == 0 && ResourceCounters.snapshot().queuedBytes() == 0,
+                    "Closing the failed consumer releases retained incremental queues");
+        }
+        passed("Controlled incremental allocation and post-transfer growth rollback");
+    }
+
+    private static void fullDuplexCapture() throws Throwable {
+        byte[] input = bytes(4 * 1024 * 1024);
+        try (Fixture fixture = new Fixture(0, 0, 0)) {
+            IoEngine io = fixture.engine(OPTIONS);
+            io.capture(new CaptureOptions(input.length, input.length, CaptureOverflow.FAIL, Duration.ofSeconds(4), input));
+            io.start(); io.awaitReady();
+            await(io.finished());
+            check(Arrays.equals(input, io.capturedStdout()) && Arrays.equals(input, io.capturedStderr()),
+                    "Full-duplex input and both outputs exceed pipe capacity without deadlock or byte loss");
+            check(io.failures().isEmpty(), "Completed full-duplex capture has no incomplete-IO failure");
+            io.releaseCapture();
+            fixture.checkReleased();
+            int reused = (int) DUPLICATE.invokeExact((int) fixture.fds[1]);
+            check(reused == fixture.fds[1], "Descriptor number reused after release");
+            io.forceClose(); io.forceClose();
+            check((int) FD_OPEN.invokeExact(reused) == 1, "Repeated close never closes a reused numeric fd");
+            check((int) CLOSE.invokeExact(reused) == 0, "Test-owned descriptor released");
+        }
+    }
+
+    private static void slowDirectReaders() throws Throwable {
+        int length = 512 * 1024;
+        try (Fixture fixture = new Fixture(1, length, 0)) {
+            IoEngine io = fixture.engine(OPTIONS);
+            io.start(); io.awaitReady();
+            InputStream stdout = io.stdout().orElseThrow(), stderr = io.stderr().orElseThrow();
+            check(io.stdout().orElseThrow() == stdout, "Repeated getter returns same claimed wrapper");
+            expect(IllegalStateException.class, () -> io.capture(CaptureOptions.defaults()));
+            var out = readSlow(stdout);
+            var err = readSlow(stderr);
+            check(Arrays.equals(await(out), bytes(length)) && Arrays.equals(await(err), bytes(length)),
+                    "Slow readers preserve bounded backpressure and exact bytes on both outputs");
+            fixture.waitDone(); io.terminalObserved(); await(io.finished());
+            check(io.drainBarrier() && io.failures().isEmpty(), "Natural EOF establishes the owner drain barrier");
+            fixture.checkReleased();
+        }
+    }
+
+    private static void retainedLimits() throws Throwable {
+        for (CaptureOverflow overflow : CaptureOverflow.values()) {
+            try (Fixture fixture = new Fixture(1, 512 * 1024, 0)) {
+                AtomicInteger signals = new AtomicInteger();
+                IoEngine io = new IoEngine(fixture.fds, OPTIONS, false, error -> signals.incrementAndGet());
+                io.capture(new CaptureOptions(8192, 8192, overflow, Duration.ofSeconds(4), new byte[0]));
+                io.start(); io.awaitReady(); await(io.finished());
+                check(io.capturedStdout().length == 8192 && io.capturedStderr().length == 8192
+                        && io.stdoutTruncated() && io.stderrTruncated(), "Capture retains bounded prefixes");
+                check(Arrays.equals(io.capturedStdout(), bytes(8192)), "Retained prefix byte accuracy");
+                if (overflow == CaptureOverflow.FAIL) {
+                    check(io.failureCode().orElseThrow() == ErrorCode.CAPTURE_LIMIT && signals.get() == 1,
+                            "FAIL limit requests one owned termination and records CAPTURE_LIMIT");
+                    check(io.cleanupFailures().isEmpty(), "Handled capture overflow has no endpoint cleanup failure");
+                } else {
+                    check(io.failures().isEmpty() && signals.get() == 0, "TRUNCATE completes explicitly without a false failure");
+                }
+                io.releaseCapture();
+                fixture.checkReleased();
+            }
+        }
+    }
+
+    private static void descendantDrainTimeout() throws Throwable {
+        try (Fixture fixture = new Fixture(3, 4096, 0)) {
+            IoEngine io = fixture.engine(OPTIONS);
+            io.capture(new CaptureOptions(16384, 16384, CaptureOverflow.FAIL, Duration.ofMillis(50), new byte[0]));
+            io.start(); io.awaitReady(); fixture.waitDone(); io.terminalObserved();
+            await(io.finished());
+            check(io.failureCode().orElseThrow() == ErrorCode.DRAIN_TIMEOUT, "Inherited output hold produces DRAIN_TIMEOUT");
+            check(io.capturedStdout().length == 4096 && io.drainBarrier(), "Partial bytes retained before explicit incomplete-output barrier");
+            io.releaseCapture();
+            fixture.checkReleased();
+        }
+    }
+
+    private static void endpointInterruptAndClose() throws Throwable {
+        try (Fixture fixture = new Fixture(4, 0, 600)) {
+            IoEngine io = fixture.engine(OPTIONS);
+            io.start(); io.awaitReady();
+            InputStream stdout = io.stdout().orElseThrow();
+            CountDownLatch entered = new CountDownLatch(1);
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            Thread reader = Thread.ofPlatform().start(() -> {
+                entered.countDown();
+                try { stdout.read(); failure.set(new AssertionError("Blocked read unexpectedly completed")); }
+                catch (InterruptedIOException expected) { if (!Thread.currentThread().isInterrupted()) failure.set(new AssertionError("Interrupt flag lost")); }
+                catch (Throwable problem) { failure.set(problem); }
+            });
+            check(entered.await(5, TimeUnit.SECONDS), "Reader entered");
+            reader.interrupt(); reader.join(2000);
+            check(!reader.isAlive() && failure.get() == null, "Blocked read is interruptible and preserves interrupt flag");
+            Thread blocked = Thread.ofPlatform().start(() -> {
+                try { stdout.read(); }
+                catch (IOException expected) { return; }
+                failure.set(new AssertionError("Closed reader did not fail"));
+            });
+            stdout.close(); blocked.join(2000);
+            check(!blocked.isAlive() && failure.get() == null, "Stream close unblocks an existing reader without reader-lock deadlock");
+            io.forceClose(); await(io.finished()); fixture.checkReleased();
+        }
+    }
+
+    private static void sigpipeIsolation() throws Throwable {
+        try (Fixture fixture = new Fixture(2, 0, 20); Arena arena = Arena.ofConfined(); Posix posix = new Posix(arena)) {
+            fixture.waitDone();
+            posix.configure((int) fixture.fds[0]);
+            posix.buffer.set(ValueLayout.JAVA_BYTE, 0, (byte) 1);
+            check((int) PENDING.invokeExact() == 0, "No preexisting SIGPIPE at isolated fixture entry");
+            check(posix.write((int) fixture.fds[0], 1) == -1 && posix.error() == Posix.EPIPE,
+                    "Closed native read endpoint reports EPIPE");
+            check((int) PENDING.invokeExact() == 0, "Only the newly generated SIGPIPE was consumed");
+            check((int) RAISE.invokeExact() == 0 && (int) PENDING.invokeExact() == 1, "Fixture queues a preexisting blocked SIGPIPE");
+            check(posix.write((int) fixture.fds[0], 1) == -1 && posix.error() == Posix.EPIPE, "Repeated broken pipe preserves errno");
+            check((int) PENDING.invokeExact() == 1, "An earlier pending signal is preserved");
+            check((int) DRAIN.invokeExact() == 13, "Fixture removes its own pending signal before mask restoration");
+            for (long fd : fixture.fds) check((int) CLOSE.invokeExact((int) fd) == 0, "Direct test owns and closes each descriptor");
+        }
+    }
+
+    private static CompletableFuture<byte[]> readSlow(InputStream input) {
+        CompletableFuture<byte[]> result = new CompletableFuture<>();
+        Thread.ofPlatform().start(() -> {
+            try {
+                var bytes = new java.io.ByteArrayOutputStream();
+                byte[] buffer = new byte[1024];
+                int count;
+                while ((count = input.read(buffer)) >= 0) { bytes.write(buffer, 0, count); Thread.sleep(1); }
+                result.complete(bytes.toByteArray());
+            } catch (Throwable failure) { result.completeExceptionally(failure); }
+        });
+        return result;
+    }
+    private static byte[] bytes(int count) {
+        byte[] result = new byte[count];
+        for (int i = 0; i < count; i++) result[i] = (byte) (i % 256);
+        return result;
+    }
+    private static MethodHandle function(String name, FunctionDescriptor descriptor) {
+        return LINKER.downcallHandle(FIXTURE.find(name).orElseThrow(), descriptor);
+    }
+    private static final class Fixture implements AutoCloseable {
+        final MemorySegment handle;
+        final long[] fds = new long[3];
+        Fixture(int mode, long length, int delay) throws Throwable {
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(24, 8);
+                handle = (MemorySegment) OPEN.invokeExact(mode, length, delay, out);
+                if (handle.address() == 0) throw new IOException("C pipe fixture could not start");
+                for (int i = 0; i < 3; i++) fds[i] = out.get(ValueLayout.JAVA_LONG, i * 8L);
+            }
+        }
+        IoEngine engine(ClientOptions options) { return new IoEngine(fds, options, false, error -> {}); }
+        void waitDone() throws Throwable {
+            long began = System.nanoTime();
+            while ((int) DONE.invokeExact(handle) == 0) {
+                if (System.nanoTime() - began > Duration.ofSeconds(10).toNanos()) throw new AssertionError("C fixture timed out");
+                Thread.sleep(1);
+            }
+        }
+        void checkReleased() throws Throwable {
+            for (long fd : fds) check((int) FD_OPEN.invokeExact((int) fd) == 0, "Transferred descriptor physically released");
+        }
+        @Override public void close() {
+            try { DESTROY.invokeExact(handle); }
+            catch (Throwable failure) { throw new AssertionError("C fixture cleanup failed", failure); }
+        }
+    }
+}

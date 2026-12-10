@@ -1,0 +1,2 @@
+# Preserve upstream license bytes from the distributed dependencies.
+* -text whitespace=cr-at-eol,-blank-at-eof

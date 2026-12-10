@@ -1,0 +1,132 @@
+package io.github.izuloom.korda.mxc.internal.json;
+
+import io.github.izuloom.korda.mxc.config.*;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Consumer;
+import tools.jackson.core.JsonGenerator;
+
+/** Explicit public-to-wire mapping; no model registry or reflective discovery. */
+final class GeneratedRequestCodec {
+    private GeneratedRequestCodec() {}
+
+    public static String write(ContainerRequest request, String version, Optional<Optional<String>> test) {
+        String document = JsonSupport.generate(JsonSupport.REQUEST_LIMIT, out -> {
+            out.writeStartObject();
+            out.writeStringProperty("version", version);
+            request.schema().ifPresent(uri -> out.writeStringProperty("$schema", uri.toString()));
+            request.comment().ifPresent(value -> {
+                out.writeName("_comment");
+                JsonSupport.writeValue(out, value, 1);
+            });
+            request.containerId().ifPresent(value -> out.writeStringProperty("containerId", value));
+            switch (request.containment()) {
+                case Containment.Process ignored -> out.writeStringProperty("containment", "process");
+                case Containment.Bubblewrap ignored -> out.writeStringProperty("containment", "bubblewrap");
+                case Containment.Lxc lxc -> {
+                    out.writeStringProperty("containment", "lxc");
+                    object(out, "lxc", () -> {
+                        out.writeStringProperty("distribution", lxc.distribution());
+                        out.writeStringProperty("release", lxc.release());
+                    });
+                }
+            }
+            object(out, "process", () -> {
+                out.writeStringProperty("commandLine", request.commandLine());
+                request.workingDirectory().ifPresent(path -> out.writeStringProperty("cwd", path.toString()));
+                request.timeoutMillis().ifPresent(value -> out.writeNumberProperty("timeout", value));
+                switch (request.environment()) {
+                    case Environment.BackendDefault ignored -> { }
+                    case Environment.Replace replace -> environment(out, replace.entries(), false);
+                    case Environment.Overlay overlay -> environment(out, overlay.entries(), true);
+                }
+            });
+            request.filesystem().ifPresent(value -> object(out, "filesystem", () -> {
+                paths(out, "readonlyPaths", value.readonlyPaths());
+                paths(out, "readwritePaths", value.readwritePaths());
+                paths(out, "deniedPaths", value.deniedPaths());
+            }));
+            request.network().ifPresent(value -> object(out, "network", () -> {
+                value.egress().ifPresent(egress -> object(out, "egress", () -> {
+                    egress.defaultAction().ifPresent(action -> out.writeStringProperty("default", action.wireName()));
+                    optionalArray(out, "allow", egress.allow(), rule -> rule(out, rule));
+                    optionalArray(out, "deny", egress.deny(), rule -> rule(out, rule));
+                }));
+                value.ingress().ifPresent(ingress -> object(out, "ingress", () -> {
+                    ingress.defaultAction().ifPresent(action -> out.writeStringProperty("default", action.wireName()));
+                    ingress.hostLoopback().ifPresent(action -> out.writeStringProperty("hostLoopback", action.wireName()));
+                }));
+            }));
+            request.runtimeConfig().ifPresent(value -> object(out, "runtimeConfig", () ->
+                    value.networkProxy().ifPresent(uri -> out.writeStringProperty("networkProxy", uri.toString()))));
+            request.ui().ifPresent(value -> object(out, "ui", () -> {
+                value.disable().ifPresent(flag -> out.writeBooleanProperty("disable", flag));
+                value.clipboard().ifPresent(clipboard -> out.writeStringProperty("clipboard", clipboard.wireName()));
+                value.injection().ifPresent(flag -> out.writeBooleanProperty("injection", flag));
+            }));
+            request.lifecycle().ifPresent(value -> object(out, "lifecycle", () -> {
+                value.destroyOnExit().ifPresent(flag -> out.writeBooleanProperty("destroyOnExit", flag));
+                value.preservePolicy().ifPresent(flag -> out.writeBooleanProperty("preservePolicy", flag));
+            }));
+            request.telemetry().ifPresent(value -> object(out, "telemetry", () ->
+                    value.enabled().ifPresent(flag -> out.writeBooleanProperty("enabled", flag))));
+            request.fallback().ifPresent(value -> object(out, "fallback", () ->
+                    value.allowDaclMutation().ifPresent(flag -> out.writeBooleanProperty("allowDaclMutation", flag))));
+            test.ifPresent(message -> object(out, "test", () ->
+                    message.ifPresent(value -> out.writeStringProperty("message", value))));
+            out.writeEndObject();
+        });
+        JsonValue parsed = JsonSupport.parseRequest(document);
+        if (version.equals("1.0.0")) {
+            StableSchema.validate(parsed);
+        } else {
+            io.github.izuloom.korda.mxc.dev.internal.schema.DevSchemaValidation.validate(parsed, version);
+        }
+        return document;
+    }
+
+    private static void environment(JsonGenerator out, List<EnvironmentEntry> entries, boolean inherit) {
+        out.writeName("env").writeStartArray();
+        for (EnvironmentEntry entry : entries) out.writeString(entry.name() + "=" + entry.value());
+        out.writeEndArray();
+        out.writeBooleanProperty("inheritDefaultEnv", inherit);
+    }
+
+    private static void object(JsonGenerator out, String name, Runnable contents) {
+        out.writeName(name).writeStartObject();
+        contents.run();
+        out.writeEndObject();
+    }
+
+    private static void paths(JsonGenerator out, String name, Optional<List<Path>> paths) {
+        optionalArray(out, name, paths, path -> out.writeString(path.toString()));
+    }
+
+    private static <T> void optionalArray(JsonGenerator out, String name, Optional<List<T>> values,
+                                           Consumer<T> writeElement) {
+        values.ifPresent(list -> {
+            out.writeName(name).writeStartArray();
+            list.forEach(writeElement);
+            out.writeEndArray();
+        });
+    }
+
+    private static void rule(JsonGenerator out, NetworkRule rule) {
+        out.writeStartObject();
+        optionalArray(out, "to", rule.to(), peer -> {
+            out.writeStartObject();
+            out.writeStringProperty("cidr", peer.cidr());
+            optionalArray(out, "except", peer.except(), out::writeString);
+            out.writeEndObject();
+        });
+        optionalArray(out, "ports", rule.ports(), port -> {
+            out.writeStartObject();
+            port.protocol().ifPresent(protocol -> out.writeStringProperty("protocol", protocol.wireName()));
+            port.port().ifPresent(value -> out.writeNumberProperty("port", value));
+            port.endPort().ifPresent(value -> out.writeNumberProperty("endPort", value));
+            out.writeEndObject();
+        });
+        out.writeEndObject();
+    }
+}

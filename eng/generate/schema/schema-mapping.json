@@ -1,0 +1,5611 @@
+{
+  "design_commit": "5b55507403c5e32da17297d1091e66e4185b5b49",
+  "upstream_commit": "c66201839d63cae2239db5e92f1f1d6076cf5181",
+  "entries": [
+    {
+      "source_id": "0.9.0-alpha#/definitions/CaptureDenials",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/CaptureDenials/properties/mode",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/CaptureDenials/properties/outputPath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/CaptureDenials/properties/retainEtl",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/CaptureDenialsMode",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/CaptureDenialsMode/oneOf/0/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/CaptureDenialsMode/oneOf/1/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/DeprovisionPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/DeprovisionPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#DEPROVISION"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/DeprovisionRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/DeprovisionRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/DeprovisionRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/DeprovisionRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/DeprovisionRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/DeprovisionRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/DeprovisionRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#EXEC"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecRequest/properties/network",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecRequest/properties/process",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecRequest/properties/runtimeConfig",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ExecRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Fallback",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Fallback/properties/allowDaclMutation",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Filesystem",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Filesystem/properties/deniedPaths",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Filesystem/properties/readonlyPaths",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Filesystem/properties/readwritePaths",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionContainment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionContainment/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionNetwork",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionNetwork/properties/egress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionNetwork/properties/ingress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionNetworkAllow",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionNetworkAllow/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionNetworkEgress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionNetworkEgress/properties/default",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionNetworkIngress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionNetworkIngress/properties/default",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionNetworkIngress/properties/hostLoopback",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionProvision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionProvision/properties/appId",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionProvisionRequest",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/$schema",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/_comment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/containment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/isolationSession",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/network",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/phase",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/telemetry",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/version",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Lifecycle",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Lifecycle/properties/destroyOnExit",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Lifecycle/properties/preservePolicy",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Lxc",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Lxc/properties/distribution",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Lxc/properties/release",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Network",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Network/properties/egress",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Network/properties/ingress",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkAction",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkAction/oneOf/0/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkAction/oneOf/1/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkEgress",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkEgress/properties/allow",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkEgress/properties/default",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkEgress/properties/deny",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkIngress",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkIngress/properties/default",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkIngress/properties/hostLoopback",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkPeer",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkPeer/properties/cidr",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkPeer/properties/except",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkPort",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkPort/properties/endPort",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkPort/properties/port",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkPort/properties/protocol",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkProtocol",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkProtocol/oneOf/0/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkProtocol/oneOf/1/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkProtocol/oneOf/2/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkProtocol/oneOf/3/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkRule",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkRule/properties/ports",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NetworkRule/properties/to",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/NonEmptyString",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotContainment",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotContainment/oneOf/0/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotContainment/oneOf/1/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotContainment/oneOf/2/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotContainment/oneOf/3/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotContainment/oneOf/4/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotContainment/oneOf/5/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotContainment/oneOf/6/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotContainment/oneOf/7/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotContainment/oneOf/8/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/$schema",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/_comment",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/appContainer",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/containerId",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/containment",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/fallback",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/filesystem",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/lifecycle",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/lxc",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/macos_sandbox",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/network",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/process",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/processContainer",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/runtimeConfig",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/seatbelt",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/telemetry",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/ui",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/version",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotRequest/properties/wslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotWslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotWslc/properties/cpuCount",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotWslc/properties/gpu",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotWslc/properties/image",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotWslc/properties/imageTarPath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotWslc/properties/memoryMb",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotWslc/properties/portMappings",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotWslc/properties/storagePath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/OneShotWslc/properties/targetOs",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/PortMapping",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/PortMapping/properties/containerPort",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/PortMapping/properties/protocol",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/PortMapping/properties/windowsPort",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Process",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Process/properties/commandLine",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Process/properties/cwd",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Process/properties/env",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Process/properties/inheritDefaultEnv",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Process/properties/timeout",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainer",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainer/properties/capabilities",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainer/properties/captureDenials",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainer/properties/filesystem",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainer/properties/learningMode",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainer/properties/leastPrivilege",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainer/properties/network",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainer/properties/ui",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerCapability",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerFilesystem",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerFilesystem/properties/enumeratePaths",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerNetwork",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerNetwork/properties/allowedProxyPeer",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerUi",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerUi/properties/desktopSystemControl",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerUi/properties/ime",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerUi/properties/isolation",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerUi/properties/systemSettings",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerUiIsolation",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerUiIsolation/oneOf/0/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerUiIsolation/oneOf/1/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerUiIsolation/oneOf/2/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProcessContainerUiIsolation/oneOf/3/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProvisionPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/ProvisionPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#PROVISION"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/RuntimeConfig",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/RuntimeConfig/properties/networkProxy",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Seatbelt",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Seatbelt/properties/extraMachLookups",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Seatbelt/properties/guiAccess",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Seatbelt/properties/keychainAccess",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Seatbelt/properties/nestedPty",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Seatbelt/properties/profileOverride",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StartPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StartPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#START"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StartRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StartRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StartRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StartRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StartRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StartRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StartRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StateAwareIsolationSession",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StateAwareIsolationSession/properties/provision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StateAwareWslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StateAwareWslc/properties/provision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StopPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StopPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#STOP"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StopRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StopRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StopRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StopRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StopRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StopRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/StopRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Telemetry",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Telemetry/properties/enabled",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/TransportProtocol",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/TransportProtocol/oneOf/0/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Ui",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Ui/properties/clipboard",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy#clipboard()"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Ui/properties/disable",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy#disable()"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Ui/properties/injection",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy#injection()"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/UiClipboard",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/UiClipboard/oneOf/0/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/UiClipboard/oneOf/1/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/UiClipboard/oneOf/2/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/UiClipboard/oneOf/3/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Version",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/Version/oneOf/0/enum/0",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest#of(String)"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcContainment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcContainment/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvision/properties/image",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvision/properties/imageTarPath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvisionRequest",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvisionRequest/properties/$schema",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvisionRequest/properties/_comment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvisionRequest/properties/containment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvisionRequest/properties/filesystem",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvisionRequest/properties/network",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvisionRequest/properties/phase",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvisionRequest/properties/telemetry",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvisionRequest/properties/version",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "0.9.0-alpha#/definitions/WslcProvisionRequest/properties/wslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/CaptureDenials",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/CaptureDenials/properties/mode",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/CaptureDenials/properties/outputPath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/CaptureDenials/properties/retainEtl",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/CaptureDenialsMode",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/CaptureDenialsMode/oneOf/0/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/CaptureDenialsMode/oneOf/1/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/DeprovisionPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/DeprovisionPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#DEPROVISION"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/DeprovisionRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/DeprovisionRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/DeprovisionRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/DeprovisionRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/DeprovisionRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/DeprovisionRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/DeprovisionRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#EXEC"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecRequest/properties/network",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecRequest/properties/process",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecRequest/properties/runtimeConfig",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ExecRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Fallback",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.LegacyFallback"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Fallback/properties/allowDaclMutation",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.LegacyFallback#allowDaclMutation()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Filesystem",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.FilesystemPolicy"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Filesystem/properties/deniedPaths",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.FilesystemPolicy#deniedPaths()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Filesystem/properties/readonlyPaths",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.FilesystemPolicy#readonlyPaths()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Filesystem/properties/readwritePaths",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.FilesystemPolicy#readwritePaths()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionContainment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionContainment/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionNetwork",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionNetwork/properties/egress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionNetwork/properties/ingress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionNetworkAllow",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionNetworkAllow/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionNetworkEgress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionNetworkEgress/properties/default",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionNetworkIngress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionNetworkIngress/properties/default",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionNetworkIngress/properties/hostLoopback",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionProvision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionProvision/properties/appId",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionProvisionRequest",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionProvisionRequest/properties/$schema",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionProvisionRequest/properties/_comment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionProvisionRequest/properties/containment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionProvisionRequest/properties/isolationSession",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionProvisionRequest/properties/network",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionProvisionRequest/properties/phase",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionProvisionRequest/properties/telemetry",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/IsolationSessionProvisionRequest/properties/version",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Lifecycle",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.LifecyclePolicy"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Lifecycle/properties/destroyOnExit",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.LifecyclePolicy#destroyOnExit()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Lifecycle/properties/preservePolicy",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.LifecyclePolicy#preservePolicy()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Lxc",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Lxc"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Lxc/properties/distribution",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Lxc#distribution()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Lxc/properties/release",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Lxc#release()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Network",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPolicy"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Network/properties/egress",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPolicy#egress()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Network/properties/ingress",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPolicy#ingress()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkAction",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkAction"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkAction/oneOf/0/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkAction#ALLOW"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkAction/oneOf/1/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkAction#DENY"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkEgress",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkEgress"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkEgress/properties/allow",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkEgress#allow()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkEgress/properties/default",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkEgress#defaultAction()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkEgress/properties/deny",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkEgress#deny()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkIngress",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkIngress"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkIngress/properties/default",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkIngress#defaultAction()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkIngress/properties/hostLoopback",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkIngress#hostLoopback()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkPeer",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPeer"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkPeer/properties/cidr",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPeer#cidr()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkPeer/properties/except",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPeer#except()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkPort",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPort"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkPort/properties/endPort",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPort#endPort()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkPort/properties/port",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPort#port()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkPort/properties/protocol",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPort#protocol()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkProtocol",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkProtocol"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkProtocol/oneOf/0/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkProtocol#TCP"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkProtocol/oneOf/1/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkProtocol#UDP"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkProtocol/oneOf/2/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkProtocol#ICMP"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkProtocol/oneOf/3/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkProtocol#ANY"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkRule",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkRule"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkRule/properties/ports",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkRule#ports()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NetworkRule/properties/to",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkRule#to()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/NonEmptyString",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotContainment",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotContainment/oneOf/0/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Process"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotContainment/oneOf/1/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotContainment/oneOf/2/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Lxc"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotContainment/oneOf/3/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Bubblewrap"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotContainment/oneOf/4/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotContainment/oneOf/5/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotContainment/oneOf/6/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/$schema",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#schema()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/_comment",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#comment()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/containerId",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#containerId()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/containment",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#containment()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/fallback",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#fallback()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/filesystem",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#filesystem()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/lifecycle",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#lifecycle()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/lxc",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Lxc"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/network",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#network()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/process",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#commandLine()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/processContainer",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/runtimeConfig",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#runtimeConfig()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/seatbelt",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/telemetry",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#telemetry()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/ui",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/version",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#contractVersion()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotRequest/properties/wslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotWslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotWslc/properties/cpuCount",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotWslc/properties/gpu",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotWslc/properties/image",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotWslc/properties/imageTarPath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotWslc/properties/memoryMb",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotWslc/properties/portMappings",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotWslc/properties/storagePath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/OneShotWslc/properties/targetOs",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/PortMapping",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/PortMapping/properties/containerPort",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/PortMapping/properties/protocol",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/PortMapping/properties/windowsPort",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Process",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Process/properties/commandLine",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#commandLine()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Process/properties/cwd",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#workingDirectory()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Process/properties/env",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#environment()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Process/properties/inheritDefaultEnv",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Environment"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Process/properties/timeout",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#timeoutMillis()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainer",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainer/properties/capabilities",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainer/properties/captureDenials",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainer/properties/filesystem",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainer/properties/learningMode",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainer/properties/leastPrivilege",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainer/properties/network",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainer/properties/ui",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerCapability",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerFilesystem",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerFilesystem/properties/enumeratePaths",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerNetwork",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerNetwork/properties/allowedProxyPeer",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerUi",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerUi/properties/desktopSystemControl",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerUi/properties/ime",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerUi/properties/isolation",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerUi/properties/systemSettings",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerUiIsolation",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerUiIsolation/oneOf/0/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerUiIsolation/oneOf/1/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerUiIsolation/oneOf/2/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProcessContainerUiIsolation/oneOf/3/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProvisionPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/ProvisionPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#PROVISION"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/RuntimeConfig",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkRuntimeConfig"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/RuntimeConfig/properties/networkProxy",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkRuntimeConfig#networkProxy()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Seatbelt",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Seatbelt/properties/extraMachLookups",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Seatbelt/properties/guiAccess",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Seatbelt/properties/keychainAccess",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Seatbelt/properties/nestedPty",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Seatbelt/properties/profileOverride",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StartPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StartPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#START"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StartRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StartRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StartRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StartRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StartRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StartRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StartRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StateAwareIsolationSession",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StateAwareIsolationSession/properties/provision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StateAwareWslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StateAwareWslc/properties/provision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StopPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StopPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#STOP"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StopRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StopRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StopRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StopRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StopRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StopRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/StopRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Telemetry",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.TelemetryOptions"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Telemetry/properties/enabled",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.TelemetryOptions#enabled()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/TransportProtocol",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/TransportProtocol/oneOf/0/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Ui",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Ui/properties/clipboard",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy#clipboard()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Ui/properties/disable",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy#disable()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Ui/properties/injection",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy#injection()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/UiClipboard",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/UiClipboard/oneOf/0/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/UiClipboard/oneOf/1/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/UiClipboard/oneOf/2/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/UiClipboard/oneOf/3/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Version",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#contractVersion()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/Version/oneOf/0/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#contractVersion()"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcContainment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcContainment/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvision/properties/image",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvision/properties/imageTarPath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvisionRequest",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvisionRequest/properties/$schema",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvisionRequest/properties/_comment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvisionRequest/properties/containment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvisionRequest/properties/filesystem",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvisionRequest/properties/network",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvisionRequest/properties/phase",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvisionRequest/properties/telemetry",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvisionRequest/properties/version",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.0.0#/definitions/WslcProvisionRequest/properties/wslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/CaptureDenials",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/CaptureDenials/properties/mode",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/CaptureDenials/properties/outputPath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/CaptureDenials/properties/retainEtl",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/CaptureDenialsMode",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/CaptureDenialsMode/oneOf/0/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/CaptureDenialsMode/oneOf/1/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/DeprovisionPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/DeprovisionPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#DEPROVISION"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/DeprovisionRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/DeprovisionRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/DeprovisionRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/DeprovisionRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/DeprovisionRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/DeprovisionRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/DeprovisionRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/DeprovisionSessionPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/DeprovisionSessionPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#DEPROVISION_SESSION"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#EXEC"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecRequest/properties/network",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecRequest/properties/process",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecRequest/properties/runtimeConfig",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ExecRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Fallback",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.LegacyFallback"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Fallback/properties/allowDaclMutation",
+      "disposition": "compatibility_only",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.LegacyFallback#allowDaclMutation()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Filesystem",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.FilesystemPolicy"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Filesystem/properties/deniedPaths",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.FilesystemPolicy#deniedPaths()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Filesystem/properties/readonlyPaths",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.FilesystemPolicy#readonlyPaths()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Filesystem/properties/readwritePaths",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.FilesystemPolicy#readwritePaths()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/HyperlightRuntime",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/HyperlightRuntime/oneOf/0/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/HyperlightRuntime/oneOf/1/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/HyperlightRuntime/oneOf/2/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/HyperlightRuntime/oneOf/3/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/HyperlightRuntime/oneOf/4/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/HyperlightRuntime/oneOf/5/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ImageReference",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionContainment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionContainment/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionNetwork",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionNetwork/properties/egress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionNetwork/properties/ingress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionNetworkAllow",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionNetworkAllow/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionNetworkEgress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionNetworkEgress/properties/default",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionNetworkIngress",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionNetworkIngress/properties/default",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionNetworkIngress/properties/hostLoopback",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionProvision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionProvision/properties/appId",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionProvisionRequest",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/$schema",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/_comment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/containment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/isolationSession",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/network",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/phase",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/telemetry",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/IsolationSessionProvisionRequest/properties/version",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Lifecycle",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.LifecyclePolicy"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Lifecycle/properties/destroyOnExit",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.LifecyclePolicy#destroyOnExit()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Lifecycle/properties/preservePolicy",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.LifecyclePolicy#preservePolicy()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Lxc",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Lxc"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Lxc/properties/distribution",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Lxc#distribution()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Lxc/properties/release",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Lxc#release()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmContainment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmContainment/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvision/properties/memoryMib",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvisionRequest",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvisionRequest/properties/$schema",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvisionRequest/properties/_comment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvisionRequest/properties/containment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvisionRequest/properties/filesystem",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvisionRequest/properties/microvm",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvisionRequest/properties/network",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvisionRequest/properties/phase",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvisionRequest/properties/runtimeConfig",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvisionRequest/properties/telemetry",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/MicroVmProvisionRequest/properties/version",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Network",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPolicy"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Network/properties/egress",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPolicy#egress()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Network/properties/ingress",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPolicy#ingress()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkAction",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkAction"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkAction/oneOf/0/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkAction#ALLOW"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkAction/oneOf/1/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkAction#DENY"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkEgress",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkEgress"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkEgress/properties/allow",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkEgress#allow()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkEgress/properties/default",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkEgress#defaultAction()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkEgress/properties/deny",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkEgress#deny()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkIngress",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkIngress"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkIngress/properties/default",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkIngress#defaultAction()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkIngress/properties/hostLoopback",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkIngress#hostLoopback()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkPeer",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPeer"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkPeer/properties/cidr",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPeer#cidr()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkPeer/properties/except",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPeer#except()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkPort",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPort"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkPort/properties/endPort",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPort#endPort()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkPort/properties/port",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPort#port()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkPort/properties/protocol",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkPort#protocol()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkProtocol",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkProtocol"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkProtocol/oneOf/0/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkProtocol#TCP"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkProtocol/oneOf/1/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkProtocol#UDP"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkProtocol/oneOf/2/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkProtocol#ICMP"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkProtocol/oneOf/3/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkProtocol#ANY"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkRule",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkRule"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkRule/properties/ports",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkRule#ports()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NetworkRule/properties/to",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkRule#to()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/NonEmptyString",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment/oneOf/0/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Process"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment/oneOf/1/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment/oneOf/2/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Lxc"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment/oneOf/3/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Bubblewrap"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment/oneOf/4/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment/oneOf/5/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment/oneOf/6/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment/oneOf/7/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment/oneOf/8/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment/oneOf/9/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotContainment/oneOf/10/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotHyperlight",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotHyperlight/properties/runtime",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotMicroVm",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotMicroVm/properties/image",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotMicroVm/properties/provision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/$schema",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#schema()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/_comment",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#comment()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/containerId",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#containerId()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/containment",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#containment()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/fallback",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#fallback()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/filesystem",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#filesystem()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/hyperlight",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/lifecycle",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#lifecycle()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/lxc",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Containment.Lxc"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/microvm",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/network",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#network()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/process",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#commandLine()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/processContainer",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/runtimeConfig",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#runtimeConfig()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/seatbelt",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/telemetry",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#telemetry()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/test",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.DevContainerRequest#test()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/ui",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/version",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#contractVersion()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/windowsSandbox",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotRequest/properties/wslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWindowsSandbox",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWindowsSandbox/properties/daemonPipeName",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWindowsSandbox/properties/idleTimeout",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWindowsSandbox/properties/idleTimeoutMs",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWslc/properties/cpuCount",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWslc/properties/gpu",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWslc/properties/image",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWslc/properties/imageTarPath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWslc/properties/memoryMb",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWslc/properties/portMappings",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWslc/properties/storagePath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/OneShotWslc/properties/targetOs",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/PortMapping",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/PortMapping/properties/containerPort",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/PortMapping/properties/protocol",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/PortMapping/properties/windowsPort",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Process",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Process/properties/commandLine",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#commandLine()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Process/properties/cwd",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#workingDirectory()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Process/properties/env",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#environment()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Process/properties/inheritDefaultEnv",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.Environment"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Process/properties/timeout",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ContainerRequest#timeoutMillis()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainer",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainer/properties/capabilities",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainer/properties/captureDenials",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainer/properties/filesystem",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainer/properties/learningMode",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainer/properties/leastPrivilege",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainer/properties/network",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainer/properties/ui",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerCapability",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerFilesystem",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerFilesystem/properties/enumeratePaths",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerNetwork",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerNetwork/properties/allowedProxyPeer",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUi",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUi/properties/desktopSystemControl",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUi/properties/ime",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUi/properties/isolation",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUi/properties/systemSettings",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUiIsolation",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUiIsolation/oneOf/0/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUiIsolation/oneOf/1/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUiIsolation/oneOf/2/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUiIsolation/oneOf/3/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUiSystemSettings",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUiSystemSettings/oneOf/0/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUiSystemSettings/oneOf/1/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUiSystemSettings/oneOf/2/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProcessContainerUiSystemSettings/oneOf/3/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProvisionPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProvisionPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#PROVISION"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProvisionSessionPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/ProvisionSessionPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#PROVISION_SESSION"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/RuntimeConfig",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkRuntimeConfig"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/RuntimeConfig/properties/networkProxy",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.NetworkRuntimeConfig#networkProxy()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Seatbelt",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Seatbelt/properties/captureDenials",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Seatbelt/properties/extraMachLookups",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Seatbelt/properties/guiAccess",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Seatbelt/properties/keychainAccess",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Seatbelt/properties/nestedPty",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Seatbelt/properties/profileOverride",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/SeatbeltCaptureDenials",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/SeatbeltCaptureDenials/properties/mode",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/SeatbeltCaptureDenials/properties/outputPath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/SeatbeltCaptureDenials/properties/retainEtl",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StartPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StartPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#START"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StartRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StartRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StartRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StartRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StartRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StartRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StartRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StateAwareIsolationSession",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StateAwareIsolationSession/properties/provision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StateAwareMicroVm",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StateAwareMicroVm/properties/image",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StateAwareMicroVm/properties/provision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StateAwareW365AgentsProvision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StateAwareW365AgentsProvision/properties/provision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StateAwareWslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StateAwareWslc/properties/provision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StateAwareWslcSession",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StateAwareWslcSession/properties/provisionSession",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StopPhase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StopPhase/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase#STOP"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StopRequest",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StopRequest/properties/$schema",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StopRequest/properties/_comment",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StopRequest/properties/phase",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StopRequest/properties/sandboxId",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StopRequest/properties/telemetry",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/StopRequest/properties/version",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+        "io.github.izuloom.korda.mxc.dev.MxcDev#lifecycleJson(ExactRequest,LifecyclePhase,boolean,JsonOptions)"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Telemetry",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.TelemetryOptions"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Telemetry/properties/enabled",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.TelemetryOptions#enabled()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/TestFeature",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.TestFeature"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/TestFeature/properties/message",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.TestFeature#message()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/TransportProtocol",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/TransportProtocol/oneOf/0/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Ui",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Ui/properties/clipboard",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy#clipboard()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Ui/properties/disable",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy#disable()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Ui/properties/injection",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.UiPolicy#injection()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/UiClipboard",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/UiClipboard/oneOf/0/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/UiClipboard/oneOf/1/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/UiClipboard/oneOf/2/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/UiClipboard/oneOf/3/enum/0",
+      "disposition": "unsupported_linux",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.config.ClipboardPolicy"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Version",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.DevContainerRequest#contractVersion()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/Version/oneOf/0/enum/0",
+      "disposition": "public_api",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.DevContainerRequest#contractVersion()"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsContainment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsContainment/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsGuid",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvision/properties/poolId",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvision/properties/userObjectId",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvision/properties/userType",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvisionRequest",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvisionRequest/properties/$schema",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvisionRequest/properties/_comment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvisionRequest/properties/containment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvisionRequest/properties/phase",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvisionRequest/properties/telemetry",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvisionRequest/properties/version",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsProvisionRequest/properties/w365Agents",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsUserType",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsUserType/oneOf/0/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsUserType/oneOf/1/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/W365AgentsUserType/oneOf/2/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WindowsSandboxContainment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WindowsSandboxContainment/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WindowsSandboxProvisionRequest",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WindowsSandboxProvisionRequest/properties/$schema",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WindowsSandboxProvisionRequest/properties/_comment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WindowsSandboxProvisionRequest/properties/containment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WindowsSandboxProvisionRequest/properties/filesystem",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WindowsSandboxProvisionRequest/properties/phase",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WindowsSandboxProvisionRequest/properties/telemetry",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WindowsSandboxProvisionRequest/properties/version",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcContainment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcContainment/enum/0",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcDeprovisionSessionRequest",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcDeprovisionSessionRequest/properties/$schema",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcDeprovisionSessionRequest/properties/_comment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcDeprovisionSessionRequest/properties/containment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcDeprovisionSessionRequest/properties/phase",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcDeprovisionSessionRequest/properties/sessionId",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcDeprovisionSessionRequest/properties/telemetry",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcDeprovisionSessionRequest/properties/version",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvision",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvision/properties/image",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvision/properties/imageTarPath",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvision/properties/portMappings",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvision/properties/sessionId",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionRequest",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionRequest/properties/$schema",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionRequest/properties/_comment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionRequest/properties/containment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionRequest/properties/filesystem",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionRequest/properties/network",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionRequest/properties/phase",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionRequest/properties/runtimeConfig",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionRequest/properties/telemetry",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionRequest/properties/version",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionRequest/properties/wslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSession",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSession/properties/cpuCount",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSession/properties/gpu",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSession/properties/memoryMb",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSessionRequest",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSessionRequest/properties/$schema",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSessionRequest/properties/_comment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSessionRequest/properties/containment",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSessionRequest/properties/phase",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSessionRequest/properties/telemetry",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSessionRequest/properties/version",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    },
+    {
+      "source_id": "1.1.0-alpha#/definitions/WslcProvisionSessionRequest/properties/wslc",
+      "disposition": "excluded_platform",
+      "java_symbols": [
+        "io.github.izuloom.korda.mxc.dev.ExactRequest"
+      ]
+    }
+  ]
+}

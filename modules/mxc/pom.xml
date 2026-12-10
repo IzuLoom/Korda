@@ -232,6 +232,7 @@
             <configuration>
               <signer>bc</signer>
               <bestPractices>true</bestPractices>
+              <useAgent>false</useAgent>
             </configuration>
             <executions>
               <execution>
