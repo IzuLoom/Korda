@@ -14,7 +14,7 @@ in `StreamEndpoint.grow`. Normal recovery runs use the same executable.
 
 ## Outstanding Native Image heap exhaustion case
 
-The Debian 13 x86_64 run of GraalVM 25.6.5.1 also exercised two unread 16 MiB
+The Debian 13 x86_64 run of GraalVM CE 25.6.5.1+2.1 (Native Image 25.0.5.1) also exercised two unread 16 MiB
 output queues in a 32 MiB native-image heap. Both filled queues can consume
 the whole heap alongside runtime overhead. After the output consumer released
 its unread buffers, the kernel showed all transferred descriptors closed. In
@@ -26,3 +26,10 @@ identify the previous monitor owner. This severe case remains unqualified.
 A retest needs the bounded double-output workload, a first-use public native
 query after cleanup, repeated fresh processes, physical fd evidence and a
 thread dump on any stall. Record the exact GraalVM build and candidate hash.
+
+Run `python3 tests/lifetime/run_suite.py --suite io-dual-output-pressure --native-image`
+from the repository root to repeat the observation against the selected candidate.
+The driver runs up to 150 fresh 32 MiB processes. A stall saves a thread dump in
+the ignored runtime suite output and exits 1. When all runs finish it reports
+that the stall was not observed and exits 0. Independent review retains the
+historical stall and evaluates retesting evidence. The diagnostic is separate from the 14 MiB precise-growth gate.

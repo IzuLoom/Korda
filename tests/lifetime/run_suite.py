@@ -14,6 +14,7 @@ import platform
 import re
 import resource
 import shlex
+import signal
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,7 @@ SUITES = {
     "policy": ["policy/PolicySuite"],
     "io-mechanisms": ["io/IoSuite"],
     "io-allocation-failure": ["io/IoSuite#allocationFailure"],
+    "io-dual-output-pressure": ["io/IoSuite#doubleOutputPressure"],
     "callback-mechanisms": ["diagnostics/ConsentFixtureSuite"],
     "policy-mechanisms": ["policy/PolicySuite#mechanisms"],
     "lifecycle-errors": ["container/ContainerSuite#unsupported"],
@@ -160,6 +162,30 @@ def queue_growth_diagnostic(report):
                                       failing.group(1), re.DOTALL))
 
 
+def observe_double_output(command, environment, output):
+    for attempt in range(1, 151):
+        with subprocess.Popen(command, cwd=ROOT, env=environment, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True) as process:
+            try:
+                console, _ = process.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                process.send_signal(signal.SIGQUIT)
+                try:
+                    console, _ = process.communicate(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    console, _ = process.communicate()
+                trace = output / "dual-output-thread-dump.txt"
+                trace.write_text(console)
+                print(f"FAILED dual-output control: process {attempt} stalled; thread dump at {trace}", flush=True)
+                return 1
+        if process.returncode or "Dual-output process completed its cleanup and public telemetry query" not in console:
+            print(f"FAILED dual-output control on process {attempt}: {console[-2000:]}", flush=True)
+            return 1
+    print("All 150 fresh processes completed. The previously observed stall did not occur in this run.", flush=True)
+    return 0
+
+
 def run_suite(name, *, native_image=False, backend=None):
     support = support_module()
     jar, classpath = support.sdk()
@@ -212,7 +238,11 @@ def run_suite(name, *, native_image=False, backend=None):
     print(json.dumps({"candidateJar": str(jar), "candidateSha256": fingerprint, "suite": name,
                       "mode": "native-image" if native_image else "jvm", "cpu": platform.machine(),
                       "kernel": platform.release(), "libc": platform.libc_ver()}, sort_keys=True), flush=True)
-    heap = ["-Xmx14m"] if name == "io-allocation-failure" else ["-Xmx32m"] if name in ("ownership", "native-allocation") else []
+    heap_limits = {"io-allocation-failure": "-Xmx14m", "ownership": "-Xmx32m", "native-allocation": "-Xmx32m",
+                   "io-dual-output-pressure": "-Xmx32m"}
+    heap = [heap_limits[name]] if name in heap_limits else []
+    if name == "io-dual-output-pressure" and not native_image:
+        raise ValueError("The documented dual-output observation requires --native-image")
     if native_image:
         binary = output / "runtime-suite"
         with (output / "image.lock").open("a") as lock:
@@ -223,7 +253,8 @@ def run_suite(name, *, native_image=False, backend=None):
                     if path.stem in fixtures_used:
                         package = re.search(r"^package ([\w.]+);", path.read_text(), re.MULTILINE).group(1)
                         runtime_classes.append(package + "." + path.stem)
-                execute([support.java_tool("native-image"), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g",
+                monitoring = ["--enable-monitoring=threaddump"] if name == "io-dual-output-pressure" else []
+                execute([support.java_tool("native-image"), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g", *monitoring,
                          "--enable-native-access=ALL-UNNAMED", "-H:ConfigurationFileDirectories=" + str(configuration),
                          *(["--initialize-at-run-time=" + ",".join(runtime_classes)] if runtime_classes else []),
                          "-cp", full_classpath, MAIN, binary], timeout=1800)
@@ -240,6 +271,8 @@ def run_suite(name, *, native_image=False, backend=None):
     else:
         command = [support.java_tool("java"), *heap,
                    "--enable-native-access=ALL-UNNAMED", "-cp", full_classpath, MAIN, name]
+    if name == "io-dual-output-pressure":
+        return observe_double_output(command, environment, output)
     if name not in BACKEND_SUITES or independent:
         execute(command, environment=environment)
         return 0

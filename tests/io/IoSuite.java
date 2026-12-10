@@ -219,7 +219,11 @@ public final class IoSuite {
         }
     }
 
-    public static void allocationFailure() throws Throwable {
+    public static void allocationFailure() throws Throwable { allocationFailure(false); }
+
+    public static void doubleOutputPressure() throws Throwable { allocationFailure(true); }
+
+    private static void allocationFailure(boolean dualOutput) throws Throwable {
         // Production control owners initialize the verified gateway before transfer.
         io.github.izuloom.korda.mxc.internal.ffi.generated.NativeGateway.handle("mxc_native_pipe_close");
         ClientOptions large = new ClientOptions(1, 16 * 1024 * 1024, Duration.ofSeconds(1), Duration.ofMillis(200), Optional.empty());
@@ -230,9 +234,9 @@ public final class IoSuite {
                     "Three idle 16 MiB-capacity endpoints initialize under a constrained heap without preallocation");
             fixture.waitDone(); engine.terminalObserved(); await(engine.finished()); fixture.checkReleased();
         }
-        // A single producer grows stdout from 8 MiB towards 16 MiB. Under the
-        // 14 MiB test heap that array cannot fit, and the old queue remains valid.
-        try (Fixture fixture = new Fixture(5, 32L * 1024 * 1024, 0)) {
+        // Mode 5 forces a single stdout queue's 16 MiB allocation in a 14 MiB heap.
+        // Mode 1 is the separate whole-heap observation with both output queues.
+        try (Fixture fixture = new Fixture(dualOutput ? 1 : 5, 32L * 1024 * 1024, 0)) {
             Path[] transferred = new Path[fixture.fds.length];
             for (int i = 0; i < transferred.length; i++) {
                 transferred[i] = Path.of("/proc/self/fd/" + fixture.fds[i]);
@@ -257,7 +261,8 @@ public final class IoSuite {
             check(ResourceCounters.snapshot().endpointBufferBytes() == 0 && ResourceCounters.snapshot().queuedBytes() == 0,
                     "Closing the failed consumer releases retained incremental queues");
         }
-        passed("Controlled incremental allocation and post-transfer growth rollback");
+        if (dualOutput) System.out.println("Dual-output process completed its cleanup and public telemetry query");
+        else passed("Controlled incremental allocation and post-transfer growth rollback");
     }
 
     private static void fullDuplexCapture() throws Throwable {
