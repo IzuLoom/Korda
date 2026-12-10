@@ -25,6 +25,7 @@ import verification
 
 class RoutingTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, RUNNER_ENVIRONMENT="self-hosted"))
         self.previous = Path.cwd()
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -185,7 +186,8 @@ for suffix in (".jar", "-sources.jar", "-javadoc.jar"):
         arguments = ["run.py", "--github-event", "--product", "mxc"]
         paths = set()
 
-        def check_candidate(name, *, machine):
+        def check_candidate(name, *, machine, current_linux):
+            self.assertTrue(current_linux)
             jar = Path(os.environ["MXC_CANDIDATE_JAR"])
             paths.add(jar)
             self.assertEqual(b"controlled fixture", jar.read_bytes())
@@ -205,7 +207,7 @@ for suffix in (".jar", "-sources.jar", "-javadoc.jar"):
         self.assertEqual(1, len(paths))
         self.assertFalse(paths.pop().exists())
 
-        def changed_candidate(name, *, machine):
+        def changed_candidate(name, *, machine, current_linux):
             Path(os.environ["MXC_CANDIDATE_JAR"]).write_bytes(b"unexpected change")
             return 0
 
@@ -244,6 +246,34 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
             self.assertIn("BLOCKED mxc-packaging", report.getvalue())
         self.assertEqual(["attempt", "attempt"], (self.root / "attempts").read_text().splitlines())
 
+    def test_compatibility_only_job_provisions_its_nested_aot_backends(self):
+        base = self.existing_components("mxc-compatibility")
+        self.write("tests/compatibility/input.py", "# Changed compatibility input")
+        head = self.commit()
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"pull_request": {"base": {"sha": base, "ref": "mxc"}, "head": {"sha": head}}}))
+        arguments = ["run.py", "--github-event", "--product", "mxc", "--prepare", "--install-system"]
+        environment = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)}
+        fixture = contextlib.nullcontext(({}, "No existing subordinate IDs"))
+        with patch.dict(os.environ, environment), patch.object(sys, "argv", arguments), \
+                patch("run.PRODUCT_ROOT", self.root), patch("run.execute", return_value=2) as driver, \
+                patch("prepare.prepare", return_value={}), patch("prepare.hosted_lxc_profile", return_value=fixture) as setup, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(2, run.main())
+        setup.assert_called_once_with()
+        driver.assert_called_once_with("mxc-compatibility", machine="linux", current_linux=True,
+                                       unprivileged_lxc_blocker="No existing subordinate IDs")
+        with patch.dict(os.environ, {**environment, "RUNNER_ENVIRONMENT": "github-hosted"}), \
+                patch.object(sys, "argv", arguments), patch("run.PRODUCT_ROOT", self.root), \
+                patch("run.execute", return_value=0) as driver, patch("prepare.prepare", return_value={}), \
+                patch("prepare.hosted_lxc_profile", return_value=contextlib.nullcontext(({}, None))), \
+                patch("prepare.hosted_backend_blockers", return_value={"bubblewrap": "observed"}) as observed, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, run.main())
+        observed.assert_called_once_with(set(registry.CHECKS["mxc-aot"]["backends"]), None)
+        driver.assert_called_once_with("mxc-compatibility", machine="linux", current_linux=True,
+                                       hosted_blockers={"bubblewrap": "observed"})
+
     def test_package_job_prepares_once_and_returns_each_selected_driver_outcome(self):
         base = self.existing_components("mxc-native-build", "mxc-abi-generator")
         self.write("eng/generate/abi/input.txt", "changed ABI input")
@@ -253,7 +283,8 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
         arguments = ["run.py", "--github-event", "--product", "mxc", "--prepare", "--install-system"]
         environment = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)}
         for result in (0, 1, 2):
-            def execute(name, *, machine):
+            def execute(name, *, machine, current_linux):
+                self.assertTrue(current_linux)
                 self.assertEqual("linux", machine)
                 self.assertEqual("prepared", os.environ["MXC_TEST_PACKAGE_INPUT"])
                 return result if name == "mxc-abi-generator" else 0
