@@ -1,0 +1,412 @@
+{
+  "designCommit": "59761bcdc01911fa4dd3f87403252e9981da53e5",
+  "upstreamCommit": "c66201839d63cae2239db5e92f1f1d6076cf5181",
+  "coverageCount": 30,
+  "sourceRows": [
+    {
+      "sourceId": "0.9.0-alpha#/definitions/OneShotRequest/properties/ui",
+      "sourceSha256": "8762686b288823bf49234e7bcb89156bfc5ab0864afebc0d7a4df3822ca42865",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "0.9.0-alpha-control.json",
+        "0.9.0-alpha-present.json",
+        "0.9.0-alpha-disable-false.json",
+        "0.9.0-alpha-disable-true.json",
+        "0.9.0-alpha-injection-false.json",
+        "0.9.0-alpha-injection-true.json",
+        "0.9.0-alpha-clipboard-none.json",
+        "0.9.0-alpha-clipboard-read.json",
+        "0.9.0-alpha-clipboard-write.json",
+        "0.9.0-alpha-clipboard-all.json"
+      ],
+      "justification": "Any present UI object is refused by the Linux SDK before native dispatch."
+    },
+    {
+      "sourceId": "0.9.0-alpha#/definitions/Ui",
+      "sourceSha256": "61528a99866ceb5f6c1a8732869b555bc7a4aa6b774f571e1c90060ac74c022f",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "0.9.0-alpha-control.json",
+        "0.9.0-alpha-present.json",
+        "0.9.0-alpha-disable-false.json",
+        "0.9.0-alpha-disable-true.json",
+        "0.9.0-alpha-injection-false.json",
+        "0.9.0-alpha-injection-true.json",
+        "0.9.0-alpha-clipboard-none.json",
+        "0.9.0-alpha-clipboard-read.json",
+        "0.9.0-alpha-clipboard-write.json",
+        "0.9.0-alpha-clipboard-all.json"
+      ],
+      "justification": "Any present UI object is refused by the Linux SDK before native dispatch."
+    },
+    {
+      "sourceId": "0.9.0-alpha#/definitions/Ui/properties/clipboard",
+      "sourceSha256": "d52256f73566536f219fc6b9af11c769d7549157450021a15692b9ecf74c8bb0",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "0.9.0-alpha-control.json",
+        "0.9.0-alpha-clipboard-none.json",
+        "0.9.0-alpha-clipboard-read.json",
+        "0.9.0-alpha-clipboard-write.json",
+        "0.9.0-alpha-clipboard-all.json"
+      ],
+      "justification": "All four documented clipboard values are valid schema shapes with unsupported Linux enforcement."
+    },
+    {
+      "sourceId": "0.9.0-alpha#/definitions/Ui/properties/disable",
+      "sourceSha256": "92be79968947675c345322930c61441c5d01029a1a3b3b9a0a1acc0a391c5d8a",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "0.9.0-alpha-control.json",
+        "0.9.0-alpha-disable-false.json",
+        "0.9.0-alpha-disable-true.json"
+      ],
+      "justification": "Both Boolean values of disable preserve UI presence and trigger local Linux preflight."
+    },
+    {
+      "sourceId": "0.9.0-alpha#/definitions/Ui/properties/injection",
+      "sourceSha256": "303ffd85f698dc60d3ef8ba1722ce1baf9988b38f58ba3664a7ae8ad2760f443",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "0.9.0-alpha-control.json",
+        "0.9.0-alpha-injection-false.json",
+        "0.9.0-alpha-injection-true.json"
+      ],
+      "justification": "Both Boolean values of injection preserve UI presence and trigger local Linux preflight."
+    },
+    {
+      "sourceId": "0.9.0-alpha#/definitions/UiClipboard",
+      "sourceSha256": "320214b2f758a0a750f964d612a30588012b1921163e7d40bb31b09ca9ae95aa",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "0.9.0-alpha-control.json",
+        "0.9.0-alpha-clipboard-none.json",
+        "0.9.0-alpha-clipboard-read.json",
+        "0.9.0-alpha-clipboard-write.json",
+        "0.9.0-alpha-clipboard-all.json"
+      ],
+      "justification": "All four documented clipboard values are valid schema shapes with unsupported Linux enforcement."
+    },
+    {
+      "sourceId": "0.9.0-alpha#/definitions/UiClipboard/oneOf/0/enum/0",
+      "sourceSha256": "3d4b87ed2a81958705cb148c1f47bde9577e71fd919d7ece2ea9c221dfe40bc1",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "0.9.0-alpha-control.json",
+        "0.9.0-alpha-clipboard-none.json"
+      ],
+      "justification": "The exact clipboard wire alternative none is structurally valid and locally refused."
+    },
+    {
+      "sourceId": "0.9.0-alpha#/definitions/UiClipboard/oneOf/1/enum/0",
+      "sourceSha256": "809370aebb9d959b52ef09eceb8426856ac32347791be9ee19d8649c557deadf",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "0.9.0-alpha-control.json",
+        "0.9.0-alpha-clipboard-read.json"
+      ],
+      "justification": "The exact clipboard wire alternative read is structurally valid and locally refused."
+    },
+    {
+      "sourceId": "0.9.0-alpha#/definitions/UiClipboard/oneOf/2/enum/0",
+      "sourceSha256": "827392493ea409db43e0e0c8c44e37cd4affc9a7907cdf615ea9e6b09babd450",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "0.9.0-alpha-control.json",
+        "0.9.0-alpha-clipboard-write.json"
+      ],
+      "justification": "The exact clipboard wire alternative write is structurally valid and locally refused."
+    },
+    {
+      "sourceId": "0.9.0-alpha#/definitions/UiClipboard/oneOf/3/enum/0",
+      "sourceSha256": "6ddb4e4c66794ec14e395ecb491bd420d6ec50cab3862ec90cf8ff6ac6132038",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "0.9.0-alpha-control.json",
+        "0.9.0-alpha-clipboard-all.json"
+      ],
+      "justification": "The exact clipboard wire alternative all is structurally valid and locally refused."
+    },
+    {
+      "sourceId": "1.0.0#/definitions/OneShotRequest/properties/ui",
+      "sourceSha256": "fe4c38c05a6ddbaf25cdba676bf7ac731868f4c039c2e76e59610e2c304685a4",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.0.0-control.json",
+        "1.0.0-present.json",
+        "1.0.0-disable-false.json",
+        "1.0.0-disable-true.json",
+        "1.0.0-injection-false.json",
+        "1.0.0-injection-true.json",
+        "1.0.0-clipboard-none.json",
+        "1.0.0-clipboard-read.json",
+        "1.0.0-clipboard-write.json",
+        "1.0.0-clipboard-all.json"
+      ],
+      "justification": "Any present UI object is refused by the Linux SDK before native dispatch."
+    },
+    {
+      "sourceId": "1.0.0#/definitions/Ui",
+      "sourceSha256": "878728988b31cf372798a86a35821e649d8883ff23055de466dc798e91b9895b",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.0.0-control.json",
+        "1.0.0-present.json",
+        "1.0.0-disable-false.json",
+        "1.0.0-disable-true.json",
+        "1.0.0-injection-false.json",
+        "1.0.0-injection-true.json",
+        "1.0.0-clipboard-none.json",
+        "1.0.0-clipboard-read.json",
+        "1.0.0-clipboard-write.json",
+        "1.0.0-clipboard-all.json"
+      ],
+      "justification": "Any present UI object is refused by the Linux SDK before native dispatch."
+    },
+    {
+      "sourceId": "1.0.0#/definitions/Ui/properties/clipboard",
+      "sourceSha256": "a422866b96f058eaa6f5c86c9578743fafe8fa635a8cfb2165be78a675f7d882",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.0.0-control.json",
+        "1.0.0-clipboard-none.json",
+        "1.0.0-clipboard-read.json",
+        "1.0.0-clipboard-write.json",
+        "1.0.0-clipboard-all.json"
+      ],
+      "justification": "All four documented clipboard values are valid schema shapes with unsupported Linux enforcement."
+    },
+    {
+      "sourceId": "1.0.0#/definitions/Ui/properties/disable",
+      "sourceSha256": "23b6807099c8cd6235407bd137f010b6e14c5a3d0c25cf64e49ad81a7d439ba3",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.0.0-control.json",
+        "1.0.0-disable-false.json",
+        "1.0.0-disable-true.json"
+      ],
+      "justification": "Both Boolean values of disable preserve UI presence and trigger local Linux preflight."
+    },
+    {
+      "sourceId": "1.0.0#/definitions/Ui/properties/injection",
+      "sourceSha256": "ea045a8ec0c41a8adeeb9e34298e61315649e4515f9bf4b2774e85b56891a3b4",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.0.0-control.json",
+        "1.0.0-injection-false.json",
+        "1.0.0-injection-true.json"
+      ],
+      "justification": "Both Boolean values of injection preserve UI presence and trigger local Linux preflight."
+    },
+    {
+      "sourceId": "1.0.0#/definitions/UiClipboard",
+      "sourceSha256": "d6ac61bd9e51ef23e10666e8683f038a5aa62dff19cf2656ed7144fab30ed47d",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.0.0-control.json",
+        "1.0.0-clipboard-none.json",
+        "1.0.0-clipboard-read.json",
+        "1.0.0-clipboard-write.json",
+        "1.0.0-clipboard-all.json"
+      ],
+      "justification": "All four documented clipboard values are valid schema shapes with unsupported Linux enforcement."
+    },
+    {
+      "sourceId": "1.0.0#/definitions/UiClipboard/oneOf/0/enum/0",
+      "sourceSha256": "b014adc10dcb637d872b10737ec0a781e053296b11f8d7eb54e4ef66dd399bb5",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.0.0-control.json",
+        "1.0.0-clipboard-none.json"
+      ],
+      "justification": "The exact clipboard wire alternative none is structurally valid and locally refused."
+    },
+    {
+      "sourceId": "1.0.0#/definitions/UiClipboard/oneOf/1/enum/0",
+      "sourceSha256": "d55cc3755b5516f51192e2c15a9c4509f7ec72d02ab13a559a2428f3ecc6f7ae",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.0.0-control.json",
+        "1.0.0-clipboard-read.json"
+      ],
+      "justification": "The exact clipboard wire alternative read is structurally valid and locally refused."
+    },
+    {
+      "sourceId": "1.0.0#/definitions/UiClipboard/oneOf/2/enum/0",
+      "sourceSha256": "5ca35b177a1134c90c84519af9c38d42e31fe08317ab6aca5a8ac54eb7f52370",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.0.0-control.json",
+        "1.0.0-clipboard-write.json"
+      ],
+      "justification": "The exact clipboard wire alternative write is structurally valid and locally refused."
+    },
+    {
+      "sourceId": "1.0.0#/definitions/UiClipboard/oneOf/3/enum/0",
+      "sourceSha256": "2d8a8f59d3c2ff28b527ff29bf67df8c7d1e9f93e95b53df53db98b40d81c078",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.0.0-control.json",
+        "1.0.0-clipboard-all.json"
+      ],
+      "justification": "The exact clipboard wire alternative all is structurally valid and locally refused."
+    },
+    {
+      "sourceId": "1.1.0-alpha#/definitions/OneShotRequest/properties/ui",
+      "sourceSha256": "cb09f46dffea16796ac87ee5e8644dcdea217bbef71385d19269d08f5b8d5d06",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.1.0-alpha-control.json",
+        "1.1.0-alpha-present.json",
+        "1.1.0-alpha-disable-false.json",
+        "1.1.0-alpha-disable-true.json",
+        "1.1.0-alpha-injection-false.json",
+        "1.1.0-alpha-injection-true.json",
+        "1.1.0-alpha-clipboard-none.json",
+        "1.1.0-alpha-clipboard-read.json",
+        "1.1.0-alpha-clipboard-write.json",
+        "1.1.0-alpha-clipboard-all.json"
+      ],
+      "justification": "Any present UI object is refused by the Linux SDK before native dispatch."
+    },
+    {
+      "sourceId": "1.1.0-alpha#/definitions/Ui",
+      "sourceSha256": "475728ce3f1ca7489dde6ba485683b60b07ff3ec3c5ec6725d50f042de04856f",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.1.0-alpha-control.json",
+        "1.1.0-alpha-present.json",
+        "1.1.0-alpha-disable-false.json",
+        "1.1.0-alpha-disable-true.json",
+        "1.1.0-alpha-injection-false.json",
+        "1.1.0-alpha-injection-true.json",
+        "1.1.0-alpha-clipboard-none.json",
+        "1.1.0-alpha-clipboard-read.json",
+        "1.1.0-alpha-clipboard-write.json",
+        "1.1.0-alpha-clipboard-all.json"
+      ],
+      "justification": "Any present UI object is refused by the Linux SDK before native dispatch."
+    },
+    {
+      "sourceId": "1.1.0-alpha#/definitions/Ui/properties/clipboard",
+      "sourceSha256": "cfc9260508216654c7973ded631239be1ed0757d4733ca39c0f95f0eb0da92cb",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.1.0-alpha-control.json",
+        "1.1.0-alpha-clipboard-none.json",
+        "1.1.0-alpha-clipboard-read.json",
+        "1.1.0-alpha-clipboard-write.json",
+        "1.1.0-alpha-clipboard-all.json"
+      ],
+      "justification": "All four documented clipboard values are valid schema shapes with unsupported Linux enforcement."
+    },
+    {
+      "sourceId": "1.1.0-alpha#/definitions/Ui/properties/disable",
+      "sourceSha256": "acb5b6b601b3643c10aab95788ae5b8154465f936980f01aa12e3c5069ac2e2c",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.1.0-alpha-control.json",
+        "1.1.0-alpha-disable-false.json",
+        "1.1.0-alpha-disable-true.json"
+      ],
+      "justification": "Both Boolean values of disable preserve UI presence and trigger local Linux preflight."
+    },
+    {
+      "sourceId": "1.1.0-alpha#/definitions/Ui/properties/injection",
+      "sourceSha256": "ed6ac929a1efeac3a993701cd365710ac96a2c1a0245601ca27647d4d88581bc",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.1.0-alpha-control.json",
+        "1.1.0-alpha-injection-false.json",
+        "1.1.0-alpha-injection-true.json"
+      ],
+      "justification": "Both Boolean values of injection preserve UI presence and trigger local Linux preflight."
+    },
+    {
+      "sourceId": "1.1.0-alpha#/definitions/UiClipboard",
+      "sourceSha256": "326e9a04e6582d3679cef7accad6a52c1b30bd14bb6cbe5d742ac11935431f53",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.1.0-alpha-control.json",
+        "1.1.0-alpha-clipboard-none.json",
+        "1.1.0-alpha-clipboard-read.json",
+        "1.1.0-alpha-clipboard-write.json",
+        "1.1.0-alpha-clipboard-all.json"
+      ],
+      "justification": "All four documented clipboard values are valid schema shapes with unsupported Linux enforcement."
+    },
+    {
+      "sourceId": "1.1.0-alpha#/definitions/UiClipboard/oneOf/0/enum/0",
+      "sourceSha256": "b45fa106a49e1a643fa1d6f627945142ae8f9d56110d446cf80285bcc32c2d81",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.1.0-alpha-control.json",
+        "1.1.0-alpha-clipboard-none.json"
+      ],
+      "justification": "The exact clipboard wire alternative none is structurally valid and locally refused."
+    },
+    {
+      "sourceId": "1.1.0-alpha#/definitions/UiClipboard/oneOf/1/enum/0",
+      "sourceSha256": "3c9b705f0e423ff8dd957223304f9b31023a0db5aaa8d9400a3dfeb5645a60ba",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.1.0-alpha-control.json",
+        "1.1.0-alpha-clipboard-read.json"
+      ],
+      "justification": "The exact clipboard wire alternative read is structurally valid and locally refused."
+    },
+    {
+      "sourceId": "1.1.0-alpha#/definitions/UiClipboard/oneOf/2/enum/0",
+      "sourceSha256": "261baf1e44f91f03d257966d4a3846b577e6b1e3efcf45eaaf5f8077bf1c63c0",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.1.0-alpha-control.json",
+        "1.1.0-alpha-clipboard-write.json"
+      ],
+      "justification": "The exact clipboard wire alternative write is structurally valid and locally refused."
+    },
+    {
+      "sourceId": "1.1.0-alpha#/definitions/UiClipboard/oneOf/3/enum/0",
+      "sourceSha256": "b57093a1f04644a071cb92d7dbedb96a728144390cfdf47016a69218a0ba4695",
+      "disposition": "unsupported_linux",
+      "cases": [
+        "1.1.0-alpha-control.json",
+        "1.1.0-alpha-clipboard-all.json"
+      ],
+      "justification": "The exact clipboard wire alternative all is structurally valid and locally refused."
+    }
+  ],
+  "scope": "Stable UI preflight, Dev scope rejection and byte-identical pinned-native UI acceptance are verified separately for each matching version and runnable backend.",
+  "releasePending": [
+    "Inbound packet and host-loopback traffic filtering still lack same-backend permitted traffic controls. The declaration checks record the pinned engine’s disposition for each ingress field.",
+    "C07 group 2 still lacks a link-replacement policy-boundary observation. A fixed relative alias to the regular file inside the declared volume has separate lane results.",
+    "C07 group 2 still lacks policy-boundary mount traversal evidence. Explicit read/write and read-only mounts of one owned volume have separate lane results.",
+    "C07 group 2 still lacks a policy-boundary replacement observation. Atomic publication inside one explicitly granted directory has separate per-lane evidence.",
+    "LXC root/init subtree enforcement is an upstream limitation; this driver has no release observation."
+  ],
+  "laneControls": {
+    "C07.4-ordinary-origin": [
+      "network",
+      "proxy",
+      "ordinaryOrigin"
+    ],
+    "C07.5-unix-filesystem-visibility": [
+      "unixEndpoint"
+    ],
+    "C07.4-provider-lifetime": [
+      "network",
+      "providerLifetime"
+    ],
+    "C07.2-regular-document-publication": [
+      "publishedFile"
+    ],
+    "C07.2-ordinary-mounted-volume": [
+      "filesystemVolume"
+    ]
+  },
+  "laneControlBackends": {
+    "C07.4-provider-lifetime": [
+      "bubblewrap"
+    ]
+  }
+}
