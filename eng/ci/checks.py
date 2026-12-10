@@ -90,7 +90,14 @@ def prerequisites(name, machine, *, verify_tools=True):
     return missing
 
 
-def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_system=False, current_linux=False, unprivileged_lxc_blocker=None, hosted_blockers=None):
+def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_system=False, current_linux=False,
+            unprivileged_lxc_blocker=None, hosted_blockers=None, observe_driver=None):
+    def before_driver(status, reason):
+        print(f"{'BLOCKED' if status == 2 else 'FAILED'} {name}: {reason}", file=sys.stderr, flush=True)
+        if observe_driver is not None:
+            observe_driver({"started": False, "reason": reason})
+        return status
+
     try:
         command = command_for(name, root)
         machine = selected_machine(name, machine)
@@ -101,11 +108,9 @@ def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_syst
                 from prepare import prepare
                 overrides = prepare(check=name, install_system=install_system)
             except PermissionError as error:
-                print("BLOCKED " + name + ": build-input provisioning permission: " + str(error), file=sys.stderr, flush=True)
-                return 2
+                return before_driver(2, "build-input provisioning permission: " + str(error))
             except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
-                print("FAILED " + name + ": build-input provisioning: " + str(error), file=sys.stderr, flush=True)
-                return 1
+                return before_driver(1, "build-input provisioning: " + str(error))
         missing = prerequisites(name, machine)
         requested = CHECKS[name]["backends"]
         deferred = {}
@@ -140,8 +145,11 @@ def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_syst
                            MXC_CI_SAME_MAIN_JAR_REQUIRED=str(CHECKS[name]["same_main_jar"]).lower())
         code = subprocess.run(command, cwd=root, env=environment).returncode
     except FileNotFoundError as exc:
-        print(f"BLOCKED {name}: {exc}", file=sys.stderr, flush=True)
-        return 2
+        return before_driver(2, str(exc))
+    if observe_driver is not None:
+        observe_driver({"started": True, "driverExit": code, "validationProfile": scope,
+                        "selectedBackends": profiles, "deferredBackends": deferred,
+                        "missingBackendCommands": missing})
     if code:
         print(f"{'BLOCKED' if code == 2 else 'FAILED'} {name}: driver exited {code}", file=sys.stderr, flush=True)
         return 2 if code == 2 else 1

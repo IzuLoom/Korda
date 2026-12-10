@@ -107,6 +107,32 @@ class PrerequisiteTests(unittest.TestCase):
             self.assertEqual(2, checks.execute("mxc-container", self.root, current_linux=True))
         self.assertIn("Every requested backend", output.getvalue())
 
+    def test_observer_reports_the_real_child_environment_and_exit(self):
+        name = "mxc-linux-tests"
+        self.driver(name)
+        (self.root / CHECKS[name]["driver"]).write_text(
+            "import json, os, sys\nfrom pathlib import Path\n"
+            "Path('received.json').write_text(json.dumps([os.environ['MXC_CI_VALIDATION_PROFILE'],"
+            "json.loads(os.environ['MXC_CI_BACKEND_PROFILES']),json.loads(os.environ['MXC_CI_DEFERRED_PROFILES'])]))\n"
+            "sys.exit(int(os.environ['TEST_DRIVER_EXIT']))\n")
+        hosted = {"bubblewrap": "namespace permission denied", "lxc-unprivileged": "mapping permission denied"}
+        for current, blockers, child_exit in [(False, None, 0), (True, None, 17), (True, hosted, 2)]:
+            observed = []
+            with (self.subTest(current=current, blockers=blockers), patch("checks.os.geteuid", return_value=1000),
+                  patch("checks.prerequisites", return_value={}), patch.dict(os.environ, TEST_DRIVER_EXIT=str(child_exit))):
+                code = checks.execute(name, self.root, current_linux=current, hosted_blockers=blockers,
+                                      observe_driver=observed.append)
+            self.assertEqual(1 if child_exit == 17 else child_exit, code)
+            profile, selected, deferred = json.loads((self.root / "received.json").read_text())
+            self.assertEqual([{"started": True, "driverExit": child_exit, "validationProfile": profile,
+                               "selectedBackends": selected, "deferredBackends": deferred,
+                               "missingBackendCommands": {}}], observed)
+        (self.root / CHECKS[name]["driver"]).unlink()
+        observed = []
+        self.assertEqual(2, checks.execute(name, self.root, observe_driver=observed.append))
+        self.assertEqual([{"started": False, "reason": "Required task-owned driver is unavailable: " +
+                           CHECKS[name]["driver"]}], observed)
+
     def test_hosted_permission_deferral_preserves_every_driver_and_its_exit_code(self):
         self.driver("mxc-container")
         proof = {"lxc-unprivileged": "newuidmap: write to uid_map failed: Operation not permitted"}
