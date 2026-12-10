@@ -2,15 +2,20 @@
 """Run exact MXC checks or the registered checks selected from actual Git event bounds."""
 
 import argparse
+from contextlib import ExitStack
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 import sys
 
 from checks import ROOT as PRODUCT_ROOT, execute
 from plan import commit, emit, plan_checks
 from registry import BOOTSTRAP_CHECKS, CHECKS, MACHINES, lanes_for
+from products import maven_modules
 
 
 def github_bounds():
@@ -33,6 +38,27 @@ def github_bounds():
     else:
         raise ValueError(f"Unsupported CI event: {kind}")
     return kind, base, head, target
+
+
+def file_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def freeze_candidate(root, version, directory):
+    """Build once and preserve the exact product bytes for this package job."""
+    module = root / "modules/mxc"
+    subprocess.run([sys.executable, root / "eng/package/build.py"], cwd=root, check=True)
+    name = f"mxc-{version}"
+    for suffix in (".jar", "-sources.jar", "-javadoc.jar"):
+        shutil.copyfile(module / "target" / (name + suffix), directory / (name + suffix))
+    pom = directory / (name + ".pom")
+    shutil.copyfile(module / "pom.xml", pom)
+    jar = directory / (name + ".jar")
+    digest = file_digest(jar)
+    print(f"MXC package candidate {version}, SHA-256 {digest}", flush=True)
+    return {"MXC_CANDIDATE_JAR": str(jar), "MXC_CANDIDATE_POM": str(pom),
+            "MXC_CANDIDATE_VERSION": version, "MXC_CANDIDATE_SHA256": digest}
 
 
 def main():
@@ -102,8 +128,39 @@ def main():
                 profile = "mxc-native-build" if inputs == {"mxc-native-build"} else "mxc-abi-generator"
                 os.environ.update(prepare(check=profile, install_system=args.install_system))
             preparation = {}
-        results = {(name, machine): execute(name, machine=machine, **preparation) for name, machine in execution}
-        return 1 if 1 in results.values() else (2 if 2 in results.values() else 0)
+        assembly_status = 0
+        fingerprints = {}
+        candidate_variables = ("MXC_CANDIDATE_JAR", "MXC_CANDIDATE_POM", "MXC_CANDIDATE_VERSION", "MXC_CANDIDATE_SHA256")
+        independent = BOOTSTRAP_CHECKS | {"mxc-native-build", "mxc-abi-generator", "mxc-schema"}
+        with ExitStack() as stack:
+            if (args.product and (PRODUCT_ROOT / "eng/package/build.py").is_file()
+                    and any(name not in BOOTSTRAP_CHECKS | {"mxc-native-build", "mxc-abi-generator"}
+                            for name, _ in execution)):
+                directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="korda-mxc-ci-")))
+                version = maven_modules(result["head"])["mxc"].version
+                for key in candidate_variables:
+                    os.environ.pop(key, None)
+                try:
+                    os.environ.update(freeze_candidate(PRODUCT_ROOT, version, directory))
+                    fingerprints = {path: file_digest(path) for path in directory.iterdir()}
+                except (OSError, subprocess.CalledProcessError) as failure:
+                    assembly_status = 2 if isinstance(failure, subprocess.CalledProcessError) and failure.returncode == 2 else 1
+                    label = "BLOCKED" if assembly_status == 2 else "FAILED"
+                    print(f"{label} MXC candidate assembly: {failure}", file=sys.stderr, flush=True)
+            statuses = [assembly_status]
+            for name, machine in execution:
+                if assembly_status and name not in independent:
+                    print(f"BLOCKED {name}: this package job has no verified candidate", file=sys.stderr, flush=True)
+                else:
+                    statuses.append(execute(name, machine=machine, **preparation))
+                    if not assembly_status and any(not path.is_file() or file_digest(path) != expected
+                                                   for path, expected in fingerprints.items()):
+                        print(f"FAILED {name}: the frozen MXC product files changed", file=sys.stderr, flush=True)
+                        assembly_status = 1
+                        statuses.append(1)
+                        for key in candidate_variables:
+                            os.environ.pop(key, None)
+            return 1 if 1 in statuses else (2 if 2 in statuses else 0)
     except (KeyError, ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as exc:
         print(f"FAILED CI planning: {exc}", file=sys.stderr)
         return 1

@@ -31,7 +31,8 @@ class RegistryIdentityTests(unittest.TestCase):
         self.write("modules/mxc/pom.xml", '<project xmlns="http://maven.apache.org/POM/4.0.0"><groupId>io.github.izuloom.korda</groupId><artifactId>mxc</artifactId><version>0-SNAPSHOT</version></project>')
         self.write("products.json", '{"mxc":{"packages":["mxc"]}}')
         for path in registry.BOOTSTRAP_JAVA_SHA256:
-            self.write(path, (CI.parents[1] / path).read_text())
+            fixture = CI / "tests/data/bootstrap-metadata" / (Path(path).name + ".txt")
+            self.write(path, fixture.read_text())
         self.write("tests/errors/check.py", "# Scheduling fixture, never product evidence.\n")
         self.write_registry(registry.CHECKS, registry.PATH_RULES)
         self.base = self.commit()
