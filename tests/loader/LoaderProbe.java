@@ -5,6 +5,7 @@ import io.github.izuloom.korda.mxc.ErrorCode;
 import io.github.izuloom.korda.mxc.Mxc;
 import io.github.izuloom.korda.mxc.MxcException;
 import io.github.izuloom.korda.mxc.RuntimeInfo;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -20,6 +21,22 @@ public final class LoaderProbe {
         String mode = arguments.length == 0 ? "load" : arguments[0];
         if (mode.equals("claim-malformed")) System.setProperty(CLAIM, "malformed");
         if (mode.equals("claim-object")) System.getProperties().put(CLAIM, Integer.valueOf(7));
+        if (mode.equals("readonly")) {
+            Path cache = Path.of(System.getenv("XDG_CACHE_HOME"));
+            Path probe = cache.resolve("readonly-write-control");
+            boolean denied = false;
+            try {
+                Files.createFile(probe);
+            } catch (AccessDeniedException inaccessible) {
+                denied = true;
+            }
+            if (!denied) {
+                Files.deleteIfExists(probe);
+                throw new AssertionError("Read-only fixture permitted a write by the loader JVM");
+            }
+            System.out.println("READONLY_WRITE_DENIED");
+            mode = "failure";
+        }
         if (mode.equals("failure") || mode.equals("sticky")) {
             ErrorCode expected = ErrorCode.valueOf(arguments[1]);
             MxcException first = failure(expected);

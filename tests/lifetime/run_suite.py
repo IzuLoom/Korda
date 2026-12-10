@@ -158,7 +158,7 @@ def queue_growth_diagnostic(report):
     failing = re.search(r"^Stacktrace for the failing thread[^\n]*:\n(.+?)(?:\n[ \t]*\n|\Z)",
                         report, re.MULTILINE | re.DOTALL)
     return bool(failing and re.search(r"(?:slowPathNewArrayLikeObject|slowNewArrayLikeObject).*?"
-                                      r"\.StreamEndpoint\.grow\(.*?\.StreamEndpoint\.enqueue\(.*?\.IoEngine\.read\(",
+                                      r"\.StreamEndpoint\.grow\(.*?\.StreamEndpoint\.writableForRead\(.*?\.IoEngine\.read\(",
                                       failing.group(1), re.DOTALL))
 
 

@@ -53,10 +53,20 @@ def execute(arguments, *, env=None, success=True):
     return result
 
 
-def java(classes, jars, *arguments, cache, access=True, properties=(), main=MAIN):
-    command = [java_tool("java"), "-ea", *(["--enable-native-access=ALL-UNNAMED"] if access else []),
+def java(classes, jars, *arguments, cache, access=True, properties=(), main=MAIN, launcher=()):
+    command = [*launcher, java_tool("java"), "-ea", *(["--enable-native-access=ALL-UNNAMED"] if access else []),
                *properties, "-cp", os.pathsep.join(map(str, [classes, *jars])), main, *arguments]
     return execute(command, env=environment(cache))
+
+
+def check_readonly(classes, jars, cache):
+    # CAP_DAC_OVERRIDE can bypass the fixture's 0500 mode. Retain read/search
+    # permissions for the existing classpath and drop only the write bypass.
+    # Ordinary users and roots without that capability need no launcher.
+    effective = next(line.split()[1] for line in Path("/proc/self/status").read_text().splitlines()
+                     if line.startswith("CapEff:"))
+    launcher = ["setpriv", "--bounding-set=-dac_override", "--"] if int(effective, 16) & (1 << 1) else []
+    return java(classes, jars, "readonly", "IO_ERROR", cache=cache, launcher=launcher)
 
 
 def noexec_directories(minimum_space):
@@ -355,7 +365,7 @@ def run_suite(jar, classpath, private, *, aot):
     readonly = private / "readonly"
     readonly.mkdir(mode=0o500)
     try:
-        java(classes, jars, "failure", "IO_ERROR", cache=readonly)
+        check_readonly(classes, jars, readonly)
     finally:
         readonly.chmod(0o700)
     if aot:

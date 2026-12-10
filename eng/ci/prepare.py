@@ -139,8 +139,11 @@ def hosted_lxc_profile():
     with tempfile.TemporaryDirectory(prefix="korda-mxc-lxc-", dir="/var/tmp") as temporary:
         storage = Path(temporary)
         storage.chmod(0o711)  # The assigned container UID needs search permission.
+        # These jobs attach one-shot workloads. Keep PID 1 alive while their
+        # filesystem policy overlays paths normally used to boot systemd.
         content = (f"lxc.idmap = u 0 {user_base[0]} {user_base[1]}\n"
-                   f"lxc.idmap = g 0 {group_base[0]} {group_base[1]}\nlxc.net.0.type = empty\n")
+                   f"lxc.idmap = g 0 {group_base[0]} {group_base[1]}\n"
+                   "lxc.net.0.type = empty\nlxc.init.cmd = /usr/bin/sleep infinity\n")
         with config.open("x") as created:
             created.write(content)
         try:

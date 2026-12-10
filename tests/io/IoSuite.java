@@ -42,6 +42,7 @@ public final class IoSuite {
     private IoSuite() {}
 
     public static void main(String[] arguments) throws Throwable {
+        closedPipes();
         incrementalQueues();
         forcedWriteCompletion();
         closeDuringOutputRead();
@@ -61,6 +62,48 @@ public final class IoSuite {
                 "SDK descriptor, IO owner, queued byte, queue allocation and retained capture counters return to zero");
         check(resources.descriptorsAcquired() == resources.descriptorsReleased(), "Transferred descriptor accounting has exact acquire/release parity");
         passed("Controlled POSIX pipe and bounded-IO mechanisms (not backend evidence)");
+    }
+
+    private static void closedPipes() throws Throwable {
+        check(ResourceCounters.snapshot().peakEndpointBufferBytes() == 0,
+                "The fresh stream suite starts before any endpoint queue allocation");
+        for (int length : new int[]{0, 257}) {
+            try (Fixture fixture = new Fixture(5, length, 0)) {
+                fixture.waitDone();
+                int events = closedPipeEvents((int) fixture.fds[1]);
+                int expected = length == 0 ? Posix.POLLHUP : Posix.POLLIN | Posix.POLLHUP;
+                check(events == expected, "The kernel reported the expected readiness on the closed test pipe");
+                IoEngine engine = fixture.engine(OPTIONS);
+                engine.start();
+                engine.awaitReady();
+                InputStream output = engine.stdout().orElseThrow();
+                engine.terminalObserved();
+                await(engine.finished());
+                check(readPattern(output, new byte[256], 0, length + 1) == length && output.read() == -1,
+                        "A closed writer preserves its last readable bytes and reports EOF");
+                if (length == 0) {
+                    check(ResourceCounters.snapshot().peakEndpointBufferBytes() == 0,
+                            "An empty pipe hangup consumes no queue backing allocation");
+                }
+                check(engine.nativeResourcesReleased() && engine.failures().isEmpty(),
+                        "Writer hangup released all three descriptors without an IO error");
+            }
+        }
+    }
+
+    private static int closedPipeEvents(int descriptor) throws IOException {
+        try (Arena arena = Arena.ofConfined(); Posix posix = new Posix(arena)) {
+            posix.polls.set(ValueLayout.JAVA_INT, 0, descriptor);
+            posix.polls.set(ValueLayout.JAVA_SHORT, 4, (short) Posix.POLLIN);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            do {
+                int ready = posix.poll(1);
+                if (ready < 0 && posix.error() != Posix.EINTR) throw new IOException("Test pipe poll failed");
+                int events = Short.toUnsignedInt(posix.polls.get(ValueLayout.JAVA_SHORT, 6));
+                if (ready > 0 && (events & Posix.POLLHUP) != 0) return events;
+            } while (System.nanoTime() < deadline);
+            throw new AssertionError("The fixture writer did not close its test pipe");
+        }
     }
 
     private static void incrementalQueues() {
@@ -262,7 +305,53 @@ public final class IoSuite {
                     "Closing the failed consumer releases retained incremental queues");
         }
         if (dualOutput) System.out.println("Dual-output process completed its cleanup and public telemetry query");
-        else passed("Controlled incremental allocation and post-transfer growth rollback");
+        else {
+            retainedPrefixAfterGrowthFailure(large);
+            passed("Controlled incremental allocation and post-transfer growth rollback");
+        }
+    }
+
+    private static void retainedPrefixAfterGrowthFailure(ClientOptions options) throws Throwable {
+        int length = 32 * 1024 * 1024;
+        byte[] scratch = new byte[8192];
+        // This independently opened test fd keeps the pipe readable after the
+        // owner has closed its own fd. No test reader competes with the owner.
+        try (Fixture fixture = new Fixture(5, length, 0);
+             InputStream remaining = Files.newInputStream(Path.of("/proc/self/fd/" + fixture.fds[1]))) {
+            IoEngine engine = fixture.engine(options);
+            engine.start();
+            engine.awaitReady();
+            InputStream retained = engine.stdout().orElseThrow();
+            await(engine.finished());
+            check(engine.nativeResourcesReleased(), "The owner closed its acquired pipe before verifying residual data");
+            int queued = retained.available();
+            check(queued > 0 && readPattern(retained, scratch, 0, queued) == queued,
+                    "Every buffered prefix byte remains readable after the growth error");
+            expect(IOException.class, () -> retained.read(scratch));
+            int total = readPattern(remaining, scratch, queued, length + 1);
+            fixture.waitDone();
+            engine.forceClose();
+            check(engine.failureCode().orElseThrow() == ErrorCode.IO_ERROR
+                            && engine.failures().stream().anyMatch(failure -> failure.getCause() instanceof OutOfMemoryError),
+                    "The prefix ends in the original allocation failure");
+            System.out.println("Queued prefix bytes=" + queued + ", unread pipe bytes=" + (total - queued)
+                    + ", generated bytes=" + length);
+            check(total == length && total > queued, "Growth failure cannot consume and lose a native read");
+        }
+    }
+
+    private static int readPattern(InputStream source, byte[] scratch, int position, int limit) throws IOException {
+        while (position < limit) {
+            int count = source.read(scratch, 0, Math.min(scratch.length, limit - position));
+            if (count < 0) break;
+            for (int index = 0; index < count; index++) {
+                if (scratch[index] != (byte) (position + index)) {
+                    throw new AssertionError("Out-of-order pipe byte at " + (position + index));
+                }
+            }
+            position += count;
+        }
+        return position;
     }
 
     private static void fullDuplexCapture() throws Throwable {

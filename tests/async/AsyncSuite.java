@@ -14,10 +14,15 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /** Actual owned cancellation, borrowed wait cancellation and admission retention. */
 public final class AsyncSuite {
+    private static final String WAIT_FOR_TERMINATION =
+            "/usr/bin/python3 -c 'import os, signal; os.write(1, b\"R\"); signal.pause()'";
+
     private AsyncSuite() {}
     public static void main(String[] arguments) throws Exception {
         try (Mxc client = Mxc.create(ClientOptions.builder().maxActiveProcesses(2).build())) {
@@ -31,26 +36,47 @@ public final class AsyncSuite {
                 check(run.cancel() == CancellationDisposition.ALREADY_REQUESTED, "Repeated cancellation is idempotent");
                 check(await(run.cleanup()).nativeResourcesReleased(), "Cancellation retains cleanup until actual physical release");
             }
-            try (MxcProcess first = client.spawn(request("/bin/sleep 10")); MxcProcess second = client.spawn(request("/bin/sleep 10"))) {
-                check(expect(MxcException.class, () -> client.spawnAsync(request("/bin/true"))).code() == ErrorCode.RESOURCE_LIMIT,
-                        "Live children consume the exact configured admission bound");
-                var wait = first.waitForAsync(); wait.cancel();
-                expect(CancellationException.class, wait::await);
-                check(await(wait.cleanup()).nativeResourcesReleased() && first.poll().isEmpty(), "Cancelled waiter has immediate observer cleanup without child termination");
-                var stillLive = first.waitForAsync();
-                expect(TimeoutException.class, () -> stillLive.await(Duration.ofMillis(1)));
-                check(first.poll().isEmpty(), "Async observation timeout keeps owned execution alive");
-                var closed = client.closeAsync();
-                check(await(closed).nativeResourcesReleased(), "Client close aggregates both actual children");
-                check(stillLive.await().reason() == TerminationReason.CLIENT_CLOSED, "Client-close cause is preserved in completed waiter");
-                check(second.waitFor().reason() == TerminationReason.CLIENT_CLOSED, "All children receive close before aggregate wait");
-            }
+            liveAdmissions(client);
         }
         passed("Actual SDK async ownership and observer cancellation");
     }
 
+    static void liveAdmissions(Mxc client) throws Exception {
+        try (MxcProcess first = client.spawn(request(WAIT_FOR_TERMINATION)); MxcProcess second = client.spawn(request(WAIT_FOR_TERMINATION))) {
+            checkReady(first);
+            checkReady(second);
+            check(expect(MxcException.class, () -> client.spawnAsync(request("/bin/true"))).code() == ErrorCode.RESOURCE_LIMIT,
+                    "Live children consume the exact configured admission bound");
+            var wait = first.waitForAsync(); wait.cancel();
+            expect(CancellationException.class, wait::await);
+            check(await(wait.cleanup()).nativeResourcesReleased() && first.poll().isEmpty(), "Cancelled waiter has immediate observer cleanup without child termination");
+            var stillLive = first.waitForAsync();
+            expect(TimeoutException.class, () -> stillLive.await(Duration.ofMillis(1)));
+            check(first.poll().isEmpty(), "Async observation timeout keeps owned execution alive");
+            var closed = client.closeAsync();
+            check(await(closed).nativeResourcesReleased(), "Client close aggregates both actual children");
+            check(stillLive.await().reason() == TerminationReason.CLIENT_CLOSED, "Client-close cause is preserved in completed waiter");
+            check(second.waitFor().reason() == TerminationReason.CLIENT_CLOSED, "All children receive close before aggregate wait");
+        }
+    }
+
+    private static void checkReady(MxcProcess child) throws Exception {
+        // Waiting closes unclaimed stdin. This workload stays live until it
+        // receives a termination signal, independently of stdin and launch time.
+        var stdout = child.stdout().orElseThrow();
+        var ready = new FutureTask<Integer>(stdout::read);
+        Thread.ofVirtual().start(ready);
+        try {
+            check(ready.get(30, TimeUnit.SECONDS) == 'R' && child.poll().isEmpty(),
+                    "The isolated child signalled readiness and remains live");
+        } finally {
+            ready.cancel(true);
+        }
+    }
+
     private static void boundedWaiters(Mxc client) throws Exception {
-        try (MxcProcess child = client.spawn(request("/bin/sleep 60"))) {
+        try (MxcProcess child = client.spawn(request(WAIT_FOR_TERMINATION))) {
+            checkReady(child);
             ProcessOwner<?> owner = (ProcessOwner<?>) child;
             for (int i = 0; i < 10_000; i++) {
                 expect(TimeoutException.class, () -> child.waitFor(Duration.ZERO));

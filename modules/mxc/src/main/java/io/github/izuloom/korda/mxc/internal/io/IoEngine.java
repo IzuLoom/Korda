@@ -325,7 +325,7 @@ public final class IoEngine {
                 } else if (index == 0) {
                     write(posix, endpoint, scratch, released);
                 } else {
-                    read(posix, index, endpoint, scratch, released);
+                    read(posix, index, endpoint, scratch, released, (events & Posix.POLLIN) != 0);
                 }
             }
         }
@@ -396,11 +396,20 @@ public final class IoEngine {
         }
     }
 
-    private void read(Posix posix, int index, StreamEndpoint endpoint, byte[] scratch, boolean[] released) throws IOException {
+    private void read(Posix posix, int index, StreamEndpoint endpoint, byte[] scratch, boolean[] released,
+                      boolean readable) throws IOException {
         int maximum;
         synchronized (lock) {
-            maximum = claims[index] == Claim.CAPTURE || claims[index] == Claim.DISCARD
-                    ? scratch.length : Math.min(scratch.length, endpoint.remaining());
+            if (claims[index] == Claim.CAPTURE || claims[index] == Claim.DISCARD) {
+                maximum = scratch.length;
+            } else if (readable) {
+                // Reserve storage before consuming bytes from the kernel pipe.
+                maximum = endpoint.writableForRead(scratch.length);
+            } else {
+                // A hangup without POLLIN may be EOF or an error. Preserve the
+                // read result without allocating an idle output queue.
+                maximum = Math.min(scratch.length, endpoint.remaining());
+            }
         }
         if (maximum == 0) return;
         long count = posix.read(endpoint.fd, maximum);

@@ -42,7 +42,10 @@ public final class BackendIoSuite {
                         count.complete(total);
                     } catch (Throwable failure) { count.completeExceptionally(failure); }
                 });
-                check(child.waitFor().exitCode() == 0 && await(count) == 524288, "Slow direct output consumer preserves all bytes under backpressure");
+                WaitResult outcome = child.waitFor();
+                int received = await(count);
+                check(outcome.succeeded() && received == 524288, "Slow direct output: exit=" + outcome.exitCode()
+                        + ", timedOut=" + outcome.timedOut() + ", received=" + received + "/524288");
             }
             for (CaptureOverflow overflow : CaptureOverflow.values()) {
                 CaptureOptions limited = new CaptureOptions(8192, 8192, overflow, Duration.ofSeconds(5), new byte[0]);
@@ -52,7 +55,11 @@ public final class BackendIoSuite {
                             "Actual capture limit fails with retained bounded partial output");
                 } else {
                     ExecutionResult truncated = client.run(request("/usr/bin/head -c 1048576 /dev/zero"), limited);
-                    check(truncated.stdoutTruncated() && truncated.stdout().length == 8192, "Explicit truncate mode drains excess native output safely");
+                    int stdoutBytes = truncated.stdout().length;
+                    check(truncated.outcome().succeeded() && truncated.stdoutTruncated() && stdoutBytes == 8192,
+                            "Bounded stdout capture: exit=" + truncated.outcome().exitCode()
+                                    + ", timedOut=" + truncated.outcome().timedOut() + ", stdoutBytes=" + stdoutBytes
+                                    + ", truncated=" + truncated.stdoutTruncated() + ", stderr=" + truncated.stderrUtf8().strip());
                 }
             }
         }

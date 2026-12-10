@@ -39,6 +39,12 @@ final class StreamEndpoint {
     OutputStream writer() { return writer; }
     synchronized int size() { return size; }
     synchronized int remaining() { return capacity - size; }
+    /** The IO owner is the sole producer on an output endpoint. */
+    synchronized int writableForRead(int maximum) {
+        if (closing || released || size == capacity) return 0;
+        if (size == queue.length) grow(size + 1);
+        return Math.min(maximum, queue.length - size);
+    }
     synchronized boolean released() { return released; }
     synchronized boolean closing() { return closing; }
     synchronized boolean shouldClose() { return closing && (!input || forced || size == 0); }
