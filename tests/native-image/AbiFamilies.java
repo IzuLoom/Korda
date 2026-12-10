@@ -1,0 +1,38 @@
+package acceptance.aot;
+
+import io.github.izuloom.korda.mxc.internal.ffi.generated.NativeGateway;
+import java.lang.foreign.MemorySegment;
+
+/** Package-internal ABI acceptance via the real runtime and its automatic metadata. */
+public final class AbiFamilies {
+    private AbiFamilies() {}
+
+    private static void record(String function, boolean correct) {
+        if (!correct) throw new AssertionError("Unexpected MXC result from " + function);
+        System.out.println(function);
+    }
+
+    public static void main(String[] arguments) {
+        // The pinned ABI defines these absent pointers and fd sentinel. No
+        // process or host descriptor is acquired by this signature probe.
+        MemorySegment absent = MemorySegment.NULL;
+        int missing = NativeGateway.constant("MXC_STATUS_NULL_ARGUMENT");
+        record("mxc_version", !NativeGateway.mxc_version().equals(absent));
+        NativeGateway.mxc_string_free(absent);
+        System.out.println("mxc_string_free");
+        NativeGateway.mxc_native_pipe_close(-1);
+        System.out.println("mxc_native_pipe_close");
+        record("mxc_sandbox_id", NativeGateway.mxc_sandbox_id(absent) == 0);
+        record("mxc_sandbox_take_stdin", NativeGateway.mxc_sandbox_take_stdin(absent).equals(absent));
+        record("mxc_sandbox_try_wait", NativeGateway.mxc_sandbox_try_wait(absent, absent, absent, absent) == missing);
+        record("mxc_sandbox_wait", NativeGateway.mxc_sandbox_wait(absent, absent, absent) == missing);
+        record("mxc_sandbox_take_native_stdio", NativeGateway.mxc_sandbox_take_native_stdio(absent, absent) == missing);
+        record("mxc_sandbox_pty_resize", NativeGateway.mxc_sandbox_pty_resize(absent, (short) 1, (short) 1) == missing);
+        record("mxc_run_json", NativeGateway.mxc_run_json(absent, 0, absent) == missing);
+        record("mxc_run_state_aware_json", NativeGateway.mxc_run_state_aware_json(absent, 0, 0, absent) == missing);
+        record("mxc_spawn_json", NativeGateway.mxc_spawn_json(absent, 0, absent, absent) == missing);
+        record("mxc_spawn_extended_json", NativeGateway.mxc_spawn_extended_json(absent, 0, 0, absent, absent) == missing);
+        record("mxc_spawn_pty_json", NativeGateway.mxc_spawn_pty_json(absent, 0, (short) 1, (short) 1, absent, absent) == missing);
+        record("mxc_stream_read", NativeGateway.mxc_stream_read(absent, absent, 0L, absent) == missing);
+    }
+}

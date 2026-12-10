@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+from email.parser import Parser
 import hashlib
 import importlib.util
 import json
@@ -251,6 +252,75 @@ def rust(tool_root, downloads, host):
                     "cargoSha256": sha256(prefix / "bin/cargo")}
 
 
+def resolute_sources(path):
+    """Preserve the signed system mirror, pockets and snapshot for both archive architectures."""
+    if not path.is_file():
+        return None
+    paragraphs = []
+    for paragraph in re.split(r"\n[ \t]*\n", path.read_text()):
+        paragraph = "\n".join(line for line in paragraph.splitlines() if not line.lstrip().startswith("#")).strip()
+        if not paragraph:
+            continue
+        stanza = Parser().parsestr(paragraph)
+        if (stanza.get("Signed-By", "").strip() != "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+                or any(stanza.get(option, "").strip().lower() in {"yes", "true", "1"} for option in
+                       ("Trusted", "Allow-Insecure", "Allow-Weak", "Allow-Downgrade-To-Insecure"))):
+            return None
+        # Add to APT's native architecture variants (e.g. amd64v3). Replacing
+        # that list with amd64/arm64 can downgrade an equal-version native package.
+        include = {"amd64", "arm64", *stanza.get("Architectures", "").split(), *stanza.get("Architectures-Add", "").split()}
+        exclude = set(stanza.get("Architectures-Remove", "").split()) - include
+        for field in ("Architectures", "Architectures-Add", "Architectures-Remove"):
+            del stanza[field]
+        stanza["Architectures-Add"] = " ".join(sorted(include))
+        if exclude:
+            stanza["Architectures-Remove"] = " ".join(sorted(exclude))
+        paragraphs.append(stanza.as_string().strip())
+    return "\n\n".join(paragraphs) + "\n" if paragraphs else None
+
+
+def installed_versions(packages, native_arch):
+    rows = command(["dpkg-query", "-W", "-f=${Package}:${Architecture}\t${db:Status-Status}\t${Version}\t${Architecture-Variant}\n"])
+    versions = {}
+    for row in rows.splitlines():
+        package, status, version, variant = row.split("\t")
+        if status == "installed":
+            versions[package] = {"version": version, "architectureVariant": variant or None}
+    installed = {}
+    for package in packages:
+        qualified = [package] if ":" in package else [package + ":" + native_arch, package + ":all"]
+        for name in qualified:
+            if name in versions:
+                installed[package] = versions[name]
+                break
+    return installed
+
+
+@contextlib.contextmanager
+def apt_inputs(source, privilege):
+    # APT reads its mirror+file index with the _apt identity during acquisition.
+    # The checkout and even its home-directory ancestor may be owner-only.
+    with tempfile.TemporaryDirectory(prefix="korda-mxc-apt-", dir="/var/tmp") as temporary:
+        root = Path(temporary)
+        active_source = root / source.name
+        shutil.copyfile(source, active_source)
+        lists = root / "lists"
+        lists.mkdir()
+        group = str(pwd.getpwnam("_apt").pw_gid)
+        run([*privilege, "chgrp", "--", group, root, active_source, lists])
+        root.chmod(0o710)
+        active_source.chmod(0o640)
+        lists.chmod(0o750)
+        try:
+            yield ["-o", "Dir::State::lists=" + str(lists), "-o", "APT::Update::Error-Mode=any",
+                   "-o", "Dir::Etc::sourcelist=" + str(active_source), "-o", "Dir::Etc::sourceparts=-",
+                   "-o", "Acquire::Retries=3", "-o", "Acquire::https::Timeout=60"]
+        finally:
+            # apt creates mode-0700 subdirectories owned by its sandbox user.
+            if privilege:
+                run([*privilege, "rm", "-rf", "--", lists])
+
+
 def system_packages(tool_root, host_cpu):
     """Install ordinary native/cross tools using signed distribution repositories."""
     release = platform.freedesktop_os_release()
@@ -263,7 +333,11 @@ def system_packages(tool_root, host_cpu):
     run([*privilege, "dpkg", "--add-architecture", ARCHES["aarch64" if host_cpu == "x86_64" else "x86_64"][0]])
     source_list = tool_root / "signed-system-sources.list"
     lines = []
-    if distribution == "ubuntu":
+    if distribution == "ubuntu" and codename == "resolute":
+        for suite in (codename, codename + "-updates", codename + "-security"):
+            mirror = "security" if suite.endswith("-security") else "archive"
+            lines.append(f"deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://{mirror}.ubuntu.com/ubuntu {suite} main universe")
+    elif distribution == "ubuntu":
         for architecture, mirror in (("amd64", "https://archive.ubuntu.com/ubuntu"),
                                      ("arm64", "https://ports.ubuntu.com/ubuntu-ports")):
             for suite in (codename, codename + "-updates", codename + "-security"):
@@ -275,10 +349,12 @@ def system_packages(tool_root, host_cpu):
                                 (codename + "-security", "https://security.debian.org/debian-security")):
             lines.append(f"deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] {endpoint} {suite} main")
     source_list.write_text("\n".join(lines) + "\n")
-    options = ["-o", "Dir::Etc::sourcelist=" + str(source_list), "-o", "Dir::Etc::sourceparts=-",
-               "-o", "Acquire::Retries=3", "-o", "Acquire::https::Timeout=60"]
+    if distribution == "ubuntu" and codename == "resolute":
+        configured = resolute_sources(Path("/etc/apt/sources.list.d/ubuntu.sources"))
+        if configured:
+            source_list = tool_root / "signed-system.sources"
+            source_list.write_text(configured)
     environment = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
-    run([*privilege, "apt-get", *options, "update"], environment=environment, attempts=2)
     other = "aarch64" if host_cpu == "x86_64" else "x86_64"
     cross_package = "x86-64-linux-gnu" if other == "x86_64" else ARCHES[other][2]
     packages = ["build-essential", "binutils", "pkg-config", "ca-certificates", "curl", "git", "unzip", "xz-utils",
@@ -288,11 +364,22 @@ def system_packages(tool_root, host_cpu):
                 "libssl-dev:" + ARCHES[other][0]]
     if host_cpu == "aarch64":
         packages += ["qemu-user", "libc6:amd64", "libgcc-s1:amd64", "libstdc++6:amd64", "zlib1g:amd64"]
-    run([*privilege, "apt-get", *options, "install", "-y", "--no-install-recommends", *packages],
-        environment=environment, attempts=2)
+    installed = installed_versions(packages, ARCHES[host_cpu][0])
+    missing = [package for package in packages if package not in installed]
+    print("Already installed system packages: " + json.dumps(installed, sort_keys=True), flush=True)
+    if missing:
+        with apt_inputs(source_list, privilege) as options:
+            run([*privilege, "apt-get", *options, "update"], environment=environment, attempts=2)
+            foreign_ssl = "libssl-dev:" + ARCHES[other][0]
+            run(["apt-cache", *options, "policy", *packages])
+            if foreign_ssl in missing and not command(["apt-cache", *options, "madison", foreign_ssl]).strip():
+                raise RuntimeError("No signed distribution index provides " + foreign_ssl)
+            install = ["--no-install-recommends", "--no-remove", "install", *missing]
+            run([*privilege, "apt-get", *options, "--simulate", *install], environment=environment)
+            run([*privilege, "apt-get", *options, "-y", "--no-allow-downgrades", *install], environment=environment, attempts=2)
     # Neither sysctl/AppArmor/seccomp settings nor subordinate-id assignments,
     # execution identity, LXC authorization or image capabilities are changed.
-    return {"packagesRequested": packages,
+    return {"packagesRequested": packages, "packagesAlreadyInstalled": installed, "packagesSelectedForInstall": missing,
             "installed": command(["dpkg-query", "-W", "-f=${binary:Package}\t${Version}\t${Architecture}\n", *packages]).splitlines()}
 
 

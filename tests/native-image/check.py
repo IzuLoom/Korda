@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Build and run paired-resource classpath/JPMS images from one exact SDK JAR."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import platform
+from pathlib import Path
+import subprocess
+import tempfile
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/api"))
+from support import compile_tests, java_tool, run, sdk
+
+MODULE = "io.github.izuloom.korda.mxc"
+MAIN = "acceptance.aot.AotProbe"
+META = "META-INF/native-image/io.github.izuloom.korda/mxc/"
+DIRECTORY = ROOT / "target/native-image-check"
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def reviewed_inventory():
+    """Use the reviewed source inputs even in a fresh candidate-only checkout."""
+    spec = importlib.util.spec_from_file_location("aot_abi_inventory", ROOT / "eng/generate/abi/generate.py")
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    abi, _ = generator.canonical_abi(generator.ABI)
+    return generator.descriptors(abi)
+
+
+def metadata(jar, inventory):
+    with zipfile.ZipFile(jar) as archive:
+        config = json.loads(archive.read(META + "reachability-metadata.json"))
+        properties = archive.read(META + "native-image.properties").decode()
+        resources = {name for name in archive.namelist() if not name.endswith("/") and
+                     (name.startswith("META-INF/korda-mxc/") or name.startswith("META-INF/licenses/")
+                      or name in {"META-INF/LICENSE", "META-INF/NOTICE"})}
+        pairs = [(entry.get("module"), entry["glob"]) for entry in config["resources"]]
+        expected = {(mode, path) for path in resources for mode in (None, MODULE)}
+        if len(pairs) != len(set(pairs)) or set(pairs) != expected:
+            raise AssertionError("Every exact packaged runtime/notice path needs one unnamed and one named registration")
+        if "--enable-native-access" in properties or "EnableFallbackCompilation" in properties:
+            raise AssertionError("Dependency defaults override application permission or optimizer safety")
+        if "--initialize-at-run-time=" not in properties or "internal.loading" not in properties:
+            raise AssertionError("Native state must initialize at image runtime")
+        canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":"))
+        required = {canonical(value) for value in inventory["foreign"]["downcalls"]}
+        actual = {canonical(value) for value in config["foreign"]["downcalls"]}
+        callback = {"class": MODULE + ".internal.diagnostics.TelemetryAdapter", "method": "present",
+                    **inventory["consentCallback"]}
+        if (required != actual or len(actual) != len(config["foreign"]["downcalls"])
+                or config["foreign"]["directUpcalls"] != [callback]):
+            raise AssertionError("Finite MXC/POSIX options or the consent trampoline are missing")
+        dynamic = []
+        totals = {}
+        for runtime in ("linux-x86_64", "linux-aarch64"):
+            prefix = "META-INF/korda-mxc/" + runtime + "/"
+            totals[runtime] = sum(len(archive.read(path)) for path in resources if path.startswith(prefix))
+        for path in sorted(resources):
+            dynamic.extend([path, sha(archive.read(path))])
+        return config, dynamic, totals
+
+
+def invoke(command, environment, *, expected_success=True):
+    completed = subprocess.run(list(map(str, command)), cwd=ROOT, env=environment,
+                               text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if (completed.returncode == 0) != expected_success:
+        raise AssertionError(f"Unexpected command exit {completed.returncode}: {command}\n{completed.stdout}\n{completed.stderr}")
+    return completed
+
+
+def check_resources(jar, classpath):
+    DIRECTORY.mkdir(parents=True, exist_ok=True)
+    inventory = reviewed_inventory()
+    config, dynamic, totals = metadata(jar, inventory)
+    original_digest = sha(jar.read_bytes())
+    dependencies = [item for item in classpath.split(os.pathsep) if Path(item).resolve() != jar.resolve()]
+    source = ROOT / "tests/native-image/AotProbe.java"
+    cp_classes, modules = DIRECTORY / "classpath", DIRECTORY / "module"
+    compile_tests([source, ROOT / "tests/native-image/AbiFamilies.java"], classpath, cp_classes)
+    run([java_tool("javac"), "--release", "25", "-Xlint:all", "-Werror", "--module-path", classpath,
+         "-d", modules, ROOT / "tests/native-image/module-info.java", source])
+    with tempfile.TemporaryDirectory(prefix=".korda-aot-", dir=Path.home()) as directory:
+        evidence = build_images(jar, classpath, dependencies, cp_classes, modules,
+                                config, dynamic, totals, original_digest, Path(directory), inventory)
+    (DIRECTORY / "resource-evidence.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
+    print(json.dumps(evidence, sort_keys=True))
+    return evidence
+
+
+def loaded_runtime(jar, cache, stdout):
+    rows = [line.split(" ", 2) for line in stdout.splitlines() if line.startswith("REAL_SDK ")]
+    if len(rows) != 1 or len(rows[0]) != 3:
+        raise AssertionError("Native Image must identify exactly one loaded SDK library")
+    _, reported_runtime, location = rows[0]
+    arch = platform.machine().lower()
+    runtime = {"amd64": "linux-x86_64", "x86_64": "linux-x86_64",
+               "arm64": "linux-aarch64", "aarch64": "linux-aarch64"}.get(arch)
+    if platform.system() != "Linux" or runtime is None or reported_runtime != runtime:
+        raise AssertionError("Loaded Native Image runtime family differs from the host")
+    relative = "native/libmxc_ffi.so"
+    prefix = "META-INF/korda-mxc/" + runtime + "/"
+    with zipfile.ZipFile(jar) as archive:
+        raw = archive.read(prefix + "runtime.json")
+        manifest = json.loads(raw)
+        with archive.open(prefix + relative) as source:
+            packaged = hashlib.file_digest(source, "sha256").hexdigest()
+    version = manifest["sdkVersion"]
+    if manifest["runtimeId"] != runtime or Path(version).name != version or version in ("", ".", ".."):
+        raise AssertionError("Invalid native cohort in the candidate")
+    expected = cache.resolve(strict=True) / "izuloom/korda-mxc/v1" / version / runtime / sha(raw) / relative
+    path = Path(location)
+    if path != expected or path.resolve(strict=True) != expected or not path.is_file():
+        raise AssertionError("Native Image loaded a library outside its selected fresh cache cohort")
+    with path.open("rb") as source:
+        actual = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual != packaged:
+        raise AssertionError("Actually loaded Native Image library differs from the candidate JAR")
+    return {"runtimeId": runtime, "relativePath": relative, "librarySha256": actual}
+
+
+def build_images(jar, classpath, dependencies, cp_classes, modules, config, dynamic, totals, original_digest, work, inventory):
+    sizes = {}
+    loaded = {}
+    native = [java_tool("native-image"), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g"]
+    for mode in ("classpath", "jpms"):
+        image = work / (mode + "-consumer")
+        build_cache = work / (mode + "-build-cache")
+        environment = dict(os.environ, XDG_CACHE_HOME=str(build_cache))
+        if mode == "classpath":
+            arguments = ["--enable-native-access=ALL-UNNAMED", "-cp", os.pathsep.join([str(cp_classes), classpath]), MAIN, str(image)]
+        else:
+            arguments = ["--enable-native-access=" + MODULE, "--module-path", os.pathsep.join([str(modules), classpath]),
+                         "-m", "korda.mxc.aot.probe/" + MAIN, str(image)]
+        run_command = [*native, *arguments]
+        # Keep native-image output visible for toolchain diagnosis.
+        subprocess.run(run_command, cwd=ROOT, env=environment, check=True)
+        if (build_cache / "izuloom").exists():
+            raise AssertionError("SDK runtime extraction occurred during Native Image construction")
+        cache = work / (mode + "-runtime-cache")
+        if cache.exists():
+            raise AssertionError("Native Image validation requires a fresh runtime cache")
+        execution = invoke([image, "load", *dynamic], dict(os.environ, XDG_CACHE_HOME=str(cache)))
+        loaded[mode] = loaded_runtime(jar, cache, execution.stdout)
+        if "DYNAMIC_RESOURCE_HASHES_PASSED" not in execution.stdout:
+            raise AssertionError("Native executable did not run resource-backed SDK calls")
+        sizes[mode] = image.stat().st_size
+        print(execution.stdout, end="")
+
+    # The independent application above uses the public API only. This separately
+    # labelled internal probe calls every reviewed MXC descriptor on the real library.
+    abi_image = work / "abi-families"
+    subprocess.run([*native, "--enable-native-access=ALL-UNNAMED", "-cp",
+                    os.pathsep.join([str(cp_classes), classpath]), "acceptance.aot.AbiFamilies", abi_image],
+                   cwd=ROOT, check=True)
+    result = invoke([abi_image], dict(os.environ, XDG_CACHE_HOME=str(work / "abi-cache")))
+    executed = result.stdout.splitlines()
+    shapes = {json.dumps(value, sort_keys=True) for value in inventory["functions"].values()}
+    observed = {json.dumps(inventory["functions"][line], sort_keys=True) for line in executed if line in inventory["functions"]}
+    if observed != shapes or len(observed) != 15:
+        raise AssertionError("Native Image did not execute every required MXC downcall descriptor")
+
+    # Intentionally malformed test-only product: remove just the named resource entries.
+    # The dynamic path arrives from argv, so compiler constant lookup cannot rescue it.
+    broken = work / "negative-fixture.jar"
+    malformed = dict(config, resources=[entry for entry in config["resources"] if "module" not in entry])
+    with zipfile.ZipFile(jar) as source_jar, zipfile.ZipFile(broken, "w", zipfile.ZIP_DEFLATED) as output:
+        for entry in source_jar.infolist():
+            value = json.dumps(malformed).encode() if entry.filename == META + "reachability-metadata.json" else source_jar.read(entry)
+            output.writestr(entry, value)
+    negative = work / "jpms-missing-named-resource"
+    subprocess.run([*native, "--enable-native-access=" + MODULE, "--module-path",
+                    os.pathsep.join(map(str, [modules, broken, *dependencies])), "-m", "korda.mxc.aot.probe/" + MAIN, negative],
+                   cwd=ROOT, check=True)
+    target = next(path for path in dynamic[::2] if path.endswith("/runtime.json"))
+    target_hash = dynamic[dynamic.index(target) + 1]
+    failure = invoke([negative, "resources", target, target_hash], os.environ.copy(), expected_success=False)
+    if "MISSING_DYNAMIC_SDK_RESOURCE " + target not in failure.stderr:
+        raise AssertionError("Named-resource negative failed for an unrelated reason: " + failure.stderr)
+    if sha(jar.read_bytes()) != original_digest:
+        raise AssertionError("Candidate JAR changed during acceptance")
+    evidence = {"jarSha256": original_digest, "resourcesPerMode": len(dynamic) // 2,
+                "resourceBytesByRuntime": totals, "executableBytes": sizes, "loadedRuntimeByMode": loaded,
+                "classpath": "real-sdk-passed", "jpms": "real-sdk-passed",
+                "executedMxcDescriptorFamilies": len(observed),
+                "missingNamedRegistration": "compiled-then-runtime-lookup-failed"}
+    return evidence
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--resources-only", action="store_true", help="Run the labelled resource/native-loading subgate only")
+    arguments = parser.parse_args()
+    jar, classpath = sdk()
+    check_resources(jar, classpath)
+    if not arguments.resources_only:
+        environment = dict(os.environ, MXC_CANDIDATE_JAR=str(jar))
+        outcomes = {}
+        for suite in ("ownership", "errors", "native-allocation", "telemetry", "io-mechanisms",
+                      "io-allocation-failure", "streams", "async", "pty", "process", "container", "policy"):
+            outcomes[suite] = subprocess.run([sys.executable, ROOT / "tests/lifetime/run_suite.py", "--suite",
+                                              suite, "--native-image"], cwd=ROOT, env=environment).returncode
+        outcomes["dev"] = subprocess.run([sys.executable, ROOT / "tests/dev/check.py"], cwd=ROOT, env=environment).returncode
+        print(json.dumps({"aotSuites": outcomes}, sort_keys=True))
+        if any(result not in {0, 2} for result in outcomes.values()):
+            return 1
+        if 2 in outcomes.values():
+            return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

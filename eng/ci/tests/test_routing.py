@@ -62,6 +62,34 @@ class RoutingTests(unittest.TestCase):
     def selected(self, base=None, head="HEAD", **kwargs):
         return plan.plan_checks(base or self.base, head, **kwargs)
 
+    def test_sparse_verification_uses_committed_whitespace_rules(self):
+        licenses = "modules/mxc/src/main/resources/META-INF/licenses"
+        self.write(licenses + "/.gitattributes", "* -text whitespace=cr-at-eol,-blank-at-eof\n")
+        self.write(licenses + "/NOTICE", "License text\r\n\r\n")
+        good = self.commit()
+        expected = self.selected(head=good)
+        self.write("eng/ci/example.py", "value = 1 \n")
+        bad = self.commit()
+
+        self.git("sparse-checkout", "set", "--cone", "eng/ci", "scripts/ci")
+        self.assertFalse((self.root / licenses / ".gitattributes").exists())
+        self.assertEqual(expected, self.selected(head=good))
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            self.selected(base=good, head=bad)
+        self.assertEqual(2, failure.exception.returncode)
+        self.assertIn(b"eng/ci/example.py:1:", failure.exception.output)
+
+    def test_shared_candidate_identity_routes_its_consumers_in_one_package(self):
+        inputs = {"mxc-loader", "mxc-schema", "mxc-api", "mxc-ownership", "mxc-consumers", "mxc-packaging"}
+        base = self.existing_components(*sorted(inputs))
+        self.write("eng/package/candidate_identity.py", "# Changed artifact identity validation.\n")
+        result = self.selected(base, self.commit())
+        affected = set(result["affected_checks"])
+        self.assertTrue(inputs <= affected)
+        self.assertTrue({"mxc-aot", "mxc-jvm-tests", "mxc-consumer-docs"} <= affected)
+        self.assertTrue(affected.isdisjoint({"mxc-foundation", "mxc-native-build", "mxc-abi-generator"}))
+        self.assertEqual(["mxc"], [job["product"] for job in result["product_jobs"]])
+
     def existing_components(self, *names):
         # Source-presence fixtures exercise scheduling only, never acceptance.
         for name in names:
@@ -141,7 +169,7 @@ class RoutingTests(unittest.TestCase):
         for name in ("mxc-native-build", "mxc-loader", "mxc-jvm-tests", "mxc-aot"):
             lanes = [lane for lane in result["lanes"] if lane["check"] == name]
             self.assertEqual({"linux"}, {lane["machine"] for lane in lanes})
-            self.assertEqual({"ubuntu-24.04"}, {lane["runner"] for lane in lanes})
+            self.assertEqual({"ubuntu-26.04"}, {lane["runner"] for lane in lanes})
             if name in {"mxc-jvm-tests", "mxc-aot"}:
                 self.assertTrue(all(lane["same_main_jar"] for lane in lanes))
             else:

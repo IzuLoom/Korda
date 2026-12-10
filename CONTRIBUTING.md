@@ -4,26 +4,17 @@ Start a topic branch from `mxc` and open your MXC pull request against `mxc`. Ea
 
 ## Build and test
 
-Use JDK 25 and the checked-in Maven Wrapper. From the repository root, verify the example and run its packaged entry point. On Windows, use `mvnw.cmd` in place of `./mvnw`.
+Build and verify the Linux MXC SDK from the repository root with Python 3 and the [pinned toolchains](eng/build/toolchains.md). The packaging check prepares the build inputs, builds the product with the Maven Wrapper, and exercises independent JVM and Native Image consumers.
 
 ```sh
-./mvnw -f modules/mxc/pom.xml verify
-java -jar modules/mxc/target/mxc-0-SNAPSHOT.jar
+python3 eng/ci/run.py --check mxc-packaging --prepare
+./mvnw verify
 ```
 
-On macOS with Homebrew, install the same JDK distributions used in CI and verify the native executable locally.
+The [consumer installation guide](docs/consumers/installation.md) shows how to run an application against the built SDK on the classpath and module path. For changes to package selection or CI, run the registered CI self-tests.
 
 ```sh
-brew install --cask temurin@25 graalvm-jdk@25
-/Library/Java/JavaVirtualMachines/graalvm-25.jdk/Contents/Home/bin/native-image \
-  --no-fallback -jar modules/mxc/target/mxc-0-SNAPSHOT.jar -o modules/mxc/target/mxc
-modules/mxc/target/mxc
-```
-
-Run `./mvnw verify` to build all registered modules. For changes to CI module selection, run the planner tests with Python 3. If you use pre-commit, `pre-commit install` also runs these tests when planner files change.
-
-```sh
-python3 -m unittest discover -s scripts/ci -p 'test_*.py'
+python3 eng/ci/run.py --check mxc-ci
 ```
 
 ## Propose a change

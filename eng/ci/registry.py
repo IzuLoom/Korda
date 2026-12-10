@@ -1,7 +1,7 @@
 """Canonical MXC check names, source ownership and dependency impact.
 
-Inputs: Plan 0d774c0492f05a2f028bfb7d4914a7c01a3b455e and
-Design 810366750845a5e3d43cb3369f6d53475ff4552a, C07 revision 4.
+Inputs: Plan e192383148a7b4090c4dc60727dc378ff7823975 and
+Design 59761bcdc01911fa4dd3f87403252e9981da53e5, C07 revision 5.
 The literal tables can be read safely from either committed side of a diff;
 old rules continue to protect surviving consumers after deletion or renaming.
 """
@@ -13,7 +13,8 @@ from pathlib import PurePosixPath
 from products import documentation, git, paths
 
 MACHINES = {
-    "linux": {"runner": "ubuntu-24.04", "system": "Linux"},
+    # The ordinary package job exercises PTYs with Ubuntu's LXC 6.0.6 complete-write fix.
+    "linux": {"runner": "ubuntu-26.04", "system": "Linux"},
     "linux-x86_64": {"runner": "ubuntu-24.04", "system": "Linux", "cpu": "x86_64",
                      "libc": "glibc", "openssl_major": 3},
     "linux-aarch64": {"runner": "ubuntu-24.04-arm", "system": "Linux", "cpu": "aarch64",
@@ -369,6 +370,7 @@ PATH_RULES = [('pom.xml', ['mxc-foundation']),
  ('modules/mxc/src/main/resources/META-INF/NOTICE', ['mxc-packaging']),
  ('modules/mxc/src/main/resources/META-INF/licenses/', ['mxc-packaging']),
  ('eng/package/', ['mxc-packaging']),
+ ('eng/package/candidate_identity.py', ['mxc-loader', 'mxc-schema', 'mxc-api', 'mxc-ownership', 'mxc-consumers']),
  ('tests/consumer/package/', ['mxc-packaging']),
  ('tests/compatibility/', ['mxc-compatibility']),
  ('eng/compatibility/', ['mxc-compatibility']),
