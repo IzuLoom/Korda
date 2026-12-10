@@ -13,9 +13,12 @@ import socketserver
 import stat
 import subprocess
 import threading
+from pathlib import Path
 
 import firewall_tool
 import network_services
+import network_namespace
+import provider_lifetime
 
 MARKER = b"korda-mxc-public-security-control\n"
 VERSIONS = ("0.9.0-alpha", "1.0.0", "1.1.0-alpha")
@@ -253,26 +256,57 @@ def marker_service(*, accepts=None):
 
 
 def network_controls(reference, command, env, work, sandbox, profile, run):
+    args = (reference, command, env, work, sandbox)
+    cases = {}
+    blocker = None
+    ingress_available = True
     if profile == "lxc-unprivileged" and os.geteuid() != 0:
-        return {"status": "blocked", "reason": "C04 requires host root for LXC network configuration",
-                "category": "permission", "effectiveUid": os.geteuid()}
+        blocker = {"status": "blocked", "reason": "C04 requires host root for LXC network configuration",
+                   "category": "permission", "effectiveUid": os.geteuid()}
+        ingress_available = False
     if profile == "bubblewrap":
         required = ("bwrap", "slirp4netns", "unshare", "nsenter", "ip", "iptables", "ip6tables",
                     "iptables-restore", "ip6tables-restore")
         missing = [name for name in required if not shutil.which(name, path=env["PATH"])]
         if missing:
-            return {"status": "blocked", "reason": "Required Bubblewrap network tools unavailable", "tools": missing}
-    args = (reference, command, env, work, sandbox)
-    cases = {}
-    operations = [
+            blocker = {"status": "blocked", "reason": "Required Bubblewrap network tools unavailable", "tools": missing}
+            ingress_available = "bwrap" not in missing
+        else:
+            try:
+                blocker = network_namespace.permission(reference, command, env, work, run)
+                if blocker is not None:
+                    cases["namespaceGrant"] = blocker
+            except (AssertionError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                cases["namespaceGrant"] = {"status": "failed", "reason": str(error)}
+    operations = []
+    if ingress_available:
+        operations.append(("ingress", lambda: network_services.ingress_controls(*args, profile, run)))
+    if blocker is None:
+        operations.extend([
             ("tcp", lambda: tcp_control(*args, profile, run, "tcp")),
             ("cidr", lambda: tcp_control(*args, profile, run, "cidr")),
             ("portRange", lambda: tcp_control(*args, profile, run, "portRange")),
-            ("ingress", lambda: network_services.ingress_controls(*args, profile, run)),
             ("dns", lambda: network_services.dns(*args, address=local_address(), run=run)),
             ("proxy", lambda: network_services.proxy(*args, run=run, origin_control=lambda policy:
-                    proxy_origin(*args, policy, run)))]
-    operations.append(("missingFirewallTool", lambda: firewall_tool.check(*args, run, profile)))
+                    proxy_origin(*args, policy, run))),
+            ("missingFirewallTool", lambda: firewall_tool.check(*args, run, profile)),
+        ])
+        if profile == "bubblewrap":
+            operations.append(("providerLifetime", lambda: provider_lifetime.check(*args, run)))
+    else:
+        deferred = {key: blocker[key] for key in ("status", "category", "reason") if key in blocker}
+        if not ingress_available:
+            cases["ingress"] = dict(deferred)
+        for case in ("tcp", "cidr", "portRange", "dns", "missingFirewallTool"):
+            cases[case] = dict(deferred)
+        cases["proxy"] = {**deferred, "ordinaryOrigin": dict(deferred), "proxyStillWorking": dict(deferred)}
+        if profile == "bubblewrap":
+            cases["providerLifetime"] = dict(deferred)
+            if not shutil.which("timeout", path=env["PATH"]):
+                cases["providerLifetime"] = {"status": "blocked", "reason": "Provider lifetime requires timeout"}
+            if not Path("/dev/net/tun").exists():
+                cases["missingFirewallTool"] = {"status": "blocked", "reason": "Private firewall fixture needs /dev/net/tun"}
+        operations.append(("mixedProxyConfiguration", lambda: network_services.mixed_proxy_control(reference, command, env, work, run)))
     for name, operation in operations:
         try:
             cases[name] = operation()
@@ -283,6 +317,8 @@ def network_controls(reference, command, env, work, sandbox, profile, run):
     statuses = {value["status"] for value in cases.values()}
     status = "failed" if "failed" in statuses else "blocked" if "blocked" in statuses else "passed"
     result = {"status": status, **cases}
+    if blocker is not None:
+        result.update({key: blocker[key] for key in ("reason", "effectiveUid", "tools") if key in blocker})
     if status == "blocked" and all(case.get("category") == "permission" for case in cases.values() if case["status"] == "blocked"):
         result["category"] = "permission"
     return result

@@ -379,11 +379,10 @@
   "scope": "Stable UI preflight, Dev scope rejection and byte-identical pinned-native UI acceptance are verified separately for each matching version and runnable backend.",
   "releasePending": [
     "Inbound packet and host-loopback traffic filtering still lack same-backend permitted traffic controls. The declaration checks record the pinned engine’s disposition for each ingress field.",
-    "Link-replacement semantics have no release evidence from this driver.",
-    "Mount-boundary behavior has no release evidence from this driver.",
-    "Concurrent filesystem replacement has no release evidence from this driver.",
-    "LXC root/init subtree enforcement is an upstream limitation; this driver has no release observation.",
-    "C07 group 4 still lacks an observation of native network-provider loss during an active workload. Normal teardown and external endpoint shutdown have separate results."
+    "C07 group 2 still lacks a link-replacement policy-boundary observation. A fixed relative alias to the regular file inside the declared volume has separate lane results.",
+    "C07 group 2 still lacks policy-boundary mount traversal evidence. Explicit read/write and read-only mounts of one owned volume have separate lane results.",
+    "C07 group 2 still lacks a policy-boundary replacement observation. Atomic publication inside one explicitly granted directory has separate per-lane evidence.",
+    "LXC root/init subtree enforcement is an upstream limitation; this driver has no release observation."
   ],
   "laneControls": {
     "C07.4-ordinary-origin": [
@@ -393,6 +392,21 @@
     ],
     "C07.5-unix-filesystem-visibility": [
       "unixEndpoint"
+    ],
+    "C07.4-provider-lifetime": [
+      "network",
+      "providerLifetime"
+    ],
+    "C07.2-regular-document-publication": [
+      "publishedFile"
+    ],
+    "C07.2-ordinary-mounted-volume": [
+      "filesystemVolume"
+    ]
+  },
+  "laneControlBackends": {
+    "C07.4-provider-lifetime": [
+      "bubblewrap"
     ]
   }
 }

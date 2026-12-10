@@ -171,11 +171,9 @@ print('korda-mxc-public-security-control')
     return result
 
 
-def proxy(reference, command, env, work, sandbox, run, *, origin_control=None):
-    nonce = secrets.token_hex(16)
-    uri = "http://korda-mxc-owned.invalid/" + nonce
-    visits = []
-
+@contextlib.contextmanager
+def marker_proxy(uri, visits, port=0):
+    """Serve exactly one expected URI from loopback without forwarding or resolution."""
     class MarkerProxy(socketserver.StreamRequestHandler):
         def handle(self):
             self.request.settimeout(2)
@@ -190,6 +188,43 @@ def proxy(reference, command, env, work, sandbox, run, *, origin_control=None):
 
     class LocalProxy(socketserver.TCPServer):
         allow_reuse_address = True
+
+    with LocalProxy(("127.0.0.1", port), MarkerProxy) as server, serving(server):
+        yield server.server_address[1]
+
+
+def mixed_proxy_refusal(reference, command, env, work, run, request, visits):
+    mixed = copy.deepcopy(request)
+    mixed["network"]["egress"]["default"] = "allow"
+    invalid = work / "proxy-mixed.json"
+    invalid.write_text(json.dumps(mixed))
+    before = len(visits)
+    sdk = run([*command, "exact", invalid], env)
+    native = reference.run(invalid.read_text(), retain=False)
+    diagnostic = native.get("nativeDetail", {}).get("message", "")
+    expected = ("Configuration parse error: runtimeConfig.networkProxy requires "
+                "network.egress.default='deny' with no direct allow or deny rules")
+    if not (native["status"] == 1 and native.get("exitCode") is None and diagnostic == expected
+            and len(visits) == before and sdk.splitlines() == [f"EXACT_SETUP 1 {expected}"]):
+        raise AssertionError(f"Mixed-direction/proxy configuration did not receive the registered refusal: {sdk}; {diagnostic}")
+    return expected
+
+
+def mixed_proxy_control(reference, command, env, work, run):
+    request = network_request(work)
+    request["process"]["commandLine"] = "/usr/bin/true"
+    request["network"] = {"egress": {"default": "deny"}, "ingress": {"default": "deny", "hostLoopback": "deny"}}
+    visits = []
+    with marker_proxy("http://korda-mxc-owned.invalid/" + secrets.token_hex(16), visits) as port:
+        request["runtimeConfig"] = {"networkProxy": f"http://127.0.0.1:{port}"}
+        diagnostic = mixed_proxy_refusal(reference, command, env, work, run, request, visits)
+    return {"status": "passed", "nativeStatus": 1, "diagnostic": diagnostic, "ownedProxyReplies": len(visits)}
+
+
+def proxy(reference, command, env, work, sandbox, run, *, origin_control=None):
+    nonce = secrets.token_hex(16)
+    uri = "http://korda-mxc-owned.invalid/" + nonce
+    visits = []
 
     request = network_request(work)
     request["process"]["commandLine"] = command_for(sandbox, "proxy", """import http.client, os, sys, urllib.parse
@@ -206,25 +241,12 @@ finally:
     connection.close()
 """, uri)
     request["network"] = {"egress": {"default": "deny"}, "ingress": {"default": "deny", "hostLoopback": "deny"}}
-    with LocalProxy(("127.0.0.1", 0), MarkerProxy) as server, serving(server):
-        port = server.server_address[1]
+    with marker_proxy(uri, visits) as port:
         request["runtimeConfig"] = {"networkProxy": "http://127.0.0.1:" + str(port)}
         compare(reference, command, env, work, run, "proxy-available", request, 0, visits)
-        mixed = copy.deepcopy(request)
-        mixed["network"]["egress"]["default"] = "allow"
-        invalid = work / "proxy-mixed.json"
-        invalid.write_text(json.dumps(mixed))
-        before = len(visits)
-        sdk = run([*command, "exact", invalid], env)
-        native = reference.run(invalid.read_text(), retain=False)
-        diagnostic = native.get("nativeDetail", {}).get("message", "")
-        expected = ("Configuration parse error: runtimeConfig.networkProxy requires "
-                    "network.egress.default='deny' with no direct allow or deny rules")
-        if not (native["status"] == 1 and diagnostic == expected and len(visits) == before
-                and f"EXACT_SETUP 1 {expected}" in sdk.splitlines()):
-            raise AssertionError(f"Mixed-direction/proxy configuration did not receive the registered refusal: {sdk}; {diagnostic}")
+        expected = mixed_proxy_refusal(reference, command, env, work, run, request, visits)
     compare(reference, command, env, work, run, "proxy-closed", request, 9, visits)
-    with LocalProxy(("127.0.0.1", port), MarkerProxy) as server, serving(server):
+    with marker_proxy(uri, visits, port):
         compare(reference, command, env, work, run, "proxy-restored", request, 0, visits)
         endpoint_responses = len(visits)
         direct = None

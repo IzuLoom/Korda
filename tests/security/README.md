@@ -21,6 +21,9 @@ suites in both modes. Its evidence records the cause for each deferred profile.
 When a selected hosted backend lacks a required tool or Bubblewrap version,
 the affected case remains blocked and the check exits nonzero. The
 unprivileged LXC network fixture records its actual UID and host-root requirement.
+A Bubblewrap rule-network permission deferral requires an actual namespace
+probe denial and matching SDK and upstream C setup errors. Ingress declarations
+and the invalid mixed proxy configuration still run and retain their own results.
 Local and hosted receipts list the selected backends and the observed reason
 for each deferral. A verified backend lane requires the paired SDK and pinned
 native marker reads around the filesystem denial. A loader refusal whose
@@ -89,6 +92,19 @@ fixtures also run. A source row receives an integration result only for a lane
 that executes every assigned case. The full release scenarios that still need
 evidence are listed individually in `coverage.json`.
 
+The ordinary volume fixture grants one private directory as a read/write or
+read-only mount. The same child reads a regular file through its literal spelling,
+a dotted spelling and a fixed relative link inside that directory. The SDK and C
+check the mount identity and `ST_RDONLY`, the actual write result including
+`EROFS`, and the independently restored host bytes across four phases.
+
+In one explicitly granted directory an application repeatedly reads its public
+document while a test publisher atomically alternates two known revisions.
+Each SDK and C run must read both complete versions, acknowledge restoration,
+and see the original final bytes. The receipt gives both read counts and the
+number of publications. This case exercises ordinary updates inside the grant.
+Policy-boundary replacement retains separate outstanding evidence.
+
 A separate filesystem visibility control creates a private Unix-domain socket.
 Its only reply is the test marker for its one fresh request token. Each SDK and
 C client must reach the socket when its directory is granted, observe a missing
@@ -119,8 +135,14 @@ origin. The suite grants its exact IP/port, applies the working proxy-only polic
 and restores the original grant. Both APIs must receive the marker on each
 permitted attempt. The restrictive phase requires zero accepted connections at
 the origin from each client, and the proxy must still serve its ordinary HTTP
-client afterward. The native
-network supervisor and the external HTTP endpoint have separate evidence.
+client afterward. A separate Bubblewrap control starts a new native network provider for each SDK
+and C invocation. The same private workload records readiness after the local
+proxy replies, waits and writes its completion marker. Only the middle invocation
+gives its own real slirp4netns process a six-second lifetime. Both APIs must
+report native status 12 after readiness, the owned dependency must reach its
+known deadline, and its workload must remain incomplete past its expected finish.
+The ordinary and restored invocations must complete and return the marker.
+LXC uses a different network implementation.
 
 The suite reruns the original loader driver against the same candidate for
 classpath, JPMS, controlled ABI/ELF mismatches, cache integrity and available

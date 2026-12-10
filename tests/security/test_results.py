@@ -143,12 +143,21 @@ class ResultTests(unittest.TestCase):
                     firewall_tool.observe([], {}, marker, lambda *_: malformed, False, "iptables")
 
     def test_hosted_permission_blocker_excludes_missing_tools_and_version_mismatch(self):
+        mixed = self.enterContext(patch.object(controls.network_services, "mixed_proxy_control", return_value={"status": "passed"}))
         with patch.object(controls.os, "geteuid", return_value=1000):
             permission = controls.network_controls(None, None, {}, None, None, "lxc-unprivileged", None)
         self.assertEqual(permission["effectiveUid"], 1000)
         with patch.object(controls.shutil, "which", return_value=None):
             tools = controls.network_controls(None, None, {"PATH": ""}, None, None, "bubblewrap", None)
+        self.assertEqual(mixed.call_count, 2)
+        self.assertEqual(permission["mixedProxyConfiguration"]["status"], "passed")
+        self.assertEqual(tools["mixedProxyConfiguration"]["status"], "passed")
         self.assertIn("slirp4netns", tools["tools"])
+        mixed.side_effect = AssertionError("unexpected proxy configuration accepted")
+        with patch.object(controls.os, "geteuid", return_value=1000):
+            failed = controls.network_controls(None, None, {}, None, None, "lxc-unprivileged", None)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["mixedProxyConfiguration"]["status"], "failed")
         hosted = "hosted-linux-integration"
         self.assertTrue(check.optional_blocker(hosted, "network", permission))
         self.assertFalse(check.optional_blocker(hosted, "network", tools))
@@ -196,8 +205,8 @@ class ResultTests(unittest.TestCase):
             args = argparse.Namespace(mode="jvm", backend=None)
             profiles = ["bubblewrap", "lxc-unprivileged"]
             results = {"bubblewrap/jvm": {"status": "passed", "positiveBackendAcceptance": True,
-                                             "unixEndpoint": {"status": "passed"},
-                                             "network": {"status": "passed", "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
+                                             "unixEndpoint": {"status": "passed"}, "publishedFile": {"status": "passed"}, "filesystemVolume": {"status": "passed"},
+                                             "network": {"status": "passed", "providerLifetime": {"status": "passed"}, "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
                                           "ui": {"verified": []}},
                        "lxc-unprivileged/jvm": {"status": "blocked", "reason": "lxc-start missing after dispatch"}}
             for validation in ("local-linux-integration", "hosted-linux-integration"):
@@ -399,8 +408,8 @@ class ResultTests(unittest.TestCase):
             modes = ["jvm", "native-image"]
             args = argparse.Namespace(mode=None, backend=None)
             results = {f"{profile}/{mode}": {"status": "passed", "positiveBackendAcceptance": True,
-                                             "unixEndpoint": {"status": "passed"},
-                                             "network": {"status": "passed", "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
+                                             "unixEndpoint": {"status": "passed"}, "publishedFile": {"status": "passed"}, "filesystemVolume": {"status": "passed"},
+                                             "network": {"status": "passed", "providerLifetime": {"status": "passed"}, "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
                                              "ui": {"verified": ["one-ui-case"]}}
                        for profile in check.linux.PROFILES for mode in modes}
             with patch.object(check, "HERE", output):
@@ -422,7 +431,7 @@ class ResultTests(unittest.TestCase):
         profile = "local-linux-integration"
         lane = "bubblewrap/jvm"
         observed = {"status": "passed", "positiveBackendAcceptance": True, "ui": {"verified": []},
-                    "unixEndpoint": {"status": "passed"}, "network": {"status": "blocked", "reason": "measured prerequisite"}}
+                    "unixEndpoint": {"status": "passed"}, "publishedFile": {"status": "passed"}, "filesystemVolume": {"status": "passed"}, "network": {"status": "blocked", "reason": "measured prerequisite"}}
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             evidence = {"jarSha256": "controlled"}
@@ -450,8 +459,8 @@ class ResultTests(unittest.TestCase):
             args = argparse.Namespace(mode="jvm", backend="bubblewrap")
             for failure, pending, expected in ((True, True, 1), (False, True, 2), (False, False, 0)):
                 result = {"status": "failed" if failure else "blocked" if pending else "passed", "positiveBackendAcceptance": True,
-                          "unixEndpoint": {"status": "passed"},
-                          "network": {"status": "passed", "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
+                          "unixEndpoint": {"status": "passed"}, "publishedFile": {"status": "passed"}, "filesystemVolume": {"status": "passed"},
+                          "network": {"status": "passed", "providerLifetime": {"status": "passed"}, "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
                           "ui": {"status": "passed", "verified": []}}
                 failed = ["bubblewrap/jvm/descriptor"] if failure else []
                 blocked = ["bubblewrap/jvm/noFallback"] if pending else []

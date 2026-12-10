@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import filesystem_volume
+import published_file
 import unix_endpoint
 from controls import filesystem_controls, hosted_ui_preflight, missing_readonly_target, network_controls, sibling_visibility, ui_controls
 
@@ -225,6 +227,8 @@ def backend_case(reference, command, mode, profile, work):
             ("siblingVisibility", sibling_visibility, (reference, command, env, work, sandbox, run)),
             ("missingReadonlyTarget", missing_readonly_target, (reference, command, env, work, sandbox, profile, run)),
             ("unixEndpoint", unix_endpoint.verify, (reference, command, env, work, sandbox, run)),
+            ("filesystemVolume", filesystem_volume.verify, (reference, command, env, work, sandbox, profile, run)),
+            ("publishedFile", published_file.verify, (reference, command, env, work, sandbox, run)),
             ("ordinaryWrites", filesystem_controls, (reference, command, env, work, sandbox, run)),
             ("network", network_controls, (reference, command, env, work, sandbox, profile, run)),
             ("ui", ui_controls, (reference, command, env, work, run)),
@@ -594,6 +598,10 @@ def write_report(output, args, validation, modes, profiles, evidence, results, f
     for case, keys in coverage["laneControls"].items():
         observed = {}
         for lane in sorted(required):
+            backends = coverage.get("laneControlBackends", {}).get(case, linux.PROFILES)
+            if lane.split("/", 1)[0] not in backends:
+                observed[lane] = {"status": "not_applicable", "reason": "The pinned provider monitor belongs to Bubblewrap"}
+                continue
             value = results.get(lane, {})
             for key in keys:
                 if key not in value:
