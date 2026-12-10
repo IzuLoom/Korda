@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +18,36 @@ import run
 
 
 class PreparationTests(unittest.TestCase):
+    def test_disposable_lxc_defaults_use_existing_ids_and_leave_existing_files_intact(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as scope:
+            local = Path(directory)
+            config = local / ".config/lxc/default.conf"
+            scope.enter_context(patch.dict(os.environ, {"RUNNER_ENVIRONMENT": "github-hosted"}))
+            scope.enter_context(patch("prepare.os.geteuid", return_value=1234))
+            scope.enter_context(patch("prepare.pwd.getpwuid", return_value=type("User", (), {"pw_name": "runner"})()))
+            scope.enter_context(patch("prepare.shutil.which", return_value="/usr/bin/lxc-config"))
+            scope.enter_context(patch("prepare.Path.home", return_value=local))
+            scope.enter_context(patch("prepare.subprocess.check_output", side_effect=lambda args, **kwargs: str(config if args[-1] == "lxc.default_config" else local)))
+            with patch("prepare.delegated_range", side_effect=[100000, 200000]):
+                with prepare.hosted_lxc_profile() as (environment, blocker):
+                    self.assertIsNone(blocker)
+                    self.assertIn("lxc.idmap = u 0 100000 65536", config.read_text())
+                    self.assertIn("lxc.idmap = g 0 200000 65536", config.read_text())
+                    self.assertIn("lxc.net.0.type = empty", config.read_text())
+                    self.assertEqual("100000", environment["MXC_TEST_LXC_ROOT_UID"])
+                    storage = Path(environment["LXC_PATH"])
+                    self.assertTrue(storage.is_dir())
+            self.assertFalse(config.exists())
+            self.assertFalse(storage.exists())
+            with patch("prepare.delegated_range", return_value=None):
+                with prepare.hosted_lxc_profile() as (environment, blocker):
+                    self.assertEqual({}, environment)
+                    self.assertIn("/etc/subuid", blocker)
+            config.write_text("existing user profile")
+            with prepare.hosted_lxc_profile() as (_, blocker):
+                self.assertIsNone(blocker)
+            self.assertEqual("existing user profile", config.read_text())
+
     def test_bootstrap_has_no_native_or_abi_owner_requirement(self):
         with patch.object(prepare, "run") as execute:
             self.assertEqual({}, prepare.prepare(check="mxc-ci", install_system=True))

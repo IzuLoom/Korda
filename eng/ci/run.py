@@ -31,6 +31,7 @@ def github_bounds():
         target = group["base_ref"].removeprefix("refs/heads/")
     elif kind == "push":
         base, head = event["before"], event["after"]
+        target = event.get("ref", "").removeprefix("refs/heads/")
         if event.get("deleted"):
             raise ValueError("A deleted branch cannot execute product checks")
     elif kind in {"schedule", "workflow_dispatch"}:
@@ -128,11 +129,22 @@ def main():
                 profile = "mxc-native-build" if inputs == {"mxc-native-build"} else "mxc-abi-generator"
                 os.environ.update(prepare(check=profile, install_system=args.install_system))
             preparation = {}
+        if args.product and target == "mxc" and event in {"pull_request", "merge_group", "push"}:
+            preparation["current_linux"] = True
         assembly_status = 0
         fingerprints = {}
         candidate_variables = ("MXC_CANDIDATE_JAR", "MXC_CANDIDATE_POM", "MXC_CANDIDATE_VERSION", "MXC_CANDIDATE_SHA256")
         independent = BOOTSTRAP_CHECKS | {"mxc-native-build", "mxc-abi-generator", "mxc-schema"}
         with ExitStack() as stack:
+            if (preparation.get("current_linux") and args.prepare and args.install_system
+                    and any("lxc-unprivileged" in CHECKS[name]["backends"] or name == "mxc-compatibility"
+                            for name, _ in execution)):
+                # Compatibility runs the registered AOT suite against its installed JAR.
+                from prepare import hosted_lxc_profile
+                variables, blocker = stack.enter_context(hosted_lxc_profile())
+                os.environ.update(variables)
+                if blocker:
+                    preparation["unprivileged_lxc_blocker"] = blocker
             if (args.product and (PRODUCT_ROOT / "eng/package/build.py").is_file()
                     and any(name not in BOOTSTRAP_CHECKS | {"mxc-native-build", "mxc-abi-generator"}
                             for name, _ in execution)):

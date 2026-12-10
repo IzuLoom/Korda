@@ -12,6 +12,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import pwd
 from pathlib import Path
 import platform
 import shutil
@@ -94,6 +95,54 @@ def archive_directory(archive, work):
         if len(directories) != 1 or not directories[0].is_dir():
             raise ValueError("Pinned tool archive must have one installation root")
         yield directories[0]
+
+
+def delegated_range(path, username, uid):
+    """Read an existing subordinate mapping that covers the standard container IDs."""
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            fields = line.split(":")
+            if (len(fields) == 3 and fields[0] in (username, str(uid))
+                    and fields[1].isdigit() and fields[2].isdigit() and int(fields[2]) >= 65536):
+                return int(fields[1])
+    return None
+
+
+@contextlib.contextmanager
+def hosted_lxc_profile():
+    """Prepare a no-network test default in an otherwise unconfigured hosted runner account."""
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or os.geteuid() == 0 or not shutil.which("lxc-config"):
+        yield {}, None
+        return
+    config = Path(subprocess.check_output(["lxc-config", "lxc.default_config"], text=True).strip())
+    if config.exists():
+        store = os.environ.get("LXC_PATH") or subprocess.check_output(["lxc-config", "lxc.lxcpath"], text=True).strip()
+        yield {"LXC_PATH": store}, None
+        return
+    uid = os.geteuid()
+    username = pwd.getpwuid(uid).pw_name
+    user_base = delegated_range(Path("/etc/subuid"), username, uid)
+    group_base = delegated_range(Path("/etc/subgid"), username, uid)
+    if user_base is None or group_base is None:
+        yield {}, f"No existing 65536-ID subordinate user/group mapping for {username} in /etc/subuid and /etc/subgid"
+        return
+    config_home = Path.home() / ".config/lxc"
+    if config != config_home / "default.conf":
+        yield {}, "No per-user LXC default configuration at " + str(config)
+        return
+    config_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="korda-mxc-lxc-", dir="/var/tmp") as temporary:
+        storage = Path(temporary)
+        storage.chmod(0o711)  # The assigned container UID needs search permission.
+        content = f"lxc.idmap = u 0 {user_base} 65536\nlxc.idmap = g 0 {group_base} 65536\nlxc.net.0.type = empty\n"
+        with config.open("x") as created:
+            created.write(content)
+        try:
+            # The pinned engine passes its LXC_PATH to every LXC command with -P.
+            yield {"LXC_PATH": str(storage), "MXC_TEST_LXC_ROOT_UID": str(user_base)}, None
+        finally:
+            if config.is_file() and config.read_text() == content:
+                config.unlink()
 
 
 def rust(tool_root, downloads, host):
