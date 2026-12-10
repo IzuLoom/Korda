@@ -16,6 +16,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+from eng.package.candidate_identity import verify_candidate
+
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 GROUP = "io.github.izuloom.korda"
 ARTIFACT = "mxc"
@@ -80,9 +83,8 @@ def candidate(arguments, directory):
         if len(jars) != 1:
             raise AssertionError("Expected exactly one product JAR: " + str(jars))
         jar = jars[0].resolve(strict=True)
-    sha = digest(jar)
-    if arguments.candidate_sha256 and sha != arguments.candidate_sha256:
-        raise AssertionError("Candidate JAR SHA-256 differs from the requested artifact")
+    sha = verify_candidate(jar, sha256=arguments.candidate_sha256, version=arguments.candidate_version,
+                           pom=arguments.candidate_pom)
     if arguments.candidate_pom:
         pom = Path(arguments.candidate_pom).resolve(strict=True)
     else:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import importlib.metadata
 import os
 from pathlib import Path
@@ -14,8 +13,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "eng/build"))
 from check import maven, toolchain
-
-from corpus import generate
 
 MODULE = ROOT / "modules/mxc"
 PACKAGE = MODULE / "src/main/java/io/github/izuloom/korda/mxc"
@@ -49,6 +46,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jvm-only", action="store_true", help="Run only the JVM portion of the check")
     arguments = parser.parse_args()
+    candidate = os.environ.get("MXC_CANDIDATE_JAR")
+    declared = ("MXC_CANDIDATE_SHA256", "MXC_CANDIDATE_VERSION", "MXC_CANDIDATE_POM")
+    if not candidate and (candidate is not None or any(name in os.environ for name in declared)):
+        raise ValueError("Schema candidate identity requires MXC_CANDIDATE_JAR")
+    if candidate:
+        # A component-only checkout can still compile and verify its source.
+        # Only external packaged candidates need the cross-check on artifact identity.
+        sys.path.insert(0, str(ROOT))
+        from eng.package.candidate_identity import verify_candidate
+        product = Path(candidate).resolve(strict=True)
+        digest = verify_candidate(product, sha256=os.environ.get("MXC_CANDIDATE_SHA256"),
+                                  version=os.environ.get("MXC_CANDIDATE_VERSION"),
+                                  pom=os.environ.get("MXC_CANDIDATE_POM"))
+        print("Schema candidate SHA-256=" + digest, flush=True)
+    from corpus import generate
+
     jdk = toolchain()
     if importlib.metadata.version("jsonschema") != "4.26.0":
         raise RuntimeError("The independent oracle requires Python jsonschema==4.26.0")
@@ -68,11 +81,7 @@ def main():
               "org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath",
               "-DincludeScope=compile", "-Dmdep.outputFile=" + str(cp_file))
         dependencies = cp_file.read_text().strip()
-        candidate = os.environ.get("MXC_CANDIDATE_JAR")
-        if candidate:
-            product = Path(candidate).resolve(strict=True)
-            print("Schema candidate SHA-256=" + hashlib.sha256(product.read_bytes()).hexdigest(), flush=True)
-        else:
+        if not candidate:
             product = compile_component(jdk, directory, upstream, dependencies)
         product_cp = os.pathsep.join([str(product), dependencies])
         tests = directory / "tests"

@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from eng.package.candidate_identity import verify_candidate
 
 
 def run(arguments, *, capture=False):
@@ -41,6 +43,8 @@ def sdk():
         if len(candidates) != 1:
             raise RuntimeError(f"Expected exactly one candidate product JAR, found {candidates}")
         jar = candidates[0]
+    verify_candidate(jar, sha256=os.environ.get("MXC_CANDIDATE_SHA256"),
+                     version=os.environ.get("MXC_CANDIDATE_VERSION"), pom=os.environ.get("MXC_CANDIDATE_POM"))
     output = ROOT / "target/test-classpath.txt"
     output.parent.mkdir(parents=True, exist_ok=True)
     maven("-f", "modules/mxc/pom.xml", "org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath", "-DincludeScope=compile",

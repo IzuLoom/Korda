@@ -84,6 +84,7 @@ def check(arguments):
 
 
 def check_exclusive(arguments):
+    run([sys.executable, HERE / "java/test_candidate_inputs.py", "-v"])
     directory = ROOT / "target/consumer-check"
     reset(directory)
     product = candidate(arguments, directory)

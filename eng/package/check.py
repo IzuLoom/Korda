@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,9 +19,17 @@ from support import sdk
 
 
 def main():
+    subprocess.run([sys.executable, ROOT / "eng/package/test_candidate_identity.py"], cwd=ROOT, check=True)
     jar, classpath = sdk()
-    pom = Path(os.environ.get("MXC_CANDIDATE_POM", jar.with_suffix(".pom")))
-    if not pom.is_file(): pom = ROOT / "modules/mxc/pom.xml"
+    supplied_pom = os.environ.get("MXC_CANDIDATE_POM")
+    if supplied_pom is not None:
+        pom = Path(supplied_pom).resolve(strict=True)
+        if not pom.is_file():
+            raise FileNotFoundError("Expected a candidate POM file: " + str(pom))
+    else:
+        pom = jar.with_suffix(".pom")
+        if not pom.is_file():
+            pom = ROOT / "modules/mxc/pom.xml"
     inventory = inspect(jar, pom, classpath)
     first = generate()
     subject = json.loads(first.read_text())["metadata"]["component"]
@@ -32,8 +39,9 @@ def main():
     original = first.read_bytes()
     if generate().read_bytes() != original:
         raise AssertionError("Java SBOM regeneration is not byte deterministic")
-    environment = dict(os.environ, MXC_CANDIDATE_JAR=str(jar), MXC_CANDIDATE_POM=str(pom),
-                       MXC_CANDIDATE_VERSION=inventory["sdkVersion"], MXC_CANDIDATE_SHA256=inventory["jarSha256"])
+    environment = dict(os.environ, MXC_CANDIDATE_JAR=str(jar), MXC_CANDIDATE_POM=str(pom))
+    environment.setdefault("MXC_CANDIDATE_VERSION", inventory["sdkVersion"])
+    environment.setdefault("MXC_CANDIDATE_SHA256", inventory["jarSha256"])
     subprocess.run([sys.executable, ROOT / "tests/consumer/check.py"], cwd=ROOT, env=environment, check=True)
     subprocess.run([sys.executable, ROOT / "tests/consumer/package/check.py"], cwd=ROOT, env=environment, check=True)
     directory = Path(os.environ.get("MXC_PACKAGING_HOST_EVIDENCE", ROOT / "target/package-check/hosts"))

@@ -62,6 +62,17 @@ class RoutingTests(unittest.TestCase):
     def selected(self, base=None, head="HEAD", **kwargs):
         return plan.plan_checks(base or self.base, head, **kwargs)
 
+    def test_shared_candidate_identity_routes_its_consumers_in_one_package(self):
+        inputs = {"mxc-loader", "mxc-schema", "mxc-api", "mxc-ownership", "mxc-consumers", "mxc-packaging"}
+        base = self.existing_components(*sorted(inputs))
+        self.write("eng/package/candidate_identity.py", "# Changed artifact identity validation.\n")
+        result = self.selected(base, self.commit())
+        affected = set(result["affected_checks"])
+        self.assertTrue(inputs <= affected)
+        self.assertTrue({"mxc-aot", "mxc-jvm-tests", "mxc-consumer-docs"} <= affected)
+        self.assertTrue(affected.isdisjoint({"mxc-foundation", "mxc-native-build", "mxc-abi-generator"}))
+        self.assertEqual(["mxc"], [job["product"] for job in result["product_jobs"]])
+
     def existing_components(self, *names):
         # Source-presence fixtures exercise scheduling only, never acceptance.
         for name in names:
