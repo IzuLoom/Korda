@@ -18,6 +18,43 @@ import run
 
 
 class PreparationTests(unittest.TestCase):
+    def test_resolute_retains_signed_mirror_and_snapshot_and_requests_both_architectures(self):
+        text = ("Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\n"
+                "Suites: resolute resolute-updates resolute-security\nComponents: main universe\n"
+                "Architectures: amd64\nArchitectures-Remove: arm64\nSnapshot: enable\n"
+                "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "ubuntu.sources"
+            self.assertIsNone(prepare.resolute_sources(path))
+            path.write_text(text)
+            source = prepare.resolute_sources(path)
+            self.assertEqual(source, text.replace("Architectures: amd64\nArchitectures-Remove: arm64\n", "")
+                             + "Architectures-Add: amd64 arm64\n")
+            self.assertEqual(text, path.read_text())
+            for override in ("Trusted: yes", "Allow-Insecure: true", "Allow-Weak: 1"):
+                path.write_text(text + override + "\n")
+                self.assertIsNone(prepare.resolute_sources(path))
+            path.write_text(text.replace("ubuntu-archive-keyring", "another-keyring"))
+            self.assertIsNone(prepare.resolute_sources(path))
+
+    def test_native_architecture_selection_keeps_existing_and_requires_real_foreign_packages(self):
+        rows = ("libssl-dev:amd64\tinstalled\t3.5.5-1ubuntu3.8\tamd64v3\n"
+                "libssl-dev:arm64\tconfig-files\t3.5.5-1ubuntu3\t\n"
+                "acl:arm64\tinstalled\t2.3.2-2\t\nworker-tools:all\tinstalled\t1.4\t\n")
+        with patch.object(prepare, "command", return_value=rows, create=True):
+            installed = prepare.installed_versions(["acl", "libssl-dev", "libssl-dev:arm64", "worker-tools"], "amd64")
+        self.assertEqual(installed, {"libssl-dev": {"version": "3.5.5-1ubuntu3.8", "architectureVariant": "amd64v3"},
+                                     "worker-tools": {"version": "1.4", "architectureVariant": None}})
+
+    def test_missing_foreign_index_stops_before_install(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(prepare.platform, "freedesktop_os_release", return_value={"ID": "ubuntu", "VERSION_CODENAME": "resolute"}), \
+                patch.object(prepare, "installed_versions", return_value={"libssl-dev": {"version": "3.5.5"}}), \
+                patch.object(prepare, "command", return_value="", create=True), patch.object(prepare, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "No signed distribution index provides libssl-dev:arm64"):
+                prepare.system_packages(Path(directory), "x86_64")
+            self.assertFalse(any("install" in call.args[0] for call in run.call_args_list))
+
     def test_hosted_probe_recognizes_runner_namespace_denial_only(self):
         denied = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
         self.assertEqual(denied, prepare.namespace_denial(denied))
