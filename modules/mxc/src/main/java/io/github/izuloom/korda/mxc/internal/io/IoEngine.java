@@ -414,7 +414,7 @@ public final class IoEngine {
             MemorySegment.copy(posix.buffer, ValueLayout.JAVA_BYTE, 0, scratch, 0, length);
             synchronized (lock) {
                 if (claims[index] == Claim.CAPTURE) retain(index, scratch, length);
-                else if (claims[index] != Claim.DISCARD && !endpoint.closing()) endpoint.enqueue(scratch, 0, length);
+                else if (claims[index] != Claim.DISCARD) endpoint.enqueue(scratch, 0, length);
             }
         }
     }

@@ -74,23 +74,28 @@ public final class PolicySuite {
     }
     public static void main(String[] arguments) throws Exception {
         mechanisms();
-        Path secret = Files.createTempFile("mxc-policy-sensitive-", ".txt");
+        Path fixture = Files.createTempDirectory(Path.of("/var/tmp"), "mxc-policy-");
+        Path secret = fixture.resolve("marker.txt");
         Files.writeString(secret, "controlled-policy-marker");
+        // The fixture contains a public test marker. A mapped LXC uid may
+        // traverse its directory and read the marker in the positive control.
+        Files.setPosixFilePermissions(fixture, java.nio.file.attribute.PosixFilePermissions.fromString("rwx--x--x"));
+        Files.setPosixFilePermissions(secret, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
         try (Mxc client = Mxc.create()) {
             baseline(client);
-            var allowed = request("/bin/cat " + secret).toBuilder().filesystem(FilesystemPolicy.builder()
-                    .readonlyPaths(runtimePaths()).readwritePaths(List.of(Path.of("/tmp"))).build()).build();
+            var allowed = request("/bin/grep -Fx controlled-policy-marker " + secret).toBuilder().workingDirectory(fixture).filesystem(FilesystemPolicy.builder()
+                    .readonlyPaths(runtimePaths()).readwritePaths(List.of(fixture)).build()).build();
             ExecutionResult positive = client.run(allowed);
-            check(positive.outcome().exitCode() == 0 && stdout(positive).equals("controlled-policy-marker"), "Same-environment file allow control succeeds");
+            check(positive.outcome().exitCode() == 0 && stdout(positive).equals("controlled-policy-marker\n"), "Same-environment file allow control succeeds");
             var denied = allowed.toBuilder().filesystem(FilesystemPolicy.builder().readonlyPaths(runtimePaths())
-                    .readwritePaths(List.of(Path.of("/tmp"))).deniedPaths(List.of(secret)).build()).build();
+                    .readwritePaths(List.of(fixture)).deniedPaths(List.of(secret)).build()).build();
             ExecutionResult negative = client.run(denied);
             check(negative.outcome().exitCode() != 0 && !stdout(negative).contains("controlled-policy-marker"),
                     "Actual deny policy prevents reading the controlled file on the same backend");
-            check(stdout(client.run(allowed)).equals("controlled-policy-marker"), "Allow-after-deny control confirms denial was policy, not a broken host");
+            check(stdout(client.run(allowed)).equals("controlled-policy-marker\n"), "Allow-after-deny control confirms denial was policy, not a broken host");
             MxcException ui = expect(MxcException.class, () -> client.run(allowed.toBuilder().ui(UiPolicy.defaults()).build()));
             check(ui.code() == ErrorCode.POLICY_VALIDATION && ui.nativeDetail().isEmpty(), "Structurally valid ignored-native UI policy is refused before execution");
-        } finally { Files.deleteIfExists(secret); }
+        } finally { Files.deleteIfExists(secret); Files.deleteIfExists(fixture); }
         passed("Actual SDK filesystem policy allow/deny controls");
     }
     private static void assertRefusal(String json, ErrorCode expected) {

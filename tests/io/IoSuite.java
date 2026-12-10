@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -42,6 +43,7 @@ public final class IoSuite {
     public static void main(String[] arguments) throws Throwable {
         incrementalQueues();
         forcedWriteCompletion();
+        closeDuringOutputRead();
         fullDuplexCapture();
         slowDirectReaders();
         retainedLimits();
@@ -89,6 +91,28 @@ public final class IoSuite {
         endpoint.discard();
         check(ResourceCounters.snapshot().endpointBufferBytes() == initial,
                 "Explicit consumer discard releases incrementally allocated backing bytes");
+    }
+
+    private static void closeDuringOutputRead() throws Exception {
+        StreamEndpoint output = new StreamEndpoint(7, false, 4096, Duration.ofSeconds(10));
+        byte[] data = {1};
+        var before = ResourceCounters.snapshot();
+        check(output.remaining() >= data.length, "IO owner can begin the native output read");
+        var close = new FutureTask<Void>(() -> { output.reader().close(); return null; });
+        Thread.ofPlatform().start(close);
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!output.closing() && System.nanoTime() < deadline) Thread.sleep(1);
+            check(output.closing(), "The application closed its reader before the native read returned");
+            check(output.enqueue(data, 0, data.length) == 0, "Late native output is discarded after close");
+        } finally {
+            output.releasedByOwner();
+            close.get(5, TimeUnit.SECONDS);
+        }
+        expect(IOException.class, output.reader()::read);
+        var after = ResourceCounters.snapshot();
+        check(after.queuedBytes() == before.queuedBytes() && after.endpointBufferBytes() == before.endpointBufferBytes(),
+                "Completed output close retains no late bytes or queue allocations");
     }
 
     private static void forcedWriteCompletion() throws IOException {

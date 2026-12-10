@@ -45,6 +45,8 @@ final class StreamEndpoint {
     synchronized IOException failure() { return failure; }
 
     synchronized int enqueue(byte[] source, int offset, int length) {
+        // A direct reader may close while the owner is in a native read.
+        if (closing || released) return 0;
         int count = Math.min(length, capacity - size);
         if (count == 0) return 0;
         grow(size + count);
