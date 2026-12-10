@@ -54,6 +54,7 @@ class PreparationTests(unittest.TestCase):
                     self.assertIn("lxc.idmap = u 0 100000 65536", config.read_text())
                     self.assertIn("lxc.idmap = g 0 200000 8192", config.read_text())
                     self.assertIn("lxc.net.0.type = empty", config.read_text())
+                    self.assertIn("lxc.init.cmd = /usr/bin/sleep infinity", config.read_text().splitlines())
                     self.assertEqual("100000", environment["MXC_TEST_LXC_ROOT_UID"])
                     storage = Path(environment["LXC_PATH"])
                     self.assertTrue(storage.is_dir())
