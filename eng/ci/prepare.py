@@ -98,14 +98,17 @@ def archive_directory(archive, work):
 
 
 def delegated_range(path, username, uid):
-    """Read an existing subordinate mapping that covers the standard container IDs."""
+    """Return the largest assigned contiguous range, up to one standard container map."""
+    selected = None
     if path.is_file():
         for line in path.read_text().splitlines():
             fields = line.split(":")
             if (len(fields) == 3 and fields[0] in (username, str(uid))
-                    and fields[1].isdigit() and fields[2].isdigit() and int(fields[2]) >= 65536):
-                return int(fields[1])
-    return None
+                    and fields[1].isdigit() and fields[2].isdigit() and int(fields[2]) > 0):
+                count = min(int(fields[2]), 65536)
+                if selected is None or count > selected[1]:
+                    selected = int(fields[1]), count
+    return selected
 
 
 @contextlib.contextmanager
@@ -124,7 +127,7 @@ def hosted_lxc_profile():
     user_base = delegated_range(Path("/etc/subuid"), username, uid)
     group_base = delegated_range(Path("/etc/subgid"), username, uid)
     if user_base is None or group_base is None:
-        yield {}, f"No existing 65536-ID subordinate user/group mapping for {username} in /etc/subuid and /etc/subgid"
+        yield {}, f"No existing subordinate user/group mapping for {username} in /etc/subuid and /etc/subgid"
         return
     config_home = Path.home() / ".config/lxc"
     if config != config_home / "default.conf":
@@ -134,12 +137,13 @@ def hosted_lxc_profile():
     with tempfile.TemporaryDirectory(prefix="korda-mxc-lxc-", dir="/var/tmp") as temporary:
         storage = Path(temporary)
         storage.chmod(0o711)  # The assigned container UID needs search permission.
-        content = f"lxc.idmap = u 0 {user_base} 65536\nlxc.idmap = g 0 {group_base} 65536\nlxc.net.0.type = empty\n"
+        content = (f"lxc.idmap = u 0 {user_base[0]} {user_base[1]}\n"
+                   f"lxc.idmap = g 0 {group_base[0]} {group_base[1]}\nlxc.net.0.type = empty\n")
         with config.open("x") as created:
             created.write(content)
         try:
             # The pinned engine passes its LXC_PATH to every LXC command with -P.
-            yield {"LXC_PATH": str(storage), "MXC_TEST_LXC_ROOT_UID": str(user_base)}, None
+            yield {"LXC_PATH": str(storage), "MXC_TEST_LXC_ROOT_UID": str(user_base[0])}, None
         finally:
             if config.is_file() and config.read_text() == content:
                 config.unlink()

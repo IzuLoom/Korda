@@ -18,6 +18,13 @@ import run
 
 
 class PreparationTests(unittest.TestCase):
+    def test_hosted_mapping_uses_only_ids_already_assigned_to_the_runner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assignments = Path(directory) / "subuid"
+            assignments.write_text("another:900000:65536\nrunner:100000:128\n1234:200000:8192\n")
+            self.assertEqual((200000, 8192), prepare.delegated_range(assignments, "runner", 1234))
+            self.assertIsNone(prepare.delegated_range(assignments, "unassigned", 4321))
+
     def test_disposable_lxc_defaults_use_existing_ids_and_leave_existing_files_intact(self):
         with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as scope:
             local = Path(directory)
@@ -28,11 +35,11 @@ class PreparationTests(unittest.TestCase):
             scope.enter_context(patch("prepare.shutil.which", return_value="/usr/bin/lxc-config"))
             scope.enter_context(patch("prepare.Path.home", return_value=local))
             scope.enter_context(patch("prepare.subprocess.check_output", side_effect=lambda args, **kwargs: str(config if args[-1] == "lxc.default_config" else local)))
-            with patch("prepare.delegated_range", side_effect=[100000, 200000]):
+            with patch("prepare.delegated_range", side_effect=[(100000, 65536), (200000, 8192)]):
                 with prepare.hosted_lxc_profile() as (environment, blocker):
                     self.assertIsNone(blocker)
                     self.assertIn("lxc.idmap = u 0 100000 65536", config.read_text())
-                    self.assertIn("lxc.idmap = g 0 200000 65536", config.read_text())
+                    self.assertIn("lxc.idmap = g 0 200000 8192", config.read_text())
                     self.assertIn("lxc.net.0.type = empty", config.read_text())
                     self.assertEqual("100000", environment["MXC_TEST_LXC_ROOT_UID"])
                     storage = Path(environment["LXC_PATH"])
