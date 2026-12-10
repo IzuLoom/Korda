@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import platform
 from pathlib import Path
 import subprocess
 import tempfile
@@ -97,8 +98,40 @@ def check_resources(jar, classpath):
     return evidence
 
 
+def loaded_runtime(jar, cache, stdout):
+    rows = [line.split(" ", 2) for line in stdout.splitlines() if line.startswith("REAL_SDK ")]
+    if len(rows) != 1 or len(rows[0]) != 3:
+        raise AssertionError("Native Image must identify exactly one loaded SDK library")
+    _, reported_runtime, location = rows[0]
+    arch = platform.machine().lower()
+    runtime = {"amd64": "linux-x86_64", "x86_64": "linux-x86_64",
+               "arm64": "linux-aarch64", "aarch64": "linux-aarch64"}.get(arch)
+    if platform.system() != "Linux" or runtime is None or reported_runtime != runtime:
+        raise AssertionError("Loaded Native Image runtime family differs from the host")
+    relative = "native/libmxc_ffi.so"
+    prefix = "META-INF/korda-mxc/" + runtime + "/"
+    with zipfile.ZipFile(jar) as archive:
+        raw = archive.read(prefix + "runtime.json")
+        manifest = json.loads(raw)
+        with archive.open(prefix + relative) as source:
+            packaged = hashlib.file_digest(source, "sha256").hexdigest()
+    version = manifest["sdkVersion"]
+    if manifest["runtimeId"] != runtime or Path(version).name != version or version in ("", ".", ".."):
+        raise AssertionError("Invalid native cohort in the candidate")
+    expected = cache.resolve(strict=True) / "izuloom/korda-mxc/v1" / version / runtime / sha(raw) / relative
+    path = Path(location)
+    if path != expected or path.resolve(strict=True) != expected or not path.is_file():
+        raise AssertionError("Native Image loaded a library outside its selected fresh cache cohort")
+    with path.open("rb") as source:
+        actual = hashlib.file_digest(source, "sha256").hexdigest()
+    if actual != packaged:
+        raise AssertionError("Actually loaded Native Image library differs from the candidate JAR")
+    return {"runtimeId": runtime, "relativePath": relative, "librarySha256": actual}
+
+
 def build_images(jar, classpath, dependencies, cp_classes, modules, config, dynamic, totals, original_digest, work, inventory):
     sizes = {}
+    loaded = {}
     native = [java_tool("native-image"), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g"]
     for mode in ("classpath", "jpms"):
         image = work / (mode + "-consumer")
@@ -114,8 +147,12 @@ def build_images(jar, classpath, dependencies, cp_classes, modules, config, dyna
         subprocess.run(run_command, cwd=ROOT, env=environment, check=True)
         if (build_cache / "izuloom").exists():
             raise AssertionError("SDK runtime extraction occurred during Native Image construction")
-        execution = invoke([image, "load", *dynamic], dict(os.environ, XDG_CACHE_HOME=str(work / (mode + "-runtime-cache"))))
-        if "REAL_SDK linux-" not in execution.stdout or "DYNAMIC_RESOURCE_HASHES_PASSED" not in execution.stdout:
+        cache = work / (mode + "-runtime-cache")
+        if cache.exists():
+            raise AssertionError("Native Image validation requires a fresh runtime cache")
+        execution = invoke([image, "load", *dynamic], dict(os.environ, XDG_CACHE_HOME=str(cache)))
+        loaded[mode] = loaded_runtime(jar, cache, execution.stdout)
+        if "DYNAMIC_RESOURCE_HASHES_PASSED" not in execution.stdout:
             raise AssertionError("Native executable did not run resource-backed SDK calls")
         sizes[mode] = image.stat().st_size
         print(execution.stdout, end="")
@@ -153,7 +190,7 @@ def build_images(jar, classpath, dependencies, cp_classes, modules, config, dyna
     if sha(jar.read_bytes()) != original_digest:
         raise AssertionError("Candidate JAR changed during acceptance")
     evidence = {"jarSha256": original_digest, "resourcesPerMode": len(dynamic) // 2,
-                "resourceBytesByRuntime": totals, "executableBytes": sizes,
+                "resourceBytesByRuntime": totals, "executableBytes": sizes, "loadedRuntimeByMode": loaded,
                 "classpath": "real-sdk-passed", "jpms": "real-sdk-passed",
                 "executedMxcDescriptorFamilies": len(observed),
                 "missingNamedRegistration": "compiled-then-runtime-lookup-failed"}

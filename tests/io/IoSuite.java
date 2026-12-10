@@ -53,6 +53,7 @@ public final class IoSuite {
         sigpipeIsolation();
         partialTransfer();
         descriptorZero();
+        transferredDescriptorFlags();
         var resources = ResourceCounters.snapshot();
         check(resources.liveDescriptors() == 0 && resources.ioOwners() == 0 && resources.queuedBytes() == 0
                 && resources.endpointBufferBytes() == 0 && resources.captureBytes() == 0,
@@ -171,7 +172,34 @@ public final class IoSuite {
         }
     }
 
+    private static void transferredDescriptorFlags() throws Throwable {
+        MethodHandle clear = function("fixture_clear_cloexec", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+        MethodHandle flags = function("fixture_has_cloexec", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+        try (Fixture fixture = new Fixture(0, 0, 0)) {
+            for (long fd : fixture.fds) {
+                check((int) clear.invokeExact((int) fd) == 0 && (int) flags.invokeExact((int) fd) == 0,
+                        "Each test-owned pipe starts open with close-on-exec unset");
+            }
+            IoEngine io = fixture.engine(OPTIONS);
+            io.start();
+            try {
+                io.awaitReady();
+                for (long fd : fixture.fds) {
+                    check((int) flags.invokeExact((int) fd) == 1,
+                            "The SDK IO owner sets close-on-exec on every transferred pipe");
+                }
+            } finally {
+                io.forceClose();
+                await(io.finished());
+            }
+        }
+    }
+
     private static void descriptorZero() throws Throwable {
+        MethodHandle save = function("fixture_save_stdin", FunctionDescriptor.of(ValueLayout.JAVA_INT));
+        MethodHandle restore = function("fixture_restore_stdin", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+        int saved = (int) save.invokeExact();
+        check(saved >= 0 || saved == -2, "The test preserves the process input before exercising descriptor zero");
         try (Fixture fixture = new Fixture(0, 0, 0)) {
             int transferred = (int) MOVE_TO_ZERO.invokeExact((int) fixture.fds[0]);
             check(transferred == 0, "The isolated fixture transfers its stdin endpoint to descriptor zero");
@@ -185,6 +213,8 @@ public final class IoSuite {
             io.releaseCapture();
             fixture.checkReleased();
             check(io.nativeResourcesReleased(), "Descriptor zero participates in exact physical cleanup");
+        } finally {
+            check((int) restore.invokeExact(saved) == 0, "Restore the original descriptor and its close-on-exec flag");
         }
     }
 

@@ -12,10 +12,15 @@ import java.time.Duration;
 /** Actual native PTY merged output, resize and slow post-exit bridge draining. */
 public final class PtySuite {
     private PtySuite() {}
-    public static void main(String[] arguments) throws Exception {
+    public static void validateSizes() throws Exception {
         expect(IllegalArgumentException.class, () -> new PtySize(0, 24));
         expect(IllegalArgumentException.class, () -> new PtySize(80, 32768));
         expect(IllegalArgumentException.class, () -> new PtySize(65535, 24));
+        passed("PTY size bounds");
+    }
+
+    public static void main(String[] arguments) throws Exception {
+        validateSizes();
         try (Mxc client = Mxc.create(ClientOptions.builder().streamBufferBytes(4096).drainTimeout(Duration.ofSeconds(5)).build())) {
             baseline(client);
             try (MxcPtyProcess child = client.spawnPty(request("/bin/sh -c 'sleep 0.25; stty size; printf stdout; printf stderr >&2'"), new PtySize(80,24))) {

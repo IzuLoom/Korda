@@ -88,12 +88,55 @@ class PrerequisiteTests(unittest.TestCase):
             self.assertEqual("true", environment["MXC_CI_SAME_MAIN_JAR_REQUIRED"])
             self.assertEqual("0.0.123", environment["MXC_CANDIDATE_VERSION"])
 
+    def test_current_host_records_identity_deferrals_and_requires_an_actual_driver(self):
+        self.driver("mxc-linux-tests")
+        for uid, expected in ((1000, ["bubblewrap", "lxc-unprivileged"]), (0, ["bubblewrap", "lxc-privileged"])):
+            with self.subTest(uid=uid), self.host() as executed, patch("checks.os.geteuid", return_value=uid):
+                self.assertEqual(0, checks.execute("mxc-linux-tests", self.root, current_linux=True))
+            env = executed[0][1]["env"]
+            self.assertEqual(expected, json.loads(env["MXC_CI_BACKEND_PROFILES"]))
+            self.assertEqual(set(CHECKS["mxc-linux-tests"]["backends"]) - set(expected),
+                             set(json.loads(env["MXC_CI_DEFERRED_PROFILES"])))
+        for outcome in (1, 2):
+            with self.host(outcome=outcome), patch("checks.os.geteuid", return_value=1000):
+                self.assertEqual(outcome, checks.execute("mxc-linux-tests", self.root, current_linux=True))
+
+    def test_current_host_without_requested_backend_cannot_pass(self):
+        self.driver("mxc-container")
+        with self.host(missing=("lxc-start",)), contextlib.redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(2, checks.execute("mxc-container", self.root, current_linux=True))
+        self.assertIn("Every requested backend", output.getvalue())
+
+    def test_hosted_permission_deferral_preserves_every_driver_and_its_exit_code(self):
+        self.driver("mxc-container")
+        proof = {"lxc-unprivileged": "newuidmap: write to uid_map failed: Operation not permitted"}
+        for code in (0, 1, 2):
+            with self.host(outcome=code) as executed, patch("checks.os.geteuid", return_value=1000):
+                self.assertEqual(code, checks.execute("mxc-container", self.root, current_linux=True,
+                                                      hosted_blockers=proof))
+            env = executed[0][1]["env"]
+            self.assertEqual("hosted-linux-integration", env["MXC_CI_VALIDATION_PROFILE"])
+            self.assertEqual([], json.loads(env["MXC_CI_BACKEND_PROFILES"]))
+            self.assertEqual(proof, json.loads(env["MXC_CI_HOSTED_BACKEND_BLOCKERS"]))
+            self.assertEqual(set(CHECKS["mxc-container"]["backends"]),
+                             set(json.loads(env["MXC_CI_DEFERRED_PROFILES"])))
+        with self.host(missing=("lxc-create",)) as executed:
+            self.assertEqual(2, checks.execute("mxc-container", self.root, current_linux=True, hosted_blockers=proof))
+        self.assertFalse(executed)
+
     def test_backend_presence_does_not_convert_a_blocked_or_failed_driver_to_success(self):
         self.driver("mxc-jvm-tests")
         with self.host(missing=("bwrap",)) as executed, contextlib.redirect_stderr(io.StringIO()) as output:
             self.assertEqual(2, checks.execute("mxc-jvm-tests", self.root))
-        self.assertEqual([], executed)
+        self.assertEqual(1, len(executed))
+        self.assertEqual(["lxc-unprivileged", "lxc-privileged"],
+                         json.loads(executed[0][1]["env"]["MXC_CI_BACKEND_PROFILES"]))
         self.assertIn("bwrap", output.getvalue())
+        with self.host(missing=("bwrap",), outcome=1), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, checks.execute("mxc-jvm-tests", self.root))
+        with self.host(missing=("bwrap", "lxc-start")) as executed, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, checks.execute("mxc-jvm-tests", self.root))
+        self.assertEqual([], executed)
         for outcome, expected in ((2, "BLOCKED"), (1, "FAILED")):
             with self.subTest(outcome=outcome), self.host(outcome=outcome) as executed, contextlib.redirect_stderr(io.StringIO()) as output:
                 self.assertEqual(outcome, checks.execute("mxc-jvm-tests", self.root))

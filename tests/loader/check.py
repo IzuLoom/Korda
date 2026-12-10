@@ -7,6 +7,8 @@ import hashlib
 import fcntl
 import json
 import os
+import re
+import stat
 from pathlib import Path
 import platform
 import shutil
@@ -57,31 +59,97 @@ def java(classes, jars, *arguments, cache, access=True, properties=(), main=MAIN
     return execute(command, env=environment(cache))
 
 
+def noexec_directories(minimum_space):
+    roots = [Path(value) for key in ("MXC_TEST_NOEXEC_ROOT", "XDG_RUNTIME_DIR", "TMPDIR")
+             if (value := os.environ.get(key))]
+    roots.extend([Path("/dev/shm"), Path("/run/user") / str(os.geteuid()), Path("/run/lock")])
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        fields = line.split()
+        if "noexec" in fields[5].split(","):
+            roots.append(Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4])))
+    for root in dict.fromkeys(roots):
+        try:
+            if not (root.is_absolute() and root.is_dir() and os.access(root, os.W_OK | os.X_OK)
+                    and os.statvfs(root).f_flag & os.ST_NOEXEC and shutil.disk_usage(root).free >= minimum_space):
+                continue
+            # Only a cache parent the loader can trust reaches the mapping assertion.
+            for item in (root, *root.parents):
+                info = item.lstat()
+                if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.geteuid())
+                        or info.st_mode & 0o022 and not (info.st_uid == 0 and info.st_mode & stat.S_ISVTX)):
+                    break
+            else:
+                yield root
+        except (FileNotFoundError, PermissionError):
+            continue
+
+
+def namespace_failure(result):
+    if "NOEXEC_MOUNT_READY" in result.stdout:
+        return None
+    for line in result.stderr.splitlines():
+        if result.returncode == 77:
+            for category in ("permission", "unsupported"):
+                if line.startswith(f"BLOCKED noexec mount {category}:"):
+                    return category
+        if result.returncode == 1:
+            setting = re.fullmatch(
+                r"unshare: (?:unshare failed|(?:write failed|failed to (?:open|write)) "
+                r"/proc/self/(?:uid_map|gid_map|setgroups)|cannot change root filesystem propagation): (.+)", line)
+            if setting:
+                if setting[1] in ("Operation not permitted", "Permission denied"):
+                    return "permission"
+                if setting[1] in ("Function not implemented", "Operation not supported"):
+                    return "unsupported"
+    return None
+
+
 def private_noexec(classes, jars, library_hash):
     unshare = shutil.which("unshare")
     if not unshare:
-        print("No private noexec observation: unshare is unavailable; read-only cache rejection still runs")
-        return False
+        return {"status": "blocked", "category": "tool", "reason": "unshare executable unavailable"}
     # Host uid 0 is unmapped in an unprivileged user namespace. Mount at
     # an empty top-level directory so the child sees its own uid on every
     # cache component. The caller's mount namespace is never modified.
     mountpoint = Path("/mnt")
     if not mountpoint.is_dir() or any(mountpoint.iterdir()):
-        print("No private noexec observation: an empty /mnt mountpoint is unavailable")
-        return False
+        return {"status": "blocked", "category": "fixture", "reason": "empty private namespace mountpoint /mnt unavailable"}
     command = [unshare, "--user", "--map-root-user", "--mount", "--propagation", "private", "--",
                sys.executable, ROOT / "tests/loader/noexec.py", "--parent-namespace", os.readlink("/proc/self/ns/mnt"),
                "--cache", mountpoint, "--native-sha256", library_hash, "--",
                java_tool("java"), "-ea", "--enable-native-access=ALL-UNNAMED", "-cp",
                os.pathsep.join(map(str, [classes, *jars])), MAIN, "sticky", "RUNTIME_MISMATCH"]
-    result = subprocess.run(list(map(str, command)), cwd=ROOT, capture_output=True, text=True, timeout=120)
-    if result.returncode == 77 or (result.returncode and "unshare: unshare failed: Operation not permitted" in result.stderr):
-        print("No private noexec observation: " + result.stderr.strip())
-        return False
+    result = subprocess.run(list(map(str, command)), cwd=ROOT, env=dict(os.environ, LC_ALL="C"),
+                            capture_output=True, text=True, timeout=120)
+    if category := namespace_failure(result):
+        return {"status": "blocked", "category": category, "reason": result.stderr.strip()}
     if result.returncode or "Private noexec mapping refusal" not in result.stdout:
         raise AssertionError("Private noexec loader probe failed: " + result.stdout + result.stderr)
     print(result.stdout.strip())
-    return True
+    return {"status": "passed", "method": "private namespace tmpfs"}
+
+
+def check_noexec(classes, jars, library_hash, minimum_space):
+    failures = []
+    for destination in noexec_directories(minimum_space):
+        try:
+            temporary = tempfile.TemporaryDirectory(prefix="mxc-loader-", dir=destination)
+        except OSError as failure:
+            failures.append(f"{destination}: {failure}")
+            continue
+        with temporary as path:
+            cache = Path(path)
+            java(classes, jars, "sticky", "RUNTIME_MISMATCH", cache=cache)
+            libraries = list(cache.rglob("libmxc_ffi.so"))
+            if len(libraries) != 1 or sha(libraries[0].read_bytes()) != library_hash:
+                raise AssertionError("The noexec test must refuse to map the real verified library")
+        return {"status": "passed", "method": "existing noexec filesystem", "mountDirectory": str(destination)}
+    result = private_noexec(classes, jars, library_hash)
+    if result["status"] == "blocked":
+        result.update(behavior="mapping the verified Linux library from a noexec cache",
+                      existingMounts=failures or ["No suitable writable trusted noexec directory with enough space"],
+                      retest="Provide a writable noexec cache parent or permit a private user/mount namespace")
+    return result
 
 
 def isolated_native_failure(jar, dependency_path, runtime, manifest, classes, directory, case):
@@ -280,20 +348,10 @@ def run_suite(jar, classpath, private, *, aot):
              "-m", "korda.mxc.loader.probe/" + MAIN, "failure", "NATIVE_ACCESS_DENIED"], env=environment(cache))
 
     minimum_space = sum(item.stat().st_size + 4096 for item in entry.rglob("*")) + 1024 * 1024
-    roots = [Path("/dev/shm"), Path("/run/lock")]
-    if os.environ.get("MXC_TEST_NOEXEC_ROOT"):
-        roots.insert(0, Path(os.environ["MXC_TEST_NOEXEC_ROOT"]))
-    noexec = next((p for p in roots if p.is_absolute() and p.is_dir() and os.access(p, os.W_OK)
-                   and os.statvfs(p).f_flag & os.ST_NOEXEC and shutil.disk_usage(p).free >= minimum_space), None)
-    noexec_tested = noexec is not None
-    if noexec_tested:
-        with tempfile.TemporaryDirectory(prefix="mxc-loader-", dir=noexec) as temporary:
-            java(classes, jars, "sticky", "RUNTIME_MISMATCH", cache=Path(temporary))
-            libraries = list(Path(temporary).rglob("libmxc_ffi.so"))
-            if len(libraries) != 1 or sha(libraries[0].read_bytes()) != sha(original_library):
-                raise AssertionError("The noexec test must refuse the real verified library")
-    else:
-        noexec_tested = private_noexec(classes, jars, sha(original_library))
+    noexec = check_noexec(classes, jars, sha(original_library), minimum_space)
+    if (noexec["status"] == "blocked" and noexec["category"] == "permission"
+            and os.environ.get("MXC_CI_VALIDATION_PROFILE") == "hosted-linux-integration"):
+        noexec["status"] = "deferred"
     readonly = private / "readonly"
     readonly.mkdir(mode=0o500)
     try:
@@ -308,14 +366,15 @@ def run_suite(jar, classpath, private, *, aot):
         execute([image, "load"], env=environment(private / "aot-cache"))
     print(json.dumps({"suite": "loader", "jarSha256": sha(jar.read_bytes()), "runtimeId": runtime,
                       "nativeVersion": "1.1.0", "classpath": True, "jpms": True,
-                      "readonly": True, "noexec": noexec_tested, "interruptedExtraction": True,
+                      "readonly": True, "noexec": noexec["status"] == "passed", "noexecFixture": noexec, "interruptedExtraction": True,
                       "nativeImage": aot, "fixtureLabels": fixture_cases}, sort_keys=True))
-    if not noexec_tested:
-        raise FileNotFoundError("The noexec mapping test requires a writable noexec mount or private mount capability")
+    if noexec["status"] == "blocked":
+        raise FileNotFoundError("Noexec mapping only: " + noexec["reason"] + ". " + noexec["retest"])
 
 
 def main():
     try:
+        run([sys.executable, ROOT / "tests/loader/test_noexec.py"])
         jar, classpath = sdk()
         check(jar, classpath)
         return 0

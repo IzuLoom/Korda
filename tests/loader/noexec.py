@@ -3,11 +3,16 @@
 
 import argparse
 import ctypes
+import errno
 import hashlib
 import os
 from pathlib import Path
 import subprocess
 import sys
+
+
+class MountUnavailable(OSError):
+    """The kernel rejected the setup operation before the loader was executed."""
 
 
 def main():
@@ -26,12 +31,13 @@ def main():
     libc.mount.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_ulong, ctypes.c_void_p)
     libc.mount.restype = ctypes.c_int
     if libc.mount(None, b"/", None, (1 << 14) | (1 << 18), None):
-        raise OSError(ctypes.get_errno(), "Cannot make the child mount namespace private")
+        raise MountUnavailable(ctypes.get_errno(), "Cannot make the child mount namespace private")
     # The host filesystem is unchanged; this mount disappears with the child.
     if libc.mount(b"tmpfs", os.fsencode(cache), b"tmpfs", 2 | 4 | 8, b"mode=0700,size=32m"):
-        raise OSError(ctypes.get_errno(), "Cannot create the private noexec fixture")
+        raise MountUnavailable(ctypes.get_errno(), "Cannot create the private noexec fixture")
     if not os.statvfs(cache).f_flag & os.ST_NOEXEC:
         raise AssertionError("The private fixture is not actually mounted noexec")
+    print("NOEXEC_MOUNT_READY", flush=True)
     command = args.command[1:] if args.command and args.command[0] == "--" else args.command
     if not command:
         raise ValueError("The actual packaged loader probe command is required")
@@ -48,8 +54,12 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except OSError as error:
-        if error.errno not in {1, 13, 38, 95}:
+    except MountUnavailable as error:
+        if error.errno in {errno.EPERM, errno.EACCES}:
+            category = "permission"
+        elif error.errno in {errno.ENOSYS, errno.EOPNOTSUPP}:
+            category = "unsupported"
+        else:
             raise
-        print("BLOCKED private noexec fixture: " + str(error), file=sys.stderr)
+        print(f"BLOCKED noexec mount {category}: {error}", file=sys.stderr)
         raise SystemExit(77)

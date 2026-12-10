@@ -28,9 +28,14 @@ public final class ProcessSuite {
                             new EnvironmentEntry("MXC_TEST_VALUE", "value spaces")))).build();
             ExecutionResult argumentsResult = client.run(argumentRequest);
             check(stdout(argumentsResult).equals("|α β|value spaces"), "Empty arguments, Unicode, spaces and replacement environment retain boundaries");
-            Path working = Files.createTempDirectory("mxc-工作目录-");
+            Path working = Files.createTempDirectory(Path.of("/var/tmp"), "mxc-工作目录-");
             try {
-                ExecutionResult directory = client.run(request("/bin/pwd").toBuilder().workingDirectory(working).build());
+                // A mapped LXC uid needs search access to the empty test directory.
+                Files.setPosixFilePermissions(working, java.nio.file.attribute.PosixFilePermissions.fromString("rwx--x--x"));
+                var directoryRequest = request("/bin/pwd").toBuilder().workingDirectory(working)
+                        .filesystem(FilesystemPolicy.builder().readonlyPaths(runtimePaths()).readwritePaths(List.of(working)).build())
+                        .build();
+                ExecutionResult directory = client.run(directoryRequest);
                 check(stdout(directory).strip().equals(working.toString()), "Actual child receives exact Unicode working directory");
             } finally { Files.delete(working); }
             ExecutionResult timeout = client.run(request("/bin/sleep 5").toBuilder().timeoutMillis(100).build());

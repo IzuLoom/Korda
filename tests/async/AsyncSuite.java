@@ -66,6 +66,14 @@ public final class AsyncSuite {
         }
     }
 
+    public static void mechanisms() throws Exception {
+        try (Mxc runtime = Mxc.create()) {
+            check(runtime.runtimeInfo().nativeVersion().equals("1.1.0"), "Open the candidate runtime before native control calls");
+            independentControlOwners();
+        }
+        passed("Independent native control owners");
+    }
+
     private static void independentControlOwners() throws Exception {
         ClientLifetime lifetime = new ClientLifetime(2);
         try (NativeLifetimeFixture fixture = new NativeLifetimeFixture()) {

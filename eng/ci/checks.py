@@ -79,16 +79,18 @@ def prerequisites(name, machine, *, verify_tools=True):
     if not verify_tools:
         return
     profiles = CHECKS[name]["backends"]
-    commands = {command for profile in profiles for command in BACKENDS[profile]["commands"]}
-    missing = sorted(command for command in commands if not shutil.which(command))
-    if missing:
-        raise FileNotFoundError("Missing required backend prerequisites: " + ", ".join(missing))
-    if profiles:
-        print("Required backend profiles: " + ", ".join(profiles) +
-              "; executable availability does not prove working isolation. The driver must execute each applicable positive and negative control.", flush=True)
+    missing = {}
+    for profile in profiles:
+        absent = [command for command in BACKENDS[profile]["commands"] if not shutil.which(command)]
+        if absent:
+            missing[profile] = absent
+            print(f"BLOCKED {profile}: missing {', '.join(absent)}", file=sys.stderr, flush=True)
+    if profiles and len(missing) == len(profiles):
+        raise FileNotFoundError("Every requested backend lacks required tools")
+    return missing
 
 
-def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_system=False):
+def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_system=False, current_linux=False, unprivileged_lxc_blocker=None, hosted_blockers=None):
     try:
         command = command_for(name, root)
         machine = selected_machine(name, machine)
@@ -104,11 +106,37 @@ def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_syst
             except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
                 print("FAILED " + name + ": build-input provisioning: " + str(error), file=sys.stderr, flush=True)
                 return 1
-        prerequisites(name, machine)
+        missing = prerequisites(name, machine)
+        requested = CHECKS[name]["backends"]
+        deferred = {}
+        hosted = current_linux and hosted_blockers is not None
+        scope = "hosted-linux-integration" if hosted else "local-linux-integration" if current_linux else "full"
+        if current_linux and requested:
+            uid = os.geteuid()
+            for profile in requested:
+                if profile in missing:
+                    deferred[profile] = "Missing executables: " + ", ".join(missing[profile])
+                elif profile == "lxc-unprivileged" and unprivileged_lxc_blocker:
+                    deferred[profile] = unprivileged_lxc_blocker
+                elif profile == "lxc-privileged" and uid != 0:
+                    deferred[profile] = f"Privileged LXC network tests require a provisioned root identity; euid={uid}"
+                elif profile == "lxc-unprivileged" and uid == 0:
+                    deferred[profile] = "Unprivileged LXC requires a mapped non-root identity; euid=0"
+                elif hosted and profile in hosted_blockers:
+                    deferred[profile] = hosted_blockers[profile]
+            if deferred:
+                print("Deferred current-host cases: " + json.dumps(deferred, sort_keys=True), flush=True)
+        profiles = [profile for profile in requested if profile not in missing and profile not in deferred]
+        if requested and not profiles and not hosted:
+            raise FileNotFoundError("No applicable backend remains for the requested behavior")
         environment = dict(os.environ, **overrides)
         environment.update(MXC_CI_MACHINE=machine,
                            MXC_CI_MACHINE_REQUIREMENTS=json.dumps(MACHINES[machine], sort_keys=True),
-                           MXC_CI_BACKEND_PROFILES=json.dumps(CHECKS[name]["backends"]),
+                           MXC_CI_BACKEND_PROFILES=json.dumps(profiles),
+                           MXC_CI_DEFERRED_PROFILES=json.dumps(deferred, sort_keys=True),
+                           MXC_CI_LXC_PROVISIONING_RESULT=unprivileged_lxc_blocker or "",
+                           MXC_CI_HOSTED_BACKEND_BLOCKERS=json.dumps(hosted_blockers or {}, sort_keys=True),
+                           MXC_CI_VALIDATION_PROFILE=scope,
                            MXC_CI_SAME_MAIN_JAR_REQUIRED=str(CHECKS[name]["same_main_jar"]).lower())
         code = subprocess.run(command, cwd=root, env=environment).returncode
     except FileNotFoundError as exc:
@@ -117,5 +145,12 @@ def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_syst
     if code:
         print(f"{'BLOCKED' if code == 2 else 'FAILED'} {name}: driver exited {code}", file=sys.stderr, flush=True)
         return 2 if code == 2 else 1
-    print(f"PASSED {name} ({machine}): task-owned driver completed", flush=True)
+    if missing and (hosted or not current_linux):
+        print(f"BLOCKED {name}: available profiles completed; pending {', '.join(missing)}", file=sys.stderr, flush=True)
+        return 2
+    if hosted and deferred:
+        print(f"Completed {name} ({machine}) on hosted CI; local evidence required for: "
+              + ", ".join(deferred), flush=True)
+    else:
+        print(f"PASSED {name} ({machine}): task-owned driver completed", flush=True)
     return 0

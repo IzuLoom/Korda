@@ -115,6 +115,37 @@ int fixture_duplicate(int descriptor) {
 
 int fixture_close(int descriptor) { return close(descriptor); }
 
+int fixture_clear_cloexec(int descriptor) {
+    int flags = fcntl(descriptor, F_GETFD);
+    return flags < 0 ? -1 : fcntl(descriptor, F_SETFD, flags & ~FD_CLOEXEC);
+}
+
+int fixture_has_cloexec(int descriptor) {
+    int flags = fcntl(descriptor, F_GETFD);
+    return flags < 0 ? -1 : (flags & FD_CLOEXEC) != 0;
+}
+
+int fixture_save_stdin(void) {
+    int flags = fcntl(STDIN_FILENO, F_GETFD);
+    if (flags < 0) {
+        if (errno != EBADF) return -1;
+        // Reserve the absent descriptor while fixture_open creates its private pipes.
+        int placeholder = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (placeholder == STDIN_FILENO) return -2;
+        if (placeholder >= 0) close(placeholder);
+        return -1;
+    }
+    return fcntl(STDIN_FILENO, (flags & FD_CLOEXEC) ? F_DUPFD_CLOEXEC : F_DUPFD, 3);
+}
+
+int fixture_restore_stdin(int saved) {
+    if (saved == -2) return close(STDIN_FILENO) == 0 || errno == EBADF ? 0 : -1;
+    int flags = fcntl(saved, F_GETFD);
+    int restored = flags < 0 ? -1 : dup3(saved, STDIN_FILENO, (flags & FD_CLOEXEC) ? O_CLOEXEC : 0);
+    int closed = close(saved);
+    return restored == STDIN_FILENO && closed == 0 ? 0 : -1;
+}
+
 int fixture_move_to_zero(int descriptor) {
     if (descriptor == STDIN_FILENO) return STDIN_FILENO;
     int result = dup3(descriptor, STDIN_FILENO, O_CLOEXEC);

@@ -12,8 +12,10 @@ import hashlib
 import importlib.util
 import json
 import os
+import pwd
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +25,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 RUST_MANIFEST_SHA256 = "beb6ba4e41c84e9c11c80e6804a007497d0c8ba0810cd403fabc8f4a9c45b1f8"
@@ -96,6 +99,125 @@ def archive_directory(archive, work):
         yield directories[0]
 
 
+def delegated_range(path, username, uid):
+    """Return the largest assigned contiguous range, up to one standard container map."""
+    selected = None
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            fields = line.split(":")
+            if (len(fields) == 3 and fields[0] in (username, str(uid))
+                    and fields[1].isdigit() and fields[2].isdigit() and int(fields[2]) > 0):
+                count = min(int(fields[2]), 65536)
+                if selected is None or count > selected[1]:
+                    selected = int(fields[1]), count
+    return selected
+
+
+@contextlib.contextmanager
+def hosted_lxc_profile():
+    """Prepare a no-network test default in an otherwise unconfigured hosted runner account."""
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or os.geteuid() == 0 or not shutil.which("lxc-config"):
+        yield {}, None
+        return
+    config = Path(subprocess.check_output(["lxc-config", "lxc.default_config"], text=True).strip())
+    if config.exists():
+        store = os.environ.get("LXC_PATH") or subprocess.check_output(["lxc-config", "lxc.lxcpath"], text=True).strip()
+        yield {"LXC_PATH": store}, None
+        return
+    uid = os.geteuid()
+    username = pwd.getpwuid(uid).pw_name
+    user_base = delegated_range(Path("/etc/subuid"), username, uid)
+    group_base = delegated_range(Path("/etc/subgid"), username, uid)
+    if user_base is None or group_base is None:
+        yield {}, f"No existing subordinate user/group mapping for {username} in /etc/subuid and /etc/subgid"
+        return
+    config_home = Path.home() / ".config/lxc"
+    if config != config_home / "default.conf":
+        yield {}, "No per-user LXC default configuration at " + str(config)
+        return
+    config_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="korda-mxc-lxc-", dir="/var/tmp") as temporary:
+        storage = Path(temporary)
+        storage.chmod(0o711)  # The assigned container UID needs search permission.
+        content = (f"lxc.idmap = u 0 {user_base[0]} {user_base[1]}\n"
+                   f"lxc.idmap = g 0 {group_base[0]} {group_base[1]}\nlxc.net.0.type = empty\n")
+        with config.open("x") as created:
+            created.write(content)
+        try:
+            # The pinned engine passes its LXC_PATH to every LXC command with -P.
+            yield {"LXC_PATH": str(storage), "MXC_TEST_LXC_ROOT_UID": str(user_base[0])}, None
+        finally:
+            if config.is_file() and config.read_text() == content:
+                config.unlink()
+
+
+def namespace_denial(diagnostic):
+    """Identify a permission error at the actual OS namespace or ID mapping operation."""
+    for line in diagnostic.splitlines():
+        if re.search(r"no permissions to create (?:a )?new namespace", line, re.I):
+            return line.strip()
+        if (re.search(r"RTM_NEWADDR|NETLINK_ROUTE|[gu]id_map|new[gu]idmap|"
+                      r"\b(?:unshare|clone_newuser|user namespace|clone child process)\b", line, re.I)
+                and re.search(r"operation not permitted|permission denied", line, re.I)):
+            return line.strip()
+    return None
+
+
+def hosted_backend_blockers(requested, lxc_blocker=None):
+    """Observe backend prerequisites outside the SDK, once per ordinary hosted package job."""
+    from registry import BACKENDS
+    blockers = {}
+    def probe(profile, command, log=None):
+        if log is not None:
+            log.unlink(missing_ok=True)
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=180,
+                                    env=dict(os.environ, LC_ALL="C"))
+        except subprocess.TimeoutExpired:
+            print(f"Host probe {command[0]} timed out; the real test will run", file=sys.stderr, flush=True)
+            return False
+        if result.returncode == 0:
+            print(f"Host prerequisite {profile}: {command[0]} exited 0", flush=True)
+            return True
+        diagnostic = result.stderr + "\n" + result.stdout
+        if log is not None and log.is_file():
+            diagnostic += "\n" + log.read_text(errors="replace")
+        reason = namespace_denial(diagnostic)
+        if reason:
+            blockers[profile] = f"{command[0]} exited {result.returncode}: {reason}"
+        else:
+            print(f"Host probe {command[0]} exited {result.returncode}: {diagnostic[-1800:]}; "
+                  "the real test will run", file=sys.stderr, flush=True)
+        return False
+
+    if "bubblewrap" in requested and shutil.which("bwrap"):
+        probe("bubblewrap", ["bwrap", "--unshare-user", "--unshare-net", "--ro-bind", "/", "/",
+                             "--", "/usr/bin/true"])
+    profile = "lxc-unprivileged"
+    if profile in requested and os.geteuid() != 0:
+        if lxc_blocker:
+            blockers[profile] = lxc_blocker
+        elif all(shutil.which(tool) for tool in BACKENDS[profile]["commands"]):
+            store = os.environ.get("LXC_PATH") or subprocess.check_output(
+                ["lxc-config", "lxc.lxcpath"], text=True).strip()
+            name = "korda-mxc-probe-" + uuid.uuid4().hex
+            args = ["-P", store, "-n", name]
+            # Match the pinned MXC default LXC template, release and no-network profile.
+            with tempfile.TemporaryDirectory(prefix="korda-mxc-lxc-log-") as directory:
+                log = Path(directory) / "lxc.log"
+                try:
+                    arch = ARCHES[platform.machine()][0]
+                    if probe(profile, ["lxc-create", *args, "-l", "DEBUG", "-o", str(log),
+                                       "-t", "download", "--", "-d", "debian", "-r", "bookworm", "-a", arch], log):
+                        if probe(profile, ["lxc-start", *args, "-l", "DEBUG", "-o", str(log),
+                                           "-s", "lxc.net.0.type=empty", "-d"], log):
+                            probe(profile, ["lxc-attach", *args, "--", "/bin/true"])
+                finally:
+                    if (Path(store) / name).exists():
+                        subprocess.run(["lxc-destroy", *args, "-f"], check=True, timeout=90)
+    return blockers
+
+
 def rust(tool_root, downloads, host):
     version = PINS["rustVersion"]
     manifest = download("https://static.rust-lang.org/dist/channel-rust-" + version + ".toml",
@@ -158,7 +280,7 @@ def system_packages(tool_root, host_cpu):
     cross_package = "x86-64-linux-gnu" if other == "x86_64" else ARCHES[other][2]
     packages = ["build-essential", "binutils", "pkg-config", "ca-certificates", "curl", "git", "unzip", "xz-utils",
                 "python3-venv", "openssl", "libssl-dev", "zlib1g-dev", "bubblewrap", "slirp4netns", "socat", "wget",
-                "lxc", "lxc-templates", "uidmap", "iproute2", "iptables", "dnsmasq-base",
+                "lxc", "lxc-templates", "uidmap", "acl", "iproute2", "iptables", "dnsmasq-base",
                 "gcc-" + cross_package, "g++-" + cross_package, "binutils-" + cross_package,
                 "libssl-dev:" + ARCHES[other][0]]
     if host_cpu == "aarch64":

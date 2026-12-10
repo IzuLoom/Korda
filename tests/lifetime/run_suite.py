@@ -41,6 +41,16 @@ SUITES = {
     "release-failure": ["lifetime/ReleaseFailureSuite"],
 }
 BACKEND_SUITES = {"container", "process", "streams", "async", "pty", "policy"}
+# Each backend suite still exercises these exact mechanisms when hosted namespace
+# preflight has excluded every registered backend for the suite.
+HOST_INDEPENDENT = {
+    "container": ["container/ContainerSuite#unsupported"],
+    "process": ["lifetime/NativeOwnershipSuite"],
+    "streams": ["io/IoSuite"],
+    "async": ["lifetime/LifetimeSuite", "async/AsyncSuite#mechanisms"],
+    "pty": ["pty/PtySuite#validateSizes"],
+    "policy": ["policy/PolicySuite#mechanisms"],
+}
 MAIN = "io.github.izuloom.korda.mxc.tests.RuntimeSuite"
 FIXTURES = {
     "NativeLifetimeFixture": ("lifetime/lifetime_fixture.c", "MXC_TEST_LIFETIME_FIXTURE",
@@ -56,10 +66,10 @@ FIXTURES = {
 }
 
 
-def suite_inputs(name):
+def suite_inputs(name, entries=None):
     calls = []
     files = {ROOT / "tests/lifetime/TestSupport.java"}
-    for entry in SUITES[name]:
+    for entry in SUITES[name] if entries is None else entries:
         source, _, method = entry.partition("#")
         path = ROOT / "tests" / (source + ".java")
         package = re.search(r"^package ([\w.]+);", path.read_text(), re.MULTILINE).group(1)
@@ -143,14 +153,40 @@ def run_suite(name, *, native_image=False, backend=None):
     support = support_module()
     jar, classpath = support.sdk()
     fingerprint = hashlib.sha256(jar.read_bytes()).hexdigest()
-    sources, calls = suite_inputs(name)
+    registered = ["lxc-unprivileged", "lxc-privileged"]
+    if name != "container":
+        registered.insert(0, "bubblewrap")
+    selection = os.environ.get("MXC_CI_BACKEND_PROFILES")
+    profiles = [backend] if backend else registered if selection is None else json.loads(selection)
+    independent = False
+    if name in BACKEND_SUITES and not backend and selection is not None:
+        if not isinstance(profiles, list) or any(profile not in ("bubblewrap", "lxc-unprivileged", "lxc-privileged") for profile in profiles):
+            raise ValueError("Invalid parent backend selection for runtime suite " + name)
+        # A package-wide AOT run can legitimately select Bubblewrap alone, while
+        # its container sub-suite specifically needs an LXC profile.
+        profiles = [profile for profile in registered if profile in profiles]
+        if os.environ.get("MXC_CI_VALIDATION_PROFILE") == "hosted-linux-integration":
+            deferred = json.loads(os.environ.get("MXC_CI_DEFERRED_PROFILES", "{}"))
+            if any(profile in deferred for profile in profiles):
+                raise ValueError("A hosted backend is simultaneously selected and deferred")
+            for profile in registered:
+                if profile not in profiles:
+                    if not isinstance(deferred.get(profile), str) or not deferred[profile].strip():
+                        raise ValueError("Missing hosted prerequisite for " + name + "/" + profile)
+                    print(f"DEFERRED {name} {profile} real-backend cases: {deferred[profile]}", flush=True)
+            independent = not profiles
+        elif not profiles:
+            print("BLOCKED runtime suite has no applicable selected backend: " + name, file=sys.stderr)
+            return 2
+    sources, calls = suite_inputs(name, HOST_INDEPENDENT[name] if independent else None)
     fixtures_used = {path.stem for path in sources} & FIXTURES.keys()
     inputs = [Path(__file__), *sources]
     inputs.extend(ROOT / "tests" / FIXTURES[key][0] for key in sorted(fixtures_used) if FIXTURES[key][0])
     if "IoSuite" in fixtures_used:
         inputs.append(ROOT / "tests/io/posix_probe.c")
     source_digest = hashlib.sha256(b"".join(path.read_bytes() for path in inputs)).hexdigest()[:16]
-    output = ROOT / "target/tests/runtime" / fingerprint / name / source_digest
+    variant = name + "-host-independent" if independent else name
+    output = ROOT / "target/tests/runtime" / fingerprint / variant / source_digest
     output.mkdir(parents=True, exist_ok=True)
     with (output / "build.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -183,12 +219,9 @@ def run_suite(name, *, native_image=False, backend=None):
     else:
         command = [support.java_tool("java"), *(["-Xmx32m"] if name in ("ownership", "io-allocation-failure", "native-allocation") else []),
                    "--enable-native-access=ALL-UNNAMED", "-cp", full_classpath, MAIN, name]
-    if name not in BACKEND_SUITES:
+    if name not in BACKEND_SUITES or independent:
         execute(command, environment=environment)
         return 0
-    profiles = [backend] if backend else json.loads(os.environ.get("MXC_CI_BACKEND_PROFILES", "[]"))
-    if not profiles:
-        profiles = ["lxc-unprivileged", "lxc-privileged"] if name == "container" else ["bubblewrap", "lxc-unprivileged", "lxc-privileged"]
     blocked = []
     for profile in profiles:
         reason = backend_precondition(profile)
@@ -223,9 +256,9 @@ def main():
         print("BLOCKED runtime suite: " + str(failure), file=sys.stderr)
         return 2
     except subprocess.CalledProcessError as failure:
-        if failure.returncode == 2:
-            print("BLOCKED runtime suite: required backend capability is unavailable", file=sys.stderr)
-            return 2
+        # A backend child reporting an unavailable capability was handled in
+        # its profile loop. A compiler, assembler or other build tool can also
+        # exit 2, which is a build failure and has no backend evidence.
         print("FAILED runtime suite: " + str(failure), file=sys.stderr)
         return 1
     except subprocess.TimeoutExpired as failure:

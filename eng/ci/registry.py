@@ -1,7 +1,7 @@
 """Canonical MXC check names, source ownership and dependency impact.
 
-Inputs: Plan aaef7b580f8202fb1ba6619429fca12c97d5403e and
-Design 5b55507403c5e32da17297d1091e66e4185b5b49, C07 revision 3.
+Inputs: Plan e192383148a7b4090c4dc60727dc378ff7823975 and
+Design 59761bcdc01911fa4dd3f87403252e9981da53e5, C07 revision 5.
 The literal tables can be read safely from either committed side of a diff;
 old rules continue to protect surviving consumers after deletion or renaming.
 """
@@ -24,9 +24,9 @@ MACHINES = {
 # prove each applicable profile's successful allow and matching deny controls.
 BACKENDS = {
     "bubblewrap": {"commands": ["bwrap"], "privilege": "usable user/network namespaces and policy helpers"},
-    "lxc-unprivileged": {"commands": ["lxc-start", "lxc-stop", "lxc-info"],
+    "lxc-unprivileged": {"commands": ["lxc-start", "lxc-stop", "lxc-info", "lxc-create", "lxc-attach", "lxc-destroy", "lxc-ls"],
                          "privilege": "explicit configured unprivileged no-network LXC profile"},
-    "lxc-privileged": {"commands": ["lxc-start", "lxc-stop", "lxc-info"],
+    "lxc-privileged": {"commands": ["lxc-start", "lxc-stop", "lxc-info", "lxc-create", "lxc-attach", "lxc-destroy", "lxc-ls"],
                        "privilege": "explicit authorized privileged LXC network profile"},
 }
 

@@ -42,5 +42,6 @@ public final class RuntimeSmoke {
     }
     System.out.println("real-runtime version=" + info.sdkVersion() + " runtime=" + info.runtimeId()
         + " nativeImage=" + info.nativeImage() + " candidateSha256=" + arguments[1]);
+    System.out.println("MXC_LOADED_LIBRARY " + info.libraryPath());
   }
 }
