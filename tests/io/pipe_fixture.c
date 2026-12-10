@@ -48,13 +48,14 @@ static void *work(void *value) {
             if (write_all(fixture->output, bytes, (size_t)count) || write_all(fixture->error, bytes, (size_t)count)) break;
             if (fixture->delay) pause_ms(fixture->delay);
         }
-    } else if (fixture->mode == 1 || fixture->mode == 3) {
+    } else if (fixture->mode == 1 || fixture->mode == 3 || fixture->mode == 5) {
         close(fixture->input); fixture->input = -1;
         for (size_t position = 0; position < fixture->length;) {
             size_t count = fixture->length - position;
             if (count > sizeof(bytes)) count = sizeof(bytes);
             for (size_t index = 0; index < count; index++) bytes[index] = (unsigned char)((position + index) % 256);
-            if (write_all(fixture->output, bytes, count) || write_all(fixture->error, bytes, count)) break;
+            if (write_all(fixture->output, bytes, count)) break;
+            if (fixture->mode != 5 && write_all(fixture->error, bytes, count)) break;
             position += count;
             if (fixture->delay) pause_ms(fixture->delay);
         }

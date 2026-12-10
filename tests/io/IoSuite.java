@@ -10,6 +10,7 @@ import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
@@ -229,16 +230,30 @@ public final class IoSuite {
                     "Three idle 16 MiB-capacity endpoints initialize under a constrained heap without preallocation");
             fixture.waitDone(); engine.terminalObserved(); await(engine.finished()); fixture.checkReleased();
         }
-        try (Fixture fixture = new Fixture(1, 32L * 1024 * 1024, 0)) {
+        // A single producer grows stdout from 8 MiB towards 16 MiB. Under the
+        // 14 MiB test heap that array cannot fit, and the old queue remains valid.
+        try (Fixture fixture = new Fixture(5, 32L * 1024 * 1024, 0)) {
+            Path[] transferred = new Path[fixture.fds.length];
+            for (int i = 0; i < transferred.length; i++) {
+                transferred[i] = Path.of("/proc/self/fd/" + fixture.fds[i]);
+                check(Files.exists(transferred[i]), "Kernel sees the open transferred descriptor before ownership");
+            }
             IoEngine engine = fixture.engine(large);
             engine.start(); engine.awaitReady();
-            await(engine.finished()); fixture.checkReleased();
+            await(engine.finished());
+            check(engine.drainBarrier() && engine.nativeResourcesReleased(), "Native cleanup finished before consumer discard");
+            for (Path descriptor : transferred) {
+                check(Files.notExists(descriptor), "Transferred OS descriptor closed before consumer discard");
+            }
+            engine.forceClose();
+            try (Mxc client = Mxc.create()) {
+                check(client.runtimeInfo().nativeVersion().equals("1.1.0") && !client.telemetry().needsConsentPrompt(),
+                        "A fresh client and first telemetry FFM query still work after allocation failure and consumer release");
+            }
+            fixture.checkReleased();
             check(engine.failureCode().orElseThrow() == ErrorCode.IO_ERROR
                             && engine.failures().stream().anyMatch(failure -> failure.getCause() instanceof OutOfMemoryError),
                     "Actual unread native output triggers demand-growth failure under the deliberately small heap");
-            engine.forceClose();
-            check(engine.drainBarrier() && engine.nativeResourcesReleased(),
-                    "Growth failure cannot leak acquired native endpoints or strand cleanup");
             check(ResourceCounters.snapshot().endpointBufferBytes() == 0 && ResourceCounters.snapshot().queuedBytes() == 0,
                     "Closing the failed consumer releases retained incremental queues");
         }

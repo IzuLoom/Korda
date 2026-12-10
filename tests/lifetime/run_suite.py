@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import resource
 import shlex
 import shutil
 import subprocess
@@ -149,6 +150,16 @@ def backend_precondition(profile):
     return "Missing backend tools: " + ", ".join(missing) if missing else None
 
 
+def queue_growth_diagnostic(report):
+    if not report.startswith("Fatal error: reporting due to java.lang.OutOfMemoryError"):
+        return False
+    failing = re.search(r"^Stacktrace for the failing thread[^\n]*:\n(.+?)(?:\n[ \t]*\n|\Z)",
+                        report, re.MULTILINE | re.DOTALL)
+    return bool(failing and re.search(r"(?:slowPathNewArrayLikeObject|slowNewArrayLikeObject).*?"
+                                      r"\.StreamEndpoint\.grow\(.*?\.StreamEndpoint\.enqueue\(.*?\.IoEngine\.read\(",
+                                      failing.group(1), re.DOTALL))
+
+
 def run_suite(name, *, native_image=False, backend=None):
     support = support_module()
     jar, classpath = support.sdk()
@@ -201,6 +212,7 @@ def run_suite(name, *, native_image=False, backend=None):
     print(json.dumps({"candidateJar": str(jar), "candidateSha256": fingerprint, "suite": name,
                       "mode": "native-image" if native_image else "jvm", "cpu": platform.machine(),
                       "kernel": platform.release(), "libc": platform.libc_ver()}, sort_keys=True), flush=True)
+    heap = ["-Xmx14m"] if name == "io-allocation-failure" else ["-Xmx32m"] if name in ("ownership", "native-allocation") else []
     if native_image:
         binary = output / "runtime-suite"
         with (output / "image.lock").open("a") as lock:
@@ -215,9 +227,18 @@ def run_suite(name, *, native_image=False, backend=None):
                          "--enable-native-access=ALL-UNNAMED", "-H:ConfigurationFileDirectories=" + str(configuration),
                          *(["--initialize-at-run-time=" + ",".join(runtime_classes)] if runtime_classes else []),
                          "-cp", full_classpath, MAIN, binary], timeout=1800)
-        command = [binary, *(["-Xmx32m"] if name in ("ownership", "io-allocation-failure", "native-allocation") else []), name]
+        command = [binary, *heap, name]
+        if name == "io-allocation-failure":
+            # Observe the first failed allocation's real VM stack in a separate process.
+            # Successful recovery is checked below without the fatal diagnostic flag.
+            diagnostic = subprocess.run([binary, *heap, "-XX:+ReportFatalErrorOnOutOfMemoryError", name],
+                                        cwd=output, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        text=True, timeout=60, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)))
+            if diagnostic.returncode == 0 or not queue_growth_diagnostic(diagnostic.stdout):
+                raise AssertionError("Unexpected allocation failure site or diagnostic status: " + diagnostic.stdout[-1800:])
+            print("Native Image observed the first allocation failure in StreamEndpoint.grow during real pipe input", flush=True)
     else:
-        command = [support.java_tool("java"), *(["-Xmx32m"] if name in ("ownership", "io-allocation-failure", "native-allocation") else []),
+        command = [support.java_tool("java"), *heap,
                    "--enable-native-access=ALL-UNNAMED", "-cp", full_classpath, MAIN, name]
     if name not in BACKEND_SUITES or independent:
         execute(command, environment=environment)
