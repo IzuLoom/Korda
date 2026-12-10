@@ -165,6 +165,28 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(len(identities), len(set(identities)))
         self.assertIn(("mxc-aot", "linux"), identities)
 
+    def test_package_job_prepares_once_and_returns_each_selected_driver_outcome(self):
+        base = self.existing_components("mxc-native-build", "mxc-abi-generator")
+        self.write("eng/generate/abi/input.txt", "changed ABI input")
+        head = self.commit()
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"pull_request": {"base": {"sha": base, "ref": "mxc"}, "head": {"sha": head}}}))
+        arguments = ["run.py", "--github-event", "--product", "mxc", "--prepare", "--install-system"]
+        environment = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)}
+        for result in (0, 1, 2):
+            def execute(name, *, machine):
+                self.assertEqual("linux", machine)
+                self.assertEqual("prepared", os.environ["MXC_TEST_PACKAGE_INPUT"])
+                return result if name == "mxc-abi-generator" else 0
+
+            with self.subTest(result=result), patch.dict(os.environ, environment), patch.object(sys, "argv", arguments), \
+                    patch("run.PRODUCT_ROOT", self.root), patch("run.execute", side_effect=execute) as driver, \
+                    patch("prepare.prepare", return_value={"MXC_TEST_PACKAGE_INPUT": "prepared"}) as provision, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(result, run.main())
+                self.assertEqual(["mxc-abi-generator", "mxc-native-build"], [call.args[0] for call in driver.call_args_list])
+                provision.assert_called_once_with(check="mxc-abi-generator", install_system=True)
+
     def test_dev_only_source_does_not_select_unrelated_native_build(self):
         self.write("modules/mxc/src/main/java/io/github/izuloom/korda/mxc/dev/Dev.java", "package io.github.izuloom.korda.mxc.dev; class Dev {}")
         result = self.selected(head=self.commit())
