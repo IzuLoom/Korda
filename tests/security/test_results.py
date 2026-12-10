@@ -438,6 +438,11 @@ class ResultTests(unittest.TestCase):
             self.assertEqual(check.write_report(output, args, profile, ["jvm"], ["bubblewrap"], evidence,
                                                 {lane: observed}, [], [], []), 1)
             self.assertEqual(evidence["pairedControls"]["C07.5-unix-filesystem-visibility"][lane]["status"], "failed")
+            observed.update(status="blocked", unixEndpoint={"status": "passed"},
+                            network={"status": "passed", "proxy": {"status": "passed"}})
+            self.assertEqual(check.write_report(output, args, profile, ["jvm"], ["bubblewrap"], evidence,
+                                                {lane: observed}, [], [], ["unrelated fixture"]), 1)
+            self.assertEqual(evidence["pairedControls"]["C07.4-ordinary-origin"][lane]["status"], "failed")
 
     def test_return_code_and_written_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:

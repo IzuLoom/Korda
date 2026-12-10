@@ -600,7 +600,7 @@ def write_report(output, args, validation, modes, profiles, evidence, results, f
                     inherited = value.get("status")
                     status = inherited if inherited in ("failed", "blocked", "deferred") else "not_run"
                     reason = value.get("reason", "This invocation has no terminal observation for this case")
-                    if status == "not_run" and results.get(lane, {}).get("status") == "passed":
+                    if status == "not_run" and (inherited == "passed" or results.get(lane, {}).get("status") == "passed"):
                         status = "failed"
                         reason = "A completed backend lane omitted its required paired control"
                         failures.append(f"{case}/{lane}")
