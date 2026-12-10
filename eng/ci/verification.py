@@ -11,7 +11,7 @@ from urllib.parse import unquote_plus
 
 from products import PRODUCT_ID
 from plan import plan_checks
-from registry import CHECKS, MACHINES, RETIRED_JAVA_CONFIGURATION, jobs_for, lanes_for
+from registry import CHECKS, MACHINES, RETIRED_JAVA_CONFIGURATION, jobs_for, lanes_for, product_jobs
 from run import github_bounds
 
 
@@ -42,6 +42,8 @@ def expected_jobs(event, needs):
     names = {lane["check"] for lane in lanes}
     if names - CHECKS.keys() or lanes != lanes_for(names):
         raise ValueError("Duplicate, missing or noncanonical machine/check lane")
+    if plan["product_jobs"] != product_jobs(lanes):
+        raise ValueError("Product jobs differ from the scheduled component checks")
     machines = {lane["machine"]: MACHINES[lane["machine"]] for lane in lanes}
     if plan["machine_requirements"] != machines:
         raise ValueError("Machine prerequisites differ from the canonical registry")

@@ -119,8 +119,9 @@ class PrerequisiteTests(unittest.TestCase):
             self.assertEqual(2, checks.execute("mxc-aot", self.root))
         self.assertEqual([], executed)
         self.assertIn("matching registered native CPU", output.getvalue())
-        with self.assertRaisesRegex(ValueError, "not registered"):
-            checks.execute("mxc-aot", self.root, machine="linux")
+        with self.host(cpu="aarch64") as executed:
+            self.assertEqual(0, checks.execute("mxc-aot", self.root, machine="linux"))
+        self.assertEqual("linux-aarch64", executed[0][1]["env"]["MXC_CI_MACHINE"])
 
     def test_native_image_setup_covers_every_packet_with_explicit_aot_execution(self):
         # These gates' pinned Validation sections explicitly execute Native Image.

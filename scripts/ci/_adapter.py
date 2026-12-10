@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+import runpy
 import sys
 import unittest
 
@@ -11,6 +12,9 @@ def load(name, caller):
     sys.path.insert(0, str(directory))
     is_test = Path(caller).name.startswith("test_")
     target = directory / ("tests" if is_test else "") / Path(caller).name
+    if name == "__main__" and not is_test:
+        runpy.run_path(str(target), run_name="__main__")
+        return
     # Discovery checks the wrapper's __file__. Keep that module identity while
     # loading the actual tests with canonical globals and canonical file paths.
     canonical_name = "_korda_canonical_" + Path(caller).stem if is_test else name

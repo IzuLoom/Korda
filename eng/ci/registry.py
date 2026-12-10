@@ -475,15 +475,20 @@ def lanes_for(names, checks=None, machines=None):
     checks = CHECKS if checks is None else checks
     machines = MACHINES if machines is None else machines
     return [
-        {"check": name, "machine": machine, "runner": machines[machine]["runner"],
+        {"check": name, "machine": "linux", "runner": machines["linux"]["runner"],
          "java": checks[name]["java"], "graalvm": checks[name]["graalvm"],
          "backends": checks[name].get("backends", []), "same_main_jar": checks[name].get("same_main_jar", False)}
-        for name in sorted(set(names)) for machine in checks[name].get("machines", ["linux"])
+        for name in sorted(set(names))
     ]
 
 
-def job_name(lane):
-    return f"Check {lane['check']} ({lane['machine']})"
+def product_jobs(lanes):
+    """The SDK owns one Maven package. Run its selected drivers on the same host."""
+    if not lanes:
+        return []
+    return [{"product": "mxc", "runner": lanes[0]["runner"],
+             "java": any(lane["java"] for lane in lanes),
+             "graalvm": any(lane["graalvm"] for lane in lanes)}]
 
 
 def classify(changed, checks, rules):
@@ -613,9 +618,9 @@ def jobs_for(event, lanes, languages):
     else:
         skips.append("security / Dependency review")
     if lanes:
-        required.extend(job_name(lane) for lane in lanes)
+        required.extend(f"Check {job['product']} (linux)" for job in product_jobs(lanes))
     else:
-        skips.append("Check ${{ matrix.check }} (${{ matrix.machine }})")
+        skips.append("Check ${{ matrix.product }} (linux)")
     if languages:
         required.extend(f"security / CodeQL ({language})" for language in languages)
     else:

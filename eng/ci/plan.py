@@ -168,12 +168,13 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
     result.update({"schema_version": 1, "event": event, "base": base, "head": head,
                    "changed_paths": sorted(changed), "bootstrap_base": bootstrap_base, "affected_checks": sorted(selected),
                    "deferred": deferred, "stage_comparison": stage_comparison, "stage_evidence": stage_evidence,
-                   "impact_reasons": impact_reasons, "control_checks": control_checks, "lanes": lanes, "codeql_languages": languages,
+                   "impact_reasons": impact_reasons, "control_checks": control_checks, "lanes": lanes,
+                   "product_jobs": checks_registry.product_jobs(lanes), "codeql_languages": languages,
                    "codeql_retirements": retirements,
                    "machine_requirements": {lane["machine"]: machines[lane["machine"]] for lane in lanes},
                    "artifact_cohort_requirement": (
-                       "Both matching-CPU JVM/AOT lanes must consume the same inspected main-JAR SHA-256; "
-                       "packaging assembles one JAR. Real component evidence is required, never inferred from scheduling."
+                       "JVM and Native Image on the execution host must consume the same inspected main-JAR SHA-256; "
+                       "packaging includes both Linux native resource families. Real component evidence is required, never inferred from scheduling."
                        if any(current[name].get("same_main_jar") for name in selected) else None),
                    "job_plan": checks_registry.jobs_for(event, lanes, languages)})
     return result
@@ -189,7 +190,7 @@ def emit(result):
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
             print("## MXC check plan\n", file=summary)
             print("Event: `" + result["event"] + "`; head: `" + result["head"] + "`.\n", file=summary)
-            print("Scheduled: " + (", ".join(checks_registry.job_name(lane) for lane in result["lanes"]) or "none") + ".\n", file=summary)
+            print("Scheduled: " + (", ".join(lane["check"] for lane in result["lanes"]) or "none") + ".\n", file=summary)
             if result["artifact_cohort_requirement"]:
                 print(result["artifact_cohort_requirement"] + "\n", file=summary)
             for machine, requirements in result["machine_requirements"].items():

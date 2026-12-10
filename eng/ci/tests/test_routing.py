@@ -131,14 +131,14 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(len(identities), len(set(identities)))
         self.assertTrue({"mxc-abi-generator", "mxc-native-build", "mxc-loader", "mxc-ownership", "mxc-jvm-tests", "mxc-aot", "mxc-packaging"} <= set(names))
 
-    def test_real_sdk_change_requires_both_runtime_cpu_lanes_and_one_jar_assembly(self):
+    def test_real_sdk_change_requires_one_linux_host_and_one_jar_assembly(self):
         base = self.existing_components("mxc-loader", "mxc-jvm-tests", "mxc-aot", "mxc-packaging")
         self.write("upstream/source.lock", "Fixed native input\n")
         result = self.selected(base, self.commit())
         for name in ("mxc-native-build", "mxc-loader", "mxc-jvm-tests", "mxc-aot"):
             lanes = [lane for lane in result["lanes"] if lane["check"] == name]
-            self.assertEqual({"linux-x86_64", "linux-aarch64"}, {lane["machine"] for lane in lanes})
-            self.assertEqual({"ubuntu-24.04", "ubuntu-24.04-arm"}, {lane["runner"] for lane in lanes})
+            self.assertEqual({"linux"}, {lane["machine"] for lane in lanes})
+            self.assertEqual({"ubuntu-24.04"}, {lane["runner"] for lane in lanes})
             if name in {"mxc-jvm-tests", "mxc-aot"}:
                 self.assertTrue(all(lane["same_main_jar"] for lane in lanes))
             else:
@@ -152,19 +152,40 @@ class RoutingTests(unittest.TestCase):
         self.assertTrue({"mxc-api", "mxc-policy", "mxc-dev", "mxc-jvm-tests", "mxc-aot", "mxc-packaging"} <= set(result["affected_checks"]))
         self.assertNotIn("mxc-native-build", result["affected_checks"])
 
-    def test_event_dispatch_keeps_each_cpu_lane_and_its_blocked_result(self):
+    def test_event_dispatch_runs_each_check_once_and_its_blocked_result(self):
         base = self.existing_components("mxc-aot")
         self.write("upstream/source.lock", "Fixed native input\n")
         head = self.commit()
         arguments = ["run.py", "--event", "push", "--base", base, "--head", head]
         with patch.object(sys, "argv", arguments), patch("run.PRODUCT_ROOT", self.root), \
-                patch("run.execute", side_effect=lambda name, *, machine: 2 if machine == "linux-aarch64" else 0) as driver, \
+                patch("run.execute", side_effect=lambda name, *, machine: 2 if name == "mxc-aot" else 0) as driver, \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(2, run.main())
         identities = [(call.args[0], call.kwargs["machine"]) for call in driver.call_args_list]
         self.assertEqual(len(identities), len(set(identities)))
-        self.assertIn(("mxc-aot", "linux-x86_64"), identities)
-        self.assertIn(("mxc-aot", "linux-aarch64"), identities)
+        self.assertIn(("mxc-aot", "linux"), identities)
+
+    def test_package_job_prepares_once_and_returns_each_selected_driver_outcome(self):
+        base = self.existing_components("mxc-native-build", "mxc-abi-generator")
+        self.write("eng/generate/abi/input.txt", "changed ABI input")
+        head = self.commit()
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"pull_request": {"base": {"sha": base, "ref": "mxc"}, "head": {"sha": head}}}))
+        arguments = ["run.py", "--github-event", "--product", "mxc", "--prepare", "--install-system"]
+        environment = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)}
+        for result in (0, 1, 2):
+            def execute(name, *, machine):
+                self.assertEqual("linux", machine)
+                self.assertEqual("prepared", os.environ["MXC_TEST_PACKAGE_INPUT"])
+                return result if name == "mxc-abi-generator" else 0
+
+            with self.subTest(result=result), patch.dict(os.environ, environment), patch.object(sys, "argv", arguments), \
+                    patch("run.PRODUCT_ROOT", self.root), patch("run.execute", side_effect=execute) as driver, \
+                    patch("prepare.prepare", return_value={"MXC_TEST_PACKAGE_INPUT": "prepared"}) as provision, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(result, run.main())
+                self.assertEqual(["mxc-abi-generator", "mxc-native-build"], [call.args[0] for call in driver.call_args_list])
+                provision.assert_called_once_with(check="mxc-abi-generator", install_system=True)
 
     def test_dev_only_source_does_not_select_unrelated_native_build(self):
         self.write("modules/mxc/src/main/java/io/github/izuloom/korda/mxc/dev/Dev.java", "package io.github.izuloom.korda.mxc.dev; class Dev {}")
@@ -282,12 +303,12 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("mxc-aot", result["affected_checks"])
         self.assertIn("future component", result["deferred"]["mxc-aot"])
 
-    def test_upstream_component_runs_both_cpus_without_preaccepting_future_consumers(self):
+    def test_upstream_component_runs_on_the_execution_host_without_preaccepting_future_consumers(self):
         self.write("eng/native/build.py", "# Controlled native source fixture.\n")
         self.write("eng/native/check.py", "# Controlled native handler fixture.\n")
         result = self.selected(head=self.commit(), event="pull_request")
         actual = {(lane["check"], lane["machine"]) for lane in result["lanes"]}
-        self.assertEqual({("mxc-native-build", "linux-x86_64"), ("mxc-native-build", "linux-aarch64")}, actual)
+        self.assertEqual({("mxc-native-build", "linux")}, actual)
         self.assertIn("mxc-loader", result["affected_checks"])
         self.assertIn("future component", result["deferred"]["mxc-loader"])
         self.assertIn("formal post-integration", result["deferred"]["mxc-review"])
@@ -353,7 +374,7 @@ class RoutingTests(unittest.TestCase):
         self.write("eng/ci/registry.py", "\n".join(f"{name} = {value!r}" for name, value in values.items()) + "\n")
         result = plan.plan_checks("0" * 40, self.commit(), event="push")
         self.assertNotIn("mxc-aot", result["deferred"])
-        self.assertEqual({"linux-x86_64", "linux-aarch64"},
+        self.assertEqual({"linux"},
                          {lane["machine"] for lane in result["lanes"] if lane["check"] == "mxc-aot"})
 
     def test_final_verifier_rejects_forged_future_or_formal_disposition(self):
@@ -366,6 +387,7 @@ class RoutingTests(unittest.TestCase):
             forged = copy.deepcopy(declared)
             forged["deferred"]["mxc-loader"] = reason
             forged["lanes"] = [lane for lane in forged["lanes"] if lane["check"] != "mxc-loader"]
+            forged["product_jobs"] = registry.product_jobs(forged["lanes"])
             forged["job_plan"] = registry.jobs_for("pull_request", forged["lanes"], forged["codeql_languages"])
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "independently verified"):
                 self.verify_declared_plan(forged, base, head)
@@ -380,8 +402,7 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(2, run.main())
         self.assertEqual(set(registry.CHECKS), {call.args[0] for call in driver.call_args_list})
         identities = {(call.args[0], call.kwargs["machine"]) for call in driver.call_args_list}
-        self.assertIn(("mxc-aot", "linux-x86_64"), identities)
-        self.assertIn(("mxc-aot", "linux-aarch64"), identities)
+        self.assertIn(("mxc-aot", "linux"), identities)
 
     def test_manual_event_execution_requires_the_planned_checkout(self):
         self.write("eng/build/check.py", "# changed controlled fixture\n")
