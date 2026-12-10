@@ -79,13 +79,15 @@ def prerequisites(name, machine, *, verify_tools=True):
     if not verify_tools:
         return
     profiles = CHECKS[name]["backends"]
-    commands = {command for profile in profiles for command in BACKENDS[profile]["commands"]}
-    missing = sorted(command for command in commands if not shutil.which(command))
-    if missing:
-        raise FileNotFoundError("Missing required backend prerequisites: " + ", ".join(missing))
-    if profiles:
-        print("Required backend profiles: " + ", ".join(profiles) +
-              "; executable availability does not prove working isolation. The driver must execute each applicable positive and negative control.", flush=True)
+    missing = {}
+    for profile in profiles:
+        absent = [command for command in BACKENDS[profile]["commands"] if not shutil.which(command)]
+        if absent:
+            missing[profile] = absent
+            print(f"BLOCKED {profile}: missing {', '.join(absent)}", file=sys.stderr, flush=True)
+    if profiles and len(missing) == len(profiles):
+        raise FileNotFoundError("Every requested backend lacks required tools")
+    return missing
 
 
 def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_system=False):
@@ -104,11 +106,12 @@ def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_syst
             except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
                 print("FAILED " + name + ": build-input provisioning: " + str(error), file=sys.stderr, flush=True)
                 return 1
-        prerequisites(name, machine)
+        missing = prerequisites(name, machine)
+        profiles = [profile for profile in CHECKS[name]["backends"] if profile not in missing]
         environment = dict(os.environ, **overrides)
         environment.update(MXC_CI_MACHINE=machine,
                            MXC_CI_MACHINE_REQUIREMENTS=json.dumps(MACHINES[machine], sort_keys=True),
-                           MXC_CI_BACKEND_PROFILES=json.dumps(CHECKS[name]["backends"]),
+                           MXC_CI_BACKEND_PROFILES=json.dumps(profiles),
                            MXC_CI_SAME_MAIN_JAR_REQUIRED=str(CHECKS[name]["same_main_jar"]).lower())
         code = subprocess.run(command, cwd=root, env=environment).returncode
     except FileNotFoundError as exc:
@@ -117,5 +120,8 @@ def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_syst
     if code:
         print(f"{'BLOCKED' if code == 2 else 'FAILED'} {name}: driver exited {code}", file=sys.stderr, flush=True)
         return 2 if code == 2 else 1
+    if missing:
+        print(f"BLOCKED {name}: available profiles completed; pending {', '.join(missing)}", file=sys.stderr, flush=True)
+        return 2
     print(f"PASSED {name} ({machine}): task-owned driver completed", flush=True)
     return 0

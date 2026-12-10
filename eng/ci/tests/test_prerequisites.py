@@ -92,8 +92,15 @@ class PrerequisiteTests(unittest.TestCase):
         self.driver("mxc-jvm-tests")
         with self.host(missing=("bwrap",)) as executed, contextlib.redirect_stderr(io.StringIO()) as output:
             self.assertEqual(2, checks.execute("mxc-jvm-tests", self.root))
-        self.assertEqual([], executed)
+        self.assertEqual(1, len(executed))
+        self.assertEqual(["lxc-unprivileged", "lxc-privileged"],
+                         json.loads(executed[0][1]["env"]["MXC_CI_BACKEND_PROFILES"]))
         self.assertIn("bwrap", output.getvalue())
+        with self.host(missing=("bwrap",), outcome=1), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, checks.execute("mxc-jvm-tests", self.root))
+        with self.host(missing=("bwrap", "lxc-start")) as executed, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, checks.execute("mxc-jvm-tests", self.root))
+        self.assertEqual([], executed)
         for outcome, expected in ((2, "BLOCKED"), (1, "FAILED")):
             with self.subTest(outcome=outcome), self.host(outcome=outcome) as executed, contextlib.redirect_stderr(io.StringIO()) as output:
                 self.assertEqual(outcome, checks.execute("mxc-jvm-tests", self.root))

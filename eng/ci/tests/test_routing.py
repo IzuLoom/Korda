@@ -2,6 +2,7 @@
 
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import os
@@ -38,7 +39,8 @@ class RoutingTests(unittest.TestCase):
         self.write("modules/mxc/pom.xml", '<project xmlns="http://maven.apache.org/POM/4.0.0"><groupId>io.github.izuloom.korda</groupId><artifactId>mxc</artifactId><version>0-SNAPSHOT</version></project>')
         self.write("products.json", '{"mxc":{"packages":["mxc"]}}')
         for path in registry.BOOTSTRAP_JAVA_SHA256:
-            self.write(path, (CI.parents[1] / path).read_text())
+            fixture = CI / "tests/data/bootstrap-metadata" / (Path(path).name + ".txt")
+            self.write(path, fixture.read_text())
         self.write("eng/build/check.py", "# Controlled fixture driver; never product acceptance.\n")
         self.write("eng/ci/registry.py", (CI / "registry.py").read_text())
         self.base = self.commit()
@@ -164,6 +166,83 @@ class RoutingTests(unittest.TestCase):
         identities = [(call.args[0], call.kwargs["machine"]) for call in driver.call_args_list]
         self.assertEqual(len(identities), len(set(identities)))
         self.assertIn(("mxc-aot", "linux"), identities)
+
+    def test_package_job_consumes_one_candidate_across_drivers(self):
+        base = self.existing_components("mxc-packaging", "mxc-api")
+        self.write("tests/api/candidate-input.txt", "Changed API consumer fixture")
+        self.write("eng/package/build.py", """from pathlib import Path
+out = Path("modules/mxc/target")
+out.mkdir(parents=True, exist_ok=True)
+with Path("build-count").open("a") as log:
+    log.write("built\\n")
+for suffix in (".jar", "-sources.jar", "-javadoc.jar"):
+    (out / ("mxc-0-SNAPSHOT" + suffix)).write_bytes(b"controlled fixture")
+""")
+        head = self.commit()
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"pull_request": {"base": {"sha": base, "ref": "mxc"}, "head": {"sha": head}}}))
+        environment = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)}
+        arguments = ["run.py", "--github-event", "--product", "mxc"]
+        paths = set()
+
+        def check_candidate(name, *, machine):
+            jar = Path(os.environ["MXC_CANDIDATE_JAR"])
+            paths.add(jar)
+            self.assertEqual(b"controlled fixture", jar.read_bytes())
+            self.assertEqual("0-SNAPSHOT", os.environ["MXC_CANDIDATE_VERSION"])
+            with jar.open("rb") as source:
+                self.assertEqual(hashlib.file_digest(source, "sha256").hexdigest(), os.environ["MXC_CANDIDATE_SHA256"])
+            self.assertEqual((self.root / "modules/mxc/pom.xml").read_bytes(),
+                             Path(os.environ["MXC_CANDIDATE_POM"]).read_bytes())
+            return 0
+
+        with patch.dict(os.environ, environment), patch.object(sys, "argv", arguments), \
+                patch("run.PRODUCT_ROOT", self.root), patch("run.execute", side_effect=check_candidate) as driver, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, run.main())
+        self.assertGreater(driver.call_count, 1)
+        self.assertEqual(["built"], (self.root / "build-count").read_text().splitlines())
+        self.assertEqual(1, len(paths))
+        self.assertFalse(paths.pop().exists())
+
+        def changed_candidate(name, *, machine):
+            Path(os.environ["MXC_CANDIDATE_JAR"]).write_bytes(b"unexpected change")
+            return 0
+
+        with patch.dict(os.environ, environment), patch.object(sys, "argv", arguments), \
+                patch("run.PRODUCT_ROOT", self.root), patch("run.execute", side_effect=changed_candidate) as driver, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as report:
+            self.assertEqual(1, run.main())
+        self.assertEqual(1, driver.call_count)
+        self.assertIn("the frozen MXC product files changed", report.getvalue())
+        self.assertIn("BLOCKED mxc-packaging", report.getvalue())
+
+    def test_failed_assembly_run_keeps_independent_checks_and_rejects_stale_inputs(self):
+        base = self.existing_components("mxc-packaging", "mxc-api", "mxc-abi-generator")
+        self.write("eng/generate/abi/bindings.txt", "Changed real Git input")
+        self.write("eng/package/build.py", """from pathlib import Path
+import os
+assert 'MXC_CANDIDATE_JAR' not in os.environ
+with Path("attempts").open("a") as log:
+    log.write("attempt\\n")
+raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
+""")
+        head = self.commit()
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"pull_request": {"base": {"sha": base, "ref": "mxc"}, "head": {"sha": head}}}))
+        environment = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event),
+                       "MXC_CANDIDATE_JAR": "/stale/outside/this/checkout.jar"}
+        arguments = ["run.py", "--github-event", "--product", "mxc"]
+        for code in (1, 2):
+            with patch.dict(os.environ, {**environment, "ASSEMBLY_EXIT": str(code)}), patch.object(sys, "argv", arguments), \
+                    patch("run.PRODUCT_ROOT", self.root), patch("run.execute", return_value=0) as driver, \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as report:
+                self.assertEqual(code, run.main())
+            calls = {call.args[0] for call in driver.call_args_list}
+            self.assertIn("mxc-abi-generator", calls)
+            self.assertNotIn("mxc-packaging", calls)
+            self.assertIn("BLOCKED mxc-packaging", report.getvalue())
+        self.assertEqual(["attempt", "attempt"], (self.root / "attempts").read_text().splitlines())
 
     def test_package_job_prepares_once_and_returns_each_selected_driver_outcome(self):
         base = self.existing_components("mxc-native-build", "mxc-abi-generator")

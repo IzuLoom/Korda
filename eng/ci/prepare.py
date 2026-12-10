@@ -158,7 +158,7 @@ def system_packages(tool_root, host_cpu):
     cross_package = "x86-64-linux-gnu" if other == "x86_64" else ARCHES[other][2]
     packages = ["build-essential", "binutils", "pkg-config", "ca-certificates", "curl", "git", "unzip", "xz-utils",
                 "python3-venv", "openssl", "libssl-dev", "zlib1g-dev", "bubblewrap", "slirp4netns", "socat", "wget",
-                "lxc", "lxc-templates", "uidmap", "iproute2", "iptables", "dnsmasq-base",
+                "lxc", "lxc-templates", "uidmap", "acl", "iproute2", "iptables", "dnsmasq-base",
                 "gcc-" + cross_package, "g++-" + cross_package, "binutils-" + cross_package,
                 "libssl-dev:" + ARCHES[other][0]]
     if host_cpu == "aarch64":

@@ -25,7 +25,7 @@ class PreparationTests(unittest.TestCase):
 
     def test_exact_default_command_never_installs_tools(self):
         with patch("checks.command_for", return_value=["controlled-driver"]), \
-                patch("checks.prerequisites"), patch("prepare.prepare") as provision, \
+                patch("checks.prerequisites", return_value={}), patch("prepare.prepare") as provision, \
                 patch("checks.subprocess.run", return_value=subprocess.CompletedProcess([], 0)):
             self.assertEqual(0, checks.execute("mxc-foundation"))
         provision.assert_not_called()
@@ -58,7 +58,7 @@ class PreparationTests(unittest.TestCase):
     def test_download_or_build_failure_is_not_an_environment_skip(self):
         for failure in (RuntimeError("TLS download failed after retries"), FileNotFoundError("target compiler missing")):
             with self.subTest(failure=failure), patch("checks.command_for", return_value=["controlled-driver"]), \
-                    patch("checks.prerequisites"), patch("prepare.prepare", side_effect=failure), \
+                    patch("checks.prerequisites", return_value={}), patch("prepare.prepare", side_effect=failure), \
                     patch("checks.subprocess.run") as driver, contextlib.redirect_stderr(io.StringIO()) as output:
                 self.assertEqual(1, checks.execute("mxc-foundation", prepare_inputs=True))
                 self.assertIn("FAILED", output.getvalue())
@@ -66,7 +66,7 @@ class PreparationTests(unittest.TestCase):
 
     def test_confirmed_provisioning_permission_denial_remains_blocked(self):
         with patch("checks.command_for", return_value=["controlled-driver"]), \
-                patch("checks.prerequisites"), patch("prepare.prepare", side_effect=PermissionError("package-manager privileges absent")), \
+                patch("checks.prerequisites", return_value={}), patch("prepare.prepare", side_effect=PermissionError("package-manager privileges absent")), \
                 patch("checks.subprocess.run") as driver, contextlib.redirect_stderr(io.StringIO()) as output:
             self.assertEqual(2, checks.execute("mxc-foundation", prepare_inputs=True, install_system=True))
             self.assertIn("BLOCKED", output.getvalue())
