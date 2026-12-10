@@ -101,7 +101,9 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
     head_files = checks_registry.files_at(head)
     previous_files = checks_registry.files_at(base)
     if base:
-        git("diff", "--check", base, head)
+        # The verification checkout omits nested attributes, including the
+        # whitespace rules for byte-preserved third-party licenses.
+        git("--attr-source=" + head, "diff", "--check", base, head)
         changed = paths("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, head)
     else:
         changed = sorted(head_files)
