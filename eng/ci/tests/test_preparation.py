@@ -46,6 +46,28 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(installed, {"libssl-dev": {"version": "3.5.5-1ubuntu3.8", "architectureVariant": "amd64v3"},
                                      "worker-tools": {"version": "1.4", "architectureVariant": None}})
 
+    def test_apt_reads_its_copy_outside_the_private_checkout(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(prepare, "run") as run:
+            checkout = Path(temp)
+            checkout.chmod(0o700)
+            source = checkout / "system.sources"
+            source.write_text("signed source fixture")
+            with self.assertRaisesRegex(ValueError, "controlled failure"):
+                with prepare.apt_inputs(source, ["sudo", "-n"]) as options:
+                    lists = Path(next(v.split("=", 1)[1] for v in options if v.startswith("Dir::State::lists=")))
+                    copy = Path(next(v.split("=", 1)[1] for v in options if v.startswith("Dir::Etc::sourcelist=")))
+                    root = copy.parent
+                    self.assertEqual(root.parent, Path("/var/tmp"))
+                    self.assertEqual(lists.parent, root)
+                    self.assertEqual(copy.read_text(), source.read_text())
+                    self.assertEqual([p.stat().st_mode & 0o777 for p in (root, copy, lists)], [0o710, 0o640, 0o750])
+                    raise ValueError("controlled failure")
+            self.assertEqual(checkout.stat().st_mode & 0o777, 0o700)
+            self.assertFalse(root.exists())
+            group = str(prepare.pwd.getpwnam("_apt").pw_gid)
+            self.assertEqual(run.call_args_list[0].args[0], ["sudo", "-n", "chgrp", "--", group, root, copy, lists])
+            self.assertEqual(run.call_args.args[0], ["sudo", "-n", "rm", "-rf", "--", lists])
+
     def test_missing_foreign_index_stops_before_install(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(prepare.platform, "freedesktop_os_release", return_value={"ID": "ubuntu", "VERSION_CODENAME": "resolute"}), \

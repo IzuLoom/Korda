@@ -296,6 +296,31 @@ def installed_versions(packages, native_arch):
     return installed
 
 
+@contextlib.contextmanager
+def apt_inputs(source, privilege):
+    # APT reads its mirror+file index with the _apt identity during acquisition.
+    # The checkout and even its home-directory ancestor may be owner-only.
+    with tempfile.TemporaryDirectory(prefix="korda-mxc-apt-", dir="/var/tmp") as temporary:
+        root = Path(temporary)
+        active_source = root / source.name
+        shutil.copyfile(source, active_source)
+        lists = root / "lists"
+        lists.mkdir()
+        group = str(pwd.getpwnam("_apt").pw_gid)
+        run([*privilege, "chgrp", "--", group, root, active_source, lists])
+        root.chmod(0o710)
+        active_source.chmod(0o640)
+        lists.chmod(0o750)
+        try:
+            yield ["-o", "Dir::State::lists=" + str(lists), "-o", "APT::Update::Error-Mode=any",
+                   "-o", "Dir::Etc::sourcelist=" + str(active_source), "-o", "Dir::Etc::sourceparts=-",
+                   "-o", "Acquire::Retries=3", "-o", "Acquire::https::Timeout=60"]
+        finally:
+            # apt creates mode-0700 subdirectories owned by its sandbox user.
+            if privilege:
+                run([*privilege, "rm", "-rf", "--", lists])
+
+
 def system_packages(tool_root, host_cpu):
     """Install ordinary native/cross tools using signed distribution repositories."""
     release = platform.freedesktop_os_release()
@@ -329,11 +354,6 @@ def system_packages(tool_root, host_cpu):
         if configured:
             source_list = tool_root / "signed-system.sources"
             source_list.write_text(configured)
-    lists = tool_root / "apt-lists"
-    lists.mkdir(exist_ok=True)
-    options = ["-o", "Dir::State::lists=" + str(lists), "-o", "APT::Update::Error-Mode=any",
-               "-o", "Dir::Etc::sourcelist=" + str(source_list), "-o", "Dir::Etc::sourceparts=-",
-               "-o", "Acquire::Retries=3", "-o", "Acquire::https::Timeout=60"]
     environment = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
     other = "aarch64" if host_cpu == "x86_64" else "x86_64"
     cross_package = "x86-64-linux-gnu" if other == "x86_64" else ARCHES[other][2]
@@ -348,14 +368,15 @@ def system_packages(tool_root, host_cpu):
     missing = [package for package in packages if package not in installed]
     print("Already installed system packages: " + json.dumps(installed, sort_keys=True), flush=True)
     if missing:
-        run([*privilege, "apt-get", *options, "update"], environment=environment, attempts=2)
-        foreign_ssl = "libssl-dev:" + ARCHES[other][0]
-        run(["apt-cache", *options, "policy", *packages])
-        if foreign_ssl in missing and not command(["apt-cache", *options, "madison", foreign_ssl]).strip():
-            raise RuntimeError("No signed distribution index provides " + foreign_ssl)
-        install = ["--no-install-recommends", "--no-remove", "install", *missing]
-        run([*privilege, "apt-get", *options, "--simulate", *install], environment=environment)
-        run([*privilege, "apt-get", *options, "-y", "--no-allow-downgrades", *install], environment=environment, attempts=2)
+        with apt_inputs(source_list, privilege) as options:
+            run([*privilege, "apt-get", *options, "update"], environment=environment, attempts=2)
+            foreign_ssl = "libssl-dev:" + ARCHES[other][0]
+            run(["apt-cache", *options, "policy", *packages])
+            if foreign_ssl in missing and not command(["apt-cache", *options, "madison", foreign_ssl]).strip():
+                raise RuntimeError("No signed distribution index provides " + foreign_ssl)
+            install = ["--no-install-recommends", "--no-remove", "install", *missing]
+            run([*privilege, "apt-get", *options, "--simulate", *install], environment=environment)
+            run([*privilege, "apt-get", *options, "-y", "--no-allow-downgrades", *install], environment=environment, attempts=2)
     # Neither sysctl/AppArmor/seccomp settings nor subordinate-id assignments,
     # execution identity, LXC authorization or image capabilities are changed.
     return {"packagesRequested": packages, "packagesAlreadyInstalled": installed, "packagesSelectedForInstall": missing,
