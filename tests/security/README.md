@@ -89,6 +89,15 @@ fixtures also run. A source row receives an integration result only for a lane
 that executes every assigned case. The full release scenarios that still need
 evidence are listed individually in `coverage.json`.
 
+A separate filesystem visibility control creates a private Unix-domain socket.
+Its only reply is the test marker for its one fresh request token. Each SDK and
+C client must reach the socket when its directory is granted, observe a missing
+or inaccessible path when the grant is withdrawn, and recover the original
+reply when the grant is restored. The receipt records the exact request, exit,
+output digest and server count for each phase. The per-lane `pairedControls`
+table reports this filesystem result separately from TCP origin policy, including
+the reason for any lane that did not execute.
+
 An ingress declaration control starts an ordinary marker command with both
 `network.ingress.default` and `network.ingress.hostLoopback` set to `deny`.
 It changes each field individually to `allow` and restores the original
@@ -104,7 +113,13 @@ measured private ephemeral-port exchange. The ordinary HTTP proxy fixture
 serves one locally verified URI without forwarding or resolving it. SDK and
 upstream clients compare the same proxy-only configuration with its listener
 running, closed and restarted. A separate mixed proxy and open-egress
-configuration must be refused before the proxy sees any request. The native
+configuration must be refused before the proxy sees any request. With that same
+proxy running, a separate ordinary TCP client contacts only its fixture-owned
+origin. The suite grants its exact IP/port, applies the working proxy-only policy,
+and restores the original grant. Both APIs must receive the marker on each
+permitted attempt. The restrictive phase requires zero accepted connections at
+the origin from each client, and the proxy must still serve its ordinary HTTP
+client afterward. The native
 network supervisor and the external HTTP endpoint have separate evidence.
 
 The suite reruns the original loader driver against the same candidate for

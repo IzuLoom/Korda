@@ -379,12 +379,20 @@
   "scope": "Stable UI preflight, Dev scope rejection and byte-identical pinned-native UI acceptance are verified separately for each matching version and runnable backend.",
   "releasePending": [
     "Inbound packet and host-loopback traffic filtering still lack same-backend permitted traffic controls. The declaration checks record the pinned engine’s disposition for each ingress field.",
-    "Mixed proxy/direct configuration refusal is covered. Enforcement of a proxy-only policy against a direct connection has no release receipt.",
     "Link-replacement semantics have no release evidence from this driver.",
     "Mount-boundary behavior has no release evidence from this driver.",
     "Concurrent filesystem replacement has no release evidence from this driver.",
-    "Unix-socket exposure is an upstream limitation; this driver has no release observation.",
     "LXC root/init subtree enforcement is an upstream limitation; this driver has no release observation.",
-    "Native network supervisor shutdown after readiness has no release receipt. External proxy endpoint shutdown is recorded separately."
-  ]
+    "C07 group 4 still lacks an observation of native network-provider loss during an active workload. Normal teardown and external endpoint shutdown have separate results."
+  ],
+  "laneControls": {
+    "C07.4-ordinary-origin": [
+      "network",
+      "proxy",
+      "ordinaryOrigin"
+    ],
+    "C07.5-unix-filesystem-visibility": [
+      "unixEndpoint"
+    ]
+  }
 }

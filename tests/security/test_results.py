@@ -62,6 +62,30 @@ class ResultTests(unittest.TestCase):
             self.assertFalse(data["completeNode"])
             self.assertIn("controlled incomplete cleanup", data["reason"])
 
+    def test_proxy_only_connection_must_never_reach_the_owned_origin(self):
+        empty = hashlib.sha256(b"").hexdigest()
+        expected = f"EXACT_STDOUT 0 {empty}\nEXACT_RESULT 9"
+        for source in ("none", "sdk", "native"):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as temp:
+                accepts = []
+                def sdk(*unused):
+                    if source == "sdk":
+                        accepts.append(True)
+                    return expected
+                def original(*args, **kwargs):
+                    if source == "native":
+                        accepts.append(True)
+                    return {"status": 0, "exitCode": 9, "timedOut": False,
+                            "stdoutBytes": 0, "stdoutSha256": empty}
+                args = (Mock(run=original), ["owned"], {}, Path(temp), sdk, "origin", {}, 9, [])
+                if source == "none":
+                    result = controls.network_services.compare(*args, accepts=accepts)
+                    self.assertEqual(result["sdkAcceptedConnections"], 0)
+                    self.assertEqual(result["nativeAcceptedConnections"], 0)
+                else:
+                    with self.assertRaisesRegex(AssertionError, "differs from the expected"):
+                        controls.network_services.compare(*args, accepts=accepts)
+
     def test_completed_check_revalidates_the_exact_candidate_bytes(self):
         with tempfile.TemporaryDirectory() as temp:
             jar = Path(temp) / "candidate.jar"
@@ -172,6 +196,8 @@ class ResultTests(unittest.TestCase):
             args = argparse.Namespace(mode="jvm", backend=None)
             profiles = ["bubblewrap", "lxc-unprivileged"]
             results = {"bubblewrap/jvm": {"status": "passed", "positiveBackendAcceptance": True,
+                                             "unixEndpoint": {"status": "passed"},
+                                             "network": {"status": "passed", "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
                                           "ui": {"verified": []}},
                        "lxc-unprivileged/jvm": {"status": "blocked", "reason": "lxc-start missing after dispatch"}}
             for validation in ("local-linux-integration", "hosted-linux-integration"):
@@ -369,10 +395,12 @@ class ResultTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             (output / "coverage.json").write_text(json.dumps({
-                "sourceRows": [{"sourceId": "ui-fixture", "cases": ["one-ui-case"]}], "releasePending": []}))
+                "sourceRows": [{"sourceId": "ui-fixture", "cases": ["one-ui-case"]}], "releasePending": [], "laneControls": {}}))
             modes = ["jvm", "native-image"]
             args = argparse.Namespace(mode=None, backend=None)
             results = {f"{profile}/{mode}": {"status": "passed", "positiveBackendAcceptance": True,
+                                             "unixEndpoint": {"status": "passed"},
+                                             "network": {"status": "passed", "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
                                              "ui": {"verified": ["one-ui-case"]}}
                        for profile in check.linux.PROFILES for mode in modes}
             with patch.object(check, "HERE", output):
@@ -389,12 +417,36 @@ class ResultTests(unittest.TestCase):
                 self.assertEqual(check.write_report(output, args, "full", modes, list(check.linux.PROFILES),
                                                     {"jarSha256": "fixture"}, results, [], [], []), 2)
 
+    def test_paired_results_are_published_only_for_actual_observations(self):
+        args = argparse.Namespace(mode="jvm", backend="bubblewrap")
+        profile = "local-linux-integration"
+        lane = "bubblewrap/jvm"
+        observed = {"status": "passed", "positiveBackendAcceptance": True, "ui": {"verified": []},
+                    "unixEndpoint": {"status": "passed"}, "network": {"status": "blocked", "reason": "measured prerequisite"}}
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            evidence = {"jarSha256": "controlled"}
+            self.assertEqual(check.write_report(output, args, profile, ["jvm"], ["bubblewrap"], evidence,
+                                                {lane: observed}, [], [], []), 0)
+            matrix = evidence["pairedControls"]
+            self.assertEqual(matrix["C07.5-unix-filesystem-visibility"][lane]["status"], "passed")
+            self.assertEqual(matrix["C07.4-ordinary-origin"][lane],
+                             {"status": "blocked", "reason": "measured prerequisite"})
+            self.assertEqual(matrix["C07.5-unix-filesystem-visibility"]["bubblewrap/native-image"]["status"], "not_run")
+            self.assertFalse(evidence["completeNode"])
+            del observed["unixEndpoint"]
+            self.assertEqual(check.write_report(output, args, profile, ["jvm"], ["bubblewrap"], evidence,
+                                                {lane: observed}, [], [], []), 1)
+            self.assertEqual(evidence["pairedControls"]["C07.5-unix-filesystem-visibility"][lane]["status"], "failed")
+
     def test_return_code_and_written_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             args = argparse.Namespace(mode="jvm", backend="bubblewrap")
             for failure, pending, expected in ((True, True, 1), (False, True, 2), (False, False, 0)):
                 result = {"status": "failed" if failure else "blocked" if pending else "passed", "positiveBackendAcceptance": True,
+                          "unixEndpoint": {"status": "passed"},
+                          "network": {"status": "passed", "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
                           "ui": {"status": "passed", "verified": []}}
                 failed = ["bubblewrap/jvm/descriptor"] if failure else []
                 blocked = ["bubblewrap/jvm/noFallback"] if pending else []

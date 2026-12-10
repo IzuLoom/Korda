@@ -41,12 +41,15 @@ def network_request(work):
     return request
 
 
-def compare(reference, command, env, work, run, label, request, expected, visits):
+def compare(reference, command, env, work, run, label, request, expected, visits, *, accepts=None):
     file = work / (label + ".json")
-    file.write_text(json.dumps(request))
+    document = json.dumps(request)
+    file.write_text(document)
     count = len(visits)
+    accepted_before = len(accepts) if accepts is not None else 0
     out = run([*command, "exact", file], env)
     sdk_visits = len(visits) - count
+    accepted_after_sdk = len(accepts) if accepts is not None else 0
     direct = reference.run(file.read_text(), retain=False)
     payload = MARKER if expected == 0 else b""
     digest = hashlib.sha256(payload).hexdigest()
@@ -63,8 +66,15 @@ def compare(reference, command, env, work, run, label, request, expected, visits
                             "nativeStatus": 0, "nativeExit": expected, "nativeTimedOut": False,
                             "nativeStdoutBytes": len(payload), "nativeStdoutSha256": digest,
                             "sdkMatchingConnections": calls, "nativeMatchingConnections": calls}
+    if accepts is not None:
+        observation.update(sdkAcceptedConnections=accepted_after_sdk - accepted_before,
+                           nativeAcceptedConnections=len(accepts) - accepted_after_sdk)
+        expected_observation.update(sdkAcceptedConnections=calls, nativeAcceptedConnections=calls)
     if observation != expected_observation:
         raise AssertionError(f"{label} differs from the expected isolated result: {json.dumps(observation)}")
+    if file.read_text() != document:
+        raise AssertionError("Serialized control request changed while executing " + label)
+    return {**observation, "requestSha256": hashlib.sha256(document.encode()).hexdigest()}
 
 
 def ingress_controls(reference, command, env, work, sandbox, profile, run):
@@ -161,7 +171,7 @@ print('korda-mxc-public-security-control')
     return result
 
 
-def proxy(reference, command, env, work, sandbox, run):
+def proxy(reference, command, env, work, sandbox, run, *, origin_control=None):
     nonce = secrets.token_hex(16)
     uri = "http://korda-mxc-owned.invalid/" + nonce
     visits = []
@@ -216,4 +226,16 @@ finally:
     compare(reference, command, env, work, run, "proxy-closed", request, 9, visits)
     with LocalProxy(("127.0.0.1", port), MarkerProxy) as server, serving(server):
         compare(reference, command, env, work, run, "proxy-restored", request, 0, visits)
-    return {"status": "passed", "externalEndpointAvailableClosedRestored": [0, 9, 0], "responses": len(visits), "mixedConfigurationRejected": expected}
+        endpoint_responses = len(visits)
+        direct = None
+        if origin_control is not None:
+            direct = origin_control(request)
+            if len(visits) != endpoint_responses:
+                raise AssertionError("The ordinary TCP client unexpectedly contacted the marker proxy")
+            confirmed = compare(reference, command, env, work, run, "proxy-confirmed", request, 0, visits)
+    result = {"status": "passed", "externalEndpointAvailableClosedRestored": [0, 9, 0],
+              "responses": endpoint_responses, "mixedConfigurationRejected": expected}
+    if direct is not None:
+        result["ordinaryOrigin"] = direct
+        result["proxyStillWorking"] = confirmed
+    return result

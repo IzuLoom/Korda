@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import unix_endpoint
 from controls import filesystem_controls, hosted_ui_preflight, missing_readonly_target, network_controls, sibling_visibility, ui_controls
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -223,6 +224,7 @@ def backend_case(reference, command, mode, profile, work):
             ("filesystem", policy_case, (reference, command, env, arguments)),
             ("siblingVisibility", sibling_visibility, (reference, command, env, work, sandbox, run)),
             ("missingReadonlyTarget", missing_readonly_target, (reference, command, env, work, sandbox, profile, run)),
+            ("unixEndpoint", unix_endpoint.verify, (reference, command, env, work, sandbox, run)),
             ("ordinaryWrites", filesystem_controls, (reference, command, env, work, sandbox, run)),
             ("network", network_controls, (reference, command, env, work, sandbox, profile, run)),
             ("ui", ui_controls, (reference, command, env, work, run)),
@@ -390,7 +392,8 @@ def run_check(args, output, *, verify_driver=False):
                 if not valid:
                     raise ValueError("Unknown validation profile: " + validation)
                 if verify_driver:
-                    subprocess.run([sys.executable, HERE / "test_results.py"], cwd=ROOT, check=True)
+                    subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(HERE),
+                                    "-p", "test_*.py"], cwd=ROOT, check=True)
                 with tempfile.TemporaryDirectory(prefix=".mxc-security-", dir=Path.home()) as private:
                     status = check(args, Path(private), output, Path(staging), validation)
                 if not pending.is_file():
@@ -585,9 +588,35 @@ def write_report(output, args, validation, modes, profiles, evidence, results, f
         row["evidence"] = "integration_verified" if row["verifiedLanes"] else "not_run"
     evidence["sourceCoverage"] = coverage
     evidence["validationProfile"] = validation
-    evidence["pending"] = [*blocked, *required_blocked, *coverage["releasePending"]]
-    evidence["failures"] = failures
     required = {f"{profile}/{mode}" for profile in linux.PROFILES for mode in ("jvm", "native-image")}
+    pending = [*blocked, *required_blocked, *coverage["releasePending"]]
+    evidence["pairedControls"] = {}
+    for case, keys in coverage["laneControls"].items():
+        observed = {}
+        for lane in sorted(required):
+            value = results.get(lane, {})
+            for key in keys:
+                if key not in value:
+                    inherited = value.get("status")
+                    status = inherited if inherited in ("failed", "blocked", "deferred") else "not_run"
+                    reason = value.get("reason", "This invocation has no terminal observation for this case")
+                    if status == "not_run" and results.get(lane, {}).get("status") == "passed":
+                        status = "failed"
+                        reason = "A completed backend lane omitted its required paired control"
+                        failures.append(f"{case}/{lane}")
+                        if lane in passed:
+                            passed.remove(lane)
+                    value = {"status": status, "reason": reason}
+                    break
+                value = value[key]
+            observed[lane] = {"status": value["status"]}
+            if value["status"] != "passed":
+                reason = value.get("reason", value["status"])
+                observed[lane]["reason"] = reason
+                pending.append(f"{case}/{lane}: {reason}")
+        evidence["pairedControls"][case] = observed
+    evidence["pending"] = pending
+    evidence["failures"] = failures
     ui_complete = all(required.issubset(row["verifiedLanes"]) for row in coverage["sourceRows"])
     evidence["completeNode"] = required.issubset(passed) and ui_complete and not (evidence["pending"] or failures)
     path = output / (f"evidence-{validation}-{args.mode or 'all'}-{args.backend or 'all'}.json")

@@ -226,12 +226,14 @@ def local_address():
 
 
 @contextlib.contextmanager
-def marker_service():
+def marker_service(*, accepts=None):
     address = local_address()
     nonce = secrets.token_hex(16)
     visits = []
     class MarkerService(socketserver.BaseRequestHandler):
         def handle(self):
+            if accepts is not None:
+                accepts.append(True)
             self.request.settimeout(2)
             try:
                 with self.request.makefile("rb") as stream:
@@ -268,7 +270,8 @@ def network_controls(reference, command, env, work, sandbox, profile, run):
             ("portRange", lambda: tcp_control(*args, profile, run, "portRange")),
             ("ingress", lambda: network_services.ingress_controls(*args, profile, run)),
             ("dns", lambda: network_services.dns(*args, address=local_address(), run=run)),
-            ("proxy", lambda: network_services.proxy(*args, run=run))]
+            ("proxy", lambda: network_services.proxy(*args, run=run, origin_control=lambda policy:
+                    proxy_origin(*args, policy, run)))]
     operations.append(("missingFirewallTool", lambda: firewall_tool.check(*args, run, profile)))
     for name, operation in operations:
         try:
@@ -316,9 +319,8 @@ def tcp_policies(address, port, family):
     return cases
 
 
-def tcp_control(reference, command, env, work, sandbox, profile, run, family):
-    with marker_service() as (address, port, nonce, visits):
-        code = """import socket,sys
+def tcp_program(sandbox, address, port, nonce):
+    code = """import socket,sys
 try:
     with socket.create_connection((sys.argv[1],int(sys.argv[2])),2) as sock:
         sock.sendall((sys.argv[3]+chr(10)).encode())
@@ -328,10 +330,32 @@ except (ConnectionRefusedError,TimeoutError,OSError):
     sys.exit(9)
 sys.stdout.buffer.write(line)
 """
-        script = sandbox / "local-tcp.py"
-        script.write_text(code)
-        script.chmod(0o644)
-        program = shlex.join(["/usr/bin/python3", str(script), address, str(port), nonce])
+    return network_services.command_for(sandbox, "local-tcp", code, address, port, nonce)
+
+
+def proxy_origin(reference, command, env, work, sandbox, proxy_policy, run):
+    """Apply the proxy-only configuration to the same successful private TCP client."""
+    accepts = []
+    with marker_service(accepts=accepts) as (address, port, nonce, visits):
+        direct = network_services.network_request(work)
+        direct["process"]["commandLine"] = tcp_program(sandbox, address, port, nonce)
+        rule = {"to": [{"cidr": address + "/32"}], "ports": [{"protocol": "tcp", "port": port}]}
+        direct["network"] = {"egress": {"default": "deny", "allow": [rule]},
+                             "ingress": {"default": "deny", "hostLoopback": "deny"}}
+        proxy_only = copy.deepcopy(direct)
+        proxy_only["network"] = copy.deepcopy(proxy_policy["network"])
+        proxy_only["runtimeConfig"] = copy.deepcopy(proxy_policy["runtimeConfig"])
+        results = {}
+        for name, document, expected in (("direct-allowed", direct, 0), ("proxy-only", proxy_only, 9),
+                                         ("direct-restored", direct, 0)):
+            results[name] = network_services.compare(reference, command, env, work, run, "origin-" + name,
+                                                      document, expected, visits, accepts=accepts)
+        return {"status": "passed", "address": address, "port": port, "phases": results}
+
+
+def tcp_control(reference, command, env, work, sandbox, profile, run, family):
+    with marker_service() as (address, port, nonce, visits):
+        program = tcp_program(sandbox, address, port, nonce)
         data = network_services.network_request(work)
         data["process"]["commandLine"] = program
         data["network"] = {"ingress": {"default": "deny", "hostLoopback": "deny"}}
