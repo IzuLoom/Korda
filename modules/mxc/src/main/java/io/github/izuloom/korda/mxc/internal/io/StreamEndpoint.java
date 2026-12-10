@@ -93,6 +93,16 @@ final class StreamEndpoint {
         releaseBufferIfDone();
         notifyAll();
     }
+    synchronized void completeWrite(int count) {
+        if (forced) {
+            // A forced close discarded and uncharged the queue while this owner's
+            // copy was in flight. Account only for the bytes the kernel accepted.
+            delivered += count;
+            notifyAll();
+        } else {
+            remove(count);
+        }
+    }
     synchronized void discard() {
         ResourceCounters.queuedBytes(-size);
         head = 0; size = 0;

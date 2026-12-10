@@ -17,7 +17,17 @@ public final class BackendIoSuite {
             baseline(client);
             byte[] input = new byte[4 * 1024 * 1024];
             for (int i = 0; i < input.length; i++) input[i] = (byte) (i % 256);
-            ExecutionResult result = client.run(request("/usr/bin/tee /dev/stderr"),
+            // Write to the inherited streams. Reopening /dev/stderr traverses procfs,
+            // which an unprivileged LXC profile may correctly deny.
+            String copyBoth = """
+                    /usr/bin/python3 -c 'import sys
+                    while chunk := sys.stdin.buffer.read(65536):
+                        sys.stdout.buffer.write(chunk)
+                        sys.stdout.buffer.flush()
+                        sys.stderr.buffer.write(chunk)
+                        sys.stderr.buffer.flush()'
+                    """.strip();
+            ExecutionResult result = client.run(request(copyBoth),
                     new CaptureOptions(input.length, input.length, CaptureOverflow.FAIL, Duration.ofSeconds(5), input));
             check(result.outcome().exitCode() == 0 && Arrays.equals(input, result.stdout()) && Arrays.equals(input, result.stderr()),
                     "Actual child handles simultaneous 4 MiB stdin/stdout/stderr with 4 KiB SDK queues");

@@ -30,8 +30,14 @@ public final class OwnedSandbox implements AutoCloseable {
         requireOwner();
         if (releaseAttempted) throw new IllegalStateException("Native sandbox release has been requested");
         calls++;
-        try { return action.apply(handle); }
-        finally { calls--; }
+        try {
+            return action.apply(handle);
+        } catch (OutOfMemoryError exhausted) {
+            // The Native Image allocation edge must enter this lease's cleanup.
+            throw exhausted;
+        } finally {
+            calls--;
+        }
     }
 
     private void requireOwner() {

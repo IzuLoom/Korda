@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # Each entry names only the tests this check executes. The optional suffix selects
 # a mechanism within a suite, keeping all registration static for Native Image.
 SUITES = {
-    "ownership": ["lifetime/LifetimeSuite", "lifetime/NativeOwnershipSuite", "lifetime/SandboxLeaseSuite", "lifetime/ReleaseFailureSuite"],
+    "ownership": ["lifetime/LifetimeSuite", "lifetime/NativeOwnershipSuite", "lifetime/SandboxLeaseSuite",
+                  "lifetime/SandboxAllocationSuite", "lifetime/ReleaseFailureSuite"],
     "errors": ["errors/ErrorSuite"],
     "native-allocation": ["errors/NativeAllocationSuite"],
     "platform": ["platform/PlatformSuite"],
@@ -178,9 +179,9 @@ def run_suite(name, *, native_image=False, backend=None):
                          "--enable-native-access=ALL-UNNAMED", "-H:ConfigurationFileDirectories=" + str(configuration),
                          *(["--initialize-at-run-time=" + ",".join(runtime_classes)] if runtime_classes else []),
                          "-cp", full_classpath, MAIN, binary], timeout=1800)
-        command = [binary, *(["-Xmx32m"] if name in ("io-allocation-failure", "native-allocation") else []), name]
+        command = [binary, *(["-Xmx32m"] if name in ("ownership", "io-allocation-failure", "native-allocation") else []), name]
     else:
-        command = [support.java_tool("java"), *(["-Xmx32m"] if name in ("io-allocation-failure", "native-allocation") else []),
+        command = [support.java_tool("java"), *(["-Xmx32m"] if name in ("ownership", "io-allocation-failure", "native-allocation") else []),
                    "--enable-native-access=ALL-UNNAMED", "-cp", full_classpath, MAIN, name]
     if name not in BACKEND_SUITES:
         execute(command, environment=environment)

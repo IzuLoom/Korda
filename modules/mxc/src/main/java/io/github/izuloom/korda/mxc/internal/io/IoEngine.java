@@ -387,7 +387,8 @@ public final class IoEngine {
         if (length == 0) return;
         MemorySegment.copy(scratch, 0, posix.buffer, ValueLayout.JAVA_BYTE, 0, length);
         long written = posix.write(endpoint.fd, length);
-        if (written > 0) endpoint.remove(Math.toIntExact(written));
+        if (written > length) throw new IOException("Native write exceeded its offered byte count");
+        if (written > 0) endpoint.completeWrite((int) written);
         else if (written < 0) {
             int error = posix.error();
             if (error != Posix.EAGAIN && error != Posix.EINTR)

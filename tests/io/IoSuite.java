@@ -41,6 +41,7 @@ public final class IoSuite {
 
     public static void main(String[] arguments) throws Throwable {
         incrementalQueues();
+        forcedWriteCompletion();
         fullDuplexCapture();
         slowDirectReaders();
         retainedLimits();
@@ -88,6 +89,30 @@ public final class IoSuite {
         endpoint.discard();
         check(ResourceCounters.snapshot().endpointBufferBytes() == initial,
                 "Explicit consumer discard releases incrementally allocated backing bytes");
+    }
+
+    private static void forcedWriteCompletion() throws IOException {
+        var before = ResourceCounters.snapshot();
+        byte[] input = {1, 2, 3, 4};
+        for (int accepted : new int[] {1, input.length}) {
+            StreamEndpoint endpoint = new StreamEndpoint(7, true, 4096, Duration.ofSeconds(1));
+            endpoint.writer().write(input);
+            byte[] copy = new byte[input.length];
+            check(endpoint.peek(copy, copy.length) == input.length && Arrays.equals(input, copy),
+                    "IO owner took the exact input prefix before forced close");
+            endpoint.requestClose(true);
+            endpoint.completeWrite(accepted);
+            if (accepted == input.length) {
+                endpoint.writer().flush();
+            } else {
+                expect(IOException.class, endpoint.writer()::flush);
+            }
+            endpoint.releasedByOwner();
+            check(endpoint.size() == 0 && endpoint.released(), "Late write acknowledgement cannot resurrect discarded input");
+        }
+        var after = ResourceCounters.snapshot();
+        check(after.queuedBytes() == before.queuedBytes() && after.endpointBufferBytes() == before.endpointBufferBytes(),
+                "Forced discard and late write completion account for the queue only once");
     }
 
     private static void writeCloseSuppression() throws Throwable {
