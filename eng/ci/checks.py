@@ -90,7 +90,7 @@ def prerequisites(name, machine, *, verify_tools=True):
     return missing
 
 
-def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_system=False, current_linux=False, unprivileged_lxc_blocker=None):
+def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_system=False, current_linux=False, unprivileged_lxc_blocker=None, hosted_blockers=None):
     try:
         command = command_for(name, root)
         machine = selected_machine(name, machine)
@@ -109,6 +109,8 @@ def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_syst
         missing = prerequisites(name, machine)
         requested = CHECKS[name]["backends"]
         deferred = {}
+        hosted = current_linux and hosted_blockers is not None
+        scope = "hosted-linux-integration" if hosted else "local-linux-integration" if current_linux else "full"
         if current_linux and requested:
             uid = os.geteuid()
             for profile in requested:
@@ -120,10 +122,12 @@ def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_syst
                     deferred[profile] = f"Privileged LXC network tests require a provisioned root identity; euid={uid}"
                 elif profile == "lxc-unprivileged" and uid == 0:
                     deferred[profile] = "Unprivileged LXC requires a mapped non-root identity; euid=0"
+                elif hosted and profile in hosted_blockers:
+                    deferred[profile] = hosted_blockers[profile]
             if deferred:
                 print("Deferred current-host cases: " + json.dumps(deferred, sort_keys=True), flush=True)
         profiles = [profile for profile in requested if profile not in missing and profile not in deferred]
-        if requested and not profiles:
+        if requested and not profiles and not hosted:
             raise FileNotFoundError("No applicable backend remains for the requested behavior")
         environment = dict(os.environ, **overrides)
         environment.update(MXC_CI_MACHINE=machine,
@@ -131,7 +135,8 @@ def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_syst
                            MXC_CI_BACKEND_PROFILES=json.dumps(profiles),
                            MXC_CI_DEFERRED_PROFILES=json.dumps(deferred, sort_keys=True),
                            MXC_CI_LXC_PROVISIONING_RESULT=unprivileged_lxc_blocker or "",
-                           MXC_CI_VALIDATION_PROFILE="local-linux-integration" if current_linux else "full",
+                           MXC_CI_HOSTED_BACKEND_BLOCKERS=json.dumps(hosted_blockers or {}, sort_keys=True),
+                           MXC_CI_VALIDATION_PROFILE=scope,
                            MXC_CI_SAME_MAIN_JAR_REQUIRED=str(CHECKS[name]["same_main_jar"]).lower())
         code = subprocess.run(command, cwd=root, env=environment).returncode
     except FileNotFoundError as exc:
@@ -140,8 +145,12 @@ def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_syst
     if code:
         print(f"{'BLOCKED' if code == 2 else 'FAILED'} {name}: driver exited {code}", file=sys.stderr, flush=True)
         return 2 if code == 2 else 1
-    if missing and not current_linux:
+    if missing and (hosted or not current_linux):
         print(f"BLOCKED {name}: available profiles completed; pending {', '.join(missing)}", file=sys.stderr, flush=True)
         return 2
-    print(f"PASSED {name} ({machine}): task-owned driver completed", flush=True)
+    if hosted and deferred:
+        print(f"Completed {name} ({machine}) on hosted CI; local evidence required for: "
+              + ", ".join(deferred), flush=True)
+    else:
+        print(f"PASSED {name} ({machine}): task-owned driver completed", flush=True)
     return 0

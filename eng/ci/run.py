@@ -145,6 +145,14 @@ def main():
                 os.environ.update(variables)
                 if blocker:
                     preparation["unprivileged_lxc_blocker"] = blocker
+            if (preparation.get("current_linux") and args.github_event and args.prepare and args.install_system
+                    and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"):
+                from prepare import hosted_backend_blockers
+                requested = {profile for name, _ in execution for profile in CHECKS[name]["backends"]}
+                if any(name == "mxc-compatibility" for name, _ in execution):
+                    requested.update(CHECKS["mxc-aot"]["backends"])
+                preparation["hosted_blockers"] = hosted_backend_blockers(
+                    requested, preparation.get("unprivileged_lxc_blocker"))
             if (args.product and (PRODUCT_ROOT / "eng/package/build.py").is_file()
                     and any(name not in BOOTSTRAP_CHECKS | {"mxc-native-build", "mxc-abi-generator"}
                             for name, _ in execution)):

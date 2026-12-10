@@ -107,6 +107,23 @@ class PrerequisiteTests(unittest.TestCase):
             self.assertEqual(2, checks.execute("mxc-container", self.root, current_linux=True))
         self.assertIn("Every requested backend", output.getvalue())
 
+    def test_hosted_permission_deferral_preserves_every_driver_and_its_exit_code(self):
+        self.driver("mxc-container")
+        proof = {"lxc-unprivileged": "newuidmap: write to uid_map failed: Operation not permitted"}
+        for code in (0, 1, 2):
+            with self.host(outcome=code) as executed, patch("checks.os.geteuid", return_value=1000):
+                self.assertEqual(code, checks.execute("mxc-container", self.root, current_linux=True,
+                                                      hosted_blockers=proof))
+            env = executed[0][1]["env"]
+            self.assertEqual("hosted-linux-integration", env["MXC_CI_VALIDATION_PROFILE"])
+            self.assertEqual([], json.loads(env["MXC_CI_BACKEND_PROFILES"]))
+            self.assertEqual(proof, json.loads(env["MXC_CI_HOSTED_BACKEND_BLOCKERS"]))
+            self.assertEqual(set(CHECKS["mxc-container"]["backends"]),
+                             set(json.loads(env["MXC_CI_DEFERRED_PROFILES"])))
+        with self.host(missing=("lxc-create",)) as executed:
+            self.assertEqual(2, checks.execute("mxc-container", self.root, current_linux=True, hosted_blockers=proof))
+        self.assertFalse(executed)
+
     def test_backend_presence_does_not_convert_a_blocked_or_failed_driver_to_success(self):
         self.driver("mxc-jvm-tests")
         with self.host(missing=("bwrap",)) as executed, contextlib.redirect_stderr(io.StringIO()) as output:

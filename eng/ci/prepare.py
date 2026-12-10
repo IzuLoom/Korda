@@ -15,6 +15,7 @@ import os
 import pwd
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 RUST_MANIFEST_SHA256 = "beb6ba4e41c84e9c11c80e6804a007497d0c8ba0810cd403fabc8f4a9c45b1f8"
@@ -147,6 +149,72 @@ def hosted_lxc_profile():
         finally:
             if config.is_file() and config.read_text() == content:
                 config.unlink()
+
+
+def namespace_denial(diagnostic):
+    """Identify a permission error at the actual OS namespace or ID mapping operation."""
+    for line in diagnostic.splitlines():
+        if re.search(r"no permissions to create (?:a )?new namespace", line, re.I):
+            return line.strip()
+        if (re.search(r"RTM_NEWADDR|NETLINK_ROUTE|[gu]id_map|new[gu]idmap|"
+                      r"\b(?:unshare|clone_newuser|user namespace|clone child process)\b", line, re.I)
+                and re.search(r"operation not permitted|permission denied", line, re.I)):
+            return line.strip()
+    return None
+
+
+def hosted_backend_blockers(requested, lxc_blocker=None):
+    """Observe backend prerequisites outside the SDK, once per ordinary hosted package job."""
+    from registry import BACKENDS
+    blockers = {}
+    def probe(profile, command, log=None):
+        if log is not None:
+            log.unlink(missing_ok=True)
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=180,
+                                    env=dict(os.environ, LC_ALL="C"))
+        except subprocess.TimeoutExpired:
+            print(f"Host probe {command[0]} timed out; the real test will run", file=sys.stderr, flush=True)
+            return False
+        if result.returncode == 0:
+            return True
+        diagnostic = result.stderr + "\n" + result.stdout
+        if log is not None and log.is_file():
+            diagnostic += "\n" + log.read_text(errors="replace")
+        reason = namespace_denial(diagnostic)
+        if reason:
+            blockers[profile] = f"{command[0]} exited {result.returncode}: {reason}"
+        else:
+            print(f"Host probe {command[0]} exited {result.returncode}: {diagnostic[-1800:]}; "
+                  "the real test will run", file=sys.stderr, flush=True)
+        return False
+
+    if "bubblewrap" in requested and shutil.which("bwrap"):
+        probe("bubblewrap", ["bwrap", "--unshare-user", "--unshare-net", "--ro-bind", "/", "/",
+                             "--", "/usr/bin/true"])
+    profile = "lxc-unprivileged"
+    if profile in requested and os.geteuid() != 0:
+        if lxc_blocker:
+            blockers[profile] = lxc_blocker
+        elif all(shutil.which(tool) for tool in BACKENDS[profile]["commands"]):
+            store = os.environ.get("LXC_PATH") or subprocess.check_output(
+                ["lxc-config", "lxc.lxcpath"], text=True).strip()
+            name = "korda-mxc-probe-" + uuid.uuid4().hex
+            args = ["-P", store, "-n", name]
+            # Match the pinned MXC default LXC template, release and no-network profile.
+            with tempfile.TemporaryDirectory(prefix="korda-mxc-lxc-log-") as directory:
+                log = Path(directory) / "lxc.log"
+                try:
+                    arch = ARCHES[platform.machine()][0]
+                    if probe(profile, ["lxc-create", *args, "-l", "DEBUG", "-o", str(log),
+                                       "-t", "download", "--", "-d", "debian", "-r", "bookworm", "-a", arch], log):
+                        if probe(profile, ["lxc-start", *args, "-l", "DEBUG", "-o", str(log),
+                                           "-s", "lxc.net.0.type=empty", "-d"], log):
+                            probe(profile, ["lxc-attach", *args, "--", "/bin/true"])
+                finally:
+                    if (Path(store) / name).exists():
+                        subprocess.run(["lxc-destroy", *args, "-f"], check=True, timeout=90)
+    return blockers
 
 
 def rust(tool_root, downloads, host):

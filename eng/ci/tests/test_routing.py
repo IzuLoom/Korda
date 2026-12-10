@@ -25,6 +25,7 @@ import verification
 
 class RoutingTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, RUNNER_ENVIRONMENT="self-hosted"))
         self.previous = Path.cwd()
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -262,6 +263,16 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
         setup.assert_called_once_with()
         driver.assert_called_once_with("mxc-compatibility", machine="linux", current_linux=True,
                                        unprivileged_lxc_blocker="No existing subordinate IDs")
+        with patch.dict(os.environ, {**environment, "RUNNER_ENVIRONMENT": "github-hosted"}), \
+                patch.object(sys, "argv", arguments), patch("run.PRODUCT_ROOT", self.root), \
+                patch("run.execute", return_value=0) as driver, patch("prepare.prepare", return_value={}), \
+                patch("prepare.hosted_lxc_profile", return_value=contextlib.nullcontext(({}, None))), \
+                patch("prepare.hosted_backend_blockers", return_value={"bubblewrap": "observed"}) as observed, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, run.main())
+        observed.assert_called_once_with(set(registry.CHECKS["mxc-aot"]["backends"]), None)
+        driver.assert_called_once_with("mxc-compatibility", machine="linux", current_linux=True,
+                                       hosted_blockers={"bubblewrap": "observed"})
 
     def test_package_job_prepares_once_and_returns_each_selected_driver_outcome(self):
         base = self.existing_components("mxc-native-build", "mxc-abi-generator")

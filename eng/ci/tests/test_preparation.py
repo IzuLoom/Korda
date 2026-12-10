@@ -18,6 +18,19 @@ import run
 
 
 class PreparationTests(unittest.TestCase):
+    def test_hosted_probe_recognizes_runner_namespace_denial_only(self):
+        denied = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
+        self.assertEqual(denied, prepare.namespace_denial(denied))
+        for message in ("compile: Permission denied", "lxc: image download failed",
+                        "bwrap: loopback: invalid argument", "working directory: operation not permitted"):
+            self.assertIsNone(prepare.namespace_denial(message))
+        for result, expected in ((0, {}), (1, {"bubblewrap": "bwrap exited 1: " + denied})):
+            fake = subprocess.CompletedProcess([], result, stdout="", stderr=denied)
+            with patch("prepare.shutil.which", return_value="/usr/bin/bwrap"), \
+                    patch("prepare.subprocess.run", return_value=fake) as probe:
+                self.assertEqual(expected, prepare.hosted_backend_blockers({"bubblewrap"}))
+            self.assertIn("--unshare-net", probe.call_args.args[0])
+
     def test_hosted_mapping_uses_only_ids_already_assigned_to_the_runner(self):
         with tempfile.TemporaryDirectory() as directory:
             assignments = Path(directory) / "subuid"
