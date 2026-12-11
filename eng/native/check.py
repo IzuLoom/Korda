@@ -11,6 +11,7 @@ import tempfile
 
 from build import build, encode, host_runtime, source_date_epoch, verify_runtime
 from layout import native_layout_probe
+from runtimes import MACOS, library_name
 from reproducible import reproduce
 from sbom import build_tool, generate, validate_graph, validate_schema
 from source import ROOT, canonical_abi, sha256, source_root
@@ -20,7 +21,7 @@ def main() -> int:
     try:
         runtime = host_runtime()
         if runtime is None:
-            print("BLOCKED native build: requires a matching Linux x86_64 or AArch64 CPU", file=sys.stderr)
+            print("BLOCKED native build: requires a supported operating system and CPU", file=sys.stderr)
             return 2
         requested = os.environ.get("MXC_CI_MACHINE", runtime)
         if requested != runtime:
@@ -34,13 +35,18 @@ def main() -> int:
         result = build(source, runtime, target_dir, output_root)
         verify_runtime(output_root / runtime, runtime)
         abi, _ = canonical_abi(Path(__file__).with_name("native-abi.json"))
-        library = target_dir / result["targetTriple"] / "release/libmxc_ffi.so"
+        library = target_dir / result["targetTriple"] / "release" / library_name(runtime)
         result["nativeLayout"] = native_layout_probe(ROOT / "target/native-check/layout", abi, library,
                                                      result["rustcExecutable"])
         spec = importlib.util.spec_from_file_location("native_rejections", ROOT / "tests/native-build/rejections.py")
         fixtures = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(fixtures)
-        fixtures.run(ROOT / "target/native-check/rejections", output_root / runtime, runtime, abi)
+        rejections = ROOT / "target/native-check/rejections"
+        if runtime == MACOS:
+            from macho_checks import check_dylib
+            check_dylib(rejections, output_root / runtime, abi, fixtures.rejected)
+        else:
+            fixtures.run(rejections, output_root / runtime, runtime, abi)
         fixtures.producer_rejections(ROOT / "target/native-check/rejections", source)
         changed_layout = json.loads(json.dumps(abi))
         next(entry for entry in changed_layout["entries"] if entry["kind"] == "repr_c_struct")["lp64_layout"]["size"] += 8
@@ -79,7 +85,7 @@ def main() -> int:
         result["manifestSha256"] = sha256(output_root / runtime / "runtime.json")
         (ROOT / "target/native" / runtime / "provenance.json").write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
         print("Native build passed on " + runtime + ": real engine, 48 exports, complete notices, exact CycloneDX graph and deterministic output")
-        print("The other CPU requires its separate matching-host lane; cross-build inspection is not execution evidence")
+        print("Other platforms require separate matching-host execution")
         return 0
     except (OSError, ValueError, RuntimeError, AssertionError) as error:
         print("Native build failed: " + str(error), file=sys.stderr)

@@ -5,8 +5,8 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed authoring selection for the Linux-local SDK; Process resolves to Bubblewrap, never to a
- * weaker host execution path. Validation: Non-null and immutable-value rules apply. Values own
+ * Closed authoring selection for local isolation. Process resolves to Seatbelt on macOS or
+ * Bubblewrap on Linux. Validation: Non-null and immutable-value rules apply. Values own
  * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve order,
  * reject null members and are unmodifiable. No native resource is retained. Immutable values may be
  * freely shared across threads.
@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
 public sealed interface Containment
     permits Containment.Process, Containment.Bubblewrap, Containment.Lxc {
   /**
-   * Returns the default Linux selection; serializes containment process. Values own defensive
+   * Returns the host process containment selection. Values own defensive
    * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
    * null members and are unmodifiable. No native resource is retained. Immutable values may be
    * freely shared across threads.
@@ -55,8 +55,8 @@ public sealed interface Containment
   }
 
   /**
-   * Abstract OS-native process containment; resolves to Bubblewrap on Linux. Validation: Non-null
-   * and immutable-value rules apply. Values own defensive immutable copies; byte-array inputs and
+   * OS-native process containment resolves to Seatbelt on macOS and Bubblewrap on Linux.
+   * Validation: Non-null and immutable-value rules apply. Values own defensive immutable copies; byte-array inputs and
    * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
    * native resource is retained. Immutable values may be freely shared across threads.
    */

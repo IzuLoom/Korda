@@ -7,7 +7,7 @@ import io.github.izuloom.korda.mxc.internal.json.JsonSupport;
 import io.github.izuloom.korda.mxc.internal.policy.ExecutionPreflight;
 import java.util.Optional;
 
-/** Checks the expected phase and applies the shared Linux rules before borrowing native work. */
+/** Checks the expected phase and applies the shared host rules before borrowing native work. */
 public final class Preflight {
   private Preflight() {}
 

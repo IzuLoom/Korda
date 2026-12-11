@@ -201,7 +201,9 @@ def normalize(sources: dict[str, str], abi: dict) -> dict[str, str]:
 
 
 def jextract_command(installation: Path) -> list[str]:
-    """Run the sole reviewed x64 extractor explicitly on either build CPU."""
+    """Select the pinned extractor for the actual build host."""
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        return [str(installation / "bin/jextract")]
     if platform.system() != "Linux":
         raise RuntimeError("The pinned jextract archive requires a Linux build host")
     if platform.machine() == "x86_64":
@@ -258,8 +260,9 @@ def generate(source: Path, output: Path, native_output: Path) -> dict:
     jextract = os.environ.get("JEXTRACT", "jextract")
     if command([cbindgen, "--version"]).strip() != "cbindgen " + TOOLS["cbindgen"]:
         raise RuntimeError("cbindgen version does not match its fixed pin")
+    extractor_pin = TOOLS["jextract"]["macos-aarch64"] if platform.system() == "Darwin" else TOOLS["jextract"]
     archive = os.environ.get("JEXTRACT_ARCHIVE")
-    if not archive or hashlib.sha256(Path(archive).read_bytes()).hexdigest() != TOOLS["jextract"]["sha256"]:
+    if not archive or hashlib.sha256(Path(archive).read_bytes()).hexdigest() != extractor_pin["sha256"]:
         raise RuntimeError("Set JEXTRACT_ARCHIVE to the SHA-256 verified official pinned distribution")
     # Bind the invoked installation to the archive, not only its version text.
     import tarfile
@@ -281,7 +284,7 @@ def generate(source: Path, output: Path, native_output: Path) -> dict:
     header = native_output / "mxc.h"
     command([cbindgen, "--config", str(HERE / "cbindgen.toml"), "--crate", "mxc_ffi",
              "--only-target-dependencies", "--output", str(header), str(source / "src/ffi/mxc_ffi")])
-    preprocessed = command([os.environ.get("CC", "cc"), "-E", "-P", "-D__linux__", str(header)])
+    preprocessed = command([os.environ.get("CC", "cc"), "-E", "-P", str(header)])
     reconcile(header.read_text(), preprocessed, abi)
     raw = native_output / "jextract-raw"
     if raw.exists():

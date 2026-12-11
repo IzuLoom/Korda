@@ -24,26 +24,24 @@ final class RuntimeManifest {
 
     record Entry(String path, String role, String sha256, boolean executable) {}
 
-    private final String runtimeId;
-    private final String targetTriple;
+    private final RuntimeTarget target;
     private final String digest;
-    private final String minimumLibc;
+    private final String minimumVersion;
     private final byte[] bytes;
     private final List<Entry> files;
 
-    private RuntimeManifest(String runtimeId, String targetTriple, String digest, String minimumLibc, byte[] bytes,
+    private RuntimeManifest(RuntimeTarget target, String digest, String minimumVersion, byte[] bytes,
             List<Entry> files) {
-        this.runtimeId = runtimeId;
-        this.targetTriple = targetTriple;
+        this.target = target;
         this.digest = digest;
-        this.minimumLibc = minimumLibc;
+        this.minimumVersion = minimumVersion;
         this.bytes = bytes.clone();
         this.files = List.copyOf(files);
     }
 
-    static RuntimeManifest parse(byte[] bytes, String runtimeId) {
+    static RuntimeManifest parse(byte[] bytes, RuntimeTarget target) {
         LoadFailure.require(bytes.length <= MAX_BYTES, "Runtime manifest exceeds 64 KiB");
-        String expected = RuntimeExpectations.MANIFEST_SHA256.get(runtimeId);
+        String expected = RuntimeExpectations.MANIFEST_SHA256.get(target.id);
         String digest = RuntimeLocator.digest(bytes);
         LoadFailure.require(expected != null && expected.equals(digest), "Runtime manifest differs from compiled SDK trust");
         try {
@@ -59,14 +57,15 @@ final class RuntimeManifest {
             equal(object, "nativeVersion", RuntimeExpectations.NATIVE_VERSION);
             equal(object, "upstreamCommit", RuntimeExpectations.UPSTREAM_COMMIT);
             equal(object, "abiManifestSha256", RuntimeExpectations.ABI_SHA256);
-            equal(object, "runtimeId", runtimeId);
-            String triple = runtimeId.equals("linux-x86_64") ? "x86_64-unknown-linux-gnu" : "aarch64-unknown-linux-gnu";
-            equal(object, "targetTriple", triple);
+            equal(object, "runtimeId", target.id);
+            equal(object, "targetTriple", target.triple);
+            boolean mac = target == RuntimeTarget.MACOS_ARM;
             Map<String, JsonValue> libc = object(object.get("libc"));
             keys(libc, "family minimumVersion");
-            equal(libc, "family", "glibc");
-            String minimumLibc = string(libc, "minimumVersion", 32);
-            LoadFailure.require(minimumLibc.matches("2\\.[0-9]+(?:\\.[0-9]+)?"), "Invalid measured libc minimum");
+            equal(libc, "family", mac ? "libSystem" : "glibc");
+            String minimumVersion = string(libc, "minimumVersion", 32);
+            LoadFailure.require(minimumVersion.matches(mac ? "[0-9]+\\.[0-9]+(?:\\.[0-9]+)?" : "2\\.[0-9]+(?:\\.[0-9]+)?"),
+                    "Invalid native deployment minimum");
             LoadFailure.require(array(object.get("nativeFeatures")).isEmpty(), "Unexpected native features");
             List<Entry> files = new ArrayList<>();
             Set<String> paths = new HashSet<>();
@@ -84,7 +83,7 @@ final class RuntimeManifest {
                 LoadFailure.require(hash.matches("[0-9a-f]{64}"), "Invalid native file digest");
                 if (role.equals("shared-library")) {
                     libraries++;
-                    LoadFailure.require(path.equals("native/libmxc_ffi.so"), "Unexpected native library path");
+                    LoadFailure.require(path.equals(target.library), "Unexpected native library path");
                 }
                 files.add(new Entry(path, role, hash, false));
             }
@@ -94,10 +93,10 @@ final class RuntimeManifest {
                 LoadFailure.require(unique.add(value), "Duplicate system dependency");
                 Map<String, JsonValue> dependency = object(value);
                 keys(dependency, "backend component requirement probe");
-                LoadFailure.require(Set.of("runtime", "bubblewrap", "lxc").contains(string(dependency, "backend", 32)), "Unknown dependency backend");
+                LoadFailure.require((mac ? Set.of("runtime") : Set.of("runtime", "bubblewrap", "lxc")).contains(string(dependency, "backend", 32)), "Unknown dependency backend");
                 string(dependency, "component", 256);
                 string(dependency, "requirement", 1024);
-                LoadFailure.require(PROBES.contains(string(dependency, "probe", 64)), "Unknown runtime dependency probe");
+                LoadFailure.require((mac ? Set.of("runtime.dyld") : PROBES).contains(string(dependency, "probe", 64)), "Unknown runtime dependency probe");
             }
             unique.clear();
             List<JsonValue> licenses = array(object.get("licenses"));
@@ -116,7 +115,7 @@ final class RuntimeManifest {
                 java.net.URI uri = java.net.URI.create(source);
                 LoadFailure.require("https".equals(uri.getScheme()) && uri.getHost() != null, "Invalid license source URL");
             }
-            return new RuntimeManifest(runtimeId, triple, digest, minimumLibc, bytes, files);
+            return new RuntimeManifest(target, digest, minimumVersion, bytes, files);
         } catch (MxcException error) {
             throw error;
         } catch (CharacterCodingException | IllegalArgumentException error) {
@@ -159,10 +158,9 @@ final class RuntimeManifest {
         return value;
     }
 
-    String runtimeId() { return runtimeId; }
-    String targetTriple() { return targetTriple; }
+    RuntimeTarget target() { return target; }
     String digest() { return digest; }
-    String minimumLibc() { return minimumLibc; }
+    String minimumVersion() { return minimumVersion; }
     byte[] bytes() { return bytes.clone(); }
     List<Entry> files() { return files; }
 }

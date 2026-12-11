@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate compiled runtime trust and copy the two complete, verified bundles.
+"""Generate compiled runtime trust and copy complete, verified runtime bundles.
 
 Inputs are final native-build outputs, not caller-supplied expected digests.
 The generated audit JSON is deliberately not used as a runtime trust authority.
@@ -18,10 +18,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "eng/native"))
 from build import verify_runtime
-from source import canonical_abi, effective_version
+from elf import MACHINES
+from macho import arm64_dylib
+from runtimes import MACOS, RUNTIME_SETS, library_name
+from source import PINS, canonical_abi, effective_version
 
-RUNTIMES = {"linux-x86_64": ("x86_64-unknown-linux-gnu", 62),
-            "linux-aarch64": ("aarch64-unknown-linux-gnu", 183)}
 UPSTREAM = "c66201839d63cae2239db5e92f1f1d6076cf5181"
 ABI_FINGERPRINT = "6894db95891ff6f12013d855ddefadecbc75071828a2e6af99c97a99e7e87862"
 SCHEMAS = {
@@ -103,14 +104,16 @@ def validate_manifest(data, runtime, version, fingerprint):
     exact_keys(value, "schemaVersion sdkVersion nativeVersion upstreamCommit runtimeId targetTriple libc abiManifestSha256 nativeFeatures files systemDependencies licenses")
     expected = {"schemaVersion": 1, "sdkVersion": version, "nativeVersion": "1.1.0",
                 "upstreamCommit": UPSTREAM, "runtimeId": runtime,
-                "targetTriple": RUNTIMES[runtime][0], "abiManifestSha256": fingerprint,
+                "targetTriple": PINS["targets"][runtime], "abiManifestSha256": fingerprint,
                 "nativeFeatures": []}
     for key, wanted in expected.items():
         if value[key] != wanted or (key == "schemaVersion" and type(value[key]) is not int):
             raise ValueError("Runtime identity mismatch: " + key)
     exact_keys(value["libc"], "family minimumVersion")
-    if value["libc"]["family"] != "glibc" or not re.fullmatch(r"2\.[0-9]+(?:\.[0-9]+)?", value["libc"]["minimumVersion"]):
-        raise ValueError("Expected a measured GNU glibc minimum version")
+    family, pattern = (("libSystem", r"[0-9]+\.[0-9]+(?:\.[0-9]+)?") if runtime == MACOS else
+                       ("glibc", r"2\.[0-9]+(?:\.[0-9]+)?"))
+    if value["libc"]["family"] != family or not re.fullmatch(pattern, value["libc"]["minimumVersion"]):
+        raise ValueError("Invalid measured platform minimum for " + runtime)
     if not isinstance(value["files"], list) or not value["files"]:
         raise ValueError("Empty native file inventory")
     paths = {}
@@ -126,15 +129,16 @@ def validate_manifest(data, runtime, version, fingerprint):
             raise ValueError("File executable permission disagrees with its role")
         paths[path] = entry
     libraries = [entry["path"] for entry in paths.values() if entry["role"] == "shared-library"]
-    if libraries != ["native/libmxc_ffi.so"] or any(e["role"] == "helper" for e in paths.values()):
+    if libraries != ["native/" + library_name(runtime)] or any(e["role"] == "helper" for e in paths.values()):
         raise ValueError("Expected the sole MXC shared library and no optional helper")
     if not isinstance(value["systemDependencies"], list):
         raise ValueError("Invalid dependency inventory")
     seen = set()
+    backends, probes = ({"runtime"}, {"runtime.dyld"}) if runtime == MACOS else ({"runtime", "bubblewrap", "lxc"}, PROBES)
     for entry in value["systemDependencies"]:
         exact_keys(entry, "backend component requirement probe")
         text(entry["component"]); text(entry["requirement"], 1024)
-        if entry["backend"] not in {"runtime", "bubblewrap", "lxc"} or entry["probe"] not in PROBES:
+        if entry["backend"] not in backends or entry["probe"] not in probes:
             raise ValueError("Unknown dependency/probe identity")
         identity = tuple(entry[k] for k in sorted(entry))
         if identity in seen:
@@ -176,9 +180,12 @@ def verify_tree(directory, manifest):
         if sha256(data) != entry["sha256"]:
             raise ValueError("Native runtime digest mismatch: " + entry["path"])
         if entry["role"] == "shared-library":
-            if (data[:6] != b"\x7fELF\x02\x01" or len(data) < 64
+            if manifest["runtimeId"] == MACOS:
+                if not arm64_dylib(data):
+                    raise ValueError("Wrong Mach-O class, byte order, type or machine")
+            elif (data[:6] != b"\x7fELF\x02\x01" or len(data) < 64
                     or int.from_bytes(data[16:18], "little") != 3
-                    or int.from_bytes(data[18:20], "little") != RUNTIMES[manifest["runtimeId"]][1]):
+                    or int.from_bytes(data[18:20], "little") != MACHINES[manifest["runtimeId"]]):
                 raise ValueError("Wrong ELF class, byte order, type or machine")
 
 
@@ -192,13 +199,14 @@ def schema_identity(upstream):
     return sha256(json.dumps(rows, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode())
 
 
-def generate(native_root, output_root, abi_path, version, upstream):
+def generate(native_root, output_root, abi_path, version, upstream, runtime_set="linux"):
+    runtimes = RUNTIME_SETS[runtime_set]
     if not SEGMENT.fullmatch(version):
         raise ValueError("Unsafe effective SDK version")
     fingerprint, symbols, excluded = abi_identity(abi_path)
     schema_hash = schema_identity(upstream)
     bundles = {}
-    for runtime in RUNTIMES:
+    for runtime in runtimes:
         source = native_root / runtime
         with (source / "runtime.json").open("rb") as stream:
             raw = stream.read(65537)
@@ -207,7 +215,7 @@ def generate(native_root, output_root, abi_path, version, upstream):
         bundles[runtime] = (source, raw, manifest)
     audit = {"schemaVersion": 1, "sdkVersion": version, "nativeVersion": "1.1.0",
              "upstreamCommit": UPSTREAM, "abiManifestSha256": fingerprint,
-             "runtimes": {r: {"manifestSha256": sha256(bundles[r][1])} for r in RUNTIMES}}
+             "runtimes": {r: {"manifestSha256": sha256(bundles[r][1])} for r in runtimes}}
     sources = output_root / "generated-sources/runtime/io/github/izuloom/korda/mxc/internal/loading"
     resources = output_root / "generated-resources/runtime/META-INF/korda-mxc"
     sources.mkdir(parents=True, exist_ok=True)
@@ -235,11 +243,17 @@ def generate(native_root, output_root, abi_path, version, upstream):
         constants.append("    static final String " + field + " = " + quote(audit[key]) + ";")
     constants.append("    static final String SCHEMA_SHA256 = " + quote(schema_hash) + ";")
     constants.append("    static final Map<String, String> MANIFEST_SHA256 = Map.of(")
-    constants.append(",\n".join("        " + quote(r) + ", " + quote(audit["runtimes"][r]["manifestSha256"]) for r in RUNTIMES) + ");")
+    constants.append(",\n".join("        " + quote(r) + ", " + quote(audit["runtimes"][r]["manifestSha256"]) for r in runtimes) + ");")
     constants.append("    static final List<String> REQUIRED_SYMBOLS = List.of(\n" + ",\n".join("        " + quote(s) for s in symbols) + ");")
     constants.append("    static final List<String> TEST_SYMBOLS = List.of(\n" + ",\n".join("        " + quote(s) for s in excluded) + ");")
     constants.append("}")
     (sources / "RuntimeExpectations.java").write_text("\n".join(constants) + "\n", encoding="utf-8")
+    # Maven copies resources incrementally. Remove outputs from the previous
+    # runtime set (including its AOT registrations) before the next lifecycle.
+    for namespace in ("korda-mxc", "native-image/io.github.izuloom.korda/mxc"):
+        previous = output_root / "classes/META-INF" / namespace
+        if previous.is_dir():
+            shutil.rmtree(previous)
     return audit
 
 
@@ -249,8 +263,9 @@ def main():
     parser.add_argument("--output-root", type=Path, default=ROOT / "modules/mxc/target")
     parser.add_argument("--abi-manifest", type=Path, default=Path(os.environ.get("MXC_ABI_MANIFEST", ROOT / "eng/native/native-abi.json")))
     parser.add_argument("--upstream", type=Path, default=Path(os.environ.get("MXC_UPSTREAM_SOURCE", os.environ.get("MXC_SOURCE_DIR", ROOT / "target/native-source/mxc"))))
+    parser.add_argument("--runtime-set", choices=RUNTIME_SETS, default="linux")
     args = parser.parse_args()
-    audit = generate(args.native_root, args.output_root, args.abi_manifest, effective_version(), args.upstream)
+    audit = generate(args.native_root, args.output_root, args.abi_manifest, effective_version(), args.upstream, args.runtime_set)
     print(json.dumps(audit, sort_keys=True))
 
 

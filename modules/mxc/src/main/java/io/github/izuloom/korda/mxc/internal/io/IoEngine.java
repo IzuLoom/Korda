@@ -261,7 +261,7 @@ public final class IoEngine {
     private void pump(Posix posix) throws IOException {
         for (int i = 0; i < 3; i++) {
             long fd = descriptors[i];
-            if (fd < -1 || fd > Integer.MAX_VALUE) throw new IOException("Native stdio descriptor is outside the Linux fd domain");
+            if (fd < -1 || fd > Integer.MAX_VALUE) throw new IOException("Native stdio descriptor is outside the POSIX fd domain");
             if (fd >= 0) posix.configure((int) fd);
             else released[i] = true;
         }
