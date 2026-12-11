@@ -50,12 +50,12 @@ class VerificationTests(unittest.TestCase):
     def test_each_planned_matrix_member_must_finish(self):
         required, skips, codeql = expected_jobs("pull_request", needs(["mxc-foundation", "mxc-ci"]))
         self.assertTrue(codeql)
-        self.assertIn("Check mxc (linux)", required)
+        self.assertIn("Check mxc-ci-linux", required)
         self.assertNotIn("Build mxc / build", required)
         self.assertNotIn("Rehearse mxc release / build", required)
         jobs = [job(name) for name in required]
         verify_jobs(jobs, required, skips, GATE)
-        for name in ("Check mxc (linux)", "security / CodeQL (actions)"):
+        for name in ("Check mxc-ci-linux", "security / CodeQL (actions)"):
             others = [row for row in jobs if row["name"] != name]
             with self.assertRaises(Pending):
                 verify_jobs(others, required, skips, GATE)
@@ -99,7 +99,7 @@ class VerificationTests(unittest.TestCase):
     def test_the_product_job_and_all_of_its_check_requirements_are_mandatory(self):
         groups = needs(["mxc-aot"])
         required, skips, _ = expected_jobs("pull_request", groups)
-        name = "Check mxc (linux)"
+        name = "Check mxc-candidate-linux"
         self.assertIn(name, required)
         with self.assertRaises(Pending):
             verify_jobs([job(value) for value in required if value != name], required, skips, GATE)

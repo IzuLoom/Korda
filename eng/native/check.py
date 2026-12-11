@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -45,6 +46,8 @@ def main() -> int:
         if runtime == MACOS:
             from macho_checks import check_dylib
             check_dylib(rejections, output_root / runtime, abi, fixtures.rejected)
+            subprocess.run([sys.executable, ROOT / "tests/integration/macos/check.py", "--library",
+                            output_root / runtime / "native" / library_name(runtime)], cwd=ROOT, check=True)
         else:
             fixtures.run(rejections, output_root / runtime, runtime, abi)
         fixtures.producer_rejections(ROOT / "target/native-check/rejections", source)
@@ -87,7 +90,7 @@ def main() -> int:
         print("Native build passed on " + runtime + ": real engine, 48 exports, complete notices, exact CycloneDX graph and deterministic output")
         print("Other platforms require separate matching-host execution")
         return 0
-    except (OSError, ValueError, RuntimeError, AssertionError) as error:
+    except (OSError, ValueError, RuntimeError, AssertionError, subprocess.CalledProcessError) as error:
         print("Native build failed: " + str(error), file=sys.stderr)
         return 1
 

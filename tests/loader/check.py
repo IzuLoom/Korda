@@ -19,6 +19,9 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/consumer"))
+from runtime_host import host_runtime, private_temp_root
+
 sys.path.insert(0, str(ROOT / "tests/api"))
 from support import compile_tests, java_tool, run, sdk
 
@@ -63,6 +66,8 @@ def check_readonly(classes, jars, cache):
     # CAP_DAC_OVERRIDE can bypass the fixture's 0500 mode. Retain read/search
     # permissions for the existing classpath and drop only the write bypass.
     # Ordinary users and roots without that capability need no launcher.
+    if platform.system() == "Darwin":
+        return java(classes, jars, "readonly", "IO_ERROR", cache=cache)
     effective = next(line.split()[1] for line in Path("/proc/self/status").read_text().splitlines()
                      if line.startswith("CapEff:"))
     launcher = ["setpriv", "--bounding-set=-dac_override", "--"] if int(effective, 16) & (1 << 1) else []
@@ -216,7 +221,7 @@ def isolated_native_failure(jar, dependency_path, runtime, manifest, classes, di
 def check(jar, classpath, *, aot=True):
     # An external bundle requires non-writable ancestors through the filesystem
     # root. A checkout may be group-writable or under /tmp.
-    with tempfile.TemporaryDirectory(prefix=".korda-loader-", dir=Path.home()) as temporary:
+    with tempfile.TemporaryDirectory(prefix=".korda-loader-", dir=private_temp_root()) as temporary:
         run_suite(jar, classpath, Path(temporary), aot=aot)
 
 
@@ -226,15 +231,17 @@ def run_suite(jar, classpath, private, *, aot):
     jars = [jar, *dependencies]
     classes = DIRECTORY / "classes"
     compile_tests([PROBE, ROOT / "tests/loader/LoaderDefinitions.java", ROOT / "tests/loader/LoaderInterrupted.java"], classpath, classes)
-    cpu = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
-    if cpu not in {"x86_64", "aarch64"}:
-        raise FileNotFoundError("Loader execution requires a matching Linux CPU")
-    runtime = "linux-" + cpu
+    runtime, relative = host_runtime()
+    macos = runtime == "macos-aarch64"
     prefix = "META-INF/korda-mxc/" + runtime + "/"
     with zipfile.ZipFile(jar) as archive:
         original = archive.read(prefix + "runtime.json")
         manifest = json.loads(original)
-        for target in ("linux-x86_64", "linux-aarch64"):
+        families = json.loads(archive.read("META-INF/korda-mxc/expected-runtimes.json"))["runtimes"]
+        required = {runtime} if macos else {"linux-x86_64", "linux-aarch64"}
+        if not required.issubset(families):
+            raise AssertionError("Candidate lacks a required host runtime")
+        for target in families:
             raw = archive.read("META-INF/korda-mxc/" + target + "/runtime.json")
             for entry in json.loads(raw)["files"]:
                 if sha(archive.read("META-INF/korda-mxc/" + target + "/" + entry["path"])) != entry["sha256"]:
@@ -244,7 +251,7 @@ def run_suite(jar, classpath, private, *, aot):
     first = java(classes, jars, "load", cache=cache)
     if "LOADED " + runtime not in first.stdout:
         raise AssertionError("Real runtime was not loaded from its matching packaged family")
-    java(classes, jars, "concurrent", cache=cache)
+    java(classes, jars, "concurrent", cache=private / "concurrent-threads")
     command = [java_tool("java"), "--enable-native-access=ALL-UNNAMED", "-cp",
                os.pathsep.join(map(str, [classes, *jars])), MAIN, "load"]
     race_cache = cache.parent / (cache.name + "-process-race")
@@ -254,6 +261,12 @@ def run_suite(jar, classpath, private, *, aot):
         output, errors = process.communicate(timeout=120)
         if process.returncode or "LOADED " + runtime not in output:
             raise AssertionError("Concurrent initial process load failed: " + output + errors)
+    published = list(race_cache.rglob(Path(relative).name))
+    if len(published) != 1 or sha(published[0].read_bytes()) != next(
+            entry["sha256"] for entry in manifest["files"] if entry["path"] == relative):
+        raise AssertionError("Racing JVMs must publish exactly one verified library")
+    if macos:
+        java(classes, jars, "failure", "UNSUPPORTED_PLATFORM", cache=cache, properties=["-Dos.version=10.0"])
     java(classes, jars, "failure", "NATIVE_ACCESS_DENIED", cache=cache, access=False)
     java(classes, jars, "failure", "UNSUPPORTED_PLATFORM", cache=cache, properties=["-Dos.name=OtherOS"])
     java(classes, jars, "failure", "UNSUPPORTED_PLATFORM", cache=cache, properties=["-Dos.arch=unsupported-cpu"])
@@ -302,13 +315,13 @@ def run_suite(jar, classpath, private, *, aot):
         "missing-family": ({}, (prefix + "runtime.json",), "RUNTIME_NOT_FOUND"),
     }
     with zipfile.ZipFile(jar) as archive:
-        modified = bytearray(archive.read(prefix + "native/libmxc_ffi.so"))
+        modified = bytearray(archive.read(prefix + relative))
     modified[0] ^= 1
     rewritten = json.loads(original)
     for entry in rewritten["files"]:
-        if entry["path"] == "native/libmxc_ffi.so": entry["sha256"] = sha(modified)
-    cases["file-tamper"] = ({prefix + "native/libmxc_ffi.so": modified}, (), "RUNTIME_MISMATCH")
-    cases["rewritten-untrusted-manifest"] = ({prefix + "native/libmxc_ffi.so": modified,
+        if entry["path"] == relative: entry["sha256"] = sha(modified)
+    cases["file-tamper"] = ({prefix + relative: modified}, (), "RUNTIME_MISMATCH")
+    cases["rewritten-untrusted-manifest"] = ({prefix + relative: modified,
         prefix + "runtime.json": json.dumps(rewritten).encode(), "META-INF/korda-mxc/expected-runtimes.json": b"{}"}, (), "RUNTIME_MISMATCH")
     for name, (changes, removed, code) in cases.items():
         output = mutations / (name + ".jar")
@@ -328,7 +341,7 @@ def run_suite(jar, classpath, private, *, aot):
         java(classes, [*jars, shadow], *(["load"] if identical else ["failure", "RUNTIME_MISMATCH"]), cache=cache)
 
     entry = cache / "izuloom/korda-mxc/v1" / manifest["sdkVersion"] / runtime / sha(original)
-    library = entry / "native/libmxc_ffi.so"
+    library = entry / relative
     original_library = library.read_bytes()
     library.chmod(0o600); library.write_bytes(modified); library.chmod(0o400)
     java(classes, jars, "failure", "RUNTIME_MISMATCH", cache=cache)
@@ -344,7 +357,8 @@ def run_suite(jar, classpath, private, *, aot):
     if symlink_cache.is_symlink(): symlink_cache.unlink()
     symlink_cache.symlink_to(cache, target_is_directory=True)
     java(classes, jars, "failure", "RUNTIME_MISMATCH", cache=symlink_cache)
-    fixture_cases = ["control", "missing-symbol", "test-export", "wrong-native-version", "elf-class", "elf-machine"]
+    fixture_cases = [] if macos else ["control", "missing-symbol", "test-export", "wrong-native-version",
+                                     "elf-class", "elf-machine"]
     for case in fixture_cases:
         isolated_native_failure(jar, dependencies, runtime, original, classes, private, case)
 
@@ -358,7 +372,8 @@ def run_suite(jar, classpath, private, *, aot):
              "-m", "korda.mxc.loader.probe/" + MAIN, "failure", "NATIVE_ACCESS_DENIED"], env=environment(cache))
 
     minimum_space = sum(item.stat().st_size + 4096 for item in entry.rglob("*")) + 1024 * 1024
-    noexec = check_noexec(classes, jars, sha(original_library), minimum_space)
+    noexec = ({"status": "linux-only"} if macos else
+              check_noexec(classes, jars, sha(original_library), minimum_space))
     if (noexec["status"] == "blocked" and noexec["category"] == "permission"
             and os.environ.get("MXC_CI_VALIDATION_PROFILE") == "hosted-linux-integration"):
         noexec["status"] = "deferred"
@@ -384,7 +399,8 @@ def run_suite(jar, classpath, private, *, aot):
 
 def main():
     try:
-        run([sys.executable, ROOT / "tests/loader/test_noexec.py"])
+        if platform.system() == "Linux":
+            run([sys.executable, ROOT / "tests/loader/test_noexec.py"])
         jar, classpath = sdk()
         check(jar, classpath)
         return 0

@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 from products import documentation, git, paths
 
 MACHINES = {
+    "macos-aarch64": {"runner": "macos-15", "system": "Darwin", "cpu": "aarch64"},
     # The ordinary package job exercises PTYs with Ubuntu's LXC 6.0.6 complete-write fix.
     "linux": {"runner": "ubuntu-26.04", "system": "Linux"},
     "linux-x86_64": {"runner": "ubuntu-24.04", "system": "Linux", "cpu": "x86_64",
@@ -35,49 +36,49 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                     'dependencies': [],
                     'java': True,
                     'graalvm': False,
-                    'machines': ['linux'],
+                    'machines': ['linux', 'macos-aarch64'],
                     'backends': [],
                     'same_main_jar': False},
  'mxc-ci': {'driver': None,
             'dependencies': ['mxc-foundation'],
             'java': False,
             'graalvm': False,
-            'machines': ['linux'],
+            'machines': ['linux', 'macos-aarch64'],
             'backends': [],
             'same_main_jar': False},
  'mxc-abi-generator': {'driver': 'tests/abi/check.py',
                        'dependencies': ['mxc-native-build', 'mxc-ci', 'mxc-foundation'],
                        'java': True,
                        'graalvm': False,
-                       'machines': ['linux-x86_64', 'linux-aarch64'],
+                       'machines': ['linux-x86_64', 'linux-aarch64', 'macos-aarch64'],
                        'backends': [],
                        'same_main_jar': False},
  'mxc-native-build': {'driver': 'eng/native/check.py',
                       'dependencies': ['mxc-ci', 'mxc-foundation'],
                       'java': True,
                       'graalvm': False,
-                      'machines': ['linux-x86_64', 'linux-aarch64'],
+                      'machines': ['linux-x86_64', 'linux-aarch64', 'macos-aarch64'],
                       'backends': [],
                       'same_main_jar': False},
  'mxc-loader': {'driver': 'tests/loader/check.py',
                 'dependencies': ['mxc-native-build', 'mxc-abi-generator', 'mxc-ci', 'mxc-foundation'],
                 'java': True,
                 'graalvm': True,
-                'machines': ['linux-x86_64', 'linux-aarch64'],
+                'machines': ['linux-x86_64', 'linux-aarch64', 'macos-aarch64'],
                 'backends': [],
                 'same_main_jar': False},
  'mxc-schema': {'driver': 'tests/schema/check.py',
                 'dependencies': ['mxc-ci', 'mxc-foundation'],
                 'java': True,
                 'graalvm': True,
-                'machines': ['linux'],
+                'machines': ['linux', 'macos-aarch64'],
                 'backends': [],
                 'same_main_jar': False},
  'mxc-api': {'driver': 'tests/api/check.py',
              'dependencies': ['mxc-schema', 'mxc-ci', 'mxc-foundation'],
              'java': True,
              'graalvm': False,
-             'machines': ['linux'],
+             'machines': ['linux', 'macos-aarch64'],
              'backends': [],
              'same_main_jar': False},
  'mxc-errors': {'driver': 'tests/errors/check.py',
@@ -198,7 +199,7 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                    'dependencies': ['mxc-api', 'mxc-schema', 'mxc-dev', 'mxc-ci', 'mxc-foundation'],
                    'java': True,
                    'graalvm': False,
-                   'machines': ['linux'],
+                   'machines': ['linux', 'macos-aarch64'],
                    'backends': [],
                    'same_main_jar': False},
  'mxc-jvm-tests': {'driver': 'tests/integration/jvm/check.py',
@@ -254,7 +255,7 @@ CHECKS = {'mxc-foundation': {'driver': 'eng/build/check.py',
                                     'mxc-foundation'],
                    'java': True,
                    'graalvm': True,
-                   'machines': ['linux'],
+                   'machines': ['linux', 'macos-aarch64'],
                    'backends': [],
                    'same_main_jar': False},
  'mxc-compatibility': {'driver': 'tests/compatibility/check.py',
@@ -362,6 +363,11 @@ PATH_RULES = [('pom.xml', ['mxc-foundation']),
  ('tests/consumer/check.py', ['mxc-consumers']),
  ('tests/jvm/', ['mxc-jvm-tests']),
  ('tests/integration/jvm/', ['mxc-jvm-tests']),
+ ('tests/abi/metadata.py', ['mxc-native-build']),
+ ('tests/integration/parity/upstream.py', ['mxc-native-build']),
+ ('tests/io/posix_probe.c', ['mxc-native-build']),
+ ('tests/consumer/runtime_host.py', ['mxc-loader', 'mxc-consumers', 'mxc-packaging', 'mxc-aot']),
+ ('tests/integration/macos/', ['mxc-native-build']),
  ('tests/integration/linux/', ['mxc-linux-tests']),
  ('tests/integration/parity/', ['mxc-linux-tests']),
  ('tests/security/', ['mxc-security-tests']),
@@ -476,21 +482,36 @@ def read_registry(revision):
 def lanes_for(names, checks=None, machines=None):
     checks = CHECKS if checks is None else checks
     machines = MACHINES if machines is None else machines
-    return [
-        {"check": name, "machine": "linux", "runner": machines["linux"]["runner"],
-         "java": checks[name]["java"], "graalvm": checks[name]["graalvm"],
-         "backends": checks[name].get("backends", []), "same_main_jar": checks[name].get("same_main_jar", False)}
-        for name in sorted(set(names))
-    ]
+    lanes = []
+    for name in sorted(set(names)):
+        spec = checks[name]
+        profiles = ["linux"]
+        if "macos-aarch64" in spec["machines"]:
+            profiles.append("macos-aarch64")
+        for machine in profiles:
+            lanes.append({"check": name, "machine": machine, "runner": machines[machine]["runner"],
+                          "java": spec["java"],
+                          "graalvm": spec["graalvm"], "backends": spec.get("backends", []),
+                          "same_main_jar": spec.get("same_main_jar", False)})
+    return lanes
 
 
 def product_jobs(lanes):
-    """The SDK owns one Maven package. Run its selected drivers on the same host."""
-    if not lanes:
-        return []
-    return [{"product": "mxc", "runner": lanes[0]["runner"],
-             "java": any(lane["java"] for lane in lanes),
-             "graalvm": any(lane["graalvm"] for lane in lanes)}]
+    """Group only checks that need the same locally produced artifacts."""
+    jobs = {}
+    for lane in lanes:
+        name, machine = lane["check"], lane["machine"]
+        source_check = name in BOOTSTRAP_CHECKS or name == "mxc-schema"
+        component = name if source_check else "mxc-candidate"
+        key = component + "-" + machine
+        if key not in jobs:
+            jobs[key] = {"product": "mxc", "id": key, "machine": machine, "runner": lane["runner"],
+                         "checks": [], "java": False, "graalvm": False}
+        job = jobs[key]
+        job["checks"].append(name)
+        job["java"] |= lane["java"]
+        job["graalvm"] |= lane["graalvm"]
+    return list(jobs.values())
 
 
 def classify(changed, checks, rules):
@@ -620,9 +641,9 @@ def jobs_for(event, lanes, languages):
     else:
         skips.append("security / Dependency review")
     if lanes:
-        required.extend(f"Check {job['product']} (linux)" for job in product_jobs(lanes))
+        required.extend(f"Check {job['id']}" for job in product_jobs(lanes))
     else:
-        skips.append("Check ${{ matrix.product }} (linux)")
+        skips.append("Check ${{ matrix.id }}")
     if languages:
         required.extend(f"security / CodeQL ({language})" for language in languages)
     else:

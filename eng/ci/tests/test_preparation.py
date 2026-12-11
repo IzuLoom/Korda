@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 CI = Path(__file__).resolve().parents[1]
@@ -46,7 +47,8 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(installed, {"libssl-dev": {"version": "3.5.5-1ubuntu3.8", "architectureVariant": "amd64v3"},
                                      "worker-tools": {"version": "1.4", "architectureVariant": None}})
 
-    def test_apt_reads_its_copy_outside_the_private_checkout(self):
+    @patch("prepare.pwd.getpwnam", return_value=SimpleNamespace(pw_gid=65534))
+    def test_apt_reads_its_copy_outside_the_private_checkout(self, _account):
         with tempfile.TemporaryDirectory() as temp, patch.object(prepare, "run") as run:
             checkout = Path(temp)
             checkout.chmod(0o700)
@@ -68,7 +70,8 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(run.call_args_list[0].args[0], ["sudo", "-n", "chgrp", "--", group, root, copy, lists])
             self.assertEqual(run.call_args.args[0], ["sudo", "-n", "rm", "-rf", "--", lists])
 
-    def test_missing_foreign_index_stops_before_install(self):
+    @patch("prepare.pwd.getpwnam", return_value=SimpleNamespace(pw_gid=65534))
+    def test_missing_foreign_index_stops_before_install(self, _account):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(prepare.platform, "freedesktop_os_release", return_value={"ID": "ubuntu", "VERSION_CODENAME": "resolute"}), \
                 patch.object(prepare, "installed_versions", return_value={"libssl-dev": {"version": "3.5.5"}}), \
@@ -163,7 +166,7 @@ class PreparationTests(unittest.TestCase):
                 patch("checks.prerequisites", side_effect=prerequisite), \
                 patch("prepare.prepare", side_effect=provision), \
                 patch("checks.subprocess.run", side_effect=driver):
-            self.assertEqual(0, checks.execute("mxc-foundation", prepare_inputs=True, install_system=True))
+            self.assertEqual(0, checks.execute("mxc-foundation", machine="linux", prepare_inputs=True, install_system=True))
         self.assertEqual(["host", "prepare", "tools", "driver"], order)
 
     def test_download_or_build_failure_is_not_an_environment_skip(self):
@@ -179,7 +182,7 @@ class PreparationTests(unittest.TestCase):
         with patch("checks.command_for", return_value=["controlled-driver"]), \
                 patch("checks.prerequisites", return_value={}), patch("prepare.prepare", side_effect=PermissionError("package-manager privileges absent")), \
                 patch("checks.subprocess.run") as driver, contextlib.redirect_stderr(io.StringIO()) as output:
-            self.assertEqual(2, checks.execute("mxc-foundation", prepare_inputs=True, install_system=True))
+            self.assertEqual(2, checks.execute("mxc-foundation", machine="linux", prepare_inputs=True, install_system=True))
             self.assertIn("BLOCKED", output.getvalue())
         driver.assert_not_called()
 
@@ -192,7 +195,8 @@ class PreparationTests(unittest.TestCase):
             self.assertIn("matching CPU", output.getvalue())
         provision.assert_not_called()
 
-    def test_cli_setup_is_explicit_and_does_not_change_named_selection(self):
+    @patch("run.platform.system", return_value="Linux")
+    def test_cli_setup_is_explicit_and_does_not_change_named_selection(self, _system):
         with patch.object(sys, "argv", ["run.py", "--check", "mxc-ci", "--prepare", "--install-system"]), \
                 patch("run.execute", return_value=0) as execute:
             self.assertEqual(0, run.main())

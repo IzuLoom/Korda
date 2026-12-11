@@ -75,7 +75,7 @@ public final class LoaderProbe {
         if (mode.equals("external")) {
             try (Mxc client = Mxc.create(ClientOptions.builder().runtimeDirectory(Path.of(arguments[1])).build())) {
                 inspect(client.runtimeInfo());
-                if (!client.runtimeInfo().libraryPath().equals(Path.of(arguments[1]).resolve("native/libmxc_ffi.so")))
+                if (!client.runtimeInfo().libraryPath().equals(Path.of(arguments[1]).resolve("native").resolve(System.mapLibraryName("mxc_ffi"))))
                     throw new AssertionError("External runtime was not loaded in place");
             }
             return;

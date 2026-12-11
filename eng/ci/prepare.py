@@ -222,7 +222,7 @@ def hosted_backend_blockers(requested, lxc_blocker=None):
     return blockers
 
 
-def rust(tool_root, downloads, host):
+def rust(tool_root, downloads, host, targets):
     version = PINS["rustVersion"]
     manifest = download("https://static.rust-lang.org/dist/channel-rust-" + version + ".toml",
                         RUST_MANIFEST_SHA256, downloads / ("channel-rust-" + version + ".toml"))
@@ -230,7 +230,7 @@ def rust(tool_root, downloads, host):
     if not description["pkg"]["rust"]["version"].startswith(version + " "):
         raise ValueError("Pinned Rust manifest version differs from the product compiler pin")
     prefix = tool_root / ("rust-" + version)
-    packages = [("rustc", host), ("cargo", host)] + [("rust-std", target) for target in PINS["targets"].values()]
+    packages = [("rustc", host), ("cargo", host)] + [("rust-std", target) for target in targets]
     receipts = {}
     for name, target in packages:
         entry = description["pkg"][name]["target"][target]
@@ -244,7 +244,7 @@ def rust(tool_root, downloads, host):
     observed = command([str(prefix / "bin/rustc"), "--version", "--verbose"])
     if observed.splitlines()[0].split()[1] != version or "host: " + host not in observed:
         raise RuntimeError("Installed Rust compiler does not match the pinned version and actual host")
-    for target in PINS["targets"].values():
+    for target in targets:
         if not any((prefix / "lib/rustlib" / target / "lib").glob("libstd-*.rlib")):
             raise FileNotFoundError("Pinned Rust target standard library is incomplete: " + target)
     return prefix, {"manifestSha256": RUST_MANIFEST_SHA256, "archives": receipts,
@@ -401,24 +401,33 @@ def prepare(*, check=None, install_system=False, tool_root=None, source=None, cy
     if check in {"mxc-ci", "mxc-foundation"}:
         return {}
     load_native_inputs()
-    needs_abi = check != "mxc-native-build"
+    needs_abi = check not in {"mxc-native-build", "mxc-schema"}
     abi_tools = json.loads((ROOT / "eng/generate/abi/tools.json").read_text()) if needs_abi else None
-    if platform.system() != "Linux" or platform.machine() not in ARCHES:
-        raise RuntimeError("MXC tool provisioning requires an actual supported Linux build CPU")
     host_cpu = platform.machine()
+    darwin = platform.system() == "Darwin" and host_cpu == "arm64"
+    if darwin:
+        host_target = PINS["targets"]["macos-aarch64"]
+        targets = [host_target]
+    elif platform.system() == "Linux" and host_cpu in ARCHES:
+        host_target = ARCHES[host_cpu][1]
+        targets = [target for runtime, target in PINS["targets"].items() if runtime.startswith("linux-")]
+    else:
+        raise RuntimeError("MXC tool provisioning requires a supported native execution host")
     tool_root = Path(tool_root or ROOT / "target/ci-tools").resolve()
     tool_root.mkdir(parents=True, exist_ok=True)
     downloads = tool_root / "downloads"
-    receipt = {"hostCpu": host_cpu, "distribution": platform.freedesktop_os_release(),
+    receipt = {"hostCpu": host_cpu, "distribution": platform.mac_ver()[0] if darwin else platform.freedesktop_os_release(),
                "hostCapabilitiesGranted": False, "status": "preparing"}
     try:
-        if install_system:
-            receipt["systemPackages"] = system_packages(tool_root, host_cpu)
+        if install_system and not darwin:
+            if check == "mxc-schema":
+                if not installed_versions(["python3-venv"], ARCHES[host_cpu][0]):
+                    privilege = [] if os.geteuid() == 0 else ["sudo", "-n"]
+                    run([*privilege, "apt-get", "update"], attempts=2)
+                    run([*privilege, "apt-get", "-y", "--no-install-recommends", "--no-remove", "install", "python3-venv"])
+            else:
+                receipt["systemPackages"] = system_packages(tool_root, host_cpu)
         environment = dict(os.environ)
-        compiler, receipt["rust"] = rust(tool_root, downloads, ARCHES[host_cpu][1])
-        environment["PATH"] = str(compiler / "bin") + os.pathsep + environment["PATH"]
-        environment["CARGO_HOME"] = str(Path(environment.get("CARGO_HOME", tool_root / "cargo-home")).resolve())
-        environment["CARGO_BUILD_JOBS"] = str(min(8, max(1, len(os.sched_getaffinity(0)))))
         source = Path(source or environment.get("MXC_SOURCE_DIR", ROOT / "target/native-source/mxc")).resolve()
         if not source.exists():
             # CI fetches only the fixed commit. Local connected work passes its
@@ -437,15 +446,35 @@ def prepare(*, check=None, install_system=False, tool_root=None, source=None, cy
                         shutil.rmtree(source)
                     time.sleep(attempt + 1)
         receipt["upstream"] = verify_source(source)
+        environment.update(MXC_SOURCE_DIR=str(source), MXC_UPSTREAM_SOURCE=str(source))
+        # A venv keeps the fixed schema validator independent of the host Python.
+        python_root = tool_root / "python"
+        if not (python_root / "bin/python").is_file():
+            run([sys.executable, "-m", "venv", python_root])
+        run([python_root / "bin/python", "-m", "pip", "install", "--disable-pip-version-check", "--requirement", ROOT / "eng/native/requirements.txt"], attempts=3)
+        environment["PATH"] = str(python_root / "bin") + os.pathsep + environment["PATH"]
+        # Existing task drivers use their interpreter for imports. Expose only
+        # this explicit venv's pinned third-party packages to that interpreter.
+        site = command([str(python_root / "bin/python"), "-c", "import site; print(site.getsitepackages()[0])"]).strip()
+        environment["PYTHONPATH"] = site + (os.pathsep + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else "")
+        receipt["pythonPackages"] = command([str(python_root / "bin/python"), "-m", "pip", "freeze"]).splitlines()
+        if check == "mxc-schema":
+            receipt["status"] = "prepared"
+            return {key: value for key, value in environment.items() if os.environ.get(key) != value}
+        compiler, receipt["rust"] = rust(tool_root, downloads, host_target, targets)
+        environment["PATH"] = str(compiler / "bin") + os.pathsep + environment["PATH"]
+        environment["CARGO_HOME"] = str(Path(environment.get("CARGO_HOME", tool_root / "cargo-home")).resolve())
+        environment["CARGO_BUILD_JOBS"] = str(min(8, os.cpu_count() or 1)) if darwin else str(min(8, len(os.sched_getaffinity(0))))
         cyclone_source = Path(cyclone_source or environment.get("MXC_CYCLONEDX_SOURCE", ROOT / "target/native-source/cyclonedx")).resolve()
         receipt["cyclonedxLockSha256"] = tool_source(cyclone_source)
-        environment.update({"MXC_SOURCE_DIR": str(source), "MXC_UPSTREAM_SOURCE": str(source),
-                            "MXC_CYCLONEDX_SOURCE": str(cyclone_source),
+        environment.update({"MXC_CYCLONEDX_SOURCE": str(cyclone_source),
                             "MXC_CYCLONEDX_TARGET_DIR": str(tool_root / "cyclonedx-target")})
-        for target in PINS["targets"].values():
-            run([compiler / "bin/cargo", "fetch", "--locked", "--manifest-path", source / "src/ffi/mxc_ffi/Cargo.toml", "--target", target],
-                environment=environment, attempts=3)
-        run([compiler / "bin/cargo", "fetch", "--locked", "--manifest-path", cyclone_source / "Cargo.toml", "--target", ARCHES[host_cpu][1]],
+        for target in targets:
+            # Darwin SBOM generation reads offline metadata for the full upstream workspace.
+            restriction = [] if darwin else ["--target", target]
+            run([compiler / "bin/cargo", "fetch", "--locked", "--manifest-path",
+                 source / "src/Cargo.toml", *restriction], environment=environment, attempts=3)
+        run([compiler / "bin/cargo", "fetch", "--locked", "--manifest-path", cyclone_source / "Cargo.toml", "--target", host_target],
             environment=environment, attempts=3)
         if receipt["upstream"] != verify_source(source) or receipt["cyclonedxLockSha256"] != tool_source(cyclone_source):
             raise AssertionError("Dependency provisioning changed pinned source or lock bytes")
@@ -460,44 +489,37 @@ def prepare(*, check=None, install_system=False, tool_root=None, source=None, cy
             environment["CBINDGEN"] = str(cbindgen)
             receipt["cbindgenSha256"] = sha256(cbindgen)
             extractor = abi_tools["jextract"]
+            if darwin:
+                extractor = extractor["macos-aarch64"]
             archive = download(extractor["url"], extractor["sha256"], downloads / "jextract.tar.gz")
             extract_root = tool_root / "jextract-25"
             if not (extract_root / "bin/jextract").is_file():
                 with archive_directory(archive, tool_root) as expanded:
                     shutil.copytree(expanded, extract_root, dirs_exist_ok=True, symlinks=True)
             environment.update({"JEXTRACT": str(extract_root / "bin/jextract"), "JEXTRACT_ARCHIVE": str(archive)})
-        # A venv keeps the fixed schema validator independent of the host Python.
-        python_root = tool_root / "python"
-        if not (python_root / "bin/python").is_file():
-            run([sys.executable, "-m", "venv", python_root])
-        run([python_root / "bin/python", "-m", "pip", "install", "--disable-pip-version-check", "--requirement", ROOT / "eng/native/requirements.txt"], attempts=3)
-        environment["PATH"] = str(python_root / "bin") + os.pathsep + environment["PATH"]
-        # Existing task drivers use their interpreter for imports. Expose only
-        # this explicit venv's pinned third-party packages to that interpreter.
-        site = command([str(python_root / "bin/python"), "-c", "import site; print(site.getsitepackages()[0])"]).strip()
-        environment["PYTHONPATH"] = site + (os.pathsep + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else "")
-        receipt["pythonPackages"] = command([str(python_root / "bin/python"), "-m", "pip", "freeze"]).splitlines()
-        other_cpu = "aarch64" if host_cpu == "x86_64" else "x86_64"
-        other_arch, other_target, other_gnu = ARCHES[other_cpu]
-        linker_key = "CARGO_TARGET_" + other_target.replace("-", "_").upper() + "_LINKER"
-        linker = environment.get(linker_key) or shutil.which(other_gnu + "-gcc", path=environment["PATH"])
-        pkgconfig_key = "PKG_CONFIG_LIBDIR_" + other_target.replace("-", "_")
-        pkgconfig = environment.get(pkgconfig_key, str(Path("/usr/lib") / other_gnu / "pkgconfig"))
-        if linker is None or not any((Path(directory) / "openssl.pc").is_file() for directory in pkgconfig.split(os.pathsep)):
-            raise FileNotFoundError("Both-family construction needs the " + other_target + " linker and target OpenSSL development package; use normal system-package provisioning")
-        environment[linker_key] = linker
-        environment["CC_" + other_target.replace("-", "_")] = linker
-        environment["PKG_CONFIG_ALLOW_CROSS"] = "1"
-        environment[pkgconfig_key] = pkgconfig
-        receipt["crossCompiler"] = command([linker, "--version"]).splitlines()[0]
-        receipt["crossArchitecture"] = other_arch
+        if not darwin:
+            other_cpu = "aarch64" if host_cpu == "x86_64" else "x86_64"
+            other_arch, other_target, other_gnu = ARCHES[other_cpu]
+            linker_key = "CARGO_TARGET_" + other_target.replace("-", "_").upper() + "_LINKER"
+            linker = environment.get(linker_key) or shutil.which(other_gnu + "-gcc", path=environment["PATH"])
+            pkgconfig_key = "PKG_CONFIG_LIBDIR_" + other_target.replace("-", "_")
+            pkgconfig = environment.get(pkgconfig_key, str(Path("/usr/lib") / other_gnu / "pkgconfig"))
+            if linker is None or not any((Path(directory) / "openssl.pc").is_file() for directory in pkgconfig.split(os.pathsep)):
+                raise FileNotFoundError("Both-family construction needs the " + other_target + " linker and target OpenSSL development package; use normal system-package provisioning")
+            environment[linker_key] = linker
+            environment["CC_" + other_target.replace("-", "_")] = linker
+            environment["PKG_CONFIG_ALLOW_CROSS"] = "1"
+            environment[pkgconfig_key] = pkgconfig
+            receipt["crossCompiler"] = command([linker, "--version"]).splitlines()[0]
+            receipt["crossArchitecture"] = other_arch
         if needs_abi:
             probe = tool_root / "abi-tool-probe"
             run([sys.executable, ROOT / "eng/generate/abi/generate.py", "--source", source,
                  "--output", probe / "generated", "--native-output", probe / "native"], environment=environment)
             receipt["jextractProbe"] = json.loads((probe / "native/descriptors.json").read_text())
-            receipt["jextractExecution"] = "native x86_64" if host_cpu == "x86_64" else "explicit qemu-x86_64 user-mode build tool only"
-            if host_cpu == "aarch64":
+            receipt["jextractExecution"] = "native " + host_cpu
+            if not darwin and host_cpu == "aarch64":
+                receipt["jextractExecution"] = "explicit qemu-x86_64 user-mode build tool only"
                 receipt["jextractEmulatorVersion"] = command(["qemu-x86_64", "--version"]).strip()
         receipt["status"] = "prepared"
         return {key: value for key, value in environment.items() if os.environ.get(key) != value}

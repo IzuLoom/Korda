@@ -95,8 +95,8 @@ def maven(*arguments: str | Path) -> str:
 
 
 def toolchain() -> Path:
-    if platform.system() != "Linux":
-        raise PrerequisiteMissing("This acceptance lane requires Linux")
+    if platform.system() != "Linux" and (platform.system(), platform.machine()) != ("Darwin", "arm64"):
+        raise PrerequisiteMissing("This acceptance lane requires Linux or Apple silicon macOS")
     java_home = os.environ.get("JAVA_HOME")
     java = Path(java_home) / "bin/java" if java_home else Path(shutil.which("java") or "")
     if not java.is_file():

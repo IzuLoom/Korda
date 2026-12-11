@@ -33,7 +33,7 @@ jobs:
         run: python3 eng/ci/run.py --github-event --list
 
   checks:
-    name: Check ${{ matrix.product }} (linux)
+    name: Check ${{ matrix.id }}
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).product_jobs[0] != null
     strategy:
@@ -49,6 +49,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: matrix.machine == 'macos-aarch64'
+        with:
+          python-version: '3.12'
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: matrix.java
         with:
@@ -70,8 +74,8 @@ jobs:
           github-token: ${{ github.token }}
       - name: Execute the selected product checks
         env:
-          PRODUCT: ${{ matrix.product }}
-        run: python3 eng/ci/run.py --github-event --product "$PRODUCT" --prepare --install-system
+          JOB: ${{ matrix.id }}
+        run: python3 eng/ci/run.py --github-event --job "$JOB" --prepare --install-system
 
   security:
     needs: plan
