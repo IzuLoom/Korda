@@ -1,10 +1,6 @@
 # Linux MXC implementation review
 
-**Decision pending.** The core SDK, independent JVM tests and Linux parity
-tests have merged into `mxc`. The frozen source, security, performance and
-compatibility evidence still require final independent review. The maintained
-record covers all 29 registered commands and preserves outstanding findings
-and their retest conditions. [Review record](mxc-implementation.json)
+**Decision pending.** The register covers all 29 commands. Product review still requires a frozen integration commit, matching candidate bytes and independent disposition of the outstanding findings. [Review record](mxc-implementation.json)
 
 The immutable public API, schema and ABI baseline is
 [`810366750845a5e3d43cb3369f6d53475ff4552a`](https://github.com/IzuLoom/Korda-Design/tree/810366750845a5e3d43cb3369f6d53475ff4552a).
@@ -70,6 +66,20 @@ profile on each VM. Each of the six combinations also passed 18 lifecycle
 refusal pairs. The UID 1000 registered command returned 2 with four completed
 lanes and the two specific root prerequisites. A UID 0 run completed the two
 privileged-LXC lanes. [Linux parity PR](https://github.com/IzuLoom/Korda/pull/25) · [Merge CI](https://github.com/IzuLoom/Korda/actions/runs/48624564139)
+
+On Debian 13 x86_64, glibc 2.41, the 18 registered component commands at `72a8ff9d48378fe3fbf585b8710ed40e445f560b` returned ten 0 results and eight status-2 privileged-LXC prerequisites under UID 1000. The associated AOT candidate ran 13 suites under UID 0. Five published backend and PTY examples exercised Bubblewrap with classpath and JPMS consumers. [Plan handoff](https://github.com/IzuLoom/Korda-Plan/blob/aad965c2898ecc4848146b0176895b38510ee20a/ledger/evidence/batches/Korda-Mxc-01/handoff.md)
+
+Security merged in `7e09484e7e33791be1cef8f34c1cb732fa335e83`. Both local identities ran the reviewed `291e542db7d1984f192ba7f41a379226376bae30` tree. Four ordinary-UID and two root-UID scoped JVM/Native Image modes passed, including the backend-failure controls. The registered receipts retain five stronger unobserved behaviors. [PR #26](https://github.com/IzuLoom/Korda/pull/26), [PR checks](https://github.com/IzuLoom/Korda/actions/runs/48636877066) and [merge checks](https://github.com/IzuLoom/Korda/actions/runs/48643319798).
+
+C07 group 2 has actual coverage of path spelling, a fixed in-volume alias, read-only and writable mounts, and document replacement inside a granted directory. Those observations leave the driver's three stronger path-change and traversal cases open. Group 3 records that Bubblewrap and privileged LXC refuse both permissive ingress fields with native status 12 and restore the applicable control with status 0. Packet filtering lacks a matching permitted-traffic control. Unprivileged LXC records its network-policy privilege prerequisite.
+
+C04 describes a limitation on LXC root/init descendant containment. On source `842bc4c0645f0089c7655e7d13c71c7bafecf95f` and this same JAR, two subordinate-ID LXC SDK modes and their matched native controls observed a guest-root workload distinct from guest PID 1 in the same PID namespace. This supports the group 6 limitation disclosure. Stronger descendant enforcement remains unobserved. [Security task](https://github.com/IzuLoom/Korda-Plan/blob/8e85b9db26627b55f848b61522680a04bfce6f79/docs/mxc/tasks/MXC-SECURITY-TESTS.md#L37), [C04](https://github.com/IzuLoom/Korda-Design/blob/302002758edd3a49a0dff7180820f0382f74d96f/docs/mxc/contracts/MXC-C04-schema-security-linux.md#L253) and [C07](https://github.com/IzuLoom/Korda-Design/blob/302002758edd3a49a0dff7180820f0382f74d96f/docs/mxc/contracts/MXC-C07-testing-product-ci.md#L79).
+
+Compatibility merged in `509219314095591a8ce01f6c94e4338c65a8786c`. The six measured axes belong to `a117da71`. The synchronized `9f61be80` passed source-bound ABI verification and reproduced its commit-stamped Maven SBOM twice. Both its PR and merge CI passed. [PR #24](https://github.com/IzuLoom/Korda/pull/24), [PR checks](https://github.com/IzuLoom/Korda/actions/runs/48644344738) and [merge checks](https://github.com/IzuLoom/Korda/actions/runs/48663093378).
+
+Performance merged in `c94ab8fa42a76e3c8d18e167b80ef51c135910aa`. Merge CI is pending. At `a545310a91c051a61d7ab9d34330223020db309f` the same 0.2.0 JAR completed C07 on bubblewrap, lxc-privileged, lxc-unprivileged, with 95 series and 26,780 observations per completed local cohort. The three local cohorts contain 285 series and 80,340 observations in total. The host sampler has a recorded gap during Bubblewrap. The workload driver completed and its raw samples were independently checked. Combined receipt SHA-256 ff1f117a175b06fd4a9d954618be245f9b38e054e0a6819a5715c0f6238bbe20. Hosted UID 1001 measured Bubblewrap and unprivileged LXC. It recorded the privileged-LXC requirement. [PR #28](https://github.com/IzuLoom/Korda/pull/28), [PR checks](https://github.com/IzuLoom/Korda/actions/runs/48626079735) and [merge checks](https://github.com/IzuLoom/Korda/actions/runs/48683595620).
+
+The measured summaries record `no_frozen_baseline`. A first production baseline can be frozen by full product commit after the complete measured cohorts and other applicable controls are verified. Future same-host comparisons investigate reproducible p95/throughput regressions exceeding 20% across three runs. [Performance task](https://github.com/IzuLoom/Korda-Plan/blob/8e85b9db26627b55f848b61522680a04bfce6f79/docs/mxc/tasks/MXC-PERFORMANCE.md#L55) and [C07](https://github.com/IzuLoom/Korda-Design/blob/302002758edd3a49a0dff7180820f0382f74d96f/docs/mxc/contracts/MXC-C07-testing-product-ci.md#L140).
 
 ## Historical heap and IO findings
 
