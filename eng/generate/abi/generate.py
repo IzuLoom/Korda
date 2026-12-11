@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "eng/native"))
@@ -278,6 +279,36 @@ def descriptors(abi: dict) -> dict:
             "foreign": {"downcalls": [unique[key] for key in sorted(unique)]}}
 
 
+def extract_java(extractor: list[str], options: list[str], header: Path, raw: Path, runtime: str) -> None:
+    if runtime != WINDOWS:
+        if raw.exists():
+            shutil.rmtree(raw)
+        command([*extractor, "--output", str(raw), *options, str(header)])
+        return
+
+    # jextract creates a temporary precompiled header while libclang reparses
+    # macros. After a Windows reparse crash, start one fresh process with its
+    # own temporary state and publish only a completed extraction.
+    crash = {"libclang: crash detected during reparsing",
+             "fatal: Unexpected exception java.lang.IllegalStateException: Re-parsing failed: Crashed occurred"}
+    for attempt in range(2):
+        with tempfile.TemporaryDirectory(prefix=".jextract-", dir=raw.parent) as temporary:
+            staged = Path(temporary) / "raw"
+            environment = dict(os.environ, TEMP=temporary, TMP=temporary, TMPDIR=temporary)
+            launcher = [extractor[0], "-Djava.io.tmpdir=" + temporary, *extractor[1:]]
+            try:
+                command([*launcher, "--output", str(staged), *options, str(header)], env=environment)
+            except RuntimeError as error:
+                if attempt or not crash.issubset(str(error).splitlines()):
+                    raise
+                print("Windows libclang macro reparse crashed. Retrying jextract once in a fresh process.", file=sys.stderr)
+                continue
+            if raw.exists():
+                shutil.rmtree(raw)
+            staged.replace(raw)
+            return
+
+
 def generate(source: Path, output: Path, native_output: Path) -> dict:
     provenance = verify_source(source)
     abi, fingerprint = canonical_abi(ABI)
@@ -314,12 +345,10 @@ def generate(source: Path, output: Path, native_output: Path) -> dict:
     preprocessed = preprocess(header, windows=runtime == WINDOWS)
     reconcile(header.read_text(encoding="utf-8"), preprocessed, abi, windows=runtime == WINDOWS)
     raw = native_output / "jextract-raw"
-    if raw.exists():
-        shutil.rmtree(raw)
     # The portable classes expose the union of reviewed declarations. Windows
     # probes are only looked up by the runtime on Windows.
-    args = [*extractor, "--output", str(raw), "--target-package", PACKAGE, "--header-class-name", "MxcAbi",
-            "--define-macro", "MXC_WINDOWS=1"]
+    options = ["--target-package", PACKAGE, "--header-class-name", "MxcAbi",
+               "--define-macro", "MXC_WINDOWS=1"]
     functions = runtime_functions(abi, windows=True)
     for entry in abi["entries"]:
         option = None
@@ -332,8 +361,8 @@ def generate(source: Path, output: Path, native_output: Path) -> dict:
         elif entry["kind"] == "callback":
             option = "--include-typedef"
         if option:
-            args.extend([option, entry["id"]])
-    command(args + [str(header)])
+            options.extend([option, entry["id"]])
+    extract_java(extractor, options, header, raw, runtime)
     raw_sources = {p.name: p.read_text(encoding="utf-8") for p in (raw / PACKAGE.replace(".", "/")).glob("*.java")}
     normalized = normalize(raw_sources, abi)
     destination = output / PACKAGE.replace(".", "/")

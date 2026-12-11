@@ -2,13 +2,16 @@
 """Run deterministic generator, native layout and real-MXC FFM conformance."""
 from __future__ import annotations
 
-import importlib.util
 import copy
+from contextlib import redirect_stderr
+import importlib.util
+from io import StringIO
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "eng/native"))
@@ -26,6 +29,53 @@ from eng.build.commands import java_tool, native_executable
 SPEC = importlib.util.spec_from_file_location("abi_generator", ROOT / "eng/generate/abi/generate.py")
 GEN = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GEN)
+
+
+def windows_extractor_recovery(output: Path) -> None:
+    crash = ("Command failed (5)\nlibclang: crash detected during reparsing\n"
+             "fatal: Unexpected exception java.lang.IllegalStateException: Re-parsing failed: Crashed occurred\n")
+    ordinary = "Command failed (5)\nlibclang: crash detected during reparsing\nerror: invalid declaration\n"
+    for name, failures, expected_error in (
+        ("recover", [crash], None),
+        ("repeated", [crash, crash], crash),
+        ("unrelated", [ordinary], ordinary),
+    ):
+        work = output / name
+        work.mkdir(parents=True, exist_ok=True)
+        raw = work / "jextract-raw"
+        raw.mkdir(exist_ok=True)
+        original = raw / "previous"
+        original.write_text("previous")
+        calls = []
+
+        def extract(args, *, env):
+            temporary = Path(env["TEMP"])
+            staged = Path(args[args.index("--output") + 1])
+            if not (str(temporary) == env["TMP"] == env["TMPDIR"]
+                    and args[1] == "-Djava.io.tmpdir=" + str(temporary)
+                    and staged.parent == temporary and temporary.parent == work):
+                raise AssertionError("Extractor did not receive its own writable directory")
+            calls.append(temporary)
+            staged.mkdir()
+            if len(calls) <= len(failures):
+                (staged / "incomplete").write_text("incomplete")
+                raise RuntimeError(failures[len(calls) - 1])
+            (staged / "completed").write_text("completed")
+
+        messages = StringIO()
+        with patch.object(GEN, "command", side_effect=extract), redirect_stderr(messages):
+            try:
+                GEN.extract_java(["java", "-m", "jextract"], [], work / "mxc.h", raw, WINDOWS)
+            except RuntimeError as failure:
+                if str(failure) != expected_error or not original.is_file():
+                    raise
+            else:
+                if expected_error is not None or not (raw / "completed").is_file() or original.exists():
+                    raise AssertionError("Extractor published the wrong output")
+        if len(calls) != 1 + (name != "unrelated") or len(set(calls)) != len(calls) or any(path.exists() for path in calls):
+            raise AssertionError("Extractor retry count or temporary directory lifetime is incorrect")
+        if messages.getvalue().count("Retrying jextract once") != (name != "unrelated"):
+            raise AssertionError("Extractor did not report the expected retry diagnostic")
 
 
 def native_layout_probes(output: Path, header: Path, abi: dict, library: Path, *, windows: bool) -> None:
@@ -290,6 +340,8 @@ def main() -> int:
         windows = runtime == WINDOWS
         output = ROOT / "target/abi-check"
         output.mkdir(parents=True, exist_ok=True)
+        if windows:
+            windows_extractor_recovery(output / "extractor-recovery")
         generated = output / "generated"
         native = output / "generated-native"
         first = GEN.generate(source, generated, native)
