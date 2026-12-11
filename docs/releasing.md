@@ -1,67 +1,70 @@
-# Publishing a product
+# Releasing a product
 
-**Release Product** publishes all Maven packages registered to the selected product at one version. The first planned release, `mxc/v0.1.0`, contains `io.github.izuloom.korda:mxc:0.1.0`. The verified Central namespace `io.github.izuloom` covers the group `io.github.izuloom.korda`. [Central namespace rules](https://central.sonatype.org/faq/namespaces-vs-groupids/)
+The MXC SDK is currently in the local candidate phase on `mxc`. Follow the
+[local candidate procedure](releases/README.md) to build, install, consume and
+rehearse an upload-disabled bundle. The current work does not promote a branch,
+create tags, sign with a publishing identity or send packages to Maven Central.
 
-## Publish from GitHub Actions
+## Product and version
 
-1. Review the implementation PR into `mxc`. Once it lands, review the separate promotion PR from `mxc` into `main`. Both merges run validation with the checked-in `0-SNAPSHOT` version.
-2. Once the workflow is on `main`, open **Actions → Release Product → Run workflow**. Under **Use workflow from**, select `main`. For the first release, choose product `mxc` from the dropdown and enter version `0.1.0`. Use three decimal numbers with no leading zeroes, such as `1.0.1` for a later release.
-3. Click **Run workflow**. The run pins the selected `main` commit, creates the annotated tag `mxc/v0.1.0` and sets the package versions in its checkout. Follow the run through Maven Central verification and the GitHub Release.
+The canonical [product registry](../products.json) contains one MXC package:
+`io.github.izuloom.korda:mxc`. Its parent-free POM and main, sources and Javadoc
+JARs form the public artifact set. The main JAR contains Stable and explicit Dev
+APIs, automatic AOT configuration and both supported Linux native resource
+families. The root Maven reactor is not a public dependency. The SDK is a library
+with no `Main-Class`; independent Java/Kotlin applications own their entrypoints.
 
-The [product catalog](../products.json) lists each product's Maven packages. When registering a product, add its packages to the root reactor, update the catalog and run `python3 scripts/ci/sync_product_choices.py` to refresh the dropdown. CI checks that it matches the catalog. For subsequent releases, enter the new version in the workflow form. The source POMs keep their development versions.
+Committed development POMs remain `0-SNAPSHOT`. A disposable candidate checkout
+uses `scripts/ci/set-release-version.sh mxc VERSION` once, before native builds,
+manifest hashes and compiled trust. The effective product POM supplies every
+runtime SDK version. The proposed `0.2.0` migration removes the old Hello API and
+requires a new reviewed version; immutable `0.1.0` is retained only as historical
+publication and compatibility evidence.
 
-## Publish by pushing a tag
+## Local evidence before publication
 
-A maintainer can also push a new annotated `<product>/vX.Y.Z` tag pointing directly to a reviewed commit in `main` history. These commands start the first MXC release from the current `main`.
+The [release driver](../eng/release/check.py) consumes the same exact source and
+artifact cohort as independent review, package consumption and all applicable
+JVM/AOT/Linux/security/performance gates. Current `mxc` acceptance requires both
+embedded native resources and real execution on one matching Linux host.
+Record each unavailable backend with its observed prerequisite and retest
+condition. Full publication qualification additionally requires execution of
+the same main-JAR SHA-256 on both matching Linux CPUs.
 
-```sh
-git switch main
-git pull --ff-only origin main
-git tag -a mxc/v0.1.0 -m "Release mxc 0.1.0"
-git push origin refs/tags/mxc/v0.1.0
-```
+The [local rehearsal](../eng/release/rehearse.py) produces a reviewable unsigned
+Central bundle using the retained 0.12.0 plugin with upload disabled. It checks
+the four fixed artifacts and checksums, complete notices and three target-bound
+CycloneDX 1.6 sidecars. It also rejects actual tampered bundle variants. Without
+separately authorized signing input, signature acceptance remains pending.
 
-The tag push forwards the tag identity to **Release Product** on `main` for verification and publication. Repository rules protect product tags against updates and deletions. Both entry points use GitHub's built-in workflow token to manage the release. To preview the first version locally, run the following in a disposable checkout.
+## Retained future publication controls
 
-```sh
-scripts/ci/set-release-version.sh mxc 0.1.0
-./mvnw -f modules/mxc/pom.xml verify
-java -jar modules/mxc/target/mxc-0.1.0.jar
-```
+The existing **Release Product** workflow and compatibility CLIs remain the
+canonical future publication route. A separate promotion review from `mxc` to
+`main` and separate release authorization are required before using it. Release
+selection is product-specific, and the verified annotated tag must agree with
+the chosen stable version and reviewed source. The root aggregator, Dev/runtime
+classifiers and an extra BOM cannot enter the publish inventory.
 
-## Verify publication and release notes
+The retained signing profile uses Maven GPG Plugin 3.2.8 with the pure-Java `bc`
+signer, `bestPractices=true` and `useAgent=false`. The future authorized secret
+mechanism supplies `MAVEN_GPG_KEY`, `MAVEN_GPG_KEY_FINGERPRINT` and
+`MAVEN_GPG_PASSPHRASE`. The existing Central identity uses `CENTRAL_USERNAME` and
+`CENTRAL_PASSWORD`. No token setup is needed for ordinary builds, installation,
+consumers or the local rehearsal. Do not put any of these values in source,
+command text or logs.
 
-The workflow builds and tests the versioned packages. For MXC it runs the packaged entry point on the JVM and as a GraalVM native executable. It signs the POM, binary JAR, sources JAR and Javadoc JAR of each package and compares the deliverables with the tested build before upload.
+After any separately authorized future publication, canonical public readback
+first compares the POM/main/source/Javadoc bytes with the audited candidate,
+then invokes the independent SDK JVM consumer against those downloaded bytes.
+Its receipt must confirm actual classpath and JPMS integration, source identity
+and the main-JAR hash. A missing or blocked consumer fails verification. Empty
+old Hello smoke metadata cannot disable SDK gates, and failed SDK verification
+cannot fall back to a greeting or `java -jar`.
 
-After the Central Portal publishes the version, CI compares every package's public files with the tested artifacts. For MXC, it also runs the JAR downloaded from Maven Central. Once all checks pass, CI creates the GitHub Release for the product tag. For the first release, verify the [public MXC POM](https://repo.maven.apache.org/maven2/io/github/izuloom/korda/mxc/0.1.0/mxc-0.1.0.pom) and [MXC GitHub Release](https://github.com/IzuLoom/Korda/releases/tag/mxc/v0.1.0).
-
-The changelog covers changes to the product's registry entry and package directories, the shared Maven Wrapper and the repository license. It lists relevant merged pull requests, direct commits and contributors since the highest lower published version of the same product in the tagged commit's history. The first release covers the product's full history.
-
-If publication is interrupted, inspect the Portal deployment and public coordinates first. Allow an in-progress deployment to finish, then rerun the original Actions run to keep the same commit and tag. CI checks existing public artifacts before completing the GitHub Release. If the public files differ from the tested build, investigate and release a corrected version under a new tag. [Portal deployment states](https://central.sonatype.org/publish/publish-portal-guide/) · [Central immutability](https://central.sonatype.org/publish/requirements/immutability/)
-
-## Configure the publishing identity
-
-Open the `maven-central` environment in **Settings → Environments**. Under **Deployment branches and tags**, allow only the `main` branch. Both release entry points use that branch's workflow to access these four **Environment secrets**.
-
-| Secret | Value |
-| --- | --- |
-| `CENTRAL_USERNAME` | The username generated with the Central Portal publishing token |
-| `CENTRAL_PASSWORD` | The password generated with the same token |
-| `MAVEN_GPG_KEY` | The complete ASCII-armored, passphrase-protected OpenPGP private signing key, including its header and footer |
-| `MAVEN_GPG_PASSPHRASE` | The passphrase that unlocks the signing key |
-
-The two token fields authenticate the uploader. The OpenPGP key signs the POM, binary JAR, sources JAR and Javadoc JAR. Register the corresponding public key with a keyserver supported by Central. [Portal token instructions](https://central.sonatype.org/publish/generate-portal-token/) · [Central signing requirements](https://central.sonatype.org/publish/requirements/gpg/)
-
-The initial MXC signing key is **IzuLoom Korda Release Signing**. Its full fingerprint is `3AC5 AAAA DB4A 7585 72F9 179C B01C D5FC 77FF 362A` and its expiry date is 2028-12-02 (UTC). [Public key on Ubuntu's keyserver](https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x3AC5AAAADB4A758572F9179CB01CD5FC77FF362A)
-
-For an existing signing key, get its full fingerprint with `gpg --list-secret-keys --keyid-format long`. If you need a new one, create a passphrase-protected signing key with `gpg --full-generate-key` and keep a private backup. With the full primary-key fingerprint assigned to `signing_fingerprint`, these commands register the public key and transfer the armored private key directly to the GitHub environment.
-
-```sh
-gpg --keyserver hkps://keyserver.ubuntu.com --send-keys "$signing_fingerprint"
-gpg --armor --export-secret-keys "$signing_fingerprint" |
-  gh secret set MAVEN_GPG_KEY --repo IzuLoom/Korda --env maven-central
-gh secret set MAVEN_GPG_PASSPHRASE --repo IzuLoom/Korda --env maven-central
-gh secret list --repo IzuLoom/Korda --env maven-central
-```
-
-The last command lists names and update times. Verify the public fingerprint independently on the keyserver before the first release.
+The sole historical Hello replay is pinned to source
+`26191a0c92f611b55055d427abee7ccc61aa5a7e` and four audited `0.1.0` artifact
+fingerprints in the canonical release helper. It proves that bootstrap release
+only. If a future publication is interrupted, inspect its actual deployment and
+artifact identity before resuming the same authorized release. Published Maven
+coordinates cannot be replaced; a correction needs a new version and advisory.

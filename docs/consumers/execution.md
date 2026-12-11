@@ -162,6 +162,13 @@ one sequence rather than receive independent copies. Closing stdin delivers the
 accepted bytes within its close budget and then closes the pipe; it does not
 request termination or prove the workload processed every byte.
 
+Size the heap for concurrent stdout and stderr queues, retained capture results
+and the Native Image runtime. On the tested GraalVM build, two unread 16 MiB
+queues exhausted a 32 MiB heap. After the SDK reported an IO error and the
+consumer released its buffers, a subsequent first telemetry query could hang.
+For a small heap, drain both outputs as they arrive and size queue and capture
+limits for the number of live processes. [Integration review](../reviews/mxc-implementation.md)
+
 ## Observation timeout, owning cancellation and cleanup
 
 `await(Duration)` limits that observation only. It does not change the request's
