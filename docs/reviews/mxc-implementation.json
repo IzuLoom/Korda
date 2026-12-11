@@ -6,8 +6,8 @@
   "sourceRows": 2212,
   "publicDeclarations": 763,
   "decision": "pending",
-  "reviewedCommit": null,
-  "candidateSha256": null,
+  "reviewedCommit": "c822c3f8ec1392cdc790da85a27aaefcd55f45c2",
+  "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6",
   "scope": "Linux Java 25 FFM SDK; mxc integration only; no publication authorization",
   "gates": [
     {
@@ -30,7 +30,7 @@
       "check": "mxc-ci",
       "command": "python3 eng/ci/run.py --check mxc-ci",
       "status": "accepted",
-      "outcome": "The Git diff selected CI, ABI and native build in one MXC package job. All 145 local CI tests passed. The hosted capability probes and explicit local routing received independent review. The PR and merge checks passed in runs 48546146131 and 48547858628.",
+      "outcome": "The Git diff selected CI, ABI and native build in one MXC package job. All 145 local CI tests passed. The hosted capability probes and explicit local routing received independent review. The PR and merge checks passed in runs 48546146131 and 48547858628. The frozen-source CI control suite passed all 157 tests, including the real Git source-identity and acceptance-record regressions. Frozen execution evidence SHA-256 bfb40572403a67b32df8dca67dd8d8fb5854ecdbf01374a65454885ffd26c7ab.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/21",
       "mergeCommit": "22090dfb37736a9d0b4706afd24a27c595cbf2f7",
       "ci": "passed",
@@ -46,7 +46,7 @@
       "check": "mxc-abi-generator",
       "command": "python3 eng/ci/run.py --check mxc-abi-generator",
       "status": "accepted",
-      "outcome": "Five C layouts, 20 offsets, 23 constants, 48 FFM handles and 256 error/free cases ran on Debian x86_64. The original PR and merge ran both registered CPU lanes.",
+      "outcome": "Five C layouts, 20 offsets, 23 constants, 48 FFM handles and 256 error/free cases ran on Debian x86_64. The original PR and merge ran both registered CPU lanes. The registered ABI check at the frozen 0-SNAPSHOT source verified 48 FFM handles, five C layouts, 20 offsets and 23 constants, then passed 256 native error/free calls. Its tested x86_64 library matched the ELF packaged in the 0.2.0 candidate. Frozen execution evidence SHA-256 dbf8fde6e9bd6eee209c5a811e2d16e784ae15bc6913b1e6957896d562acaa46.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/13",
       "mergeCommit": "9c5a6de8d669e89f9b3b1fd322573f8217dfa240",
       "ci": "passed",
@@ -67,7 +67,7 @@
       "check": "mxc-native-build",
       "command": "python3 eng/ci/run.py --check mxc-native-build",
       "status": "accepted",
-      "outcome": "Both GNU/Linux runtimes passed ELF, dependency, export and notice checks. The product build repeated on Debian 13 x86_64.",
+      "outcome": "Both GNU/Linux runtimes passed ELF, dependency, export and notice checks. The product build repeated on Debian 13 x86_64. The registered x86_64 source build used the effective 0-SNAPSHOT POM and reproduced all 110 runtime files in two fresh builds. Its ELF matched the library in the stamped 0.2.0 candidate. Both packaged ELF families had the expected dependencies and 48 exports. The x86_64 library executed on this host. Frozen execution evidence SHA-256 aedbade803a8f5f09ebbe71bde52c18be2a3cc0e210e855bdc70005bcdb6469f.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/12",
       "mergeCommit": "4a458f88ea352806b52f33aece07b00307ab611d",
       "ci": "passed",
@@ -87,189 +87,340 @@
     {
       "check": "mxc-loader",
       "command": "python3 eng/ci/run.py --check mxc-loader",
-      "status": "unverified",
-      "outcome": "The packaged loader handled cold concurrent extraction, interrupted extraction, damaged inputs, read-only storage and noexec. JVM and Native Image loaded the matching ELF. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 588f8d5dc4c242db6f61a92ebe02f12b95da9a5d3e842e8992b0bdaa567284e5.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "The packaged loader handled cold concurrent extraction, interrupted extraction, damaged inputs, read-only storage and noexec. JVM and Native Image loaded the matching ELF. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 588f8d5dc4c242db6f61a92ebe02f12b95da9a5d3e842e8992b0bdaa567284e5. Frozen candidate correlation verified against the integrated implementation and original execution receipts. The frozen-source loader passed classpath, JPMS and Native Image loading, concurrent extraction, interrupted extraction, read-only and noexec cases with the rehearsed JAR. Frozen execution evidence SHA-256 fbfd79372c5940e99924344ae10fad88bc265783ec7b8f9b3ebb4cedbdff9b3d.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-schema",
       "command": "python3 eng/ci/run.py --check mxc-schema",
-      "status": "unverified",
-      "outcome": "The mapped schema covered 785 rows. The tests checked 191 historical cases, 496 Stable and 1,735 generated comparisons, and 108 wire assertions. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 e3a998a47a4069b6fcd7ca9d5bb730e90c6ee09ce1b47ee891dee5a3004e80f3.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "The mapped schema covered 785 rows. The tests checked 191 historical cases, 496 Stable and 1,735 generated comparisons, and 108 wire assertions. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 e3a998a47a4069b6fcd7ca9d5bb730e90c6ee09ce1b47ee891dee5a3004e80f3. Frozen candidate correlation verified against the integrated implementation and original execution receipts. The frozen-source schema run passed 785 source rows, 191 historical cases and 496 Stable comparisons. The JVM and Native Image each passed 108 behavior assertions. Frozen execution evidence SHA-256 b31d1b180c2548469bd2d04e71d42732541e2c24cbb818d14d6d16fc88c5574e.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-api",
       "command": "python3 eng/ci/run.py --check mxc-api",
-      "status": "unverified",
-      "outcome": "The API suite checked 763 declarations in 86 types, 36 behaviors and the JPMS exports. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 524fe9c7bb4618fdb539f29d5e812128aa33ab0316d35530df4c40878f5e3308.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "The API suite checked 763 declarations in 86 types, 36 behaviors and the JPMS exports. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 524fe9c7bb4618fdb539f29d5e812128aa33ab0316d35530df4c40878f5e3308. Frozen candidate correlation verified against the integrated implementation and original execution receipts. The frozen-source API check matched 763 declarations across 86 types, verified the JPMS exports and passed 36 behavior assertions and strict Javadoc. Frozen execution evidence SHA-256 41982be00594a9e5cfaf9925a30c2bf635b744157b650ed34f29ec771a7054c2.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-errors",
       "command": "python3 eng/ci/run.py --check mxc-errors",
-      "status": "unverified",
-      "outcome": "Each VM mode exercised 4,645 error assertions, including native error-buffer cleanup. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 08ea8cc3555379a795aebb6ebcf9d1d5fa5fc40f012ebe33adecaa3638b62e79.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "Each VM mode exercised 4,645 error assertions, including native error-buffer cleanup. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 08ea8cc3555379a795aebb6ebcf9d1d5fa5fc40f012ebe33adecaa3638b62e79. Frozen candidate correlation verified against the integrated implementation and original execution receipts. The frozen-source check passed 4,645 real-engine assertions for native error ownership and diagnostic redaction, and completed its bounded allocation checks. Frozen execution evidence SHA-256 b2a61a3f3413ae280ac6ff7aa81bf36906c031bfbe2f2cc2f41a11a5cda3602e.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-ownership",
       "command": "python3 eng/ci/run.py --check mxc-ownership",
-      "status": "unverified",
-      "outcome": "In-flight lease and concurrent-close checks ran on both VMs, including 18 controls for an unconfirmed destructor. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 ee51593b82902f650b430625c3ca5753aca180648781bf2fe07a2349dff0523e.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "In-flight lease and concurrent-close checks ran on both VMs, including 18 controls for an unconfirmed destructor. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 ee51593b82902f650b430625c3ca5753aca180648781bf2fe07a2349dff0523e. Frozen candidate correlation verified against the integrated implementation and original execution receipts. At the frozen source, JVM and Native Image each passed 1,035 ownership and cancellation assertions, 390 native-query and failed-start assertions, 104 control-owner lease race assertions and 18 retained-cleanup assertions. Frozen execution evidence SHA-256 d0f4eb85a6f2d177a3a714c6b2585abe0bdf9a3aee58c536619555649e5d4218.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-platform",
       "command": "python3 eng/ci/run.py --check mxc-platform",
-      "status": "unverified",
-      "outcome": "The platform suite exercised 71 assertions and distinguished backend discovery from an actual launch. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 6d52d7fd88fe6b9a634665c6c798b0aa532734b649bdc308151108c4e515e9b1.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "The platform suite exercised 71 assertions and distinguished backend discovery from an actual launch. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 6d52d7fd88fe6b9a634665c6c798b0aa532734b649bdc308151108c4e515e9b1. Frozen candidate correlation verified against the integrated implementation and original execution receipts. The frozen-source platform check passed 71 native discovery assertions and reported Bubblewrap and LXC as discoverable on this host. Frozen execution evidence SHA-256 896e6498c67bb816214b1ad7ce552849062b26a7ea9fe8c3dff921c591e6bc0a.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-container",
       "command": "python3 eng/ci/run.py --check mxc-container",
-      "status": "unverified",
-      "outcome": "The LXC fixture exercised six container operations and the policy corpus exercised 39 unsupported lifecycle assertions. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 e444669b0dafe54e6bd4ac159c217e39b15615ff017bffcf6b5dae5d5db2e7e6.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "The LXC fixture exercised six container operations and the policy corpus exercised 39 unsupported lifecycle assertions. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 e444669b0dafe54e6bd4ac159c217e39b15615ff017bffcf6b5dae5d5db2e7e6. Frozen candidate correlation verified against the integrated implementation and original execution receipts.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-process",
       "command": "python3 eng/ci/run.py --check mxc-process",
-      "status": "unverified",
-      "outcome": "Process launch, wait and termination exercised 10,036 assertions per tested backend, including the corrected mapped working-directory control. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 a92d38e06ffdefd02f64eb6e48b4776f82be2b15fd2761c2b7f7efc318888960.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "Process launch, wait and termination exercised 10,036 assertions per tested backend, including the corrected mapped working-directory control. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 a92d38e06ffdefd02f64eb6e48b4776f82be2b15fd2761c2b7f7efc318888960. Frozen candidate correlation verified against the integrated implementation and original execution receipts.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "bubblewrap",
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-streams",
       "command": "python3 eng/ci/run.py --check mxc-streams",
-      "status": "unverified",
-      "outcome": "The two VM modes exercised full-duplex IO, slow readers and 22 allocation/rollback controls. The 72a8 stamped registered run exercised Bubblewrap and unprivileged LXC on UID 1000 and recorded the separate privileged prerequisite. R08 remains open. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 9b4ce7a0726d56abc6a8e6c017af684deecb1b33a81e24a1c64d4b299bdcc144.",
-      "retestCondition": "Match the registered command, local candidate digest and applicable per-identity evidence to the final reviewed source. Preserve the concrete prerequisite for any deferred operation.",
+      "status": "accepted",
+      "outcome": "The two VM modes exercised full-duplex IO, slow readers and 22 allocation/rollback controls. The 72a8 stamped registered run exercised Bubblewrap and unprivileged LXC on UID 1000 and recorded the separate privileged prerequisite. R08 remains open. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 9b4ce7a0726d56abc6a8e6c017af684deecb1b33a81e24a1c64d4b299bdcc144. Frozen candidate correlation verified against the integrated implementation and original execution receipts.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "bubblewrap",
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "result": "passed",
+          "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6"
+        }
+      ]
     },
     {
       "check": "mxc-async",
       "command": "python3 eng/ci/run.py --check mxc-async",
-      "status": "unverified",
-      "outcome": "The suite exercised 10,116 assertions per tested backend, including a controlled live-process admission limit. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 71c01f5b65905a38a4f352a168cb1cb53fd6c959e54fa12e509c35cc22ebbc1c.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "The suite exercised 10,116 assertions per tested backend, including a controlled live-process admission limit. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 71c01f5b65905a38a4f352a168cb1cb53fd6c959e54fa12e509c35cc22ebbc1c. Frozen candidate correlation verified against the integrated implementation and original execution receipts.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "bubblewrap",
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-pty",
       "command": "python3 eng/ci/run.py --check mxc-pty",
-      "status": "unverified",
-      "outcome": "JVM and Native Image checked exact 24,576-byte and 131,072-byte output and the 200 ms incomplete-drain control across the three backend profiles. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 98b28b2bae186369adf9ff871c51f6d812bd1abfe0b0ff8358f29b7c88c0b029.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "JVM and Native Image checked exact 24,576-byte and 131,072-byte output and the 200 ms incomplete-drain control across the three backend profiles. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 98b28b2bae186369adf9ff871c51f6d812bd1abfe0b0ff8358f29b7c88c0b029. Frozen candidate correlation verified against the integrated implementation and original execution receipts.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "bubblewrap",
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-policy",
       "command": "python3 eng/ci/run.py --check mxc-policy",
-      "status": "unverified",
-      "outcome": "The SDK exercised 61 preflight assertions and six positive/negative filesystem checks on the selected backend. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 f8dabb584aad934434fdeed100ecb6b64a3271658d90bbfe40a4512bbc86be75.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "The SDK exercised 61 preflight assertions and six positive/negative filesystem checks on the selected backend. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 f8dabb584aad934434fdeed100ecb6b64a3271658d90bbfe40a4512bbc86be75. Frozen candidate correlation verified against the integrated implementation and original execution receipts.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "bubblewrap",
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-telemetry",
       "command": "python3 eng/ci/run.py --check mxc-telemetry",
-      "status": "unverified",
-      "outcome": "The Linux telemetry and consent suite exercised 518 assertions. A separate native fixture exercised 17 callback assertions. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 0d7564e98505400a6e7161399acb470b93d8ca841da90c9eb104e63e50d7cd5a.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "The Linux telemetry and consent suite exercised 518 assertions. A separate native fixture exercised 17 callback assertions. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 0d7564e98505400a6e7161399acb470b93d8ca841da90c9eb104e63e50d7cd5a. Frozen candidate correlation verified against the integrated implementation and original execution receipts. At the frozen source, JVM and Native Image each passed 518 Linux telemetry and consent assertions and 17 separate consent-callback fixture assertions. Frozen execution evidence SHA-256 0784f443781ec416b11c2fd28d79665b08e72d7acf87988418fd7cac13e3677a.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-dev",
       "command": "python3 eng/ci/run.py --check mxc-dev",
-      "status": "unverified",
-      "outcome": "The Dev suite exercised default and explicitly selected public calls. The recorded Linux preflight cases made zero forbidden native calls. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 fc4e00590635a924f99a55fb56f55182d68bfcddd7c3ede3469a3be1d8f0cd8a.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "The Dev suite exercised default and explicitly selected public calls. The recorded Linux preflight cases made zero forbidden native calls. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 fc4e00590635a924f99a55fb56f55182d68bfcddd7c3ede3469a3be1d8f0cd8a. Frozen candidate correlation verified against the integrated implementation and original execution receipts.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "bubblewrap",
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-aot",
       "command": "python3 eng/ci/run.py --check mxc-aot",
-      "status": "unverified",
-      "outcome": "The classpath and JPMS consumer images each found 231 dynamic resources. A separate image exercised 15 FFM descriptor families. Removing named-module registration reproduced runtime lookup failure after successful compilation. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 30901b532d41696d8c5b273ad70548e2cb38902a75d30aca768e10a358b6599d.",
-      "retestCondition": "Match the registered command, local candidate digest and applicable per-identity evidence to the final reviewed source. Preserve the concrete prerequisite for any deferred operation.",
+      "status": "accepted",
+      "outcome": "The classpath and JPMS consumer images each found 231 dynamic resources. A separate image exercised 15 FFM descriptor families. Removing named-module registration reproduced runtime lookup failure after successful compilation. The registered UID 1000 command on 72a8ff9d returned 2 and identified the privileged-LXC prerequisite. Log SHA-256 30901b532d41696d8c5b273ad70548e2cb38902a75d30aca768e10a358b6599d. Frozen candidate correlation verified against the integrated implementation and original execution receipts. At the frozen source, the registered AOT check passed all 13 suites in each local identity scope. Four image builds succeeded per scope. Classpath and JPMS each found 231 resources and loaded the rehearsed x86_64 ELF. The ABI image exercised 15 descriptor families. Removing the named registrations produced the expected runtime lookup failure. Frozen execution evidence SHA-256 edc2594c1b3844e1306b650a447a2432a7b39b617574f4d47d4eecc8828028f6.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "bubblewrap",
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "result": "passed",
+          "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6"
+        }
+      ]
     },
     {
       "check": "mxc-consumers",
       "command": "python3 eng/ci/run.py --check mxc-consumers",
-      "status": "unverified",
-      "outcome": "Independent Java/Kotlin projects used the sole SDK dependency. Tests checked explicit Dev calls, JPMS boundaries and nine negative cases. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 6812395b40217f3c74672e2dda37c9edb971db0a6e8866c7c730b6cb6762e774.",
-      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "status": "accepted",
+      "outcome": "Independent Java/Kotlin projects used the sole SDK dependency. Tests checked explicit Dev calls, JPMS boundaries and nine negative cases. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 6812395b40217f3c74672e2dda37c9edb971db0a6e8866c7c730b6cb6762e774. Frozen candidate correlation verified against the integrated implementation and original execution receipts. At the frozen source, independent Java classpath, JPMS and Kotlin 2.5.0 consumers compiled against the rehearsed JAR. The check covered 763 symbols and nine negative cases. Frozen execution evidence SHA-256 85ad0d7327281e6ad20f17f5e7d6efc6831ceda646cd5391276f47e8fb61601a.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-jvm-tests",
       "command": "python3 eng/ci/run.py --check mxc-jvm-tests",
-      "status": "unverified",
-      "outcome": "Both identified Debian invocations passed all 14 JVM cases and ran independent classpath and JPMS consumers against 0.2.0 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6. UID 1000 exercised Bubblewrap and unprivileged LXC. UID 0 exercised privileged LXC. The original UID 1000 full command returned 2 with seven specific privileged-LXC prerequisites.",
-      "retestCondition": "Match the identified local candidate, source and complete per-identity receipts to the final review freeze, then revalidate any changed input.",
+      "status": "accepted",
+      "outcome": "Both identified Debian invocations passed all 14 JVM cases and ran independent classpath and JPMS consumers against 0.2.0 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6. UID 1000 exercised Bubblewrap and unprivileged LXC. UID 0 exercised privileged LXC. The original UID 1000 full command returned 2 with seven specific privileged-LXC prerequisites. Frozen candidate correlation verified against the integrated implementation and original execution receipts. The full registered JVM check at the frozen source returned 2 under UID 1000 for seven privileged-LXC prerequisites. The ordinary and root scopes each passed all 14 JUnit tests. Together they exercised three backends. Independent classpath and JPMS consumers loaded the same 0.2.0 JAR and x86_64 ELF. Frozen execution evidence SHA-256 a82aa8eae9898754493a84736f905605d5ccc3f0fbb89bd970a115535e46237c.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/23",
       "mergeCommit": "3fd2cc7cb6afde8583964ee6562a5d8d52d9c029",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "bubblewrap",
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "result": "passed",
+          "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6"
+        }
+      ]
     },
     {
       "check": "mxc-linux-tests",
       "command": "python3 eng/ci/run.py --check mxc-linux-tests",
-      "status": "unverified",
-      "outcome": "On the same Debian 0.2.0 candidate, SDK and direct C agreed on 116 serialized requests and 108 lifecycle refusal pairs across six backend/VM combinations. UID 1000 supplied four positive lanes and a specific root prerequisite for two lanes. An independent UID 0 invocation passed the remaining two. Combined receipt SHA-256 6b8010be1aa32e01ec3c8eb91b3d388f5318cff01bfce4822496c1c1ff7934fb.",
-      "retestCondition": "Match the identified local candidate, source and complete per-identity receipts to the final review freeze, then revalidate any changed input.",
+      "status": "accepted",
+      "outcome": "On the same Debian 0.2.0 candidate, SDK and direct C agreed on 116 serialized requests and 108 lifecycle refusal pairs across six backend/VM combinations. UID 1000 supplied four positive lanes and a specific root prerequisite for two lanes. An independent UID 0 invocation passed the remaining two. Combined receipt SHA-256 6b8010be1aa32e01ec3c8eb91b3d388f5318cff01bfce4822496c1c1ff7934fb. Frozen candidate correlation verified against the integrated implementation and original execution receipts. At the frozen source, JVM and Native Image matched direct C on 116 same-request cases and 108 lifecycle-refusal pairs across the three backends. Each of the six combinations passed its filesystem allow, deny and restored-allow control. The ordinary full command returned 2 for privileged LXC. The two local identity scopes each returned 0. Frozen execution evidence SHA-256 fbe760a4a709e423b1ee7975b06744265f69d237d3b3d5f772949efe9a8dcfd0.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/25",
       "mergeCommit": "a4f84e26e0a49f49569694067801c6ff4d94472a",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "bubblewrap",
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "result": "passed",
+          "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6"
+        }
+      ]
     },
     {
       "check": "mxc-security-tests",
       "command": "python3 eng/ci/run.py --check mxc-security-tests",
       "status": "blocked",
-      "outcome": "On the 0.2.0 candidate, UID 1000 passed four scoped Bubblewrap and unprivileged-LXC JVM/Native Image modes and UID 0 passed both privileged-LXC modes. All six verified backend-failure behavior. The raw driver retains five stronger unobserved behaviors. The two-identity index SHA-256 is 0a10b89d4868c6a96970a78b51866992081b02c84f6faaccd15409a01e337174.",
-      "retestCondition": "C07 group 2 has partial coverage for path changes and traversal. Preserve the observed C07 group 3 ingress configuration disposition and its unverified packet filtering. Record the C04 LXC root/init limit and the observed guest topology under C07 group 6. Reconcile the exact registered outcomes on the reviewed source.",
+      "outcome": "On the 0.2.0 candidate, UID 1000 passed four scoped Bubblewrap and unprivileged-LXC JVM/Native Image modes and UID 0 passed both privileged-LXC modes. All six verified backend-failure behavior. Five release labels identify three C07.2 filesystem observations, a missing permissive packet control and the upstream LXC root/init limitation. The two-identity index SHA-256 is 0a10b89d4868c6a96970a78b51866992081b02c84f6faaccd15409a01e337174. The original registered command at 7e09484e under UID 1000 returned 2. Four runnable backend/runtime modes passed. Two privileged LXC modes required root. The receipt records zero assertion failures and 21 pending entries, which include repeated prerequisites across cases. The container store was empty. Signed-source audit SHA-256 c97f01d8dbc8adf5c8738d265b3b7acc952b11f86703d56cb8756e5d5c0085da.",
+      "retestCondition": "Record the upstream behavior for the three C07.2 filesystem policy-boundary cases and independently dispose the results. Keep packet filtering unverified until the same backend supplies a working traffic control.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/26",
       "mergeCommit": "7e09484e7e33791be1cef8f34c1cb732fa335e83",
       "ci": "passed"
@@ -277,55 +428,96 @@
     {
       "check": "mxc-performance",
       "command": "python3 eng/ci/run.py --check mxc-performance",
-      "status": "unverified",
-      "outcome": "On a545310a91c051a61d7ab9d34330223020db309f, with main JAR 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6, independently checked local C07 timings cover bubblewrap, lxc-privileged, lxc-unprivileged. Each completed cohort contains 95 series and 26,780 raw measurements. The summary of each completed backend records no_frozen_baseline. The three local cohorts contain 285 series and 80,340 observations in total. The host sampler has a recorded gap during Bubblewrap. The workload driver completed and its raw samples were independently checked. Combined receipt SHA-256 ff1f117a175b06fd4a9d954618be245f9b38e054e0a6819a5715c0f6238bbe20. Hosted CI measured Bubblewrap and unprivileged LXC on UID 1001.",
-      "retestCondition": "Bind the applicable correctness and resource controls and all three verified local cohorts to the first production baseline by full product commit. Subsequent comparable measurements on the same host use the C07 reproducible greater-than-20% p95/throughput investigation rule across three runs.",
+      "status": "accepted",
+      "outcome": "On a545310a91c051a61d7ab9d34330223020db309f, with main JAR 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6, independently checked local C07 timings cover bubblewrap, lxc-privileged, lxc-unprivileged. Each completed cohort contains 95 series and 26,780 raw measurements. The summary of each completed backend records no_frozen_baseline. The three local cohorts contain 285 series and 80,340 observations in total. The host sampler has a recorded gap during Bubblewrap. The workload driver completed and its raw samples were independently checked. Combined receipt SHA-256 ff1f117a175b06fd4a9d954618be245f9b38e054e0a6819a5715c0f6238bbe20. Hosted CI measured Bubblewrap and unprivileged LXC on UID 1001. The integration CI passed. The timings measured on a545310a91c051a61d7ab9d34330223020db309f form the first baseline. Frozen product c822c3f8ec1392cdc790da85a27aaefcd55f45c2 produced the same candidate JAR and contains the identical performance test tree.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/28",
-      "mergeCommit": "c94ab8fa42a76e3c8d18e167b80ef51c135910aa"
+      "mergeCommit": "c94ab8fa42a76e3c8d18e167b80ef51c135910aa",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "bubblewrap",
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "result": "passed",
+          "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6"
+        }
+      ],
+      "ci": "passed"
     },
     {
       "check": "mxc-packaging",
       "command": "python3 eng/ci/run.py --check mxc-packaging",
-      "status": "unverified",
-      "outcome": "Cold classpath/JPMS JVM and Native Image consumers used the same local JAR and loaded ELF. The release-candidate assembly inspected both bundled runtime families, four Maven artifacts, notices and SBOMs. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 f3b758c24eac3f4ddd40f6f813e970a5da3e57719871f90e1a7598438fce4d2b.",
-      "retestCondition": "Match the registered command, local candidate digest and applicable per-identity evidence to the final reviewed source. Preserve the concrete prerequisite for any deferred operation.",
+      "status": "accepted",
+      "outcome": "Cold classpath/JPMS JVM and Native Image consumers used the same local JAR and loaded ELF. The release-candidate assembly inspected both bundled runtime families, four Maven artifacts, notices and SBOMs. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 f3b758c24eac3f4ddd40f6f813e970a5da3e57719871f90e1a7598438fce4d2b. Frozen candidate correlation verified against the integrated implementation and original execution receipts. At the frozen source, a new empty Maven cache supplied the same candidate to classpath and JPMS consumers on JVM and Native Image. Each loaded the packaged x86_64 ELF. Both images found 231 resources, the ABI image exercised 15 descriptor families, and the negative JPMS image compiled before its dynamic resource lookup failed. Frozen execution evidence SHA-256 12f291777876f80de1aaa1c8454109928b454e3d0d766dc4cb6ff4f54bc336f5.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux",
+          "backends": [],
+          "result": "passed",
+          "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6"
+        }
+      ]
     },
     {
       "check": "mxc-compatibility",
       "command": "python3 eng/ci/run.py --check mxc-compatibility",
-      "status": "unverified",
-      "outcome": "At a117da71 the scoped command passed six compatibility checks, while its full AOT path reported the opposite identity prerequisite. Two axes passed on 2123d973. On synchronized 9f61be80 the registered source-bound ABI check returned 0. Two Maven SBOM generations under its commit epoch produced identical bytes, SHA-256 17dd2f4961a511af118e1ef9e9b6eef8b0dd8782fe4012d8870684ebd9a87d2b. Its PR ran eight successful jobs with 25 selected terminal checks and 14 explicit local-verification messages.",
-      "retestCondition": "Reconcile the registered full and local-profile results on the synchronized source and exact candidate, retaining each identity-specific prerequisite.",
+      "status": "accepted",
+      "outcome": "The exact reviewed 9f61be80 executed all six scoped compatibility axes on UID 1000. The original registered command returned 2, and the Linux profile returned 0. The four artifact identities remained stable. Completed receipt SHA-256 d254b8cf56fb3ea3cffaf088a5a3e69b77a8dd47bcc025cacf817f7be34f3055. Only the AOT privileged-LXC prerequisite remained on UID 1000. The independent root AOT cohort exercised that backend.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/24",
       "mergeCommit": "509219314095591a8ce01f6c94e4338c65a8786c",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux",
+          "backends": [],
+          "result": "passed",
+          "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6"
+        }
+      ]
     },
     {
       "check": "mxc-consumer-docs",
       "command": "python3 eng/ci/run.py --check mxc-consumer-docs",
-      "status": "unverified",
-      "outcome": "The downstream projects compiled ten literal Java/Kotlin examples and exercised classpath/JPMS JVM and Native Image recipes. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 dd26de4bb18d40f9252cd266b085d8b1514990d3899302aa8404cc4e626a788f. Five backend and PTY examples selected Bubblewrap in the classpath and JPMS executions.",
-      "retestCondition": "At the reviewed source, reconcile the integrated CI registration with the shipped examples, then verify the same candidate with the registered consumer-documentation command.",
+      "status": "accepted",
+      "outcome": "The downstream projects compiled ten literal Java/Kotlin examples and exercised classpath/JPMS JVM and Native Image recipes. The registered UID 1000 command on 72a8ff9d returned 0. Log SHA-256 dd26de4bb18d40f9252cd266b085d8b1514990d3899302aa8404cc4e626a788f. Five backend and PTY examples selected Bubblewrap in the classpath and JPMS executions. The reviewed PR registration separately completed ten examples with Bubblewrap and no deferrals. PR-stage receipt SHA-256 bc5710b9a36cdcc584fea0e00fd5843ea696a5c07fe259a5a12fb777393e86b5. At frozen source c822c3f8ec1392cdc790da85a27aaefcd55f45c2, the registered command installed the rehearsed main JAR and POM. It executed ten Java/Kotlin examples in classpath, JPMS and Native Image modes with zero deferrals. Frozen receipt SHA-256 14a3b637acfe1e9c3a864157f0693cc2a06b4fb70ab0536fafb0a3f21fd72e99. Log SHA-256 62f55735c09e8a0b7a0c6687924ba1662c8f2ade34cbe13c28a30bc23856bd3a.",
       "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
       "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
-      "ci": "passed"
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [
+            "bubblewrap"
+          ],
+          "result": "passed",
+          "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6"
+        }
+      ]
     },
     {
       "check": "mxc-review",
       "command": "python3 eng/ci/run.py --check mxc-review",
-      "status": "unverified",
-      "outcome": "The component, test, compatibility and performance implementations have integrated. Independent review still requires matching applicable results to the frozen product commit and candidate and resolving or recording each open disposition.",
-      "retestCondition": "Verify all 27 prerequisite integration SHAs are ancestors of the frozen product source, independently review actual outcomes including unresolved findings, and run the registered command."
+      "status": "blocked",
+      "outcome": "Integrated formal command. Independent approval remains pending for the recorded C07.2 observations. Registered command returned 2. Log SHA-256 442e2c8d3afe0e1e2c8916c1318e19c79d83c5ecad7153d3a97c45cf157d0cdb.",
+      "retestCondition": "Reassess the open C07.2 evidence and rerun the registered independent review.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/29",
+      "mergeCommit": "c822c3f8ec1392cdc790da85a27aaefcd55f45c2",
+      "ci": "passed"
     },
     {
       "check": "mxc-release-acceptance",
       "command": "python3 eng/ci/run.py --check mxc-release-acceptance",
-      "status": "unverified",
-      "outcome": "An upload-disabled 0.2.0 assembly from integrated 72a8ff9d produced the POM/main/source/Javadoc cohort and three target-associated SBOMs. Its four cold JVM/Native Image consumer modes used 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6. Rehearsal SHA-256 546a72ae3957a28422212dd5a1c54b68ad133efa5766eb0195a25af44ceabeba.",
-      "retestCondition": "Run the upload-disabled rehearsal on the frozen, independently reviewed source and verify the local bundle and actual per-mode hashes. Signing, publication and public readback require a later promotion decision."
+      "status": "blocked",
+      "outcome": "The source-bound rehearsal verified four artifacts, three SBOMs and four cold consumption modes. Rehearsal SHA-256 e1aaea70faf8da702ca59ca0b5197ae17bd94f36277aea06adca38073194d06b. Local acceptance requires the pending independent review. Registered command returned 2. Log SHA-256 9d9f5272cae531e6ebd8ab67498e96a27b0c3009d811713cfff2d6d9a785c4d4.",
+      "retestCondition": "Rerun the registered local acceptance check on the same reviewed source and candidate after independent approval.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/29",
+      "mergeCommit": "c822c3f8ec1392cdc790da85a27aaefcd55f45c2",
+      "ci": "passed"
     }
   ],
   "independentReviews": [
@@ -409,6 +601,33 @@
       "scope": "Candidate-specific SBOM identity and output isolation on concurrent generation",
       "source": "f0ad2c9a7aeca71f862293c135818a1431a4df2e",
       "conclusion": "Concurrent 0-SNAPSHOT and 0.2.0 runs produced the expected distinct SBOM subjects and left the recorded release outputs byte-identical. The full packaging check ran cold JVM and Native Image consumers against 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6, including the negative JPMS resource case."
+    },
+    {
+      "finding": "MXC-R12",
+      "reviewer": "independent integration-controls reviewers",
+      "owner": "implementation-review owner",
+      "scope": "Pending acceptance records could name an unknown integration object.",
+      "source": "5f71797cc35765d2f04212890b8a37738274fb6a",
+      "conclusion": "Unknown, blob and later-than-freeze objects failed; the integrated control record passed.",
+      "reviewUrl": "https://github.com/IzuLoom/Korda/pull/29#pullrequestreview-6291062213"
+    },
+    {
+      "finding": "MXC-R13",
+      "reviewer": "independent integration-controls reviewers",
+      "owner": "release-acceptance owner",
+      "scope": "Local or staged changes in the requested source checkout could survive release-source validation.",
+      "source": "5f71797cc35765d2f04212890b8a37738274fb6a",
+      "conclusion": "The real Git fixture rejected all four kinds of changed product inputs and accepted ordinary review bookkeeping.",
+      "reviewUrl": "https://github.com/IzuLoom/Korda/pull/29#pullrequestreview-6291062213"
+    },
+    {
+      "finding": "MXC-R14",
+      "reviewer": "independent integration-controls reviewers",
+      "owner": "release-acceptance owner",
+      "scope": "A verification-only integration could inherit earlier SBOMs after relabelling the rehearsal source commit.",
+      "source": "5f71797cc35765d2f04212890b8a37738274fb6a",
+      "conclusion": "The genuine 72a8 cohort passed receipt validation. Relabelling it to c94, with or without changing the receipt epoch, returned status 1.",
+      "reviewUrl": "https://github.com/IzuLoom/Korda/pull/29#pullrequestreview-6291062213"
     }
   ],
   "findings": [
@@ -419,7 +638,7 @@
       "problem": "Reusing a stored IOException as both write and close failure triggers Java self-suppression.",
       "disposition": "fixed",
       "fix": "DuplexPump returns a fresh observed IOException wrapping the stored failure.",
-      "revalidation": "Actual candidate 6a273504... documentation recipes and POSIX IO regression retain a primary IOException and a distinct suppressed close failure."
+      "revalidation": "Actual candidate 6a273504... documentation recipes and POSIX IO regression retain a primary IOException and a distinct suppressed close failure. Both frozen-source AOT runs verified distinct primary and suppressed write/close exceptions in the POSIX IO suite."
     },
     {
       "id": "MXC-R02",
@@ -523,6 +742,33 @@
       "disposition": "fixed",
       "fix": "f0ad2c9a7aeca71f862293c135818a1431a4df2e generates each comparison from a private copy of the verified candidate POM in its own temporary output directory.",
       "revalidation": "Concurrent 0-SNAPSHOT and 0.2.0 runs produced the expected distinct SBOM subjects and left the recorded release outputs byte-identical. The full packaging check ran cold JVM and Native Image consumers against 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6, including the negative JPMS resource case."
+    },
+    {
+      "id": "MXC-R12",
+      "reviewer": "independent integration-controls reviewers",
+      "owner": "implementation-review owner",
+      "problem": "Pending acceptance records could name an unknown integration object.",
+      "disposition": "fixed",
+      "fix": "63857df6dd91127f379bf0bbe8d1f2b2892edd85 Check each recorded integration against the frozen commit history and require a real commit object.",
+      "revalidation": "Unknown, blob and later-than-freeze objects failed; the integrated control record passed."
+    },
+    {
+      "id": "MXC-R13",
+      "reviewer": "independent integration-controls reviewers",
+      "owner": "release-acceptance owner",
+      "problem": "Local or staged changes in the requested source checkout could survive release-source validation.",
+      "disposition": "fixed",
+      "fix": "098984d0b4a6738d925a3373bfde6433a9a0a4b5 Validate committed, staged, tracked worktree and untracked inputs with the two documented review bookkeeping exceptions.",
+      "revalidation": "The real Git fixture rejected all four kinds of changed product inputs and accepted ordinary review bookkeeping."
+    },
+    {
+      "id": "MXC-R14",
+      "reviewer": "independent integration-controls reviewers",
+      "owner": "release-acceptance owner",
+      "problem": "A verification-only integration could inherit earlier SBOMs after relabelling the rehearsal source commit.",
+      "disposition": "fixed",
+      "fix": "5f71797cc35765d2f04212890b8a37738274fb6a Read the reviewed Git timestamp and compare it with the receipt epoch and the three CycloneDX document timestamps.",
+      "revalidation": "The genuine 72a8 cohort passed receipt validation. Relabelling it to c94, with or without changing the receipt epoch, returned status 1."
     }
   ],
   "validationProfile": "local-linux-integration"
