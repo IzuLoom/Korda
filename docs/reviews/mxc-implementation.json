@@ -5,8 +5,8 @@
   "planCommit": "e192383148a7b4090c4dc60727dc378ff7823975",
   "sourceRows": 2212,
   "publicDeclarations": 763,
-  "decision": "pending",
-  "reviewedCommit": "c822c3f8ec1392cdc790da85a27aaefcd55f45c2",
+  "decision": "approved",
+  "reviewedCommit": "dee309426999d014762a22c3969e3ea0dc0bbd71",
   "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6",
   "scope": "Linux Java 25 FFM SDK; mxc integration only; no publication authorization",
   "gates": [
@@ -418,12 +418,122 @@
     {
       "check": "mxc-security-tests",
       "command": "python3 eng/ci/run.py --check mxc-security-tests",
-      "status": "blocked",
-      "outcome": "On the 0.2.0 candidate, UID 1000 passed four scoped Bubblewrap and unprivileged-LXC JVM/Native Image modes and UID 0 passed both privileged-LXC modes. All six verified backend-failure behavior. Five release labels identify three C07.2 filesystem observations, a missing permissive packet control and the upstream LXC root/init limitation. The two-identity index SHA-256 is 0a10b89d4868c6a96970a78b51866992081b02c84f6faaccd15409a01e337174. The original registered command at 7e09484e under UID 1000 returned 2. Four runnable backend/runtime modes passed. Two privileged LXC modes required root. The receipt records zero assertion failures and 21 pending entries, which include repeated prerequisites across cases. The container store was empty. Signed-source audit SHA-256 c97f01d8dbc8adf5c8738d265b3b7acc952b11f86703d56cb8756e5d5c0085da.",
-      "retestCondition": "Record the upstream behavior for the three C07.2 filesystem policy-boundary cases and independently dispose the results. Keep packet filtering unverified until the same backend supplies a working traffic control.",
-      "integrationPr": "https://github.com/IzuLoom/Korda/pull/26",
-      "mergeCommit": "7e09484e7e33791be1cef8f34c1cb732fa335e83",
-      "ci": "passed"
+      "status": "accepted",
+      "outcome": "6 local backend/runtime combinations passed the three C07.2 observations with SDK and pinned C. 7dfedfa4a446 UID 1000 full returned 2 with 0 assertion failures (receipt SHA-256 ddc0f3da4d39c6c77e69945e4b0be0ec351496840c4bf36722af359d403c13ad). 7dfedfa4a446 UID 1000 local-linux-integration returned 0 with 0 assertion failures (receipt SHA-256 3ba6129d50e16dded42251afa6399cc67c5e9d93601559f36cf01d8df0f149ec). 7dfedfa4a446 UID 0 local-linux-integration returned 0 with 0 assertion failures (receipt SHA-256 e53c1061718fa50a8889674113849587248189ab4d108130aa21ca84d6e62682). dee309426999 UID 1000 full returned 2 with 0 assertion failures (receipt SHA-256 80fb485ef1cb9ac227c6bc0821ddffa892f13d7618d824cde32a70c2fbd6033c). I independently approve signed Korda commit dee309426999d014762a22c3969e3ea0dc0bbd71 and candidate JAR SHA-256 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6 for local Linux integration under the one-host mxc profile. A separate UID 0 Bubblewrap measurement on 7dfedfa4a4462416cd0e910de732a8e73414f66c exercised UDP/53 in JVM and Native Image. The SDK and direct C each returned 0, 9 and 0 across allow, deny and restored allow. Four responses per mode came from the permitted phases. Supplemental index SHA-256 bb4d505f1e3dbf7aa88eefa119d30817480252e304875e238902662f890bff5a. ",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/31",
+      "mergeCommit": "dee309426999d014762a22c3969e3ea0dc0bbd71",
+      "ci": "passed",
+      "localSecurityRuns": [
+        {
+          "source": "7dfedfa4a4462416cd0e910de732a8e73414f66c",
+          "uid": 1000,
+          "validationProfile": "full",
+          "exit": 2,
+          "receiptSha256": "ddc0f3da4d39c6c77e69945e4b0be0ec351496840c4bf36722af359d403c13ad",
+          "positiveBackendModes": [
+            "bubblewrap/jvm",
+            "bubblewrap/native-image",
+            "lxc-unprivileged/jvm",
+            "lxc-unprivileged/native-image"
+          ],
+          "pendingEntries": 24,
+          "assertionFailures": 0,
+          "completeNode": false,
+          "bindingSha256": [
+            "fb352cf97f5237b6575da74c70958515e4e2adba2c9b2734654a9afff30aa941"
+          ],
+          "exitEvidenceSha256": "fb352cf97f5237b6575da74c70958515e4e2adba2c9b2734654a9afff30aa941"
+        },
+        {
+          "source": "7dfedfa4a4462416cd0e910de732a8e73414f66c",
+          "uid": 1000,
+          "validationProfile": "local-linux-integration",
+          "exit": 0,
+          "receiptSha256": "3ba6129d50e16dded42251afa6399cc67c5e9d93601559f36cf01d8df0f149ec",
+          "positiveBackendModes": [
+            "bubblewrap/jvm",
+            "bubblewrap/native-image",
+            "lxc-unprivileged/jvm",
+            "lxc-unprivileged/native-image"
+          ],
+          "pendingEntries": 24,
+          "assertionFailures": 0,
+          "completeNode": false,
+          "bindingSha256": [
+            "35c3f9d53a81ea4c214a541063bef6f180af39168ab50f14435b149cc3b73e4c"
+          ],
+          "exitEvidenceSha256": "35c3f9d53a81ea4c214a541063bef6f180af39168ab50f14435b149cc3b73e4c"
+        },
+        {
+          "source": "7dfedfa4a4462416cd0e910de732a8e73414f66c",
+          "uid": 0,
+          "validationProfile": "local-linux-integration",
+          "exit": 0,
+          "receiptSha256": "e53c1061718fa50a8889674113849587248189ab4d108130aa21ca84d6e62682",
+          "positiveBackendModes": [
+            "lxc-privileged/jvm",
+            "lxc-privileged/native-image"
+          ],
+          "pendingEntries": 32,
+          "assertionFailures": 0,
+          "completeNode": false,
+          "bindingSha256": [
+            "af986f52a8bfaebecb30fa8d187ae7461e563a6e5dba019ab64bf549c4ebf22c",
+            "29b63383b2589bcb1cc711e40848f00181224344187b9c36332fc9bcbf6637c2"
+          ],
+          "exitEvidenceSha256": "af986f52a8bfaebecb30fa8d187ae7461e563a6e5dba019ab64bf549c4ebf22c"
+        },
+        {
+          "source": "dee309426999d014762a22c3969e3ea0dc0bbd71",
+          "uid": 1000,
+          "validationProfile": "full",
+          "exit": 2,
+          "receiptSha256": "80fb485ef1cb9ac227c6bc0821ddffa892f13d7618d824cde32a70c2fbd6033c",
+          "positiveBackendModes": [
+            "bubblewrap/jvm",
+            "bubblewrap/native-image",
+            "lxc-unprivileged/jvm",
+            "lxc-unprivileged/native-image"
+          ],
+          "pendingEntries": 24,
+          "assertionFailures": 0,
+          "completeNode": false,
+          "bindingSha256": [
+            "710ebcf2334e4c44bfc773aeea572bbcb3cfe8f926f9aaa7c1a2d22b11ff2a52"
+          ],
+          "exitEvidenceSha256": "710ebcf2334e4c44bfc773aeea572bbcb3cfe8f926f9aaa7c1a2d22b11ff2a52"
+        }
+      ],
+      "supplementalDns": {
+        "source": "7dfedfa4a4462416cd0e910de732a8e73414f66c",
+        "indexSha256": "bb4d505f1e3dbf7aa88eefa119d30817480252e304875e238902662f890bff5a",
+        "backend": "bubblewrap",
+        "uid": 0,
+        "port": 53,
+        "protocol": "UDP",
+        "modes": [
+          "jvm",
+          "native-image"
+        ],
+        "sdkAndNativeExitCodes": [
+          0,
+          9,
+          0
+        ],
+        "matchedResponsesPerMode": 4
+      },
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "result": "passed",
+          "backends": [
+            "bubblewrap",
+            "lxc-unprivileged",
+            "lxc-privileged"
+          ],
+          "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6"
+        }
+      ]
     },
     {
       "check": "mxc-performance",
@@ -502,22 +612,36 @@
     {
       "check": "mxc-review",
       "command": "python3 eng/ci/run.py --check mxc-review",
-      "status": "blocked",
-      "outcome": "Integrated formal command. Independent approval remains pending for the recorded C07.2 observations. Registered command returned 2. Log SHA-256 442e2c8d3afe0e1e2c8916c1318e19c79d83c5ecad7153d3a97c45cf157d0cdb.",
-      "retestCondition": "Reassess the open C07.2 evidence and rerun the registered independent review.",
-      "integrationPr": "https://github.com/IzuLoom/Korda/pull/29",
-      "mergeCommit": "c822c3f8ec1392cdc790da85a27aaefcd55f45c2",
-      "ci": "passed"
+      "status": "accepted",
+      "outcome": "Registered command returned 0 on dee309426999d014762a22c3969e3ea0dc0bbd71. Original log SHA-256 7900d3e102ca2c33efb9f0f38db268b9e3d78be1296d1bb65b69838d0d037dfd. I independently approve signed Korda commit dee309426999d014762a22c3969e3ea0dc0bbd71 and candidate JAR SHA-256 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6 for local Linux integration under the one-host mxc profile.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/31",
+      "mergeCommit": "dee309426999d014762a22c3969e3ea0dc0bbd71",
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux",
+          "backends": [],
+          "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6",
+          "result": "passed"
+        }
+      ]
     },
     {
       "check": "mxc-release-acceptance",
       "command": "python3 eng/ci/run.py --check mxc-release-acceptance",
-      "status": "blocked",
-      "outcome": "The source-bound rehearsal verified four artifacts, three SBOMs and four cold consumption modes. Rehearsal SHA-256 e1aaea70faf8da702ca59ca0b5197ae17bd94f36277aea06adca38073194d06b. Local acceptance requires the pending independent review. Registered command returned 2. Log SHA-256 9d9f5272cae531e6ebd8ab67498e96a27b0c3009d811713cfff2d6d9a785c4d4.",
-      "retestCondition": "Rerun the registered local acceptance check on the same reviewed source and candidate after independent approval.",
-      "integrationPr": "https://github.com/IzuLoom/Korda/pull/29",
-      "mergeCommit": "c822c3f8ec1392cdc790da85a27aaefcd55f45c2",
-      "ci": "passed"
+      "status": "accepted",
+      "outcome": "Registered command returned 0 on dee309426999d014762a22c3969e3ea0dc0bbd71. Original log SHA-256 e782adee64b5091cf0aa07f78f8acc2fb4ba542ee70428b8d37e6e51baf5fc25. Rehearsal SHA-256 096ff166fa7b077039e8bef03bd0142b41bc0ee39e5d6800e77f9843f445fd29.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/31",
+      "mergeCommit": "dee309426999d014762a22c3969e3ea0dc0bbd71",
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux",
+          "backends": [],
+          "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6",
+          "result": "passed"
+        }
+      ]
     }
   ],
   "independentReviews": [
@@ -628,6 +752,15 @@
       "source": "5f71797cc35765d2f04212890b8a37738274fb6a",
       "conclusion": "The genuine 72a8 cohort passed receipt validation. Relabelling it to c94, with or without changing the receipt epoch, returned status 1.",
       "reviewUrl": "https://github.com/IzuLoom/Korda/pull/29#pullrequestreview-6291062213"
+    },
+    {
+      "reviewer": "Independent Linux integration evidence reviewer",
+      "owner": "MXC SDK and security implementation owners",
+      "source": "dee309426999d014762a22c3969e3ea0dc0bbd71",
+      "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6",
+      "scope": "Signed-source local Linux integration of the 0.2.0 single JAR on Debian x86_64, including all 27 applicable prerequisites and the documented upstream limits.",
+      "conclusion": "I independently approve signed Korda commit dee309426999d014762a22c3969e3ea0dc0bbd71 and candidate JAR SHA-256 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6 for local Linux integration under the one-host mxc profile.",
+      "decisionEvidenceSha256": "ac02215d15b59520828d1e4898fbfa0721c4c2bc449e81ca7efbea8b23f6bf6f"
     }
   ],
   "findings": [
@@ -771,5 +904,72 @@
       "revalidation": "The genuine 72a8 cohort passed receipt validation. Relabelling it to c94, with or without changing the receipt epoch, returned status 1."
     }
   ],
-  "validationProfile": "local-linux-integration"
+  "validationProfile": "local-linux-integration",
+  "priorFrozenDecision": {
+    "source": "c822c3f8ec1392cdc790da85a27aaefcd55f45c2",
+    "recordMerge": "7f3bd494ba6e6ace8249548203d25ad08918c7f0",
+    "decision": "pending",
+    "recordUrl": "https://github.com/IzuLoom/Korda/blob/7f3bd494ba6e6ace8249548203d25ad08918c7f0/docs/reviews/mxc-implementation.json",
+    "carriedPrerequisiteChecks": [
+      "mxc-foundation",
+      "mxc-ci",
+      "mxc-abi-generator",
+      "mxc-native-build",
+      "mxc-loader",
+      "mxc-schema",
+      "mxc-api",
+      "mxc-errors",
+      "mxc-ownership",
+      "mxc-platform",
+      "mxc-container",
+      "mxc-process",
+      "mxc-streams",
+      "mxc-async",
+      "mxc-pty",
+      "mxc-policy",
+      "mxc-telemetry",
+      "mxc-dev",
+      "mxc-aot",
+      "mxc-consumers",
+      "mxc-jvm-tests",
+      "mxc-linux-tests",
+      "mxc-performance",
+      "mxc-packaging",
+      "mxc-compatibility",
+      "mxc-consumer-docs"
+    ],
+    "carriedEvidenceBasis": "The 26 accepted rows retain their original integration commits, measured sources and receipts. The follow-up changes only the security fixtures, and a fresh local rehearsal reproduced the same candidate bytes.",
+    "replacedRows": [
+      {
+        "check": "mxc-security-tests",
+        "command": "python3 eng/ci/run.py --check mxc-security-tests",
+        "status": "blocked",
+        "outcome": "On the 0.2.0 candidate, UID 1000 passed four scoped Bubblewrap and unprivileged-LXC JVM/Native Image modes and UID 0 passed both privileged-LXC modes. All six verified backend-failure behavior. Five release labels identify three C07.2 filesystem observations, a missing permissive packet control and the upstream LXC root/init limitation. The two-identity index SHA-256 is 0a10b89d4868c6a96970a78b51866992081b02c84f6faaccd15409a01e337174. The original registered command at 7e09484e under UID 1000 returned 2. Four runnable backend/runtime modes passed. Two privileged LXC modes required root. The receipt records zero assertion failures and 21 pending entries, which include repeated prerequisites across cases. The container store was empty. Signed-source audit SHA-256 c97f01d8dbc8adf5c8738d265b3b7acc952b11f86703d56cb8756e5d5c0085da.",
+        "retestCondition": "Record the upstream behavior for the three C07.2 filesystem policy-boundary cases and independently dispose the results. Keep packet filtering unverified until the same backend supplies a working traffic control.",
+        "integrationPr": "https://github.com/IzuLoom/Korda/pull/26",
+        "mergeCommit": "7e09484e7e33791be1cef8f34c1cb732fa335e83",
+        "ci": "passed"
+      },
+      {
+        "check": "mxc-review",
+        "command": "python3 eng/ci/run.py --check mxc-review",
+        "status": "blocked",
+        "outcome": "Integrated formal command. Independent approval remains pending for the recorded C07.2 observations. Registered command returned 2. Log SHA-256 442e2c8d3afe0e1e2c8916c1318e19c79d83c5ecad7153d3a97c45cf157d0cdb.",
+        "retestCondition": "Reassess the open C07.2 evidence and rerun the registered independent review.",
+        "integrationPr": "https://github.com/IzuLoom/Korda/pull/29",
+        "mergeCommit": "c822c3f8ec1392cdc790da85a27aaefcd55f45c2",
+        "ci": "passed"
+      },
+      {
+        "check": "mxc-release-acceptance",
+        "command": "python3 eng/ci/run.py --check mxc-release-acceptance",
+        "status": "blocked",
+        "outcome": "The source-bound rehearsal verified four artifacts, three SBOMs and four cold consumption modes. Rehearsal SHA-256 e1aaea70faf8da702ca59ca0b5197ae17bd94f36277aea06adca38073194d06b. Local acceptance requires the pending independent review. Registered command returned 2. Log SHA-256 9d9f5272cae531e6ebd8ab67498e96a27b0c3009d811713cfff2d6d9a785c4d4.",
+        "retestCondition": "Rerun the registered local acceptance check on the same reviewed source and candidate after independent approval.",
+        "integrationPr": "https://github.com/IzuLoom/Korda/pull/29",
+        "mergeCommit": "c822c3f8ec1392cdc790da85a27aaefcd55f45c2",
+        "ci": "passed"
+      }
+    ]
+  }
 }

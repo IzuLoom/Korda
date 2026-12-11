@@ -1,8 +1,25 @@
 # Linux MXC implementation review
 
-**Decision pending.** The local review identifies product commit `c822c3f8ec1392cdc790da85a27aaefcd55f45c2` and candidate `4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6`. The C07.2 filesystem observations remain incomplete. [Product PR #29](https://github.com/IzuLoom/Korda/pull/29), [PR verification](https://github.com/IzuLoom/Korda/actions/runs/48685543357) and [merge verification](https://github.com/IzuLoom/Korda/actions/runs/48717564701). [Review register](mxc-implementation.json)
+**Independent review approved for local Linux integration.** The reviewed local `0.2.0` main JAR from signed commit `dee309426999d014762a22c3969e3ea0dc0bbd71` has SHA-256 `4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6`. [Current review register](mxc-implementation.json) · [Implementation PR](https://github.com/IzuLoom/Korda/pull/31) · [PR CI](https://github.com/IzuLoom/Korda/actions/runs/48757610374) · [Signed merge CI](https://github.com/IzuLoom/Korda/actions/runs/48762778778).
 
-## Frozen Linux candidate
+The local rehearsal staged four Maven files with upload disabled, verified three source-timestamped CycloneDX SBOMs and rejected five invalid bundles. The cold consumer exercised JVM and Native Image, each on classpath and JPMS. Rehearsal SHA-256 `096ff166fa7b077039e8bef03bd0142b41bc0ee39e5d6800e77f9843f445fd29`. The signed source retains the prior SDK and performance inputs and reproduces the same candidate JAR. The original measurements below remain attributed to their recorded sources.
+
+6 of six local backend/runtime combinations passed the registered C07.2 cases for a writable child mount beneath a read-only catalog, version-link replacement and live document publication. The receipt table records the source and identity for each run. The declared grants were fixed during the workload. A separate UID 0 Bubblewrap measurement on 7dfedfa4a4462416cd0e910de732a8e73414f66c exercised UDP/53 in JVM and Native Image. The SDK and direct C each returned 0, 9 and 0 across allow, deny and restored allow. Four responses per mode came from the permitted phases. Supplemental index SHA-256 bb4d505f1e3dbf7aa88eefa119d30817480252e304875e238902662f890bff5a. Incoming and host-loopback traffic filtering still lack matching permitted-traffic controls. The LXC root/init descendant limitation and the promotion finding MXC-R08 remain open at their recorded scopes.
+
+| Security source | UID | Profile | Exit | Positive modes | Raw receipt SHA-256 |
+| --- | ---: | --- | ---: | ---: | --- |
+| `7dfedfa4a4462416cd0e910de732a8e73414f66c` | 1000 | full | 2 | 4 | `ddc0f3da4d39c6c77e69945e4b0be0ec351496840c4bf36722af359d403c13ad` |
+| `7dfedfa4a4462416cd0e910de732a8e73414f66c` | 1000 | local-linux-integration | 0 | 4 | `3ba6129d50e16dded42251afa6399cc67c5e9d93601559f36cf01d8df0f149ec` |
+| `7dfedfa4a4462416cd0e910de732a8e73414f66c` | 0 | local-linux-integration | 0 | 2 | `e53c1061718fa50a8889674113849587248189ab4d108130aa21ca84d6e62682` |
+| `dee309426999d014762a22c3969e3ea0dc0bbd71` | 1000 | full | 2 | 4 | `80fb485ef1cb9ac227c6bc0821ddffa892f13d7618d824cde32a70c2fbd6033c` |
+
+The two registered commands returned 0 for independent review and 0 for local release acceptance. The register identifies their original logs.
+
+## Historical product review at c822c3f8ec13
+
+**Decision at the previous freeze: pending.** The local review identifies product commit `c822c3f8ec1392cdc790da85a27aaefcd55f45c2` and candidate `4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6`. The C07.2 filesystem observations remain incomplete. [Product PR #29](https://github.com/IzuLoom/Korda/pull/29), [PR verification](https://github.com/IzuLoom/Korda/actions/runs/48685543357) and [merge verification](https://github.com/IzuLoom/Korda/actions/runs/48717564701). [Review register](mxc-implementation.json)
+
+### Frozen Linux candidate
 
 The upload-disabled rehearsal built version `0.2.0` from this commit. All four staged files matched this rehearsal's receipt, local bundle and checksums. The main JAR and POM match the signed-core cohort byte for byte. The source and Javadoc archives also match the signed-core rehearsal byte for byte. Three CycloneDX sidecars carry the source commit timestamp. On Debian 13 x86_64, classpath and JPMS JVM and Native Image consumers each loaded the embedded x86_64 ELF from the same main JAR. Rehearsal SHA-256 `e1aaea70faf8da702ca59ca0b5197ae17bd94f36277aea06adca38073194d06b`.
 
@@ -27,7 +44,7 @@ The compatibility baseline retains all 2,212 original source dispositions and
 763 exact public declarations. Source/API/ABI/Schema counts establish coverage
 traceability; actual behavior belongs to each recorded execution gate.
 
-## Concrete findings
+### Concrete findings
 
 | Finding | Correction and revalidation | Current disposition |
 | --- | --- | --- |
@@ -56,7 +73,7 @@ The Schema/API owner independently reviewed runtime cleanup and used actual SDK
 security probes to find the UI preflight defect. Neither owner approved their own
 implementation as the independent reviewer.
 
-## Integrated Linux evidence
+### Integrated Linux evidence
 
 The 18 core nodes merged in `72a8ff9d48378fe3fbf585b8710ed40e445f560b`.
 The local and hosted plans each selected 22 checks in one MXC product job.
@@ -104,7 +121,7 @@ The measured summaries record `no_frozen_baseline`. The frozen product commit an
 
 The independent reviews in the register preserve the findings at their original source revisions. The findings table records the subsequent cleanup, UI and platform corrections. The streams and performance results apply to this candidate. R08 remains open for promotion.
 
-## Historical heap and IO findings
+### Historical heap and IO findings
 
 A candidate that rethrew `OutOfMemoryError` directly from the POSIX FFM
 boundary changed only `Posix.class`. Three diagnostics on each candidate
@@ -139,7 +156,7 @@ The one-host integration profile is specified in
 
 Both registered formal commands returned 2 with the remaining security disposition. Their log identities are recorded in the review register.
 
-## Reproduction and final approval
+### Reproduction and final approval
 
 Run each command in the JSON record from the repository root with the pinned
 toolchain/source inputs. Use `MXC_CANDIDATE_JAR` and its POM/version/SHA-256
