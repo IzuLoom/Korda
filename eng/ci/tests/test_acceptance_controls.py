@@ -210,6 +210,43 @@ class AcceptanceControlTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "differs from the independently reviewed source"):
                         module.require_reviewed_tree(reviewed)
 
+    def test_local_rehearsal_retries_from_a_fresh_reviewed_checkout(self):
+        source = ROOT / "eng/release/rehearse.py"
+        if not source.is_file():
+            self.assertFalse((ROOT / "eng/release/check.py").is_file(),
+                             "The release acceptance driver requires its rehearsal implementation")
+            return
+        self.assertTrue((ROOT / "eng/release/check.py").is_file(),
+                        "The rehearsal implementation requires its registered release driver")
+        spec = importlib.util.spec_from_file_location("mxc_rehearsal_control", source)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory(prefix="mxc-rehearsal-retry-") as temporary:
+            previous = Path(temporary) / "previous"
+            worktrees = []
+            try:
+                checkout, identity = module.prepare_checkout("HEAD", "0.2.0", previous)
+                worktrees.append(checkout)
+                leftovers = ("src/main/resources/local-debug.txt", "src/main/resources/ignored.class",
+                             "target/classes/stale-output.txt")
+                for relative in leftovers:
+                    file = checkout / "modules/mxc" / relative
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_bytes(b"previous attempt")
+                with self.assertRaisesRegex(ValueError, "empty --output"):
+                    module.prepare_checkout("HEAD", "0.2.0", previous)
+                fresh, retry = module.prepare_checkout("HEAD", "0.2.0", None)
+                worktrees.append(fresh)
+                self.assertEqual(identity, retry)
+                for relative in leftovers:
+                    self.assertEqual(b"previous attempt", (checkout / "modules/mxc" / relative).read_bytes())
+                    self.assertFalse((fresh / "modules/mxc" / relative).exists())
+            finally:
+                for tree in worktrees:
+                    subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT, check=True)
+                    (tree.parent / "candidate-inputs.json").unlink()
+                    tree.parent.rmdir()
+
 
 if __name__ == "__main__":
     unittest.main()
