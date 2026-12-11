@@ -17,6 +17,15 @@ import controls
 import firewall_tool
 
 
+def completed_filesystem_controls():
+    return {
+        "unixEndpoint": {"status": "passed"}, "publishedFile": {"status": "passed"},
+        "filesystemVolume": {"status": "passed"}, "readonlyPublication": {"status": "passed"},
+        "mountedVersions": {"status": "passed", "mountedBoundary": {"status": "passed"},
+                            "aliasUpdates": {"status": "passed"}},
+    }
+
+
 class ResultTests(unittest.TestCase):
     def test_failed_retry_replaces_only_the_requested_security_receipt(self):
         args = argparse.Namespace(validation_profile="local-linux-integration", mode="jvm", backend="bubblewrap")
@@ -205,7 +214,7 @@ class ResultTests(unittest.TestCase):
             args = argparse.Namespace(mode="jvm", backend=None)
             profiles = ["bubblewrap", "lxc-unprivileged"]
             results = {"bubblewrap/jvm": {"status": "passed", "positiveBackendAcceptance": True,
-                                             "unixEndpoint": {"status": "passed"}, "publishedFile": {"status": "passed"}, "filesystemVolume": {"status": "passed"},
+                                             **completed_filesystem_controls(),
                                              "network": {"status": "passed", "providerLifetime": {"status": "passed"}, "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
                                           "ui": {"verified": []}},
                        "lxc-unprivileged/jvm": {"status": "blocked", "reason": "lxc-start missing after dispatch"}}
@@ -408,7 +417,7 @@ class ResultTests(unittest.TestCase):
             modes = ["jvm", "native-image"]
             args = argparse.Namespace(mode=None, backend=None)
             results = {f"{profile}/{mode}": {"status": "passed", "positiveBackendAcceptance": True,
-                                             "unixEndpoint": {"status": "passed"}, "publishedFile": {"status": "passed"}, "filesystemVolume": {"status": "passed"},
+                                             **completed_filesystem_controls(),
                                              "network": {"status": "passed", "providerLifetime": {"status": "passed"}, "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
                                              "ui": {"verified": ["one-ui-case"]}}
                        for profile in check.linux.PROFILES for mode in modes}
@@ -430,8 +439,11 @@ class ResultTests(unittest.TestCase):
         args = argparse.Namespace(mode="jvm", backend="bubblewrap")
         profile = "local-linux-integration"
         lane = "bubblewrap/jvm"
-        observed = {"status": "passed", "positiveBackendAcceptance": True, "ui": {"verified": []},
-                    "unixEndpoint": {"status": "passed"}, "publishedFile": {"status": "passed"}, "filesystemVolume": {"status": "passed"}, "network": {"status": "blocked", "reason": "measured prerequisite"}}
+        observed = {
+            "status": "passed", "positiveBackendAcceptance": True, "ui": {"verified": []},
+            **completed_filesystem_controls(),
+            "network": {"status": "blocked", "reason": "measured prerequisite"},
+        }
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             evidence = {"jarSha256": "controlled"}
@@ -443,6 +455,14 @@ class ResultTests(unittest.TestCase):
                              {"status": "blocked", "reason": "measured prerequisite"})
             self.assertEqual(matrix["C07.5-unix-filesystem-visibility"]["bubblewrap/native-image"]["status"], "not_run")
             self.assertFalse(evidence["completeNode"])
+            for label in ("C07.2-nested-mount-boundary", "C07.2-replaced-version-link", "C07.2-readonly-publication"):
+                self.assertEqual(matrix[label][lane], {"status": "passed"})
+                self.assertEqual(matrix[label]["lxc-privileged/jvm"]["status"], "not_run")
+            del observed["mountedVersions"]["aliasUpdates"]
+            self.assertEqual(check.write_report(output, args, profile, ["jvm"], ["bubblewrap"], evidence,
+                                                {lane: observed}, [], [], []), 1)
+            self.assertEqual(evidence["pairedControls"]["C07.2-replaced-version-link"][lane]["status"], "failed")
+            observed["mountedVersions"]["aliasUpdates"] = {"status": "passed"}
             del observed["unixEndpoint"]
             self.assertEqual(check.write_report(output, args, profile, ["jvm"], ["bubblewrap"], evidence,
                                                 {lane: observed}, [], [], []), 1)
@@ -459,7 +479,7 @@ class ResultTests(unittest.TestCase):
             args = argparse.Namespace(mode="jvm", backend="bubblewrap")
             for failure, pending, expected in ((True, True, 1), (False, True, 2), (False, False, 0)):
                 result = {"status": "failed" if failure else "blocked" if pending else "passed", "positiveBackendAcceptance": True,
-                          "unixEndpoint": {"status": "passed"}, "publishedFile": {"status": "passed"}, "filesystemVolume": {"status": "passed"},
+                          **completed_filesystem_controls(),
                           "network": {"status": "passed", "providerLifetime": {"status": "passed"}, "proxy": {"status": "passed", "ordinaryOrigin": {"status": "passed"}}},
                           "ui": {"status": "passed", "verified": []}}
                 failed = ["bubblewrap/jvm/descriptor"] if failure else []

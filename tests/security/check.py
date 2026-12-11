@@ -14,6 +14,7 @@ import sys
 import tempfile
 import zipfile
 import filesystem_volume
+import mounted_publications
 import published_file
 import unix_endpoint
 from controls import filesystem_controls, hosted_ui_preflight, missing_readonly_target, network_controls, sibling_visibility, ui_controls
@@ -228,7 +229,9 @@ def backend_case(reference, command, mode, profile, work):
             ("missingReadonlyTarget", missing_readonly_target, (reference, command, env, work, sandbox, profile, run)),
             ("unixEndpoint", unix_endpoint.verify, (reference, command, env, work, sandbox, run)),
             ("filesystemVolume", filesystem_volume.verify, (reference, command, env, work, sandbox, profile, run)),
+            ("mountedVersions", mounted_publications.verify, (reference, command, env, work, sandbox, profile, run)),
             ("publishedFile", published_file.verify, (reference, command, env, work, sandbox, run)),
+            ("readonlyPublication", published_file.read_only_boundary, (reference, command, env, work, sandbox, profile, run)),
             ("ordinaryWrites", filesystem_controls, (reference, command, env, work, sandbox, run)),
             ("network", network_controls, (reference, command, env, work, sandbox, profile, run)),
             ("ui", ui_controls, (reference, command, env, work, run)),

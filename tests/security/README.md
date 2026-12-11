@@ -103,7 +103,22 @@ document while a test publisher atomically alternates two known revisions.
 Each SDK and C run must read both complete versions, acknowledge restoration,
 and see the original final bytes. The receipt gives both read counts and the
 number of publications. This case exercises ordinary updates inside the grant.
-Policy-boundary replacement retains separate outstanding evidence.
+
+The mounted version test declares a read-only catalog and its writable draft
+subdirectory. After startup the application selects a published revision, a
+draft, and the original published revision through one replaceable link. It
+checks the bytes, mount ID and read-only flag on each opened descriptor. The
+child also checks the parent/child mount relationship and attempts direct
+writes on the draft, catalog and draft again. Both the SDK and pinned C must
+observe success, `EROFS` and success, with the expected final host files.
+
+The read-only publication test keeps the guest mount fixed while a host
+publisher atomically replaces a regular file. Each reader observes three
+complete generations with distinct file identities, including the restored
+original contents. It verifies a rejected write on each generation and
+acknowledges it through a separate writable directory. The receipt records
+the SDK and C observations for the same request. Both tests exercise normal
+application operations after the engine has established the mounts.
 
 A separate filesystem visibility control creates a private Unix-domain socket.
 Its only reply is the test marker for its one fresh request token. Each SDK and
