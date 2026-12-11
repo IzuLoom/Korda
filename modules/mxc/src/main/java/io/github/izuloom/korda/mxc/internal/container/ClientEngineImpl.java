@@ -25,6 +25,7 @@ import io.github.izuloom.korda.mxc.internal.json.JsonSupport;
 import io.github.izuloom.korda.mxc.internal.lifetime.ClientLifetime;
 import io.github.izuloom.korda.mxc.internal.lifetime.CloseSupport;
 import io.github.izuloom.korda.mxc.internal.loading.NativeLibrary;
+import io.github.izuloom.korda.mxc.internal.loading.RuntimeTarget;
 import io.github.izuloom.korda.mxc.internal.platform.JsonFields;
 import io.github.izuloom.korda.mxc.internal.platform.PlatformQueries;
 import io.github.izuloom.korda.mxc.internal.policy.ExecutionPreflight;
@@ -40,6 +41,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
 
 /** Same-module implementation shared by the Stable and explicitly selected Dev facades. */
 public final class ClientEngineImpl implements ClientEngine {
@@ -77,29 +79,24 @@ public final class ClientEngineImpl implements ClientEngine {
     }
 
     @Override public MxcOperation<ExecutionResult> run(ExactInvocation request, CaptureOptions capture) {
-        preflight(request, StdioMode.PIPE);
-        return captured(request, capture, NativeLaunch.Route.PIPE);
+        return captured(launch(request, StdioMode.PIPE, NativeLaunch.Route.PIPE, Optional.empty()), capture);
     }
     @Override public MxcOperation<MxcProcess> spawn(ExactInvocation request, SpawnOptions spawn) {
-        Objects.requireNonNull(spawn);
-        preflight(request, spawn.stdio());
-        return spawned(request, spawn.stdio() == StdioMode.INHERIT ? NativeLaunch.Route.INHERIT : NativeLaunch.Route.PIPE);
+        StdioMode stdio = Objects.requireNonNull(spawn).stdio();
+        NativeLaunch.Route route = stdio == StdioMode.INHERIT ? NativeLaunch.Route.INHERIT : NativeLaunch.Route.PIPE;
+        return spawned(launch(request, stdio, route, Optional.empty()));
     }
     @Override public MxcOperation<MxcPtyProcess> spawnPty(ExactInvocation request, PtySize size) {
-        preflight(request, StdioMode.PIPE);
-        return terminal(request, size, NativeLaunch.Route.PTY);
+        return terminal(launch(request, StdioMode.PIPE, NativeLaunch.Route.PTY, Optional.of(size)));
     }
     @Override public MxcOperation<ExecutionResult> runInContainer(ExactInvocation request, CaptureOptions capture) {
-        preflight(request, StdioMode.PIPE);
-        return captured(request, capture, NativeLaunch.Route.CONTAINER_CAPTURE);
+        return captured(launch(request, StdioMode.PIPE, NativeLaunch.Route.CONTAINER_CAPTURE, Optional.empty()), capture);
     }
     @Override public MxcOperation<MxcProcess> spawnInContainer(ExactInvocation request) {
-        preflight(request, StdioMode.PIPE);
-        return spawned(request, NativeLaunch.Route.CONTAINER_PIPE);
+        return spawned(launch(request, StdioMode.PIPE, NativeLaunch.Route.CONTAINER_PIPE, Optional.empty()));
     }
     @Override public MxcOperation<MxcPtyProcess> spawnPtyInContainer(ExactInvocation request, PtySize size) {
-        preflight(request, StdioMode.PIPE);
-        return terminal(request, size, NativeLaunch.Route.CONTAINER_PTY);
+        return terminal(launch(request, StdioMode.PIPE, NativeLaunch.Route.CONTAINER_PTY, Optional.of(size)));
     }
 
     @Override public MxcOperation<JsonValue.ObjectValue> lifecycle(ExactInvocation request, String expectedPhase, boolean dryRun) {
@@ -128,26 +125,40 @@ public final class ClientEngineImpl implements ClientEngine {
         return call.operation();
     }
 
-    private MxcOperation<ExecutionResult> captured(ExactInvocation request, CaptureOptions capture, NativeLaunch.Route route) {
-        ProcessOwner<MxcProcess> owner = new ProcessOwner<>(lifetime, options,
-                new NativeLaunch(request.json(), request.experimental(), route, Optional.empty()));
+    private MxcOperation<ExecutionResult> captured(NativeLaunch launch, CaptureOptions capture) {
+        ProcessOwner<MxcProcess> owner = new ProcessOwner<>(lifetime, options, launch);
         MxcOperation<ExecutionResult> operation = owner.captureBeforeStart(Objects.requireNonNull(capture));
         owner.startOwner();
         return operation;
     }
-    private MxcOperation<MxcProcess> spawned(ExactInvocation request, NativeLaunch.Route route) {
-        ProcessOwner<MxcProcess> owner = new ProcessOwner<>(lifetime, options,
-                new NativeLaunch(request.json(), request.experimental(), route, Optional.empty()));
+    private MxcOperation<MxcProcess> spawned(NativeLaunch launch) {
+        ProcessOwner<MxcProcess> owner = new ProcessOwner<>(lifetime, options, launch);
         owner.startOwner();
         return owner.startOperation();
     }
-    private MxcOperation<MxcPtyProcess> terminal(ExactInvocation request, PtySize size, NativeLaunch.Route route) {
-        PtyProcess owner = new PtyProcess(lifetime, options,
-                new NativeLaunch(request.json(), request.experimental(), route, Optional.of(Objects.requireNonNull(size))));
+    private MxcOperation<MxcPtyProcess> terminal(NativeLaunch launch) {
+        PtyProcess owner = new PtyProcess(lifetime, options, launch);
         owner.startOwner();
         return owner.startOperation();
     }
-    private void preflight(ExactInvocation request, StdioMode stdio) { ExecutionPreflight.check(requestObject(request), stdio); }
+    private NativeLaunch launch(ExactInvocation request, StdioMode stdio, NativeLaunch.Route route, Optional<PtySize> size) {
+        JsonValue.ObjectValue parsed = requestObject(request);
+        ExecutionPreflight.check(parsed, stdio);
+        return new NativeLaunch(request.json(), request.experimental(), route, size, pollingTimeoutNanos(parsed, route));
+    }
+
+    private static long pollingTimeoutNanos(JsonValue.ObjectValue request, NativeLaunch.Route route) {
+        if (!RuntimeTarget.isWindows() || (route != NativeLaunch.Route.PIPE && route != NativeLaunch.Route.INHERIT)) return 0;
+        JsonValue containment = request.values().get("containment");
+        if (containment instanceof JsonValue.StringValue backend
+                && !backend.value().equals("process") && !backend.value().equals("processcontainer")) return 0;
+        if (!(request.values().get("process") instanceof JsonValue.ObjectValue process)
+                || !(process.values().get("timeout") instanceof JsonValue.NumberValue timeout)) return 0;
+        // Windows ProcessContainer applies this budget in blocking wait only.
+        long millis = timeout.value().longValueExact();
+        return millis == 0xffff_ffffL ? 0 : TimeUnit.MILLISECONDS.toNanos(millis);
+    }
+
     private JsonValue.ObjectValue requestObject(ExactInvocation request) {
         checkOpen();
         JsonValue parsed = JsonSupport.parseRequest(Objects.requireNonNull(request).json());

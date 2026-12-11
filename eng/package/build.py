@@ -12,12 +12,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "modules/mxc"
+sys.path.insert(0, str(ROOT))
+from eng.build.commands import maven_options, maven_wrapper
+
 sys.path.insert(0, str(ROOT / "eng/native"))
 from runtimes import RUNTIME_SETS, host_runtime_set
 
@@ -27,7 +29,7 @@ def run(arguments):
 
 
 def maven(*arguments):
-    return run([ROOT / "mvnw", "-B", "-ntp", *shlex.split(os.environ.get("MXC_MAVEN_ARGS", "")), *arguments])
+    return run([maven_wrapper(ROOT), "-B", "-ntp", *maven_options(), *arguments])
 
 
 def prepare(source: Path, native_root: Path, runtime_set="linux"):

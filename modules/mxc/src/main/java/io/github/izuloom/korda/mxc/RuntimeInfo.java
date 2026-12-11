@@ -19,7 +19,7 @@ import org.jspecify.annotations.Nullable;
  *     immutable component without native access.
  * @param abiFingerprint Verified normalized ABI identity. Returns the immutable component without
  *     native access.
- * @param runtimeId Selected internal platform identity, linux-x86_64, linux-aarch64 or macos-aarch64; never a
+ * @param runtimeId Selected internal platform identity, linux-x86_64, macos-aarch64 or windows-x86_64; never a
  *     consumer Maven classifier. Returns the immutable component without native access.
  * @param targetTriple Exact Rust target triple for the selected native runtime. Returns the immutable component without
  *     native access.
@@ -47,7 +47,7 @@ public record RuntimeInfo(
    * @param nativeVersion Native mxc_version package version, not ABI negotiation.
    * @param upstreamCommit Full upstream commit SHA from the verified runtime manifest.
    * @param abiFingerprint Verified normalized ABI identity.
-   * @param runtimeId Selected internal platform identity, linux-x86_64, linux-aarch64 or macos-aarch64; never a
+   * @param runtimeId Selected internal platform identity, linux-x86_64, macos-aarch64 or windows-x86_64; never a
    *     consumer Maven classifier.
    * @param targetTriple Exact Rust target triple for the selected native runtime.
    * @param libraryPath Verified absolute loaded native-library path; explicit diagnostics only.
@@ -132,7 +132,7 @@ public record RuntimeInfo(
   }
 
   /**
-   * Selected internal platform identity, linux-x86_64, linux-aarch64 or macos-aarch64; never a consumer Maven
+   * Selected internal platform identity, linux-x86_64, macos-aarch64 or windows-x86_64; never a consumer Maven
    * classifier. Returns the immutable component without native access. Values own defensive
    * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
    * null members and are unmodifiable. No native resource is retained. Immutable values may be

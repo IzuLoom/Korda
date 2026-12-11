@@ -6,8 +6,8 @@ import java.util.Locale;
 /** The native formats and host combinations supported by the SDK loader. */
 public enum RuntimeTarget {
     LINUX_X86("linux-x86_64", "x86_64-unknown-linux-gnu", "native/libmxc_ffi.so"),
-    LINUX_ARM("linux-aarch64", "aarch64-unknown-linux-gnu", "native/libmxc_ffi.so"),
-    MACOS_ARM("macos-aarch64", "aarch64-apple-darwin", "native/libmxc_ffi.dylib");
+    MACOS_ARM("macos-aarch64", "aarch64-apple-darwin", "native/libmxc_ffi.dylib"),
+    WINDOWS_X86("windows-x86_64", "x86_64-pc-windows-msvc", "native/mxc_ffi.dll");
 
     final String id;
     final String triple;
@@ -26,13 +26,21 @@ public enum RuntimeTarget {
         return "Mac OS X".equals(System.getProperty("os.name", ""));
     }
 
+    /** Whether the host uses Windows native handles.
+     * @return true when the host is Windows
+     */
+    public static boolean isWindows() {
+        return System.getProperty("os.name", "").startsWith("Windows");
+    }
+
     static RuntimeTarget host() {
         String os = System.getProperty("os.name", "");
         String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
         boolean arm = arch.equals("arm64") || arch.equals("aarch64");
-        if (os.equals("Linux") && arm) return LINUX_ARM;
-        if (os.equals("Linux") && (arch.equals("amd64") || arch.equals("x86_64"))) return LINUX_X86;
+        boolean x64 = arch.equals("amd64") || arch.equals("x86_64");
+        if (os.equals("Linux") && x64) return LINUX_X86;
         if (isMacOs() && arm) return MACOS_ARM;
+        if (isWindows() && x64) return WINDOWS_X86;
         throw LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, "Unsupported MXC host: " + os + " " + arch);
     }
 }

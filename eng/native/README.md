@@ -7,18 +7,14 @@ after Cargo, and rejects unreviewed Rust compiler overrides. No engine patches,
 test-support feature, dotnetsdk feature or LXC executable sidecar are used.
 
 Provision the fixed source checkouts, Rust 1.93.0, Java 25, Maven wrapper
-requirements and the Python packages in `requirements.txt`. Linux needs a C
-compiler, binutils and OpenSSL 3 development libraries. macOS needs the Apple
-Command Line Tools. Resolve the locked Cargo inputs before the offline build.
-A Linux cross-build also needs the target Rust standard library, linker and
-target OpenSSL sysroot. Supply those through Cargo's normal
-target-specific environment, without editing upstream files.
+requirements and the Python packages in `requirements.txt`. Linux x64 needs a
+C compiler, binutils and OpenSSL 3 development libraries. Apple Silicon needs
+the Apple Command Line Tools. Windows x64 needs an x64 MSVC developer shell
+with the Windows SDK. Resolve the locked Cargo inputs before the offline build.
 
 ```bash
 python3 eng/native/build.py --source /path/to/mxc \
   --runtime-id linux-x86_64 --target-dir /path/to/cargo-target
-python3 eng/native/build.py --source /path/to/mxc \
-  --runtime-id linux-aarch64 --target-dir /path/to/aarch64-cargo-target
 ```
 
 On Apple Silicon, fetch the pinned workspace dependencies once and build the
@@ -31,12 +27,22 @@ python3 eng/native/build.py --source "$MXC_SOURCE_DIR" --runtime-id macos-aarch6
 python3 eng/package/build.py --source "$MXC_SOURCE_DIR" --runtime-set macos
 ```
 
-The `macos` runtime set builds a local qualification JAR. To assemble one JAR
-with macOS and both Linux runtimes, place the three verified producer directories
-under the same `--native-root` and pass `--runtime-set all`. Run assembly on a
-host with the pinned ABI generator and GNU ELF inspection tools for the Linux
-inputs. With no runtime-set option, the package builder selects the local
-qualification cohort on Apple Silicon or both GNU/Linux runtimes on Linux.
+On Windows x64, build the standard MSVC Rust target. The PE verifier checks the
+Windows 10.0 deployment minimum, AMD64 DLL format, Windows system imports and
+50 production C exports. The DLL links the Visual C runtime statically.
+
+```powershell
+cargo fetch --locked --manifest-path "$env:MXC_SOURCE_DIR/src/Cargo.toml"
+python eng/native/build.py --source "$env:MXC_SOURCE_DIR" --runtime-id windows-x86_64
+python eng/package/build.py --source "$env:MXC_SOURCE_DIR" --runtime-set windows
+```
+
+The `linux`, `macos`, and `windows` runtime sets build local qualification JARs.
+To assemble one JAR with all three runtimes, place the three verified producer
+directories under the same `--native-root` and pass `--runtime-set all`. Run
+assembly on a host with the pinned ABI generator and GNU ELF inspection tools
+for the Linux input. With no runtime-set option, the package builder selects
+the cohort for the local platform.
 
 `build(source, runtime_id, target_dir=None, output_root=None)` is also available
 to the sole product assembly owner. Default staged trees are
@@ -44,22 +50,21 @@ to the sole product assembly owner. Default staged trees are
 effective product POM; `MXC_MAVEN_ARGS` supplies normal Maven options when a
 build host needs repository or proxy settings. Native and notice hashes are
 computed from the final files. The actual ELF supplies the glibc minimum and
-DSO inventory. Manifests identify finite internal prerequisite probes, never
-commands obtained from an artifact.
+DSO inventory. The Mach-O and PE headers supply their deployment versions and
+dynamic library inventories. Manifests identify finite prerequisite probes.
 
-The build records actual Linux distribution, kernel, CPU, libc and toolchain
-information in local `target/native/<runtimeId>/provenance.json`. A matching-CPU
-build runs native version, backend/platform discovery and repeated deterministic
-error/free calls. A cross-build records that matching-CPU execution remains
-pending. It cannot satisfy the other CPU's execution gate. Preserve the final
-staged trees while downstream trust generation and consumption use their hashes.
+The build records the host OS, kernel, CPU and toolchain in
+`target/native/<runtimeId>/provenance.json`. The matching-host build runs native
+version, backend/platform discovery and repeated deterministic error/free calls.
+Preserve the final staged trees while downstream trust generation and
+consumption use their hashes.
 
 ELF inspection retains every required symbol version under its supplying DSO,
 including OpenSSL and libgcc, and copies those requirements into the runtime
 manifest. Provenance binds OpenSSL build information to Cargo's actual target
 build-script result and selected version header. The matching-CPU smoke also
 queries the OpenSSL runtime reached through the loaded MXC library's dependency
-scope; a cross build cannot report that as target execution.
+scope.
 
 Cargo always receives an explicit target, the exact checked Rust executable,
 disabled wrappers and controlled source-prefix remapping for the upstream
@@ -69,9 +74,10 @@ are rejected. The same fixed product-commit epoch is used throughout a gate.
 The selected C compiler is pinned into the target's underscore-named `CC_`
 variable and its executable hash/version are recorded. Unsupported hyphenated
 target selectors and `HOST_CC`/`TARGET_CC` aliases fail instead of silently
-changing the compiler represented by provenance. Cross builds supply an
-explicit target compiler. The Rust probe preserves a proxy's invocation name,
-queries its sysroot and then verifies and pins the actual compiler executable.
+changing the compiler represented by provenance. The Rust probe preserves a
+proxy's invocation name, queries its sysroot and then verifies and pins the
+actual compiler executable. Windows provenance also captures the actual MSVC
+linker and Windows resource compiler hashes.
 
 The matching-host gate also performs two fresh builds in distinct source,
 dependency-cache and output directories. It copies verified tracked source
@@ -79,7 +85,7 @@ bytes, Git objects and the real index; an authentic sparse checkout retains its
 normal sparse rules and skip-worktree state. It does not invent an index or
 require unrelated history objects. All staged files, including runtime.json
 and notices, must match the original build and each other byte for byte. The
-ELF must contain none of the physical producer prefixes. These fresh build
+shared library is checked for physical producer prefixes. These fresh build
 outputs are temporary; their complete inventories remain in local provenance.
 
 ## Native SBOM
@@ -116,10 +122,10 @@ The fixed official CycloneDX 1.6 schema and all references are validated locally
 Native system DSOs stay in runtime manifests because Cargo does not inventory
 their host packages. Actual notice text is retained separately; see `notices/`.
 Both the engine and SBOM tool check the pinned commit and index and independently
-hash every materialized tracked file, type and executable mode before and after
-compilation. Git's assume-unchanged or sparse-index hints cannot conceal edits to
-present source files. Missing sparse files keep the authentic upstream identity;
-no substitute source bytes or fabricated index entries are introduced.
+hash every materialized tracked file and verify its type before and after
+compilation. Executable bits are checked on hosts that expose them, and Git index
+modes are checked on every host. Missing sparse files keep the authentic
+upstream index and object identity.
 
 ## Matching-host gate
 
@@ -132,9 +138,9 @@ python3 eng/ci/run.py --check mxc-native-build
 `MXC_SOURCE_DIR`, `MXC_NATIVE_TARGET_DIR`, `MXC_NATIVE_OUTPUT_ROOT`,
 `MXC_CYCLONEDX_SOURCE` and `MXC_CYCLONEDX_TARGET_DIR` locate explicit build
 inputs/output directories. The driver builds and executes the local CPU's real
-engine, rejects adversarial ELF/inventory fixtures, regenerates the complete
+engine, rejects altered native binaries and inventories, regenerates the complete
 SBOM twice byte-identically, and tests dependency-omission rejection. Run the
-same registered command on the other matching Linux CPU to complete that lane.
+same registered command on each matching host to qualify its platform.
 The native gate itself compiles and executes the exact build's Rust types to
 measure all five structure sizes/alignments and twenty field offsets against the
 reviewed ABI. This does not depend on the later C-header/FFM generator node;

@@ -13,12 +13,14 @@ import java.nio.channels.FileLock;
 import java.nio.channels.FileLockInterruptionException;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
@@ -62,52 +64,51 @@ final class RuntimeLocator {
         return manifest;
     }
 
-    static RuntimeManifest externalManifest(Path root, RuntimeTarget target, long uid) throws IOException {
+    static RuntimeManifest externalManifest(Path root, RuntimeTarget target, RuntimeFileTrust trust) throws IOException {
         LoadFailure.require(root.isAbsolute() && root.equals(root.normalize()), "External runtime directory must be absolute and normalized");
-        checkAncestors(root, uid, true);
+        checkAncestors(root, trust);
         Path path = root.resolve("runtime.json");
-        checkFile(path, uid, true, false);
+        trust.checkFile(path, false, true, 0400);
         try (InputStream input = Files.newInputStream(path, NOFOLLOW)) {
             return RuntimeManifest.parse(limited(input, RuntimeManifest.MAX_BYTES), target);
         }
     }
 
-    static Path cache(RuntimeManifest manifest, long uid) throws IOException {
-        Path base = cacheBase();
-        createBase(base, uid);
+    static Path cache(RuntimeManifest manifest, RuntimeFileTrust trust) throws IOException {
+        Path base = cacheBase(manifest.target());
+        createBase(base, trust);
         Path current = base;
         for (String part : List.of("izuloom", "korda-mxc", "v1", RuntimeExpectations.SDK_VERSION, manifest.target().id)) {
             current = current.resolve(RuntimeManifest.safeSegment(part));
-            privateDirectory(current, uid);
+            privateDirectory(current, trust);
         }
         Path target = current.resolve(manifest.digest());
         Path lockPath = current.resolve(manifest.digest() + ".lock");
         try (FileChannel channel = FileChannel.open(lockPath,
                 Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW),
-                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))) {
-            checkManaged(lockPath, uid, false, 0600);
-            try (var lock = lockEntry(channel)) {
+                trust.attributes(0600))) {
+            trust.checkFile(lockPath, false, false, 0600);
+            try (var lock = lockEntry(channel, manifest.target())) {
                 if (Files.exists(target, NOFOLLOW)) {
-                    verify(target, manifest, uid, false);
+                    verify(target, manifest, trust, false);
                     return target;
                 }
-                Path staging = Files.createTempDirectory(current, ".extract-",
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+                Path staging = Files.createTempDirectory(current, ".extract-", trust.attributes(0700));
                 try {
-                    writeNew(staging.resolve("runtime.json"), manifest.bytes(), uid);
+                    writeNew(staging.resolve("runtime.json"), manifest.bytes(), trust);
                     for (RuntimeManifest.Entry entry : manifest.files()) {
                         Path output = staging.resolve(entry.path());
                         Path directory = staging;
                         Path relativeParent = staging.relativize(output.getParent());
                         for (Path component : relativeParent) {
                             directory = directory.resolve(component);
-                            privateDirectory(directory, uid);
+                            privateDirectory(directory, trust);
                         }
                         String resource = PREFIX + manifest.target().id + "/" + entry.path();
                         try (InputStream input = resource(resource);
                              FileChannel file = FileChannel.open(output,
                                      Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW),
-                                     PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))) {
+                                     trust.attributes(0600))) {
                             MessageDigest hash = newDigest();
                             byte[] buffer = new byte[65536];
                             int count;
@@ -119,13 +120,13 @@ final class RuntimeLocator {
                             file.force(true);
                             LoadFailure.require(HexFormat.of().formatHex(hash.digest()).equals(entry.sha256()), "Bundled native file checksum mismatch");
                         }
-                        Files.setPosixFilePermissions(output, PosixFilePermissions.fromString(entry.executable() ? "r-x------" : "r--------"));
+                        trust.sealFile(output, entry.executable());
                         verifyResourceDuplicates(resource, entry.sha256());
                     }
-                    verify(staging, manifest, uid, false);
+                    verify(staging, manifest, trust, false);
                     // No non-atomic fallback: an incomplete directory must never be published.
                     Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
-                    verify(target, manifest, uid, false);
+                    verify(target, manifest, trust, false);
                     return target;
                 } finally {
                     if (Files.exists(staging, NOFOLLOW)) removeStaging(staging);
@@ -134,51 +135,57 @@ final class RuntimeLocator {
         }
     }
 
-    private static FileLock lockEntry(FileChannel channel) throws IOException {
+    private static FileLock lockEntry(FileChannel channel, RuntimeTarget target) throws IOException {
         for (;;) {
+            if (Thread.currentThread().isInterrupted()) throw new FileLockInterruptionException();
             try {
-                return channel.lock();
+                if (target != RuntimeTarget.WINDOWS_X86) return channel.lock();
+                // Windows' blocking file lock can also block Thread.interrupt().
+                FileLock acquired = channel.tryLock();
+                if (acquired != null) return acquired;
             } catch (OverlappingFileLockException busy) {
                 // Another defining SDK class loader in this VM holds or awaits this lock.
                 // FileChannel.lock blocks across processes but throws for this case.
-                try {
-                    Thread.sleep(10);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    throw new FileLockInterruptionException();
-                }
+            }
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new FileLockInterruptionException();
             }
         }
     }
 
-    static void verify(Path root, RuntimeManifest manifest, long uid, boolean external) throws IOException {
-        if (external) checkAncestors(root, uid, true);
-        else checkManaged(root, uid, true, 0700);
+    static void verify(Path root, RuntimeManifest manifest, RuntimeFileTrust trust, boolean external) throws IOException {
+        if (external) checkAncestors(root, trust);
         Set<String> expected = new HashSet<>();
         expected.add("runtime.json");
         for (RuntimeManifest.Entry entry : manifest.files()) expected.add(entry.path());
         Set<String> actual = new HashSet<>();
-        try (var stream = Files.walk(root)) {
-            for (Path file : stream.toList()) {
-                LoadFailure.require(!Files.isSymbolicLink(file), "Symlink in runtime bundle");
-                if (Files.isDirectory(file, NOFOLLOW)) {
-                    if (external) checkExternal(file, uid, true);
-                    else checkManaged(file, uid, true, 0700);
-                } else {
-                    LoadFailure.require(Files.isRegularFile(file, NOFOLLOW), "Special file in runtime bundle");
-                    actual.add(root.relativize(file).toString().replace(java.io.File.separatorChar, '/'));
-                }
+        Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
+                trust.checkFile(directory, true, external, 0700);
+                return FileVisitResult.CONTINUE;
             }
-        }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                LoadFailure.require(!attributes.isSymbolicLink(), "Symlink in runtime bundle");
+                LoadFailure.require(attributes.isRegularFile(), "Special file in runtime bundle");
+                actual.add(root.relativize(file).toString().replace(java.io.File.separatorChar, '/'));
+                return FileVisitResult.CONTINUE;
+            }
+        });
         LoadFailure.require(actual.equals(expected), "Runtime bundle inventory differs from the trusted manifest");
         Path runtimeJson = root.resolve("runtime.json");
-        checkFile(runtimeJson, uid, external, false);
+        trust.checkFile(runtimeJson, false, external, 0400);
         try (InputStream input = Files.newInputStream(runtimeJson, NOFOLLOW)) {
             LoadFailure.require(Arrays.equals(limited(input, RuntimeManifest.MAX_BYTES), manifest.bytes()), "Runtime manifest changed after verification");
         }
         for (RuntimeManifest.Entry entry : manifest.files()) {
             Path file = root.resolve(entry.path());
-            checkFile(file, uid, external, entry.executable());
+            trust.checkFile(file, false, external, entry.executable() ? 0500 : 0400);
             try (InputStream input = Files.newInputStream(file, NOFOLLOW)) {
                 LoadFailure.require(digest(input).equals(entry.sha256()), "Extracted native file checksum mismatch");
             }
@@ -199,7 +206,13 @@ final class RuntimeLocator {
 
     private static void verifyLibrary(Path library, RuntimeTarget target) throws IOException {
         byte[] head;
-        try (InputStream input = Files.newInputStream(library, NOFOLLOW)) { head = input.readNBytes(64); }
+        try (InputStream input = Files.newInputStream(library, NOFOLLOW)) {
+            head = input.readNBytes(64);
+            if (target == RuntimeTarget.WINDOWS_X86) {
+                verifyPe(head, input);
+                return;
+            }
+        }
         if (target == RuntimeTarget.MACOS_ARM) {
             ByteBuffer header = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
             // mach_header_64: magic, cputype, cpusubtype, filetype (MH_DYLIB).
@@ -208,96 +221,80 @@ final class RuntimeLocator {
                     "Native library is not an arm64 Mach-O dylib");
             return;
         }
-        int machine = target == RuntimeTarget.LINUX_X86 ? 62 : 183;
         LoadFailure.require(head.length == 64 && head[0] == 127 && head[1] == 'E' && head[2] == 'L'
                 && head[3] == 'F' && head[4] == 2 && head[5] == 1 && head[6] == 1
-                && head[16] == 3 && head[17] == 0 && Byte.toUnsignedInt(head[18]) == machine && head[19] == 0,
+                && head[16] == 3 && head[17] == 0 && head[18] == 62 && head[19] == 0,
                 "Native library is not the expected little-endian ELF64 shared object");
     }
 
-    private static Path cacheBase() {
+    private static void verifyPe(byte[] dosHeader, InputStream input) throws IOException {
+        LoadFailure.require(dosHeader.length == 64 && dosHeader[0] == 'M' && dosHeader[1] == 'Z',
+                "Native library does not have a PE DOS header");
+        int offset = ByteBuffer.wrap(dosHeader).order(ByteOrder.LITTLE_ENDIAN).getInt(60);
+        LoadFailure.require(offset >= dosHeader.length && offset < 1024 * 1024, "Invalid PE header offset");
+        input.skipNBytes(offset - dosHeader.length);
+        byte[] bytes = input.readNBytes(26);
+        ByteBuffer pe = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        LoadFailure.require(bytes.length == 26 && pe.getInt(0) == 0x00004550 && pe.getShort(4) == (short) 0x8664
+                && (pe.getShort(22) & 0x2002) == 0x2002 && pe.getShort(24) == 0x020b,
+                "Native library is not an x64 PE32+ DLL");
+    }
+
+    private static Path cacheBase(RuntimeTarget target) {
         String configured = System.getenv("XDG_CACHE_HOME");
         if (configured != null && !configured.isEmpty()) {
             Path path = Path.of(configured);
             if (path.isAbsolute()) return path.normalize();
         }
+        boolean windows = target == RuntimeTarget.WINDOWS_X86;
+        if (windows) {
+            String localAppData = System.getenv("LOCALAPPDATA");
+            if (localAppData != null && !localAppData.isEmpty() && Path.of(localAppData).isAbsolute())
+                return Path.of(localAppData).normalize();
+        }
         String home = System.getProperty("user.home");
         if (home == null || home.isEmpty() || !Path.of(home).isAbsolute())
             throw LoadFailure.fail(ErrorCode.IO_ERROR, "An absolute XDG_CACHE_HOME or user.home is required for the private native cache");
-        return Path.of(home).normalize().resolve(".cache");
+        return Path.of(home).normalize().resolve(windows ? "AppData/Local" : ".cache");
     }
 
-    private static void createBase(Path path, long uid) throws IOException {
+    private static void createBase(Path path, RuntimeFileTrust trust) throws IOException {
         Path current = path.getRoot();
+        if (trust instanceof WindowsFileSecurity) trust.checkAncestor(current, false);
         for (Path segment : path) {
             current = current.resolve(segment);
             if (!Files.exists(current, NOFOLLOW)) {
-                try { Files.createDirectory(current, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))); }
+                try { Files.createDirectory(current, trust.attributes(0700)); }
                 catch (FileAlreadyExistsException ignored) { /* Another process must still pass the checks below. */ }
             }
-            LoadFailure.require(!Files.isSymbolicLink(current) && Files.isDirectory(current, NOFOLLOW), "Unsafe cache ancestor");
-            long owner = owner(current);
-            LoadFailure.require(owner == uid || owner == 0, "Unexpected cache ancestor owner");
-            int permissions = mode(current);
-            // Outside the private SDK namespace a root-owned sticky directory
-            // (for example /tmp) cannot rename another UID's private child.
-            LoadFailure.require((permissions & 0022) == 0 || owner == 0 && (permissions & 01000) != 0,
-                    "Writable cache ancestors require root ownership and the sticky bit");
+            trust.checkAncestor(current, false);
         }
     }
 
-    private static void privateDirectory(Path path, long uid) throws IOException {
-        try { Files.createDirectory(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))); }
+    private static void privateDirectory(Path path, RuntimeFileTrust trust) throws IOException {
+        try { Files.createDirectory(path, trust.attributes(0700)); }
         catch (FileAlreadyExistsException ignored) { /* Existing directories are verified, never silently chmodded. */ }
-        checkManaged(path, uid, true, 0700);
+        trust.checkFile(path, true, false, 0700);
     }
 
-    private static void checkAncestors(Path path, long uid, boolean external) throws IOException {
+    private static void checkAncestors(Path path, RuntimeFileTrust trust) throws IOException {
         Path current = path.getRoot();
-        checkExternal(current, uid, true);
+        trust.checkAncestor(current, true);
         for (Path segment : path) {
             current = current.resolve(segment);
-            if (external) checkExternal(current, uid, true);
+            trust.checkAncestor(current, true);
         }
     }
 
-    private static void checkFile(Path path, long uid, boolean external, boolean executable) throws IOException {
-        if (external) checkExternal(path, uid, false);
-        else checkManaged(path, uid, false, executable ? 0500 : 0400);
-    }
-
-    private static void checkManaged(Path path, long uid, boolean directory, int expectedMode) throws IOException {
-        checkType(path, directory);
-        LoadFailure.require(owner(path) == uid && (mode(path) & 07777) == expectedMode, "Unsafe native cache ownership or permissions");
-    }
-
-    private static void checkExternal(Path path, long uid, boolean directory) throws IOException {
-        checkType(path, directory);
-        long owner = owner(path);
-        LoadFailure.require((owner == uid || owner == 0) && (mode(path) & 0022) == 0,
-                "External runtime must be owned by the effective UID or root and must not be group/other writable");
-    }
-
-    private static void checkType(Path path, boolean directory) {
-        LoadFailure.require(!Files.isSymbolicLink(path)
-                && (directory ? Files.isDirectory(path, NOFOLLOW) : Files.isRegularFile(path, NOFOLLOW)), "Unsafe native file or directory type");
-    }
-
-    private static long owner(Path path) throws IOException {
-        return Integer.toUnsignedLong((Integer) Files.getAttribute(path, "unix:uid", NOFOLLOW));
-    }
-
-    private static int mode(Path path) throws IOException { return (Integer) Files.getAttribute(path, "unix:mode", NOFOLLOW); }
-
-    private static void writeNew(Path path, byte[] data, long uid) throws IOException {
+    private static void writeNew(Path path, byte[] data, RuntimeFileTrust trust) throws IOException {
         try (FileChannel file = FileChannel.open(path, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW),
-                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))) {
+                trust.attributes(0600))) {
             ByteBuffer bytes = ByteBuffer.wrap(data);
             while (bytes.hasRemaining()) file.write(bytes);
             file.force(true);
         }
-        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("r--------"));
-        checkManaged(path, uid, false, 0400);
+        trust.sealFile(path, false);
+        trust.checkFile(path, false, false, 0400);
     }
 
     private static void removeStaging(Path staging) throws IOException {

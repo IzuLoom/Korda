@@ -19,6 +19,14 @@ import java.util.Optional;
  * owns or closes it. Its operations and processes belong to that same client resource tree. The Dev
  * view is thread-safe; exact request values are immutable. It shares the stable loader and
  * operation protocol.
+ *
+ * <p>Exact execution and dry-run requests undergo schema and phase validation before native
+ * dispatch. The SDK rejects containment, settings and known sandbox ID routes outside the local
+ * platform's scope with {@link ErrorCode#UNSUPPORTED_CONTAINMENT}. Windows permits the native
+ * process, ProcessContainer, WSLc and IsolationSession selections, subject to the native build
+ * and host prerequisites. The native dispatcher diagnoses unavailable backends, phases and
+ * malformed identifiers. On Linux, the SDK rejects any supplied UI policy with
+ * {@link ErrorCode#POLICY_VALIDATION} because Bubblewrap and LXC ignore it.
  */
 public final class MxcDev {
   /**
@@ -62,21 +70,8 @@ public final class MxcDev {
   /**
    * Runs one-shot exact JSON through the same owned capture/cleanup protocol. Nonzero exit stays
    * result data. The synchronous convenience requests cancellation of still-owned work on
-   * interruption. Linux invocation preflight applies even to dryRun: After
-   * structural/expected-phase validation and before UI validation or any native execution/dryRun,
-   * reject explicit non-Linux containment; sandboxId whose exact substring before the first colon
-   * is iso, microvm, wsb, wslc or w365; and any present backend-specific top-level block
-   * appContainer, macos_sandbox, processContainer, seatbelt, wslc, hyperlight, microvm,
-   * windowsSandbox, isolationSession or w365Agents. Throw UNSUPPORTED_CONTAINMENT with nativeDetail
-   * empty and make no native call. A Linux containment selection does not make an external-platform
-   * policy block acceptable. The fixed native dispatcher includes a Linux-compiled remote W365
-   * route, so native rejection alone is insufficient. Unknown prefixes or identifiers without a
-   * colon remain subject to native malformed/unsupported validation; do not reimplement opaque
-   * identifier parsing. The pinned Bubblewrap/LXC engine accepts and ignores a supplied ui block
-   * (models.rs ui_specified documentation). Java deliberately rejects every present ui object,
-   * including {}, with POLICY_VALIDATION and nativeDetail empty before native entry. Structural
-   * authoring/ExactRequest may retain the field; invocation cannot pretend it is enforced. MxcDev
-   * borrows Mxc and never owns or closes it. Its operations and processes belong to that same
+   * interruption.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same
    * client resource tree. The Dev view is thread-safe; exact request values are immutable. It
    * shares the stable loader and operation protocol.
    *
@@ -98,21 +93,8 @@ public final class MxcDev {
   /**
    * Runs one-shot exact JSON through the same owned capture/cleanup protocol. Nonzero exit stays
    * result data. Cancellation follows the same operation protocol; an in-flight blocking lifecycle
-   * call is not falsely reported preempted. Linux invocation preflight applies even to dryRun:
-   * After structural/expected-phase validation and before UI validation or any native
-   * execution/dryRun, reject explicit non-Linux containment; sandboxId whose exact substring before
-   * the first colon is iso, microvm, wsb, wslc or w365; and any present backend-specific top-level
-   * block appContainer, macos_sandbox, processContainer, seatbelt, wslc, hyperlight, microvm,
-   * windowsSandbox, isolationSession or w365Agents. Throw UNSUPPORTED_CONTAINMENT with nativeDetail
-   * empty and make no native call. A Linux containment selection does not make an external-platform
-   * policy block acceptable. The fixed native dispatcher includes a Linux-compiled remote W365
-   * route, so native rejection alone is insufficient. Unknown prefixes or identifiers without a
-   * colon remain subject to native malformed/unsupported validation; do not reimplement opaque
-   * identifier parsing. The pinned Bubblewrap/LXC engine accepts and ignores a supplied ui block
-   * (models.rs ui_specified documentation). Java deliberately rejects every present ui object,
-   * including {}, with POLICY_VALIDATION and nativeDetail empty before native entry. Structural
-   * authoring/ExactRequest may retain the field; invocation cannot pretend it is enforced. MxcDev
-   * borrows Mxc and never owns or closes it. Its operations and processes belong to that same
+   * call is not falsely reported preempted.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same
    * client resource tree. The Dev view is thread-safe; exact request values are immutable. It
    * shares the stable loader and operation protocol.
    *
@@ -132,22 +114,8 @@ public final class MxcDev {
 
   /**
    * Spawns exact one-shot JSON, transferring process ownership only after successful publication.
-   * The synchronous convenience requests cancellation of still-owned work on interruption. Linux
-   * invocation preflight applies even to dryRun: After structural/expected-phase validation and
-   * before UI validation or any native execution/dryRun, reject explicit non-Linux containment;
-   * sandboxId whose exact substring before the first colon is iso, microvm, wsb, wslc or w365; and
-   * any present backend-specific top-level block appContainer, macos_sandbox, processContainer,
-   * seatbelt, wslc, hyperlight, microvm, windowsSandbox, isolationSession or w365Agents. Throw
-   * UNSUPPORTED_CONTAINMENT with nativeDetail empty and make no native call. A Linux containment
-   * selection does not make an external-platform policy block acceptable. The fixed native
-   * dispatcher includes a Linux-compiled remote W365 route, so native rejection alone is
-   * insufficient. Unknown prefixes or identifiers without a colon remain subject to native
-   * malformed/unsupported validation; do not reimplement opaque identifier parsing. The pinned
-   * Bubblewrap/LXC engine accepts and ignores a supplied ui block (models.rs ui_specified
-   * documentation). Java deliberately rejects every present ui object, including {}, with
-   * POLICY_VALIDATION and nativeDetail empty before native entry. Structural authoring/ExactRequest
-   * may retain the field; invocation cannot pretend it is enforced. MxcDev borrows Mxc and never
-   * owns or closes it. Its operations and processes belong to that same client resource tree. The
+   * The synchronous convenience requests cancellation of still-owned work on interruption.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same client resource tree. The
    * Dev view is thread-safe; exact request values are immutable. It shares the stable loader and
    * operation protocol.
    *
@@ -169,21 +137,8 @@ public final class MxcDev {
   /**
    * Spawns exact one-shot JSON, transferring process ownership only after successful publication.
    * Cancellation follows the same operation protocol; an in-flight blocking lifecycle call is not
-   * falsely reported preempted. Linux invocation preflight applies even to dryRun: After
-   * structural/expected-phase validation and before UI validation or any native execution/dryRun,
-   * reject explicit non-Linux containment; sandboxId whose exact substring before the first colon
-   * is iso, microvm, wsb, wslc or w365; and any present backend-specific top-level block
-   * appContainer, macos_sandbox, processContainer, seatbelt, wslc, hyperlight, microvm,
-   * windowsSandbox, isolationSession or w365Agents. Throw UNSUPPORTED_CONTAINMENT with nativeDetail
-   * empty and make no native call. A Linux containment selection does not make an external-platform
-   * policy block acceptable. The fixed native dispatcher includes a Linux-compiled remote W365
-   * route, so native rejection alone is insufficient. Unknown prefixes or identifiers without a
-   * colon remain subject to native malformed/unsupported validation; do not reimplement opaque
-   * identifier parsing. The pinned Bubblewrap/LXC engine accepts and ignores a supplied ui block
-   * (models.rs ui_specified documentation). Java deliberately rejects every present ui object,
-   * including {}, with POLICY_VALIDATION and nativeDetail empty before native entry. Structural
-   * authoring/ExactRequest may retain the field; invocation cannot pretend it is enforced. MxcDev
-   * borrows Mxc and never owns or closes it. Its operations and processes belong to that same
+   * falsely reported preempted.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same
    * client resource tree. The Dev view is thread-safe; exact request values are immutable. It
    * shares the stable loader and operation protocol.
    *
@@ -203,21 +158,8 @@ public final class MxcDev {
 
   /**
    * Spawns exact one-shot JSON with an explicit merged-output PTY. The synchronous convenience
-   * requests cancellation of still-owned work on interruption. Linux invocation preflight applies
-   * even to dryRun: After structural/expected-phase validation and before UI validation or any
-   * native execution/dryRun, reject explicit non-Linux containment; sandboxId whose exact substring
-   * before the first colon is iso, microvm, wsb, wslc or w365; and any present backend-specific
-   * top-level block appContainer, macos_sandbox, processContainer, seatbelt, wslc, hyperlight,
-   * microvm, windowsSandbox, isolationSession or w365Agents. Throw UNSUPPORTED_CONTAINMENT with
-   * nativeDetail empty and make no native call. A Linux containment selection does not make an
-   * external-platform policy block acceptable. The fixed native dispatcher includes a
-   * Linux-compiled remote W365 route, so native rejection alone is insufficient. Unknown prefixes
-   * or identifiers without a colon remain subject to native malformed/unsupported validation; do
-   * not reimplement opaque identifier parsing. The pinned Bubblewrap/LXC engine accepts and ignores
-   * a supplied ui block (models.rs ui_specified documentation). Java deliberately rejects every
-   * present ui object, including {}, with POLICY_VALIDATION and nativeDetail empty before native
-   * entry. Structural authoring/ExactRequest may retain the field; invocation cannot pretend it is
-   * enforced. MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong
+   * requests cancellation of still-owned work on interruption.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong
    * to that same client resource tree. The Dev view is thread-safe; exact request values are
    * immutable. It shares the stable loader and operation protocol.
    *
@@ -239,21 +181,7 @@ public final class MxcDev {
   /**
    * Spawns exact one-shot JSON with an explicit merged-output PTY. Cancellation follows the same
    * operation protocol; an in-flight blocking lifecycle call is not falsely reported preempted.
-   * Linux invocation preflight applies even to dryRun: After structural/expected-phase validation
-   * and before UI validation or any native execution/dryRun, reject explicit non-Linux containment;
-   * sandboxId whose exact substring before the first colon is iso, microvm, wsb, wslc or w365; and
-   * any present backend-specific top-level block appContainer, macos_sandbox, processContainer,
-   * seatbelt, wslc, hyperlight, microvm, windowsSandbox, isolationSession or w365Agents. Throw
-   * UNSUPPORTED_CONTAINMENT with nativeDetail empty and make no native call. A Linux containment
-   * selection does not make an external-platform policy block acceptable. The fixed native
-   * dispatcher includes a Linux-compiled remote W365 route, so native rejection alone is
-   * insufficient. Unknown prefixes or identifiers without a colon remain subject to native
-   * malformed/unsupported validation; do not reimplement opaque identifier parsing. The pinned
-   * Bubblewrap/LXC engine accepts and ignores a supplied ui block (models.rs ui_specified
-   * documentation). Java deliberately rejects every present ui object, including {}, with
-   * POLICY_VALIDATION and nativeDetail empty before native entry. Structural authoring/ExactRequest
-   * may retain the field; invocation cannot pretend it is enforced. MxcDev borrows Mxc and never
-   * owns or closes it. Its operations and processes belong to that same client resource tree. The
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same client resource tree. The
    * Dev view is thread-safe; exact request values are immutable. It shares the stable loader and
    * operation protocol.
    *
@@ -273,29 +201,16 @@ public final class MxcDev {
 
   /**
    * Validates the exact phase and invokes the corresponding native lifecycle entrypoint.
-   * Bubblewrap/LXC return unsupported_phase. Non-Linux/remote Windows execution routes are outside
-   * this product scope and fail closed; no CLI or remote provisioning fallback is introduced. An
+   * Bubblewrap and LXC report unsupported phase. Windows lifecycle availability depends on the
+   * native build and host. An
    * envelope-only call reserves the same bounded client admission slot and uses one platform owner
    * with confined input/result storage, without an IO owner. Cancellation before dispatch skips the
    * native call; after dispatch it cancels observation without killing, preempting or rolling back
    * the handle-free native operation. When the call returns, the owner copies or discards the
    * response, frees every populated result field, and releases admission only after cleanup. Client
    * close tracks that pending cleanup. Interruption of this synchronous facade requests that
-   * cancellation and propagates InterruptedException. Linux invocation preflight applies even to
-   * dryRun: After structural/expected-phase validation and before UI validation or any native
-   * execution/dryRun, reject explicit non-Linux containment; sandboxId whose exact substring before
-   * the first colon is iso, microvm, wsb, wslc or w365; and any present backend-specific top-level
-   * block appContainer, macos_sandbox, processContainer, seatbelt, wslc, hyperlight, microvm,
-   * windowsSandbox, isolationSession or w365Agents. Throw UNSUPPORTED_CONTAINMENT with nativeDetail
-   * empty and make no native call. A Linux containment selection does not make an external-platform
-   * policy block acceptable. The fixed native dispatcher includes a Linux-compiled remote W365
-   * route, so native rejection alone is insufficient. Unknown prefixes or identifiers without a
-   * colon remain subject to native malformed/unsupported validation; do not reimplement opaque
-   * identifier parsing. The pinned Bubblewrap/LXC engine accepts and ignores a supplied ui block
-   * (models.rs ui_specified documentation). Java deliberately rejects every present ui object,
-   * including {}, with POLICY_VALIDATION and nativeDetail empty before native entry. Structural
-   * authoring/ExactRequest may retain the field; invocation cannot pretend it is enforced. MxcDev
-   * borrows Mxc and never owns or closes it. Its operations and processes belong to that same
+   * cancellation and propagates InterruptedException.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same
    * client resource tree. The Dev view is thread-safe; exact request values are immutable. It
    * shares the stable loader and operation protocol.
    *
@@ -319,30 +234,16 @@ public final class MxcDev {
 
   /**
    * Validates the exact phase and invokes the corresponding native lifecycle entrypoint.
-   * Bubblewrap/LXC return unsupported_phase. Non-Linux/remote Windows execution routes are outside
-   * this product scope and fail closed; no CLI or remote provisioning fallback is introduced. An
+   * Bubblewrap and LXC report unsupported phase. Windows lifecycle availability depends on the
+   * native build and host. An
    * envelope-only call reserves the same bounded client admission slot and uses one platform owner
    * with confined input/result storage, without an IO owner. Cancellation before dispatch skips the
    * native call; after dispatch it cancels observation without killing, preempting or rolling back
    * the handle-free native operation. When the call returns, the owner copies or discards the
    * response, frees every populated result field, and releases admission only after cleanup. Client
    * close tracks that pending cleanup. An accepted cancellation completes the observer with
-   * CancellationException while cleanup remains pending until native return. Linux invocation
-   * preflight applies even to dryRun: After structural/expected-phase validation and before UI
-   * validation or any native execution/dryRun, reject explicit non-Linux containment; sandboxId
-   * whose exact substring before the first colon is iso, microvm, wsb, wslc or w365; and any
-   * present backend-specific top-level block appContainer, macos_sandbox, processContainer,
-   * seatbelt, wslc, hyperlight, microvm, windowsSandbox, isolationSession or w365Agents. Throw
-   * UNSUPPORTED_CONTAINMENT with nativeDetail empty and make no native call. A Linux containment
-   * selection does not make an external-platform policy block acceptable. The fixed native
-   * dispatcher includes a Linux-compiled remote W365 route, so native rejection alone is
-   * insufficient. Unknown prefixes or identifiers without a colon remain subject to native
-   * malformed/unsupported validation; do not reimplement opaque identifier parsing. The pinned
-   * Bubblewrap/LXC engine accepts and ignores a supplied ui block (models.rs ui_specified
-   * documentation). Java deliberately rejects every present ui object, including {}, with
-   * POLICY_VALIDATION and nativeDetail empty before native entry. Structural authoring/ExactRequest
-   * may retain the field; invocation cannot pretend it is enforced. MxcDev borrows Mxc and never
-   * owns or closes it. Its operations and processes belong to that same client resource tree. The
+   * CancellationException while cleanup remains pending until native return.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same client resource tree. The
    * Dev view is thread-safe; exact request values are immutable. It shares the stable loader and
    * operation protocol.
    *
@@ -369,24 +270,10 @@ public final class MxcDev {
   }
 
   /**
-   * Requires phase exec and captures without taking ownership of a persistent container. This
-   * pinned Linux-local baseline has no supported phase backend and preserves its unsupported error.
-   * The synchronous convenience requests cancellation of still-owned work on interruption. Linux
-   * invocation preflight applies even to dryRun: After structural/expected-phase validation and
-   * before UI validation or any native execution/dryRun, reject explicit non-Linux containment;
-   * sandboxId whose exact substring before the first colon is iso, microvm, wsb, wslc or w365; and
-   * any present backend-specific top-level block appContainer, macos_sandbox, processContainer,
-   * seatbelt, wslc, hyperlight, microvm, windowsSandbox, isolationSession or w365Agents. Throw
-   * UNSUPPORTED_CONTAINMENT with nativeDetail empty and make no native call. A Linux containment
-   * selection does not make an external-platform policy block acceptable. The fixed native
-   * dispatcher includes a Linux-compiled remote W365 route, so native rejection alone is
-   * insufficient. Unknown prefixes or identifiers without a colon remain subject to native
-   * malformed/unsupported validation; do not reimplement opaque identifier parsing. The pinned
-   * Bubblewrap/LXC engine accepts and ignores a supplied ui block (models.rs ui_specified
-   * documentation). Java deliberately rejects every present ui object, including {}, with
-   * POLICY_VALIDATION and nativeDetail empty before native entry. Structural authoring/ExactRequest
-   * may retain the field; invocation cannot pretend it is enforced. MxcDev borrows Mxc and never
-   * owns or closes it. Its operations and processes belong to that same client resource tree. The
+   * Requires phase exec and captures without taking ownership of a persistent container.
+   * Backend availability and errors come from the native lifecycle entrypoint.
+   * The synchronous convenience requests cancellation of still-owned work on interruption.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same client resource tree. The
    * Dev view is thread-safe; exact request values are immutable. It shares the stable loader and
    * operation protocol.
    *
@@ -407,24 +294,11 @@ public final class MxcDev {
   }
 
   /**
-   * Requires phase exec and captures without taking ownership of a persistent container. This
-   * pinned Linux-local baseline has no supported phase backend and preserves its unsupported error.
+   * Requires phase exec and captures without taking ownership of a persistent container.
+   * Backend availability and errors come from the native lifecycle entrypoint.
    * Cancellation follows the same operation protocol; an in-flight blocking lifecycle call is not
-   * falsely reported preempted. Linux invocation preflight applies even to dryRun: After
-   * structural/expected-phase validation and before UI validation or any native execution/dryRun,
-   * reject explicit non-Linux containment; sandboxId whose exact substring before the first colon
-   * is iso, microvm, wsb, wslc or w365; and any present backend-specific top-level block
-   * appContainer, macos_sandbox, processContainer, seatbelt, wslc, hyperlight, microvm,
-   * windowsSandbox, isolationSession or w365Agents. Throw UNSUPPORTED_CONTAINMENT with nativeDetail
-   * empty and make no native call. A Linux containment selection does not make an external-platform
-   * policy block acceptable. The fixed native dispatcher includes a Linux-compiled remote W365
-   * route, so native rejection alone is insufficient. Unknown prefixes or identifiers without a
-   * colon remain subject to native malformed/unsupported validation; do not reimplement opaque
-   * identifier parsing. The pinned Bubblewrap/LXC engine accepts and ignores a supplied ui block
-   * (models.rs ui_specified documentation). Java deliberately rejects every present ui object,
-   * including {}, with POLICY_VALIDATION and nativeDetail empty before native entry. Structural
-   * authoring/ExactRequest may retain the field; invocation cannot pretend it is enforced. MxcDev
-   * borrows Mxc and never owns or closes it. Its operations and processes belong to that same
+   * falsely reported preempted.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same
    * client resource tree. The Dev view is thread-safe; exact request values are immutable. It
    * shares the stable loader and operation protocol.
    *
@@ -443,23 +317,9 @@ public final class MxcDev {
   }
 
   /**
-   * Requires phase exec and requests live pipes without owning the container. Linux-local backend
-   * restrictions remain explicit. The synchronous convenience requests cancellation of still-owned
-   * work on interruption. Linux invocation preflight applies even to dryRun: After
-   * structural/expected-phase validation and before UI validation or any native execution/dryRun,
-   * reject explicit non-Linux containment; sandboxId whose exact substring before the first colon
-   * is iso, microvm, wsb, wslc or w365; and any present backend-specific top-level block
-   * appContainer, macos_sandbox, processContainer, seatbelt, wslc, hyperlight, microvm,
-   * windowsSandbox, isolationSession or w365Agents. Throw UNSUPPORTED_CONTAINMENT with nativeDetail
-   * empty and make no native call. A Linux containment selection does not make an external-platform
-   * policy block acceptable. The fixed native dispatcher includes a Linux-compiled remote W365
-   * route, so native rejection alone is insufficient. Unknown prefixes or identifiers without a
-   * colon remain subject to native malformed/unsupported validation; do not reimplement opaque
-   * identifier parsing. The pinned Bubblewrap/LXC engine accepts and ignores a supplied ui block
-   * (models.rs ui_specified documentation). Java deliberately rejects every present ui object,
-   * including {}, with POLICY_VALIDATION and nativeDetail empty before native entry. Structural
-   * authoring/ExactRequest may retain the field; invocation cannot pretend it is enforced. MxcDev
-   * borrows Mxc and never owns or closes it. Its operations and processes belong to that same
+   * Requires phase exec and requests live pipes without owning the container. The synchronous convenience requests cancellation of still-owned
+   * work on interruption.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same
    * client resource tree. The Dev view is thread-safe; exact request values are immutable. It
    * shares the stable loader and operation protocol.
    *
@@ -478,23 +338,9 @@ public final class MxcDev {
   }
 
   /**
-   * Requires phase exec and requests live pipes without owning the container. Linux-local backend
-   * restrictions remain explicit. Cancellation follows the same operation protocol; an in-flight
-   * blocking lifecycle call is not falsely reported preempted. Linux invocation preflight applies
-   * even to dryRun: After structural/expected-phase validation and before UI validation or any
-   * native execution/dryRun, reject explicit non-Linux containment; sandboxId whose exact substring
-   * before the first colon is iso, microvm, wsb, wslc or w365; and any present backend-specific
-   * top-level block appContainer, macos_sandbox, processContainer, seatbelt, wslc, hyperlight,
-   * microvm, windowsSandbox, isolationSession or w365Agents. Throw UNSUPPORTED_CONTAINMENT with
-   * nativeDetail empty and make no native call. A Linux containment selection does not make an
-   * external-platform policy block acceptable. The fixed native dispatcher includes a
-   * Linux-compiled remote W365 route, so native rejection alone is insufficient. Unknown prefixes
-   * or identifiers without a colon remain subject to native malformed/unsupported validation; do
-   * not reimplement opaque identifier parsing. The pinned Bubblewrap/LXC engine accepts and ignores
-   * a supplied ui block (models.rs ui_specified documentation). Java deliberately rejects every
-   * present ui object, including {}, with POLICY_VALIDATION and nativeDetail empty before native
-   * entry. Structural authoring/ExactRequest may retain the field; invocation cannot pretend it is
-   * enforced. MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong
+   * Requires phase exec and requests live pipes without owning the container. Cancellation follows the same operation protocol; an in-flight
+   * blocking lifecycle call is not falsely reported preempted.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong
    * to that same client resource tree. The Dev view is thread-safe; exact request values are
    * immutable. It shares the stable loader and operation protocol.
    *
@@ -510,23 +356,9 @@ public final class MxcDev {
   }
 
   /**
-   * Requires phase exec and requests a PTY without owning the persistent container. Linux-local
-   * unsupported behavior is retained. The synchronous convenience requests cancellation of
-   * still-owned work on interruption. Linux invocation preflight applies even to dryRun: After
-   * structural/expected-phase validation and before UI validation or any native execution/dryRun,
-   * reject explicit non-Linux containment; sandboxId whose exact substring before the first colon
-   * is iso, microvm, wsb, wslc or w365; and any present backend-specific top-level block
-   * appContainer, macos_sandbox, processContainer, seatbelt, wslc, hyperlight, microvm,
-   * windowsSandbox, isolationSession or w365Agents. Throw UNSUPPORTED_CONTAINMENT with nativeDetail
-   * empty and make no native call. A Linux containment selection does not make an external-platform
-   * policy block acceptable. The fixed native dispatcher includes a Linux-compiled remote W365
-   * route, so native rejection alone is insufficient. Unknown prefixes or identifiers without a
-   * colon remain subject to native malformed/unsupported validation; do not reimplement opaque
-   * identifier parsing. The pinned Bubblewrap/LXC engine accepts and ignores a supplied ui block
-   * (models.rs ui_specified documentation). Java deliberately rejects every present ui object,
-   * including {}, with POLICY_VALIDATION and nativeDetail empty before native entry. Structural
-   * authoring/ExactRequest may retain the field; invocation cannot pretend it is enforced. MxcDev
-   * borrows Mxc and never owns or closes it. Its operations and processes belong to that same
+   * Requires phase exec and requests a PTY without owning the persistent container. The synchronous convenience requests cancellation of
+   * still-owned work on interruption.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same
    * client resource tree. The Dev view is thread-safe; exact request values are immutable. It
    * shares the stable loader and operation protocol.
    *
@@ -546,24 +378,9 @@ public final class MxcDev {
   }
 
   /**
-   * Requires phase exec and requests a PTY without owning the persistent container. Linux-local
-   * unsupported behavior is retained. Cancellation follows the same operation protocol; an
-   * in-flight blocking lifecycle call is not falsely reported preempted. Linux invocation preflight
-   * applies even to dryRun: After structural/expected-phase validation and before UI validation or
-   * any native execution/dryRun, reject explicit non-Linux containment; sandboxId whose exact
-   * substring before the first colon is iso, microvm, wsb, wslc or w365; and any present
-   * backend-specific top-level block appContainer, macos_sandbox, processContainer, seatbelt, wslc,
-   * hyperlight, microvm, windowsSandbox, isolationSession or w365Agents. Throw
-   * UNSUPPORTED_CONTAINMENT with nativeDetail empty and make no native call. A Linux containment
-   * selection does not make an external-platform policy block acceptable. The fixed native
-   * dispatcher includes a Linux-compiled remote W365 route, so native rejection alone is
-   * insufficient. Unknown prefixes or identifiers without a colon remain subject to native
-   * malformed/unsupported validation; do not reimplement opaque identifier parsing. The pinned
-   * Bubblewrap/LXC engine accepts and ignores a supplied ui block (models.rs ui_specified
-   * documentation). Java deliberately rejects every present ui object, including {}, with
-   * POLICY_VALIDATION and nativeDetail empty before native entry. Structural authoring/ExactRequest
-   * may retain the field; invocation cannot pretend it is enforced. MxcDev borrows Mxc and never
-   * owns or closes it. Its operations and processes belong to that same client resource tree. The
+   * Requires phase exec and requests a PTY without owning the persistent container. Cancellation follows the same operation protocol; an
+   * in-flight blocking lifecycle call is not falsely reported preempted.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same client resource tree. The
    * Dev view is thread-safe; exact request values are immutable. It shares the stable loader and
    * operation protocol.
    *
@@ -583,22 +400,8 @@ public final class MxcDev {
 
   /**
    * Uses exact version 1.1.0-alpha, JsonOptions.defaults() and client-default capture budgets.
-   * Experimental permission remains false unless the explicit exact overload is used. Linux
-   * invocation preflight applies even to dryRun: After structural/expected-phase validation and
-   * before UI validation or any native execution/dryRun, reject explicit non-Linux containment;
-   * sandboxId whose exact substring before the first colon is iso, microvm, wsb, wslc or w365; and
-   * any present backend-specific top-level block appContainer, macos_sandbox, processContainer,
-   * seatbelt, wslc, hyperlight, microvm, windowsSandbox, isolationSession or w365Agents. Throw
-   * UNSUPPORTED_CONTAINMENT with nativeDetail empty and make no native call. A Linux containment
-   * selection does not make an external-platform policy block acceptable. The fixed native
-   * dispatcher includes a Linux-compiled remote W365 route, so native rejection alone is
-   * insufficient. Unknown prefixes or identifiers without a colon remain subject to native
-   * malformed/unsupported validation; do not reimplement opaque identifier parsing. The pinned
-   * Bubblewrap/LXC engine accepts and ignores a supplied ui block (models.rs ui_specified
-   * documentation). Java deliberately rejects every present ui object, including {}, with
-   * POLICY_VALIDATION and nativeDetail empty before native entry. Structural authoring/ExactRequest
-   * may retain the field; invocation cannot pretend it is enforced. MxcDev borrows Mxc and never
-   * owns or closes it. Its operations and processes belong to that same client resource tree. The
+   * Experimental permission remains false unless the explicit exact overload is used.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same client resource tree. The
    * Dev view is thread-safe; exact request values are immutable. It shares the stable loader and
    * operation protocol.
    *
@@ -616,22 +419,8 @@ public final class MxcDev {
 
   /**
    * Uses exact version 1.1.0-alpha, JsonOptions.defaults() and client-default capture budgets.
-   * Experimental permission remains false unless the explicit exact overload is used. Linux
-   * invocation preflight applies even to dryRun: After structural/expected-phase validation and
-   * before UI validation or any native execution/dryRun, reject explicit non-Linux containment;
-   * sandboxId whose exact substring before the first colon is iso, microvm, wsb, wslc or w365; and
-   * any present backend-specific top-level block appContainer, macos_sandbox, processContainer,
-   * seatbelt, wslc, hyperlight, microvm, windowsSandbox, isolationSession or w365Agents. Throw
-   * UNSUPPORTED_CONTAINMENT with nativeDetail empty and make no native call. A Linux containment
-   * selection does not make an external-platform policy block acceptable. The fixed native
-   * dispatcher includes a Linux-compiled remote W365 route, so native rejection alone is
-   * insufficient. Unknown prefixes or identifiers without a colon remain subject to native
-   * malformed/unsupported validation; do not reimplement opaque identifier parsing. The pinned
-   * Bubblewrap/LXC engine accepts and ignores a supplied ui block (models.rs ui_specified
-   * documentation). Java deliberately rejects every present ui object, including {}, with
-   * POLICY_VALIDATION and nativeDetail empty before native entry. Structural authoring/ExactRequest
-   * may retain the field; invocation cannot pretend it is enforced. MxcDev borrows Mxc and never
-   * owns or closes it. Its operations and processes belong to that same client resource tree. The
+   * Experimental permission remains false unless the explicit exact overload is used.
+   * MxcDev borrows Mxc and never owns or closes it. Its operations and processes belong to that same client resource tree. The
    * Dev view is thread-safe; exact request values are immutable. It shares the stable loader and
    * operation protocol.
    *

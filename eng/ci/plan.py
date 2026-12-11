@@ -176,8 +176,9 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
                    "machine_requirements": {lane["machine"]: machines[lane["machine"]] for lane in lanes},
                    "artifact_cohort_requirement": (
                        "JVM and Native Image on the execution host must consume the same inspected main-JAR SHA-256; "
-                       "Linux packaging includes both GNU/Linux resources. macOS qualification uses the arm64 Darwin runtime. Real component evidence is required, never inferred from scheduling."
-                       if any(current[name].get("same_main_jar") for name in selected) else None),
+                       "Matching-host qualification covers GNU/Linux x64, macOS arm64 and Windows x64. "
+                       "Each scheduled consumer must independently report its realized component evidence."
+                       if "mxc-packaging" in selected or any(current[name].get("same_main_jar") for name in selected) else None),
                    "job_plan": checks_registry.jobs_for(event, lanes, languages)})
     return result
 

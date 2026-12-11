@@ -19,8 +19,11 @@ public final class LoaderInterrupted {
         long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
         boolean locked = false;
         while (waiting.isAlive() && System.nanoTime() - deadline < 0) {
-            if (Arrays.stream(waiting.getStackTrace()).anyMatch(frame -> frame.getClassName().equals("sun.nio.ch.FileChannelImpl")
-                    && frame.getMethodName().equals("lock"))) { locked = true; break; }
+            if (Arrays.stream(waiting.getStackTrace()).anyMatch(frame -> frame.getMethodName().equals("lockEntry")
+                    && frame.getClassName().equals("io.github.izuloom.korda.mxc.internal.loading.RuntimeLocator"))) {
+                locked = true;
+                break;
+            }
             Thread.onSpinWait();
         }
         if (!locked) throw new AssertionError("Loader did not reach the externally held file lock", failure.get());

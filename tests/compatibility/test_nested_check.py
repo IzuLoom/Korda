@@ -32,9 +32,9 @@ class NestedCheckTests(unittest.TestCase):
         self.enterContext(patch.object(nested_check, "execute", functools.partial(checks.execute, root=self.root)))
         # These fixtures model the Linux backend profiles from any test host.
         self.enterContext(patch("platform.system", return_value="Linux"))
-        self.enterContext(patch("platform.machine", return_value="aarch64"))
+        self.enterContext(patch("platform.machine", return_value="x86_64"))
         self.enterContext(patch.object(checks, "prerequisites", return_value={}))
-        self.enterContext(patch.object(checks.os, "geteuid", return_value=1000))
+        self.enterContext(patch.object(checks.os, "geteuid", return_value=1000, create=True))
         for name in nested_check.DEPENDENCIES:
             driver = self.root / checks.CHECKS[name]["driver"]
             driver.parent.mkdir(parents=True, exist_ok=True)

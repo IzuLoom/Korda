@@ -33,10 +33,11 @@ execute that engine.
 Set `JAVA_HOME` to the intended JDK and put its `bin` on `PATH`. The Maven
 Toolchains selection uses `[25,26)` and reuses the selected running JDK when it
 matches; the acceptance driver additionally rejects a launcher of another major.
-No JDK archive, credential, proxy endpoint or host-specific toolchain path belongs
-in the repository. Linux and Apple silicon macOS use Python 3.12+, `unzip` and the wrapper's download
-prerequisites. `unzip` is required so the ZIP checksum is never applied to a tar
-fallback.
+Use Python 3.12 or later. On Linux and macOS, install `unzip` and the Maven
+Wrapper's download prerequisites so the wrapper uses the pinned ZIP. On Windows
+x64, use the checked-in `mvnw.cmd` and run native builds and Native Image from
+an x64 Visual Studio developer environment including MSVC and the Windows SDK.
+Keep toolchain archives, host-specific paths and credentials local.
 
 ## Bootstrap acceptance
 
@@ -45,6 +46,8 @@ From the repository root run:
 ```bash
 python3 eng/build/check.py
 ```
+
+On Windows, run `python eng/build/check.py` in PowerShell.
 
 The driver performs these cases and returns nonzero on failure. An unavailable
 host/tool prerequisite returns exit 2 with `BLOCKED`; a failed command or
@@ -75,9 +78,11 @@ No anchor is added to `modules/mxc/src/`.
 
 `MXC_MAVEN_ARGS` may supply ordinary invocation-specific Maven arguments, for
 example `--settings /temporary/settings.xml` or a task-local
-`-Dmaven.repo.local=/temporary/cache`. It is parsed as arguments, not executed by
-a shell. A restricted environment may need a temporary Maven proxy settings file
-and its existing Java trust store. Diagnose DNS, download and certificate errors,
+`-Dmaven.repo.local=/temporary/cache`. The Python build tools parse it into
+arguments. On Windows, backslashes are literal. Quote arguments containing
+spaces with single or double quotes. A restricted environment may need a
+temporary Maven proxy settings file and its existing Java trust store. Diagnose
+DNS, download and certificate errors,
 fix the invocation, then retry; do not reinterpret them as successful skipped
 validation. Keep credentials out of command logs and repository files.
 
@@ -98,7 +103,7 @@ The product POM registers these source directories in `generate-sources`:
 
 It copies `target/generated-resources/runtime` and maintained main resources
 without filtering. ABI, Schema, native-build and loader owners supply their real
-producers. Their orchestration must finalize both native bundles and manifests,
+producers. Their orchestration must finalize the selected native bundles and manifests,
 hash the manifests, generate runtime expectations and copy the verified resource
 trees **before** Java compilation. Registering roots does not claim those inputs
 already exist or run placeholder generators. There is one product module and no
@@ -117,13 +122,14 @@ bootstrap does not weaken exports or install dummy classes to make an incomplete
 SDK build green. JVM engine execution, Native Image and backend acceptance remain
 separate gates and cannot be satisfied by F01–F08.
 
-The product accepts matching-CPU Linux hosts satisfying the produced GNU binary
+The product accepts x86_64 Linux hosts satisfying the produced GNU binary
 and backend prerequisites. Ubuntu 24.04 remains an example CI runner, not a
 distribution-name or additional minimum-image gate (user clarification,
 2026-12-04; Design C06 revision 4/C07 revision 3). Record actual distribution,
-kernel, CPU, libc, OpenSSL and measured ELF symbol requirements. Both x86_64 and
-AArch64 still require their own real execution against the same main JAR;
-a cross-build does not establish the other CPU's behavior. Bubblewrap/LXC require
+kernel, CPU, libc, OpenSSL and measured ELF symbol requirements. The macOS
+arm64 and Windows x64 lanes each exercise their own platform-native binary.
+A combined publication candidate requires execution against the same main
+JAR on all supported hosts. Bubblewrap/LXC require
 their actual tools, services, namespace and security permissions. Missing
 capabilities remain blocked and never trigger host security changes or
 unsandboxed fallback execution.

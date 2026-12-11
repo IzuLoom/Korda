@@ -14,6 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "eng/native"))
 import source
+from eng.build.commands import maven_options
 
 NAMESPACE = "http://maven.apache.org/POM/4.0.0"
 GOAL = "org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom"
@@ -59,7 +60,9 @@ def real_maven(cache: Path) -> None:
     """Reproduce the prefix failure with real cached artifacts and no metadata."""
     if not (cache / "org/apache/maven/plugins/maven-help-plugin/3.5.1/maven-help-plugin-3.5.1.jar").is_file():
         raise RuntimeError("The real regression needs the fixed Help plugin in the supplied Maven cache")
-    with tempfile.TemporaryDirectory(prefix="korda-mxc-effective-pom-regression-") as temporary:
+    parent = ROOT / "target"
+    parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="mxc-effective-pom-regression-", dir=parent) as temporary:
         fixture = Path(temporary)
         repository = fixture / "repository"
         # Copy only immutable artifacts and their origin records. No plugin
@@ -73,8 +76,9 @@ def real_maven(cache: Path) -> None:
                 os.link(path, target)
             except OSError:
                 shutil.copyfile(path, target)
-        shutil.copy2(ROOT / "mvnw", fixture / "mvnw")
-        (fixture / ".mvn").symlink_to(ROOT / ".mvn", target_is_directory=True)
+        wrapper = "mvnw.cmd" if os.name == "nt" else "mvnw"
+        shutil.copy2(ROOT / wrapper, fixture / wrapper)
+        shutil.copytree(ROOT / ".mvn", fixture / ".mvn")
         (fixture / "pom.xml").write_text(
             f'<project xmlns="{NAMESPACE}"><modelVersion>4.0.0</modelVersion>'
             '<groupId>io.github.izuloom.korda</groupId><artifactId>native-version-parent</artifactId>'
@@ -87,10 +91,10 @@ def real_maven(cache: Path) -> None:
             '<groupId>io.github.izuloom.korda</groupId><artifactId>native-version-parent</artifactId>'
             '<version>${revision}</version><relativePath>../../pom.xml</relativePath></parent>'
             '<artifactId>mxc</artifactId></project>')
-        arguments = [*shlex.split(os.environ.get("MXC_MAVEN_ARGS", "")), "-o",
+        arguments = [*maven_options(), "-o",
                      "-Dmaven.repo.local=" + str(repository), "-Drevision=0.2.0-effective-fixture"]
         try:
-            source.command([str(fixture / "mvnw"), *arguments, "-q", "-f", str(product),
+            source.command([str(fixture / wrapper), *arguments, "-q", "-f", str(product),
                             "org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate",
                             "-Dexpression=project.version", "-DforceStdout"], cwd=fixture)
         except RuntimeError as error:

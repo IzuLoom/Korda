@@ -1,15 +1,19 @@
 # Install and run the single SDK dependency
 
-Use Java 25. On Apple Silicon, use a candidate that includes
-`macos-aarch64` and a native arm64 JDK. The loader verifies the dylib and
-checks the macOS deployment version in its manifest. The upstream Seatbelt
-backend requires macOS 15 or later for process containment. On GNU/Linux x86_64 or AArch64, the selected ELF must match the host
-CPU, glibc and dynamic-library requirements in its manifest.
+Use a Java 25 JDK for the native architecture of the execution host.
+
+- On GNU/Linux x86_64, the host must satisfy the selected ELF's CPU, glibc and
+  dynamic-library requirements in its manifest.
+- On Apple Silicon, the loader verifies the dylib and the macOS deployment
+  version in its manifest. Seatbelt process containment requires macOS 15 or later.
+- On Windows x64, the loader selects the bundled AMD64 PE32+ DLL and verifies
+  its digest. An execution backend also needs the Windows features and
+  permissions reported for that host.
 
 All platforms use the same Maven coordinate. The combined candidate embeds
-both Linux runtimes and the macOS arm64 runtime. Local qualification builds can
-contain just the Linux pair or the macOS bundle. Identify the tested candidate
-by its main JAR SHA-256 and install different builds in separate local repositories.
+one bundle per supported host. Local qualification builds use the corresponding
+single-runtime cohort. Identify the tested candidate by its main JAR SHA-256
+and install different builds in separate local repositories.
 Jackson Core 3.3.0 and JSpecify 1.0.0 are ordinary transitive Java dependencies.
 Do not omit those dependencies when constructing a classpath or module path.
 Kotlin applications use their ordinary language runtime; the SDK itself does not
@@ -162,6 +166,35 @@ descriptors, static callback registration, runtime initialization and resource
 metadata. Applications do not write those configuration files or run a tracing
 agent. Portable acceptance uses `-march=compatibility`; a stronger CPU target is
 an application deployment choice that needs matching-host testing.
+
+### Windows PowerShell
+
+Use the same Maven project and candidate version. Set `$env:MXC_VERSION` to
+the selected version and use Windows path-list separators.
+
+```powershell
+mvn.cmd "-Dmxc.version=$env:MXC_VERSION" compile
+mvn.cmd "-Dmxc.version=$env:MXC_VERSION" org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath "-Dmdep.outputFile=classpath.txt"
+$dependencies = (Get-Content -Raw classpath.txt).Trim()
+$applicationPath = "target/classes;$dependencies"
+java --enable-native-access=ALL-UNNAMED -cp $applicationPath docs.InspectRuntime
+```
+
+For the named-module variant, add the module descriptor above and recompile.
+
+```powershell
+java --enable-native-access=io.github.izuloom.korda.mxc --module-path $applicationPath -m example.mxc/docs.InspectRuntime
+```
+
+Build an image from the x64 Visual Studio developer environment with MSVC
+and the Windows SDK installed. The classpath Maven goal above produces
+`target/inspect-runtime.exe`. With the named-module project, build and run the
+following from the same environment.
+
+```powershell
+native-image.cmd -O2 -march=compatibility --enable-native-access=io.github.izuloom.korda.mxc --module-path $applicationPath -m example.mxc/docs.InspectRuntime inspect-runtime
+.\inspect-runtime.exe
+```
 
 ## Kotlin
 

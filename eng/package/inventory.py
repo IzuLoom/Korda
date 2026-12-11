@@ -18,7 +18,8 @@ from support import compile_tests, java_tool, run, sdk
 sys.path.insert(0, str(ROOT / "eng/native"))
 from elf import MACHINES
 from macho import arm64_dylib
-from runtimes import MACOS, RUNTIME_SETS
+from pe import amd64_dll
+from runtimes import MACOS, RUNTIME_SETS, WINDOWS, host_runtime_set
 
 
 def sha(data):
@@ -86,6 +87,9 @@ def inspect(jar, pom, classpath, runtime_set="linux"):
                     if runtime == MACOS:
                         if not arm64_dylib(content):
                             raise AssertionError("Wrong embedded Mach-O architecture")
+                    elif runtime == WINDOWS:
+                        if not amd64_dll(content):
+                            raise AssertionError("Wrong embedded PE architecture or image type")
                     elif content[:6] != b"\x7fELF\x02\x01" or int.from_bytes(content[18:20], "little") != MACHINES[runtime]:
                         raise AssertionError("Wrong embedded ELF architecture")
                 if file["role"] in {"shared-library", "notice"} and file["executable"]:
@@ -126,7 +130,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jar", type=Path, required=True)
     parser.add_argument("--pom", type=Path, required=True)
-    parser.add_argument("--runtime-set", choices=RUNTIME_SETS, default="linux")
+    parser.add_argument("--runtime-set", choices=RUNTIME_SETS, default=host_runtime_set())
     arguments = parser.parse_args()
     os.environ["MXC_CANDIDATE_JAR"] = str(arguments.jar.resolve(strict=True))
     candidate, classpath = sdk()

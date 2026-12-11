@@ -24,28 +24,7 @@ def rejected(operation, label: str) -> None:
     raise AssertionError("Prepackaging accepted " + label)
 
 
-def producer_rejections(output: Path, source: Path) -> None:
-    print(command([sys.executable, str(Path(__file__).with_name("effective_pom.py"))]).strip())
-    for name in ("RUSTC", "CARGO_BUILD_RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
-                 "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "RUSTC_BOOTSTRAP",
-                 "HOST_CFLAGS", "TARGET_CFLAGS", "HOST_CXXFLAGS", "TARGET_CXXFLAGS",
-                 "HOST_CC", "TARGET_CC", "HOST_CXX", "TARGET_CXX",
-                 "CC_x86_64-unknown-linux-gnu", "CXX_x86_64-unknown-linux-gnu"):
-        previous = os.environ.get(name)
-        os.environ[name] = "unreviewed-compiler"
-        try:
-            rejected(lambda: compiler_environment(source, output / "unused-target", 1), name)
-        finally:
-            if previous is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = previous
-    environment, identity = compiler_environment(source, output / "unused-target", 1)
-    if environment["RUSTC"] != identity["rustcExecutable"] or any(environment[name] for name in (
-            "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER")):
-        raise AssertionError("Cargo does not receive the exact checked compiler without wrappers")
-    if environment[identity["ccSelector"]] != identity["ccExecutable"]:
-        raise AssertionError("cc-rs does not receive the recorded target compiler")
+def posix_proxy(output: Path, source: Path, identity: dict) -> None:
     with tempfile.TemporaryDirectory(prefix="compiler-proxy-", dir=output) as temporary:
         directory = Path(temporary).resolve()
         dispatcher = directory / "dispatcher"
@@ -61,6 +40,35 @@ def producer_rejections(output: Path, source: Path) -> None:
                 raise AssertionError("A compiler proxy was not resolved to its verified actual compiler")
         finally:
             os.environ["PATH"] = previous
+
+
+def producer_rejections(output: Path, source: Path) -> None:
+    print(command([sys.executable, str(Path(__file__).with_name("effective_pom.py"))]).strip())
+    overrides = ["RUSTC", "CARGO_BUILD_RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
+                 "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "RUSTC_BOOTSTRAP",
+                 "HOST_CFLAGS", "TARGET_CFLAGS", "HOST_CXXFLAGS", "TARGET_CXXFLAGS",
+                 "HOST_CC", "TARGET_CC", "HOST_CXX", "TARGET_CXX",
+                 "CC_x86_64-unknown-linux-gnu", "CXX_x86_64-unknown-linux-gnu"]
+    if os.name == "nt":
+        overrides.extend(["CL", "_LINK_", "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", "RC_PATH"])
+    for name in overrides:
+        previous = os.environ.get(name)
+        os.environ[name] = "unreviewed-compiler"
+        try:
+            rejected(lambda: compiler_environment(source, output / "unused-target", 1), name)
+        finally:
+            if previous is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = previous
+    environment, identity = compiler_environment(source, output / "unused-target", 1)
+    if environment["RUSTC"] != identity["rustcExecutable"] or any(environment[name] for name in (
+            "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER")):
+        raise AssertionError("Cargo does not receive the exact checked compiler without wrappers")
+    if environment[identity["ccSelector"]] != identity["ccExecutable"]:
+        raise AssertionError("cc-rs does not receive the recorded target compiler")
+    if os.name != "nt":
+        posix_proxy(output, source, identity)
     with tempfile.TemporaryDirectory(prefix="source-rejection-", dir=output) as temporary:
         copied = Path(temporary) / "source"
         snapshot_source(source, copied)
@@ -68,7 +76,7 @@ def producer_rejections(output: Path, source: Path) -> None:
         manifest.write_bytes(manifest.read_bytes() + b"\n# Deliberate tracked input mutation.\n")
         command(["git", "update-index", "--assume-unchanged", "src/Cargo.toml"], cwd=copied)
         rejected(lambda: verify_source(copied), "modified tracked bytes hidden from Git status")
-    print("Native producer rejected seventeen compiler overrides and masked source mutation; actual compiler selection/proxy resolution passed")
+    print(f"Native producer rejected {len(overrides)} compiler overrides and masked source mutation. Actual compiler selection passed.")
 
 
 def tool_source_rejection(output: Path, source: Path) -> None:

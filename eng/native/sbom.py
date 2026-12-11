@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 
@@ -77,7 +78,7 @@ def build_tool(tool_source: Path, target_dir: Path) -> tuple[Path, dict]:
                    check=True, env=environment)
     if verify_checkout(tool_source, PINS["sbom"]["sourceCommit"], "cargo-cyclonedx") != before or sha256(tool_source / "Cargo.lock") != lock_hash:
         raise RuntimeError("cargo-cyclonedx build mutated its pinned source or lockfile")
-    binary = target_dir / "release/cargo-cyclonedx"
+    binary = target_dir / "release" / ("cargo-cyclonedx.exe" if os.name == "nt" else "cargo-cyclonedx")
     version = command([str(binary), "cyclonedx", "--version"]).strip()
     if version != "cargo-cyclonedx-cyclonedx " + PINS["sbom"]["version"]:
         raise RuntimeError("Unexpected cargo-cyclonedx executable version: " + version)
@@ -96,12 +97,19 @@ def generate(source: Path, runtime_id: str, tool: Path, tool_identity: dict,
     crate = source / "src/ffi/mxc_ffi"
     output = crate / "mxc_ffi_cdylib-staticlib-lib.cdx.json"
     output.unlink(missing_ok=True)
-    with tempfile.TemporaryDirectory(prefix="mxc-native-sbom-") as temporary:
+    parent = ROOT / "target"
+    parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="mxc-native-sbom-", dir=parent) as temporary:
         view = Path(temporary) / "production-metadata.json"
         view.write_text(json.dumps({"manifestPath": str(crate / "Cargo.toml"), "targetTriple": target, "metadata": metadata}))
+        adapter = Path(__file__).with_name("metadata_adapter.py").resolve()
         environment = {**os.environ, "CARGO_NET_OFFLINE": "true", "SOURCE_DATE_EPOCH": str(epoch),
-                       "CARGO": str(Path(__file__).with_name("metadata_adapter.py")),
+                       "CARGO": str(adapter),
                        "MXC_REAL_CARGO": shutil.which("cargo"), "MXC_CARGO_METADATA_VIEW": str(view)}
+        if os.name == "nt":
+            shim = Path(temporary) / "metadata_adapter.cmd"
+            shim.write_bytes(b'@"%MXC_METADATA_PYTHON%" "%MXC_METADATA_ADAPTER%" %*\r\n')
+            environment.update(CARGO=str(shim), MXC_METADATA_PYTHON=sys.executable, MXC_METADATA_ADAPTER=str(adapter))
         subprocess.run([str(tool), "cyclonedx", "--manifest-path", str(crate / "Cargo.toml"),
                         "--describe", "binaries", "--format", "json", "--spec-version", "1.6",
                         "--target", target, "--no-build-deps"], check=True, env=environment)
@@ -119,7 +127,8 @@ def generate(source: Path, runtime_id: str, tool: Path, tool_identity: dict,
     output_root = output_root or ROOT / "target/release/sbom"
     output_root.mkdir(parents=True, exist_ok=True)
     destination = output_root / ("native-" + runtime_id + ".cdx.json")
-    destination.write_text(json.dumps(bom, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False) + "\n")
+    destination.write_text(json.dumps(bom, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False) + "\n",
+                           encoding="utf-8", newline="\n")
     return {**before, "runtimeId": runtime_id, "targetTriple": target, "sourceDateEpoch": epoch,
             "tool": tool_identity, "productionPackages": len(metadata["packages"]),
             "sha256": sha256(destination), "path": str(destination)}

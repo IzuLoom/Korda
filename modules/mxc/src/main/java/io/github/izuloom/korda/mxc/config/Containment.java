@@ -5,8 +5,8 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Closed authoring selection for local isolation. Process resolves to Seatbelt on macOS or
- * Bubblewrap on Linux. Validation: Non-null and immutable-value rules apply. Values own
+ * Closed authoring selection for local isolation. Process resolves to Bubblewrap on Linux,
+ * Seatbelt on macOS, and ProcessContainer on Windows. Validation: Non-null and immutable-value rules apply. Values own
  * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve order,
  * reject null members and are unmodifiable. No native resource is retained. Immutable values may be
  * freely shared across threads.
@@ -55,7 +55,8 @@ public sealed interface Containment
   }
 
   /**
-   * OS-native process containment resolves to Seatbelt on macOS and Bubblewrap on Linux.
+   * OS-native process containment resolves to Bubblewrap on Linux, Seatbelt on macOS, and
+   * ProcessContainer on Windows.
    * Validation: Non-null and immutable-value rules apply. Values own defensive immutable copies; byte-array inputs and
    * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
    * native resource is retained. Immutable values may be freely shared across threads.

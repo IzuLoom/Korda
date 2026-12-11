@@ -8,7 +8,12 @@ import io.github.izuloom.korda.mxc.RuntimeInfo;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 
@@ -19,6 +24,21 @@ public final class LoaderProbe {
 
     public static void main(String[] arguments) throws Exception {
         String mode = arguments.length == 0 ? "load" : arguments[0];
+        if (mode.equals("fixture-write")) {
+            Path file = Path.of(arguments[1]);
+            var view = Files.getFileAttributeView(file, AclFileAttributeView.class);
+            var original = view.getAcl();
+            if (original.size() != 1) throw new AssertionError("Expected the private Windows fixture ACL");
+            var writable = AclEntry.newBuilder(original.getFirst())
+                    .setPermissions(EnumSet.allOf(AclEntryPermission.class)).build();
+            view.setAcl(List.of(writable));
+            try {
+                Files.write(file, Files.readAllBytes(Path.of(arguments[2])));
+            } finally {
+                view.setAcl(original);
+            }
+            return;
+        }
         if (mode.equals("claim-malformed")) System.setProperty(CLAIM, "malformed");
         if (mode.equals("claim-object")) System.getProperties().put(CLAIM, Integer.valueOf(7));
         if (mode.equals("readonly")) {

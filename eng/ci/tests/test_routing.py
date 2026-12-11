@@ -176,8 +176,8 @@ class RoutingTests(unittest.TestCase):
                 self.assertTrue(all(lane["same_main_jar"] for lane in lanes))
             else:
                 self.assertTrue(all(lane["backends"] == [] for lane in lanes))
-        self.assertEqual({"linux", "macos-aarch64"}, {lane["machine"] for lane in result["lanes"]
-                                                      if lane["check"] == "mxc-packaging"})
+        self.assertEqual({"linux", "macos-aarch64", "windows-x86_64"}, {lane["machine"] for lane in result["lanes"]
+                                                                        if lane["check"] == "mxc-packaging"})
         self.assertIn("same inspected main-JAR SHA-256", result["artifact_cohort_requirement"])
 
     def test_matrix_orders_native_output_and_parallel_candidate_consumers(self):
@@ -210,7 +210,8 @@ for suffix in (".jar", "-sources.jar", "-javadoc.jar"):
                 return 0
             self.assertTrue(Path("native-ready").is_file())
             if name == "mxc-abi-generator":
-                self.assertTrue(os.environ["MXC_NATIVE_LIBRARY"].endswith("/x86_64-unknown-linux-gnu/release/libmxc_ffi.so"))
+                self.assertEqual(("x86_64-unknown-linux-gnu", "release", "libmxc_ffi.so"),
+                                 Path(os.environ["MXC_NATIVE_LIBRARY"]).parts[-3:])
             else:
                 jar = Path(os.environ["MXC_CANDIDATE_JAR"])
                 self.assertEqual(b"one immutable candidate", jar.read_bytes())
@@ -237,6 +238,60 @@ for suffix in (".jar", "-sources.jar", "-javadoc.jar"):
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(1, run.main())
             execute.assert_not_called()
+
+    def test_windows_matrix_produces_and_reuses_one_candidate_on_its_native_host(self):
+        base = self.existing_components("mxc-native-build", "mxc-abi-generator", "mxc-loader",
+                                        "mxc-schema", "mxc-api", "mxc-consumers", "mxc-packaging")
+        self.write("eng/build/check.py", "# Controlled routing fixture")
+        head = self.commit()
+        result = self.selected(base, head, event="pull_request")
+        windows_jobs = [job for job in result["product_jobs"] if job["machine"] == "windows-x86_64"]
+        self.assertEqual({"mxc-foundation-windows-x86_64", "mxc-schema-windows-x86_64", "mxc-candidate-windows-x86_64"},
+                         {job["id"] for job in windows_jobs})
+        self.assertTrue(all(job["runner"] == "windows-2025" for job in windows_jobs))
+        candidate_job = next(job for job in windows_jobs if job["id"] == "mxc-candidate-windows-x86_64")
+        self.assertTrue(candidate_job["graalvm"])
+        self.assertEqual({"mxc-native-build", "mxc-abi-generator", "mxc-loader", "mxc-api", "mxc-consumers", "mxc-packaging"},
+                         set(candidate_job["checks"]))
+        self.assertNotIn("linux-aarch64", result["machine_requirements"])
+        self.write("eng/native/pins.json", json.dumps({"targets": {"windows-x86_64": "x86_64-pc-windows-msvc"}}))
+        self.write("eng/package/build.py", """
+from pathlib import Path
+import sys
+assert sys.argv[1:] == ["--runtime-set", "windows"]
+assert Path("native-ready").is_file()
+out = Path("modules/mxc/target")
+out.mkdir(parents=True)
+for suffix in (".jar", "-sources.jar", "-javadoc.jar"):
+    (out / ("mxc-0-SNAPSHOT" + suffix)).write_bytes(b"windows candidate")
+""")
+        head = self.commit()
+        digests = set()
+
+        def driver(name, *, machine, separate_consumers):
+            self.assertEqual("windows-x86_64", machine)
+            self.assertTrue(separate_consumers)
+            if name == "mxc-native-build":
+                Path("native-ready").touch()
+            elif name == "mxc-abi-generator":
+                self.assertEqual(("x86_64-pc-windows-msvc", "release", "mxc_ffi.dll"),
+                                 Path(os.environ["MXC_NATIVE_LIBRARY"]).parts[-3:])
+            else:
+                jar = Path(os.environ["MXC_CANDIDATE_JAR"])
+                self.assertEqual(b"windows candidate", jar.read_bytes())
+                digests.add(os.environ["MXC_CANDIDATE_SHA256"])
+            return 0
+
+        command = ["run.py", "--event", "pull_request", "--base", base, "--head", head,
+                   "--job", "mxc-candidate-windows-x86_64", "--prepare"]
+        with patch.dict(os.environ), patch("run.PRODUCT_ROOT", self.root), \
+                patch("run.platform.system", return_value="Windows"), patch("run.platform.machine", return_value="AMD64"), \
+                patch("prepare.prepare", return_value={}) as prepare, patch("run.execute", side_effect=driver) as execute, \
+                contextlib.redirect_stdout(io.StringIO()), patch.object(sys, "argv", command):
+            self.assertEqual(0, run.main())
+        prepare.assert_called_once_with(check="mxc-abi-generator", install_system=False)
+        self.assertEqual(1, len(digests))
+        self.assertEqual(set(candidate_job["checks"]), {call.args[0] for call in execute.call_args_list})
 
     def test_schema_propagates_to_real_jvm_aot_and_packages(self):
         self.write("modules/mxc/src/main/java/io/github/izuloom/korda/mxc/config/Config.java", "class Config {}")
@@ -309,8 +364,7 @@ for suffix in (".jar", "-sources.jar", "-javadoc.jar"):
         self.assertIn("BLOCKED mxc-packaging", report.getvalue())
 
     def test_failed_assembly_run_keeps_independent_checks_and_rejects_stale_inputs(self):
-        self.write("eng/native/pins.json", json.dumps({"targets": {"linux-x86_64": "x86_64-unknown-linux-gnu",
-                                                                 "linux-aarch64": "aarch64-unknown-linux-gnu"}}))
+        self.write("eng/native/pins.json", json.dumps({"targets": {"linux-x86_64": "x86_64-unknown-linux-gnu"}}))
         base = self.existing_components("mxc-packaging", "mxc-api", "mxc-abi-generator")
         self.write("eng/generate/abi/bindings.txt", "Changed real Git input")
         self.write("eng/package/build.py", """from pathlib import Path
@@ -366,8 +420,7 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
                                        hosted_blockers={"bubblewrap": "observed"})
 
     def test_package_job_prepares_once_and_returns_each_selected_driver_outcome(self):
-        self.write("eng/native/pins.json", json.dumps({"targets": {"linux-x86_64": "x86_64-unknown-linux-gnu",
-                                                                 "linux-aarch64": "aarch64-unknown-linux-gnu"}}))
+        self.write("eng/native/pins.json", json.dumps({"targets": {"linux-x86_64": "x86_64-unknown-linux-gnu"}}))
         base = self.existing_components("mxc-native-build", "mxc-abi-generator")
         self.write("eng/generate/abi/input.txt", "changed ABI input")
         head = self.commit()
@@ -478,7 +531,7 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
 
     def test_explicit_gate_execution_and_host_failures_are_not_passes(self):
         with patch("checks.platform.system", return_value="Windows"), contextlib.redirect_stderr(io.StringIO()) as error:
-            self.assertEqual(2, checks.execute("mxc-foundation", self.root))
+            self.assertEqual(2, checks.execute("mxc-foundation", self.root, machine="linux"))
         self.assertIn("Linux", error.getvalue())
         with patch("checks.subprocess.run", return_value=subprocess.CompletedProcess([], 1)), contextlib.redirect_stderr(io.StringIO()) as error:
             self.assertEqual(1, checks.execute("mxc-foundation", self.root))
@@ -511,7 +564,8 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
         self.write("eng/native/check.py", "# Controlled native handler fixture.\n")
         result = self.selected(head=self.commit(), event="pull_request")
         actual = {(lane["check"], lane["machine"]) for lane in result["lanes"]}
-        self.assertEqual({("mxc-native-build", "linux"), ("mxc-native-build", "macos-aarch64")}, actual)
+        self.assertEqual({("mxc-native-build", "linux"), ("mxc-native-build", "macos-aarch64"),
+                          ("mxc-native-build", "windows-x86_64")}, actual)
         self.assertIn("mxc-loader", result["affected_checks"])
         self.assertIn("future component", result["deferred"]["mxc-loader"])
         self.assertIn("formal post-integration", result["deferred"]["mxc-review"])

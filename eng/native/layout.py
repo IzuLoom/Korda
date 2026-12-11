@@ -1,6 +1,7 @@
 """Execute layout observations compiled from the exact native build's Rust types."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 
@@ -34,15 +35,28 @@ def native_layout_probe(output: Path, abi: dict, library: Path, rustc: str = "ru
         expected.append(name + " " + " ".join(map(str, [layout["size"], layout["alignment"]]
                                                  + [field["offset"] for field in layout["fields"]])))
     source.append("}")
-    probe_source, executable = output / "native-layout.rs", output / "native-layout"
+    probe_source = output / "native-layout.rs"
+    executable = output / ("native-layout.exe" if os.name == "nt" else "native-layout")
     probe_source.write_text("\n".join(source) + "\n")
     arguments = [rustc, "--edition=2021", str(probe_source), "--extern", "mxc_ffi=" + str(rlib),
                  "-L", "dependency=" + str(dependencies), "-L", "dependency=" + str(host_dependencies),
                  "-o", str(executable)]
+    if os.name == "nt":
+        arguments.append("-Ctarget-feature=+crt-static")
+        # A standalone rustc invocation does not inherit the target Cargo
+        # build scripts' native import-library search locations.
+        prefix = "cargo:rustc-link-search=native="
+        searches = {line.removeprefix(prefix) for log in
+                    dependencies.parent.glob("build/windows_x86_64_msvc-*/output")
+                    for line in log.read_text(encoding="utf-8").splitlines() if line.startswith(prefix)}
+        if not searches or any(not Path(path).is_absolute() or not Path(path).is_dir() for path in searches):
+            raise RuntimeError("Native layout compilation needs the Windows import-library paths from the target build")
+        for path in sorted(searches):
+            arguments.extend(["-L", "native=" + path])
     command(arguments)
     observed = command([str(executable.resolve())]).splitlines()
     if observed != expected:
-        raise RuntimeError("Actual source-derived Rust/native layout differs from the reviewed LP64 ABI: "
+        raise RuntimeError("Actual source-derived Rust layout differs from the reviewed 64-bit ABI: "
                            + repr(observed))
     print("Native layout: five actual structure sizes/alignments and twenty field offsets passed")
     return {"structures": 5, "offsets": 20, "observed": observed, "compiler": compiler.strip(),

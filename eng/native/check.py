@@ -12,7 +12,7 @@ import tempfile
 
 from build import build, encode, host_runtime, source_date_epoch, verify_runtime
 from layout import native_layout_probe
-from runtimes import MACOS, library_name
+from runtimes import MACOS, WINDOWS, library_name
 from reproducible import reproduce
 from sbom import build_tool, generate, validate_graph, validate_schema
 from source import ROOT, canonical_abi, sha256, source_root
@@ -48,6 +48,11 @@ def main() -> int:
             check_dylib(rejections, output_root / runtime, abi, fixtures.rejected)
             subprocess.run([sys.executable, ROOT / "tests/integration/macos/check.py", "--library",
                             output_root / runtime / "native" / library_name(runtime)], cwd=ROOT, check=True)
+        elif runtime == WINDOWS:
+            from pe_checks import check_dll
+            check_dll(rejections, output_root / runtime, abi, fixtures.rejected)
+            subprocess.run([sys.executable, ROOT / "tests/integration/windows/check.py", "--library",
+                            output_root / runtime / "native" / library_name(runtime)], cwd=ROOT, check=True, timeout=120)
         else:
             fixtures.run(rejections, output_root / runtime, runtime, abi)
         fixtures.producer_rejections(ROOT / "target/native-check/rejections", source)
@@ -87,10 +92,11 @@ def main() -> int:
         result["reproducibility"] = reproduction
         result["manifestSha256"] = sha256(output_root / runtime / "runtime.json")
         (ROOT / "target/native" / runtime / "provenance.json").write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
-        print("Native build passed on " + runtime + ": real engine, 48 exports, complete notices, exact CycloneDX graph and deterministic output")
+        exports = 50 if runtime == WINDOWS else 48
+        print(f"Native build passed on {runtime}: real engine, {exports} exports, complete notices, exact CycloneDX graph and deterministic output")
         print("Other platforms require separate matching-host execution")
         return 0
-    except (OSError, ValueError, RuntimeError, AssertionError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, RuntimeError, AssertionError, subprocess.SubprocessError) as error:
         print("Native build failed: " + str(error), file=sys.stderr)
         return 1
 

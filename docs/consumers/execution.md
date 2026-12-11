@@ -7,12 +7,13 @@ them. A Dev view borrows the same client and never owns another native engine.
 
 ## Build a typed request
 
-This complete helper is used by the examples below. It grants read access to
-existing standard tool/library locations, replaces the environment explicitly,
-and chooses Bubblewrap on Linux. For macOS use `Containment.process()` and
-filesystem grants appropriate to the Seatbelt workload. Review these grants for your application. The helper does
-not grant write access to the home directory or silently use the host process.
-Save it as `src/main/java/docs/Requests.java`.
+The examples below use this Linux helper. It grants read access to standard
+tool and library locations, replaces the environment explicitly and selects
+Bubblewrap. For macOS, use `Containment.process()` and filesystem grants for the
+Seatbelt workload. On Windows, use `Containment.process()` with an appropriate
+Windows command line and filesystem grants for ProcessContainer. Review these
+grants for your application. Save the Linux helper as
+`src/main/java/docs/Requests.java`.
 
 <!-- mxc-example: java Requests.java support -->
 ```java
@@ -59,6 +60,9 @@ no-argument overload explicitly requests it.
 `timeoutMillis(0)` has the upstream meaning of no execution timeout; omitting the
 field is a separate choice. Duration authoring requires an exact millisecond
 value in the unsigned 32-bit range.
+
+For Windows ProcessContainer, a missing timeout, zero, or `4294967295` gives
+the process an unlimited execution budget.
 
 ## Capture a bounded result
 
@@ -172,6 +176,15 @@ limits for the number of live processes. [Integration review](../reviews/mxc-imp
 
 ## Observation timeout, owning cancellation and cleanup
 
+For Windows ProcessContainer, MXC v1.1.0 applies the request's execution
+timeout during a blocking native wait. A native poll can still report a running
+process after that timeout. For piped and inherited streams, the SDK starts
+the finite execution budget after launch returns. At expiry its control
+owner polls once more and calls `kill_for_timeout` if the process is still
+running. The eventual `WaitResult` reports `timedOut()` as `true` and
+`reason()` as `EXECUTION_TIMEOUT` after native finalization. On Linux, the
+native poll applies the request's execution deadline directly.
+
 `await(Duration)` limits that observation only. It does not change the request's
 execution deadline or terminate the process. Cancelling a detached
 `completion().toCompletableFuture()` also affects only that observer. Request
@@ -272,9 +285,9 @@ publishes its finalized result. Expiring the drain budget reports `DRAIN_TIMEOUT
 with available partial output; it is not successful complete capture. Explicitly
 closing output discards its remainder. The pinned upstream bridge can hide some
 reader/sink errors as EOF without native diagnostics, so a complete-looking
-stream cannot certify every terminal byte was delivered. Closing PTY input
-requests canonical-mode VEOF; raw-mode applications need their own completion
-protocol and are not promised terminal EOF.
+stream cannot certify every terminal byte was delivered. On Linux and macOS,
+closing PTY input requests canonical-mode VEOF. Raw-mode applications need
+their own completion protocol.
 
 LXC can also lose bytes before they reach the MXC bridge. With Ubuntu's
 `1:5.0.3-2ubuntu7.3` package, a child writing 24,576 bytes exited successfully

@@ -4,13 +4,15 @@
 from __future__ import annotations
 
 import json
-import fcntl
+from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
 import sys
 import tempfile
+import zipfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "java"))
@@ -41,22 +43,22 @@ def kotlin_command(project, repository, classpath):
 
 
 def negatives(directory, classpath, kotlin):
-    cases = [("WrongType.java", r"incompatible types|cannot be converted"),
-             ("SealedViolation.java", r"sealed|permits"),
-             ("UnsupportedOverload.java", r"incompatible types|no suitable method|cannot be converted"),
-             ("Classifier.java", r"cannot find symbol[\s\S]*classifier")]
+    cases = [("WrongType.java", r"compiler\.err\.(?:cant\.apply\.symbol|prob\.found\.req).*Containment"),
+             ("SealedViolation.java", r"compiler\.err\.[a-z.]*sealed"),
+             ("UnsupportedOverload.java", r"compiler\.err\.(?:cant\.apply\.symbols?|prob\.found\.req).*ContainerRequest"),
+             ("Classifier.java", r"compiler\.err\.cant\.resolve[.a-z]*.*classifier")]
     count = 0
     for name, pattern in cases:
-        result = run([java_tool("javac"), "--release", "25", "-classpath", classpath,
+        result = run([java_tool("javac"), "-XDrawDiagnostics", "--release", "25", "-classpath", classpath,
                       "-d", directory / "negative-java", HERE / "negative" / name], capture=True, check=False)
         if result.returncode == 0 or not re.search(pattern, result.stdout):
             raise AssertionError("Negative fixture failed for an unintended reason: " + name + "\n" + result.stdout)
         count += 1
     for name in ["InternalSpi.java", "InternalFfm.java"]:
-        result = run([java_tool("javac"), "--release", "25", "--module-path", classpath,
+        result = run([java_tool("javac"), "-XDrawDiagnostics", "--release", "25", "--module-path", classpath,
                       "-d", directory / ("negative-" + name[:-5]), HERE / "negative/module-info.java",
                       HERE / "negative" / name], capture=True, check=False)
-        if result.returncode == 0 or "does not export" not in result.stdout:
+        if result.returncode == 0 or "compiler.misc.not.def.access.not.exported" not in result.stdout:
             raise AssertionError("JPMS encapsulation negative must fail for an actual unexported package: " + result.stdout)
         count += 1
     kotlin_cases = {
@@ -80,9 +82,30 @@ def check(arguments):
     # outside its disposable directory so another process cannot remove it.
     target = ROOT / "target"
     target.mkdir(parents=True, exist_ok=True)
-    with (target / "consumer-check.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with exclusive(target / "consumer-check.lock"):
         return check_exclusive(arguments)
+
+
+@contextmanager
+def exclusive(path):
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            import errno
+            import msvcrt
+
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError as failure:
+                    if failure.errno != errno.EDEADLK:
+                        raise
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def check_exclusive(arguments):
@@ -110,13 +133,17 @@ def check_exclusive(arguments):
     maven(modular, repository, "compile")
     compiler, standard = kotlin_command(kotlin, repository, classpath)
     run([*compiler, "-Werror", "-d", kotlin / "target/classes", *sorted((kotlin / "src/main/kotlin").rglob("*.kt"))])
+    kotlin_native = None
     if arguments.kotlin_runtime:
-        runtime, _ = host_runtime()
+        runtime, relative = host_runtime()
+        with zipfile.ZipFile(product.jar) as archive, archive.open(f"META-INF/korda-mxc/{runtime}/{relative}") as library:
+            library_sha256 = hashlib.file_digest(library, "sha256").hexdigest()
         with tempfile.TemporaryDirectory(dir=private_temp_root(), prefix=".korda-kotlin-") as cache:
             run([java_tool("java"), "--enable-native-access=ALL-UNNAMED", "-cp",
                  os.pathsep.join([str(kotlin / "target/classes"), kotlin_classpath, standard]),
-                 "consumer.KotlinUsageKt", product.version, runtime],
+                 "consumer.KotlinUsageKt", product.version, runtime, library_sha256],
                 env=dict(os.environ, XDG_CACHE_HOME=cache))
+        kotlin_native = {"runtimeId": runtime, "librarySha256": library_sha256}
     failures = negatives(directory, classpath, compiler)
     for project, named in [(java, False), (modular, True)]:
         run([java_tool("java"), "-ea",
@@ -133,7 +160,7 @@ def check_exclusive(arguments):
                    javaRelease=25, kotlinCompiler="2.5.0", negativeCases=failures,
                    classpath=classpath, javaClasses=str(java / "target/classes"),
                    moduleClasses=str(modular / "target/classes"), kotlinRuntime=standard,
-                   kotlinNativeExecuted=arguments.kotlin_runtime,
+                   kotlinNativeExecuted=arguments.kotlin_runtime, kotlinLoadedRuntime=kotlin_native,
                    note="Compiled the public API and documentation and executed Java value/nullness assertions.")
     print(f"consumer_compiled: {count} symbols; Java classpath/JPMS, Kotlin 2.5.0, {failures} negatives; "
           f"candidate={product.version} sha256={product.sha256}")

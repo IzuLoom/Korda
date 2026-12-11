@@ -14,9 +14,14 @@ import java.util.Set;
 public final class ExecutionPreflight {
     private static final Set<String> LINUX = Set.of("process", "bubblewrap", "lxc");
     private static final Set<String> MACOS = Set.of("process", "seatbelt", "macos_sandbox");
-    private static final Set<String> EXCLUDED_PREFIXES = Set.of("iso", "microvm", "wsb", "wslc", "w365");
-    private static final Set<String> EXCLUDED_BLOCKS = Set.of("appContainer", "processContainer", "wslc",
-            "hyperlight", "microvm", "windowsSandbox", "isolationSession", "w365Agents");
+    private static final Set<String> WINDOWS = Set.of("process", "processcontainer", "wslc", "isolation_session");
+    private static final Set<String> OPTIONAL_WINDOWS_PREFIXES = Set.of("iso", "wslc");
+    private static final Set<String> UNAVAILABLE_PREFIXES = Set.of("microvm", "wsb", "w365");
+    private static final Set<String> WINDOWS_BLOCKS = Set.of("processContainer", "wslc", "isolationSession");
+    private static final Set<String> LINUX_BLOCKS = Set.of("bubblewrap", "lxc");
+    private static final Set<String> MACOS_BLOCKS = Set.of("seatbelt", "macos_sandbox");
+    private static final Set<String> UNAVAILABLE_BLOCKS = Set.of("appContainer", "hyperlight", "microvm",
+            "windowsSandbox", "w365Agents");
     private ExecutionPreflight() {}
 
     public static void check(JsonValue.ObjectValue request, StdioMode stdio) {
@@ -24,20 +29,27 @@ public final class ExecutionPreflight {
         JsonValue containment = fields.get("containment");
         String backend = containment == null ? "process" : JsonFields.string(containment);
         boolean mac = RuntimeTarget.isMacOs();
-        if (!(mac ? MACOS : LINUX).contains(backend)) throw refusal(ErrorCode.UNSUPPORTED_CONTAINMENT,
+        boolean windows = RuntimeTarget.isWindows();
+        if (!(windows ? WINDOWS : mac ? MACOS : LINUX).contains(backend)) throw refusal(ErrorCode.UNSUPPORTED_CONTAINMENT,
                 "The requested containment has no route on this host");
-        boolean foreignSettings = mac ? fields.containsKey("lxc") || fields.containsKey("bubblewrap")
-                : fields.containsKey("seatbelt") || fields.containsKey("macos_sandbox");
-        if (foreignSettings || EXCLUDED_BLOCKS.stream().anyMatch(fields::containsKey)) {
+        if (UNAVAILABLE_BLOCKS.stream().anyMatch(fields::containsKey)
+                || !windows && WINDOWS_BLOCKS.stream().anyMatch(fields::containsKey)
+                || (windows || mac) && LINUX_BLOCKS.stream().anyMatch(fields::containsKey)
+                || !mac && MACOS_BLOCKS.stream().anyMatch(fields::containsKey)) {
             throw refusal(ErrorCode.UNSUPPORTED_CONTAINMENT, "Backend settings have no route on this host");
         }
         JsonValue sandboxId = fields.get("sandboxId");
         if (sandboxId instanceof JsonValue.StringValue text) {
             int colon = text.value().indexOf(':');
-            if (colon >= 0 && EXCLUDED_PREFIXES.contains(text.value().substring(0, colon))) throw refusal(ErrorCode.UNSUPPORTED_CONTAINMENT,
-                    "The sandbox identifier selects a route outside the local SDK scope");
+            if (colon >= 0) {
+                String prefix = text.value().substring(0, colon);
+                if (UNAVAILABLE_PREFIXES.contains(prefix) || !windows && OPTIONAL_WINDOWS_PREFIXES.contains(prefix)) {
+                    throw refusal(ErrorCode.UNSUPPORTED_CONTAINMENT,
+                            "The sandbox identifier selects a route outside the local SDK scope");
+                }
+            }
         }
-        if (!mac && fields.containsKey("ui")) {
+        if (!mac && !windows && fields.containsKey("ui")) {
             throw refusal(ErrorCode.POLICY_VALIDATION,
                     "Linux Bubblewrap and LXC accept but do not enforce UI policy; the SDK refuses execution");
         }

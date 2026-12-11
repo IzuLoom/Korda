@@ -10,7 +10,6 @@ import io.github.izuloom.korda.mxc.internal.lifetime.ResourceCounters;
 
 /** One bounded byte queue. Only the IO owner releases its native endpoint. */
 final class StreamEndpoint {
-    final int fd;
     final boolean input;
     private static final byte[] EMPTY = new byte[0];
     private byte[] queue = EMPTY;
@@ -29,8 +28,7 @@ final class StreamEndpoint {
     private final InputStream reader = new Reader();
     private final OutputStream writer = new Writer();
 
-    StreamEndpoint(int fd, boolean input, int capacity, Duration closeTimeout) {
-        this.fd = fd;
+    StreamEndpoint(boolean input, int capacity, Duration closeTimeout) {
         this.input = input;
         this.capacity = capacity;
         closeNanos = closeTimeout.toNanos();

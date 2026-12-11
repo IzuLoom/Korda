@@ -1,6 +1,8 @@
 package acceptance.aot;
 
+import io.github.izuloom.korda.mxc.Mxc;
 import io.github.izuloom.korda.mxc.internal.ffi.generated.NativeGateway;
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 
 /** Package-internal ABI acceptance via the real runtime and its automatic metadata. */
@@ -13,7 +15,7 @@ public final class AbiFamilies {
     }
 
     public static void main(String[] arguments) {
-        // The pinned ABI defines these absent pointers and fd sentinel. No
+        // The pinned ABI defines these absent pointers and native pipe sentinel. No
         // process or host descriptor is acquired by this signature probe.
         MemorySegment absent = MemorySegment.NULL;
         int missing = NativeGateway.constant("MXC_STATUS_NULL_ARGUMENT");
@@ -34,5 +36,20 @@ public final class AbiFamilies {
         record("mxc_spawn_extended_json", NativeGateway.mxc_spawn_extended_json(absent, 0, 0, absent, absent) == missing);
         record("mxc_spawn_pty_json", NativeGateway.mxc_spawn_pty_json(absent, 0, (short) 1, (short) 1, absent, absent) == missing);
         record("mxc_stream_read", NativeGateway.mxc_stream_read(absent, absent, 0L, absent) == missing);
+        try (Mxc client = Mxc.create()) {
+            if (client.runtimeInfo().runtimeId().equals("windows-x86_64")) {
+                try (Arena arena = Arena.ofConfined()) {
+                    var malformed = arena.allocateFrom("{");
+                    var response = NativeGateway.mxc_probe_request_json(malformed);
+                    try {
+                        record("mxc_probe_request_json", response.equals(absent));
+                    } finally {
+                        NativeGateway.mxc_string_free(response);
+                    }
+                }
+                record("mxc_probe_request_json_with_error",
+                       NativeGateway.mxc_probe_request_json_with_error(absent, absent, absent) == missing);
+            }
+        }
     }
 }

@@ -8,15 +8,20 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from eng.build.commands import maven_options
+
 PINS = json.loads((Path(__file__).with_name("pins.json")).read_text())
 
 
 def command(args: list[str], *, cwd: Path | None = None, env: dict | None = None) -> str:
-    completed = subprocess.run(args, cwd=cwd, env=env, text=True,
+    args = list(map(str, args))
+    completed = subprocess.run(args, cwd=cwd, env=env, encoding="utf-8",
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if completed.returncode:
         raise RuntimeError(f"Command failed ({completed.returncode}): {shlex.join(args)}\n"
@@ -44,6 +49,7 @@ def fetch_source(destination: Path) -> None:
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
     command(["git", "init", "--quiet", str(destination)])
+    command(["git", "config", "core.autocrlf", "false"], cwd=destination)
     command(["git", "remote", "add", "origin", PINS["upstreamRepository"]], cwd=destination)
     command(["git", "fetch", "--depth=1", "origin", PINS["upstreamCommit"]], cwd=destination)
     command(["git", "checkout", "--detach", PINS["upstreamCommit"]], cwd=destination)
@@ -86,7 +92,10 @@ def verify_checkout(source: Path, expected_commit: str, label: str) -> dict:
         elif mode in {b"100644", b"100755"}:
             if path.is_symlink() or not path.is_file():
                 raise RuntimeError("Tracked " + label + " source file type changed")
-            if bool(path.stat().st_mode & 0o111) != (mode == b"100755"):
+            # Windows has no POSIX execute bit. Its executable mode is checked
+            # above against the pinned Git tree, while materialized bytes and
+            # file types are checked on every host.
+            if os.name != "nt" and bool(path.stat().st_mode & 0o111) != (mode == b"100755"):
                 raise RuntimeError("Tracked " + label + " source executable mode changed")
             content = path.read_bytes()
         else:
@@ -120,9 +129,12 @@ def effective_version() -> str:
     # Help 3.5.1 EvaluateMojo resolves the literal prefix "help:evaluate" a
     # second time, even after a fully qualified invocation. EffectivePomMojo
     # serializes Maven's actual model without that unrelated metadata lookup.
-    with tempfile.TemporaryDirectory(prefix="korda-mxc-effective-pom-") as temporary:
+    parent = ROOT / "target"
+    parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="mxc-effective-pom-", dir=parent) as temporary:
         output = Path(temporary) / "effective-pom.xml"
-        command([str(ROOT / "mvnw"), *shlex.split(os.environ.get("MXC_MAVEN_ARGS", "")),
+        wrapper = ROOT / ("mvnw.cmd" if os.name == "nt" else "mvnw")
+        command([str(wrapper), *maven_options(),
                  "-q", "-N", "-f", str(ROOT / "modules/mxc/pom.xml"),
                  "org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom",
                  "-Doutput=" + str(output)], cwd=ROOT)

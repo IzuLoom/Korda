@@ -411,7 +411,7 @@ def verify_without_backend(scope, deferred):
             evidence["independentControls"][mode] = controls
         support.selected_cache(cache, evidence["host"]["runtimeId"])
     (output / "resources.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
-    print("Verified packaged footprint, both embedded runtime families, real FFM and controlled native lifetimes for "
+    print("Verified packaged footprint, embedded runtime families, real FFM and controlled native lifetimes for "
           + evidence["jarSha256"] + ". Backend timing deferred: " + json.dumps(deferred, sort_keys=True), flush=True)
 
 

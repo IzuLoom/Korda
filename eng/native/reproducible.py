@@ -20,6 +20,7 @@ def snapshot_checkout(source: Path, destination: Path, expected_commit: str, lab
     if destination.exists():
         raise RuntimeError("Fresh source destination already exists: " + str(destination))
     command(["git", "init", "--quiet", str(destination)])
+    command(["git", "config", "core.autocrlf", "false"], cwd=destination)
     git_dir = Path(command(["git", "rev-parse", "--absolute-git-dir"], cwd=source).strip())
     common = Path(command(["git", "rev-parse", "--git-common-dir"], cwd=source).strip())
     if not common.is_absolute():
@@ -60,7 +61,7 @@ def snapshot_checkout(source: Path, destination: Path, expected_commit: str, lab
             copied.symlink_to(os.readlink(original))
         else:
             shutil.copy2(original, copied)
-    (target_git / "HEAD").write_text(before["commit"] + "\n")
+    (target_git / "HEAD").write_bytes((before["commit"] + "\n").encode("ascii"))
     if verify_checkout(source, expected_commit, label) != before or verify_checkout(destination, expected_commit, label) != before:
         raise RuntimeError("Fresh source snapshot does not preserve the exact upstream input")
 
@@ -123,7 +124,10 @@ def reproduce(source: Path, runtime_id: str, reference: Path, destination: Path)
                 raise AssertionError("Fresh native runtime differs from the reference: " + ", ".join(changed))
             library = (output / "native" / library_name(runtime_id)).read_bytes()
             for mapping in provenance["pathRemapping"]:
-                if mapping["physical"].encode() in library:
+                path = Path(mapping["physical"])
+                spellings = {str(path), path.as_posix()}
+                if any(value.encode(encoding) in library for value in spellings
+                       for encoding in ("utf-8", "utf-16-le")):
                     raise AssertionError("Native payload retains a physical producer path")
             result["rounds"].append({"directory": str(root.resolve()), "inventory": actual,
                                      "compiler": provenance["rustcExecutable"],

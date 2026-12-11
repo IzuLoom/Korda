@@ -3,6 +3,8 @@ package acceptance.aot;
 import consumer.RuntimeSmoke;
 import io.github.izuloom.korda.mxc.Mxc;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 
@@ -10,17 +12,20 @@ import java.util.HexFormat;
 public final class AotProbe {
     private AotProbe() {}
     public static void main(String[] arguments) throws Exception {
-        if (arguments.length < 3 || arguments.length % 2 != 1)
-            throw new IllegalArgumentException("mode followed by dynamic resource/hash pairs required");
-        for (int index = 1; index < arguments.length; index += 2) {
-            String path = arguments[index];
+        if (arguments.length != 2)
+            throw new IllegalArgumentException("Mode and resource hash file required");
+        var hashes = Files.readAllLines(Path.of(arguments[1]));
+        if (hashes.isEmpty() || hashes.size() % 2 != 0)
+            throw new IllegalArgumentException("Resource hash file needs alternating paths and hashes");
+        for (int index = 0; index < hashes.size(); index += 2) {
+            String path = hashes.get(index);
             // Resolve through the defining SDK module/class, including JPMS images.
             try (InputStream input = Mxc.class.getResourceAsStream("/" + path)) {
                 if (input == null) throw new IllegalStateException("MISSING_DYNAMIC_SDK_RESOURCE " + path);
                 MessageDigest hash = MessageDigest.getInstance("SHA-256");
                 byte[] buffer = new byte[65536];
                 for (int count; (count = input.read(buffer)) != -1;) hash.update(buffer, 0, count);
-                if (!HexFormat.of().formatHex(hash.digest()).equals(arguments[index + 1]))
+                if (!HexFormat.of().formatHex(hash.digest()).equals(hashes.get(index + 1)))
                     throw new AssertionError("Embedded resource bytes differ from the candidate JAR: " + path);
             }
         }
@@ -30,10 +35,12 @@ public final class AotProbe {
                     throw new AssertionError("Genuine native SDK did not initialize at image runtime");
                 client.availableBackends();
                 client.platformSupport();
+                client.telemetry().consentStatus();
+                RuntimeSmoke.checkWindowsConsent(client);
                 RuntimeSmoke.checkHostProcess(client);
                 System.out.println("REAL_SDK " + client.runtimeInfo().runtimeId() + " " + client.runtimeInfo().libraryPath());
             }
         } else if (!arguments[0].equals("resources")) throw new IllegalArgumentException("Unknown mode");
-        System.out.println("DYNAMIC_RESOURCE_HASHES_PASSED " + (arguments.length / 2));
+        System.out.println("DYNAMIC_RESOURCE_HASHES_PASSED " + (hashes.size() / 2));
     }
 }

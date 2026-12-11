@@ -24,6 +24,7 @@ from check_release_pom import materialize
 from product_release import GROUP_PATH, SUFFIXES, sha256, validate_bundle
 from products import GROUP, MAVEN, STABLE_VERSION, load_products, unique_keys
 from rehearse import validate_unsigned_bundle
+from runtimes import LINUX, RUNTIME_SETS, library_name
 
 
 def load_json(path):
@@ -91,21 +92,21 @@ def load_reviewed_sbom(name, item, timestamp):
 def verify_consumer(receipt, directory):
     observation = receipt["consumerReceipt"]
     runtime = observation["runtimeId"]
-    if runtime not in {"linux-x86_64", "linux-aarch64"}:
+    if runtime != LINUX:
         raise ValueError("Unknown release consumer runtime")
     path = directory / "consumer-evidence" / (runtime + ".json")
     if sha256(path) != observation["sha256"]:
         raise ValueError("Local consumer report changed after rehearsal")
     report = load_json(path)
     cpu = report["host"]["cpu"].lower()
-    if ("linux-" + {"amd64": "x86_64", "arm64": "aarch64"}.get(cpu, cpu) != runtime
+    if (cpu not in {"amd64", "x86_64"}
             or report["host"]["system"] != "Linux" or report["runtimeId"] != runtime
             or report["candidateVersion"] != receipt["candidateVersion"]
             or report["candidateSha256"] != receipt["mainJarSha256"]
             or report["evidenceLevel"] != "matching_cpu_consumer_executed"
             or report["emptyMavenRepository"] is not True):
         raise ValueError("Cold consumer report does not describe the rehearsed Linux candidate")
-    native = {"runtimeId": runtime, "relativePath": "native/libmxc_ffi.so",
+    native = {"runtimeId": runtime, "relativePath": "native/" + library_name(runtime),
               "librarySha256": receipt["sboms"]["native-" + runtime]["nativeSha256"]}
     executions = report["executions"]
     if (len(executions) != 2 or {row["mode"] for row in executions} != {"classpath", "JPMS"}
@@ -202,9 +203,14 @@ def main():
             for path in expected:
                 if sha256(repository / path) != receipt["files"][path.as_posix()]["sha256"]:
                     raise ValueError("Release artifact changed after its recorded acceptance: " + path.as_posix())
-            if set(receipt["sboms"]) != {"maven-product", "native-linux-x86_64", "native-linux-aarch64"}:
-                raise ValueError("Release requires three separate target-associated CycloneDX sidecars")
-            sys.path.insert(0, str(ROOT / "eng/native"))
+            runtimes = set(RUNTIME_SETS["linux" if local_profile else "all"])
+            if set(receipt["sboms"]) != {"maven-product", *("native-" + runtime for runtime in runtimes)}:
+                raise ValueError("Release requires the Maven SBOM and one CycloneDX sidecar per required runtime")
+            with zipfile.ZipFile(jar) as archive:
+                packaged = {name.split("/")[2] for name in archive.namelist()
+                            if name.startswith("META-INF/korda-mxc/") and name.endswith("/runtime.json")}
+            if packaged != runtimes:
+                raise ValueError("Release JAR has an unexpected runtime inventory")
             from sbom import validate_schema
             for name, item in receipt["sboms"].items():
                 value = load_reviewed_sbom(name, item, timestamp)
@@ -219,7 +225,7 @@ def main():
                     with zipfile.ZipFile(jar) as archive:
                         prefix = "META-INF/korda-mxc/" + runtime + "/"
                         manifest = json.loads(archive.read(prefix + "runtime.json"), object_pairs_hook=unique_keys)
-                        native_hash = hashlib.sha256(archive.read(prefix + "native/libmxc_ffi.so")).hexdigest()
+                        native_hash = hashlib.sha256(archive.read(prefix + "native/" + library_name(runtime))).hexdigest()
                     if (manifest["runtimeId"], manifest["sdkVersion"]) != (runtime, version):
                         raise ValueError("Embedded runtime manifest differs from the rehearsed runtime ID or SDK version")
                     if (item["runtimeId"], item["targetTriple"], item["nativeSha256"]) != (runtime, manifest["targetTriple"], native_hash):
@@ -236,9 +242,9 @@ def main():
             print("BLOCKED local release acceptance:\n- " + "\n- ".join(pending), file=sys.stderr)
             return 2
         if local_profile:
-            print("PASSED current Linux candidate: reviewed source, exact-candidate lanes, cold consumers, three SBOMs and local bundle")
+            print("PASSED current Linux candidate: reviewed source, exact-candidate lanes, cold consumers, SBOMs and local bundle")
         else:
-            print("PASSED full release validation: reviewed source, all exact-candidate lanes, three SBOMs and detached signatures")
+            print("PASSED full release validation: reviewed source, all exact-candidate lanes, SBOMs and detached signatures")
         print("Upload disabled")
         return 0
     except (OSError, ET.ParseError, ValueError, AssertionError, KeyError, TypeError, subprocess.CalledProcessError) as error:

@@ -6,8 +6,8 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Exact fields of the Linux C ABI platform-support response; Java does not invent Node-only Windows
- * probe fields. Validation: Non-null and immutable-value rules apply. Values own defensive
+ * Exact fields of the local C ABI platform-support response. Validation: Non-null and immutable-value
+ * rules apply. Values own defensive
  * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
  * null members and are unmodifiable. No native resource is retained. Immutable values may be freely
  * shared across threads.

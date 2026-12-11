@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 
 from candidate_identity import verify_candidate
 from inventory import inspect
-from runtimes import RUNTIME_SETS, host_runtime, host_runtime_set
+from runtimes import RUNTIME_SETS, WINDOWS, host_runtime, host_runtime_set
 from maven_sbom import generate
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,13 +59,14 @@ def main():
     environment = dict(os.environ, MXC_CANDIDATE_JAR=str(jar), MXC_CANDIDATE_POM=str(pom))
     environment.setdefault("MXC_CANDIDATE_VERSION", inventory["sdkVersion"])
     environment.setdefault("MXC_CANDIDATE_SHA256", inventory["jarSha256"])
-    if not args.separate_consumers:
-        subprocess.run([sys.executable, ROOT / "tests/consumer/check.py"], cwd=ROOT, env=environment, check=True)
-    subprocess.run([sys.executable, ROOT / "tests/consumer/package/check.py"], cwd=ROOT, env=environment, check=True)
-    directory = Path(os.environ.get("MXC_PACKAGING_HOST_EVIDENCE", ROOT / "target/package-check/hosts"))
     runtime = host_runtime()
     if runtime is None:
         raise RuntimeError("Matching-host package verification requires a supported operating system and CPU")
+    if not args.separate_consumers:
+        options = ["--kotlin-runtime"] if runtime == WINDOWS else []
+        subprocess.run([sys.executable, ROOT / "tests/consumer/check.py", *options], cwd=ROOT, env=environment, check=True)
+    subprocess.run([sys.executable, ROOT / "tests/consumer/package/check.py"], cwd=ROOT, env=environment, check=True)
+    directory = Path(os.environ.get("MXC_PACKAGING_HOST_EVIDENCE", ROOT / "target/package-check/hosts"))
     receipt = directory / (runtime + ".json")
     if not receipt.is_file():
         print("BLOCKED packaging: missing local consumer evidence for " + runtime, file=sys.stderr)

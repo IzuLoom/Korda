@@ -18,7 +18,22 @@ python3 eng/ci/run.py --machine macos-aarch64 --prepare \
   --check mxc-native-build --check mxc-consumers --check mxc-packaging
 ```
 
-The macOS packaging check exercises native-image resources and C calls from both image modes. The full `mxc-aot` conformance driver additionally exercises the Linux backend suites on Linux. To reproduce a GitHub matrix job locally, list the jobs with `python3 eng/ci/run.py --event pull_request --base origin/mxc --list`, then supply its `--job` ID and `--prepare` on the corresponding host.
+On Windows x64, use Python 3.12+, the x64 Visual Studio developer environment
+with MSVC and the Windows SDK, and GraalVM Community for JDK 25. Run the native
+producer, C ABI, loader and independent consumers in the matching Windows lane.
+
+```powershell
+python eng/ci/run.py --machine windows-x86_64 --prepare `
+  --check mxc-native-build --check mxc-abi-generator --check mxc-loader `
+  --check mxc-consumers --check mxc-packaging
+.\mvnw.cmd verify
+```
+
+The macOS and Windows packaging checks exercise Native Image resources and C
+calls from classpath and JPMS images. The Linux `mxc-aot` conformance driver also
+exercises the Linux backend suites. To reproduce a GitHub matrix job locally,
+list the jobs with `python eng/ci/run.py --event pull_request --base origin/mxc --list`,
+then supply its `--job` ID and `--prepare` on the matching host.
 
 For changes to package selection or CI, run the registered CI self-tests.
 

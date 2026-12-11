@@ -73,20 +73,19 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_matching_cpu_lane_and_context_reach_the_exact_driver(self):
         self.driver("mxc-jvm-tests")
-        for cpu in ("x86_64", "aarch64"):
-            machine = "linux-" + cpu
-            with self.subTest(cpu=cpu), self.host(cpu=cpu) as executed, patch.dict(os.environ, {"MXC_CANDIDATE_VERSION": "0.0.123"}):
-                self.assertEqual(0, checks.execute("mxc-jvm-tests", self.root, machine=machine))
-            self.assertEqual(1, len(executed))
-            command, options = executed[0]
-            self.assertEqual([sys.executable, "tests/integration/jvm/check.py"], command)
-            self.assertEqual(self.root, options["cwd"])
-            environment = options["env"]
-            self.assertEqual(machine, environment["MXC_CI_MACHINE"])
-            self.assertEqual(MACHINES[machine], json.loads(environment["MXC_CI_MACHINE_REQUIREMENTS"]))
-            self.assertEqual(["bubblewrap", "lxc-unprivileged", "lxc-privileged"], json.loads(environment["MXC_CI_BACKEND_PROFILES"]))
-            self.assertEqual("true", environment["MXC_CI_SAME_MAIN_JAR_REQUIRED"])
-            self.assertEqual("0.0.123", environment["MXC_CANDIDATE_VERSION"])
+        machine = "linux-x86_64"
+        with self.host() as executed, patch.dict(os.environ, {"MXC_CANDIDATE_VERSION": "0.0.123"}):
+            self.assertEqual(0, checks.execute("mxc-jvm-tests", self.root, machine=machine))
+        self.assertEqual(1, len(executed))
+        command, options = executed[0]
+        self.assertEqual([sys.executable, "tests/integration/jvm/check.py"], command)
+        self.assertEqual(self.root, options["cwd"])
+        environment = options["env"]
+        self.assertEqual(machine, environment["MXC_CI_MACHINE"])
+        self.assertEqual(MACHINES[machine], json.loads(environment["MXC_CI_MACHINE_REQUIREMENTS"]))
+        self.assertEqual(["bubblewrap", "lxc-unprivileged", "lxc-privileged"], json.loads(environment["MXC_CI_BACKEND_PROFILES"]))
+        self.assertEqual("true", environment["MXC_CI_SAME_MAIN_JAR_REQUIRED"])
+        self.assertEqual("0.0.123", environment["MXC_CANDIDATE_VERSION"])
 
     def test_current_host_records_identity_deferrals_and_requires_an_actual_driver(self):
         self.driver("mxc-linux-tests")
@@ -188,9 +187,21 @@ class PrerequisiteTests(unittest.TestCase):
             self.assertEqual(2, checks.execute("mxc-aot", self.root))
         self.assertEqual([], executed)
         self.assertIn("matching registered native CPU", output.getvalue())
-        with self.host(cpu="aarch64") as executed:
-            self.assertEqual(0, checks.execute("mxc-aot", self.root, machine="linux"))
-        self.assertEqual("linux-aarch64", executed[0][1]["env"]["MXC_CI_MACHINE"])
+        with self.host(cpu="aarch64") as executed, contextlib.redirect_stderr(io.StringIO()) as output:
+            self.assertEqual(2, checks.execute("mxc-aot", self.root, machine="linux"))
+        self.assertEqual([], executed)
+        self.assertIn("matching registered native CPU", output.getvalue())
+
+    def test_windows_amd64_uses_its_native_lane_without_linux_tools(self):
+        self.driver("mxc-native-build")
+        with self.host(cpu="AMD64", system="Windows", missing=("openssl", "bwrap", "lxc-start")) as executed:
+            self.assertEqual(0, checks.execute("mxc-native-build", self.root))
+        self.assertEqual(1, len(executed))
+        self.assertEqual("windows-x86_64", executed[0][1]["env"]["MXC_CI_MACHINE"])
+        self.assertEqual([], json.loads(executed[0][1]["env"]["MXC_CI_BACKEND_PROFILES"]))
+        with self.host(cpu="ARM64", system="Windows") as executed, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, checks.execute("mxc-native-build", self.root, machine="windows-x86_64"))
+        self.assertEqual([], executed)
 
     def test_documentation_requires_the_backend_selected_by_the_published_examples(self):
         self.driver("mxc-consumer-docs")
@@ -210,6 +221,6 @@ class PrerequisiteTests(unittest.TestCase):
                     "mxc-consumer-docs", "mxc-release-acceptance"}
         self.assertTrue(all(CHECKS[name]["graalvm"] for name in required))
         self.assertEqual([], CHECKS["mxc-schema"]["backends"])
-        self.assertEqual(["linux", "macos-aarch64"], CHECKS["mxc-schema"]["machines"])
+        self.assertEqual(["linux", "macos-aarch64", "windows-x86_64"], CHECKS["mxc-schema"]["machines"])
         for name in ("mxc-ci", "mxc-foundation", "mxc-api", "mxc-consumers", "mxc-review"):
             self.assertFalse(CHECKS[name]["graalvm"])

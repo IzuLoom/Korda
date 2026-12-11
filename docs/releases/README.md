@@ -2,17 +2,18 @@
 
 The current authorization ends at reviewed integration and testing on `mxc`.
 There is one Maven product, `io.github.izuloom.korda:mxc`, with a parent-free POM
-and ordinary main, sources and Javadoc JARs. The main JAR includes Stable, explicit
-Dev, automatic Native Image metadata and both GNU/Linux runtime families.
+and ordinary main, sources and Javadoc JARs. The combined main JAR includes
+Stable, explicit Dev, Native Image metadata and native runtimes for GNU/Linux
+x86_64, Apple Silicon macOS and Windows x64.
 
 The maintained [independent review](../reviews/mxc-implementation.md) and its
 [machine-readable dispositions](../reviews/mxc-implementation.json) distinguish
 integrated acceptance, executed subgates and remaining required environments.
-For local `mxc` acceptance, inspect both Linux ELF resources and execute the
-host-matching resource on the current Linux machine. Record the distribution,
-libc, CPU, backend prerequisites and both the main-JAR and loaded-library
-hashes. A policy denial or performance comparison requires a working control
-on that backend.
+For local `mxc` qualification, inspect and exercise the runtime for the matching
+host. Record the OS, CPU, backend prerequisites and both the main-JAR and
+loaded-library hashes. On Linux also record the distribution and libc. A
+policy denial or performance comparison requires a working control on that
+backend.
 
 ## Reproduce local assembly
 
@@ -22,8 +23,8 @@ Provision the exact native, ABI and Maven inputs described in
 binary dependencies and backend capabilities; a Linux distribution name is not
 a product gate. Supply the pinned upstream and cargo-cyclonedx source checkouts
 through `MXC_SOURCE_DIR` and `MXC_CYCLONEDX_SOURCE`. Java 25, the fixed jextract
-archive, cbindgen, Rust, locked Cargo inputs and both target linker/sysroot
-environments must already be available. `MXC_MAVEN_ARGS` accepts ordinary Maven
+archive, cbindgen, Rust, locked Cargo inputs and the x86_64 build environment
+must already be available. `MXC_MAVEN_ARGS` accepts ordinary Maven
 settings, including an environment's normal proxy and trust configuration.
 
 In a fresh checkout, generate the ABI bindings, Schema validators, runtime
@@ -35,7 +36,8 @@ python3 eng/package/build.py --prepare-only
 ./mvnw -B -ntp verify
 ```
 
-For a versioned local rehearsal, choose the exact source commit and candidate version.
+For a versioned Linux x86_64 rehearsal, choose the exact source commit and
+candidate version.
 
 ```bash
 python3 eng/release/rehearse.py --commit REVIEWED_MXC_COMMIT --version 0.2.0 --consumer
@@ -44,16 +46,16 @@ python3 eng/release/rehearse.py --commit REVIEWED_MXC_COMMIT --version 0.2.0 --c
 `0.2.0` is the proposed Hello-removal migration, not a compiled runtime constant.
 The driver creates a disposable checkout, invokes the preserved
 `scripts/ci/set-release-version.sh` exactly once before native manifests or
-compiled trust, and builds both native trees plus the ordinary product lifecycle.
+compiled trust, and builds the GNU/Linux x86_64 tree plus the ordinary product lifecycle.
 The original checkout remains at `0-SNAPSHOT`. A retry allocates a fresh directory and checks out the same recorded source
 commit before applying the candidate version. Optional Cargo
 target directories reuse validated compiler inputs; they never substitute a
 different main JAR for a tested one. `MXC_RELEASE_NATIVE_ENV` accepts a JSON map
-of target-specific compiler and pkg-config locations, with keys
-`linux-x86_64` and `linux-aarch64`; it cannot supply arbitrary compiler flags.
+of target-specific compiler and pkg-config locations under the key `linux-x86_64`.
 
-The assembly stages the exact four canonical artifacts, three CycloneDX 1.6
-sidecars and their artifact/target associations. Central Publishing Maven Plugin
+The Linux assembly stages the exact four canonical artifacts and two CycloneDX
+1.6 sidecars, one for the Maven product and one for the Linux runtime.
+Central Publishing Maven Plugin
 0.12.0 creates a local bundle with `skipUpload=true`, `autoPublish=false` and
 `ignorePublishedComponents=false`. Its endpoint is additionally restricted to
 loopback for this rehearsal. No publishing or signing identity is used. Every
@@ -69,8 +71,8 @@ on the current CPU. It includes the named-resource regression: an image with the
 SDK's module-qualified resource registrations removed must compile and then
 fail its dynamic resource lookup at runtime. The checker reads the generated
 consumer report, verifies its hash and matches the four loaded-library
-observations to the native library embedded in the rehearsed JAR. The separate
-full publication profile also executes the identical JAR on the other CPU.
+observations to the native library embedded in the rehearsed JAR. Full publication
+qualification requires the combined JAR on every matching host.
 The rehearsal directory holds all generated evidence locally.
 
 ## Acceptance and signatures
@@ -91,7 +93,7 @@ python3 eng/ci/run.py --check mxc-release-acceptance
 The release checker reuses the canonical CI/release safety suite and the one
 product registry. It requires a final independent review of an integrated `mxc`
 commit, the lanes required by the selected review profile, the exact four
-artifacts, all three associated SBOMs and successful cold consumers. It reopens
+artifacts, the Maven SBOM, one SBOM per required runtime and successful cold consumers. It reopens
 the Central bundle and verifies its contents and checksums against the staged
 repository. `MXC_RELEASE_REHEARSAL` identifies the executed local receipt.
 Missing evidence for the selected profile yields a pending result. A complete

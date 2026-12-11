@@ -24,7 +24,7 @@ public final class NativeOwnershipSuite {
         for (int i = 0; i < 128; i++) {
             ClientLifetime lifetime = new ClientLifetime(1);
             ProcessOwner<MxcProcess> owner = new ProcessOwner<>(lifetime, ClientOptions.defaults(),
-                    new NativeLaunch("{invalid", false, NativeLaunch.Route.PIPE, Optional.empty()));
+                    new NativeLaunch("{invalid", false, NativeLaunch.Route.PIPE, Optional.empty(), 0));
             owner.startOwner();
             check(expect(MxcException.class, owner.startOperation()::await).code() == ErrorCode.MALFORMED_REQUEST,
                     "Actual Rust malformed start is a typed failure");

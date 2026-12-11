@@ -48,10 +48,10 @@ def file_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def freeze_candidate(root, version, directory, *, macos=False):
+def freeze_candidate(root, version, directory, *, runtime_set=None):
     """Build once and preserve the exact product bytes for this package job."""
     module = root / "modules/mxc"
-    subprocess.run([sys.executable, root / "eng/package/build.py", *(["--runtime-set", "macos"] if macos else [])],
+    subprocess.run([sys.executable, root / "eng/package/build.py", *(["--runtime-set", runtime_set] if runtime_set else [])],
                    cwd=root, check=True)
     name = f"mxc-{version}"
     for suffix in (".jar", "-sources.jar", "-javadoc.jar"):
@@ -92,7 +92,7 @@ def main():
         parser.error("--machine requires an explicit --check")
     if args.install_system and not args.prepare:
         parser.error("--install-system requires --prepare")
-    host_machine = "macos-aarch64" if platform.system() == "Darwin" else "linux"
+    host_machine = {"Darwin": "macos-aarch64", "Windows": "windows-x86_64"}.get(platform.system(), "linux")
     revision = args.head
     try:
         if args.check or args.all:
@@ -146,16 +146,19 @@ def main():
                 execution = [(name, job["machine"]) for name in job["checks"]]
             else:
                 execution = [(lane["check"], lane["machine"]) for lane in result["lanes"] if lane["machine"] == host_machine]
-        macos = any(machine == "macos-aarch64" for _, machine in execution)
-        if macos:
+        native_job = host_machine != "linux" and bool(execution)
+        runtime_set = host_machine.split("-", 1)[0] if native_job else None
+        if native_job:
             for name, machine in execution:
-                if machine != "macos-aarch64":
-                    raise ValueError("Select only matching macOS arm64 checks for this host")
-                prerequisites(name, machine, verify_tools=False)
+                if machine is not None and machine != host_machine:
+                    raise ValueError("Select only matching checks for the " + host_machine + " host")
+                if machine is not None:
+                    prerequisites(name, machine, verify_tools=False)
         source_schema = bool(args.job or args.check) and {name for name, _ in execution} == {"mxc-schema"}
         named_native_cohort = bool(args.check and len(execution) > 1 and "mxc-native-build" in args.check)
         assembled_job = bool(args.product or args.job or named_native_cohort or
-                             (macos and any(name not in BOOTSTRAP_CHECKS for name, _ in execution)))
+                             (native_job and any(machine == host_machine and name not in BOOTSTRAP_CHECKS
+                                                 for name, machine in execution)))
         preparation = {"prepare_inputs": True, "install_system": args.install_system} if args.prepare else {}
         if assembled_job and args.prepare:
             from prepare import prepare
@@ -168,9 +171,9 @@ def main():
                     profile = next(iter(inputs))
                 os.environ.update(prepare(check=profile, install_system=args.install_system))
             preparation = {}
-        if (args.product or args.job) and not macos and target == "mxc" and event in {"pull_request", "merge_group", "push"}:
+        if (args.product or args.job) and host_machine == "linux" and target == "mxc" and event in {"pull_request", "merge_group", "push"}:
             preparation["current_linux"] = True
-        if macos and any(name == "mxc-consumers" for name, _ in execution):
+        if native_job and any(name == "mxc-consumers" for name, _ in execution):
             preparation["separate_consumers"] = True
         assembly_status = 0
         fingerprints = {}
@@ -214,7 +217,8 @@ def main():
                 execution.remove(native_lane)
                 targets = json.loads((PRODUCT_ROOT / "eng/native/pins.json").read_text())["targets"]
                 target_dir = Path(os.environ.get("MXC_NATIVE_TARGET_DIR", PRODUCT_ROOT / "target/native-build" / runtime))
-                library = "libmxc_ffi.dylib" if macos else "libmxc_ffi.so"
+                library = {"linux-x86_64": "libmxc_ffi.so", "macos-aarch64": "libmxc_ffi.dylib",
+                           "windows-x86_64": "mxc_ffi.dll"}[runtime]
                 os.environ["MXC_NATIVE_LIBRARY"] = str(target_dir / targets[runtime] / "release" / library)
                 if needs_candidate:
                     # FFM probes read native producer outputs. They can run
@@ -224,10 +228,12 @@ def main():
                                      for name, machine in execution if name == "mxc-abi-generator"]
                     execution = [lane for lane in execution if lane[0] != "mxc-abi-generator"]
             if needs_candidate:
-                directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="korda-mxc-ci-")))
+                work = PRODUCT_ROOT / "target/ci-candidates"
+                work.mkdir(parents=True, exist_ok=True)
+                directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="product-", dir=work)))
                 version = maven_modules(revision)["mxc"].version
                 try:
-                    os.environ.update(freeze_candidate(PRODUCT_ROOT, version, directory, macos=macos))
+                    os.environ.update(freeze_candidate(PRODUCT_ROOT, version, directory, runtime_set=runtime_set))
                     fingerprints = {path: file_digest(path) for path in directory.iterdir()}
                 except (OSError, subprocess.CalledProcessError) as failure:
                     assembly_status = 2 if isinstance(failure, subprocess.CalledProcessError) and failure.returncode == 2 else 1
@@ -237,12 +243,12 @@ def main():
             # These drivers write separate outputs. The other Linux checks share backend
             # state, run nested suites, or need the host to themselves for measurements.
             parallel = {"mxc-schema", "mxc-api", "mxc-consumers"}
-            if macos:
+            if native_job:
                 parallel.update({"mxc-packaging", "mxc-native-build", "mxc-abi-generator"})
             else:
                 parallel.update({"mxc-errors", "mxc-platform", "mxc-ownership", "mxc-telemetry"})
             batches = [[lane] for lane in execution]
-            if args.job or macos:
+            if args.job or native_job:
                 batch = [lane for lane in execution if lane[0] in parallel]
                 batches = [batch] + [[lane] for lane in execution if lane[0] not in parallel]
             for batch in batches:

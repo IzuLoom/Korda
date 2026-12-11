@@ -124,7 +124,7 @@ public final class SchemaBehavior {
             .build();
     var body = object(built.toJson()).values();
     var process = ((JsonValue.ObjectValue) body.get("process")).values();
-    check(process.get("cwd").equals(new JsonValue.StringValue("a/../b")));
+    check(process.get("cwd").equals(new JsonValue.StringValue(Path.of("a", "..", "b").toString())));
     check(process.get("timeout").equals(new JsonValue.NumberValue(new BigDecimal("4294967295"))));
     check(process.get("inheritDefaultEnv").equals(new JsonValue.BooleanValue(false)));
     check(

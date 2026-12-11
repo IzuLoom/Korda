@@ -11,13 +11,16 @@ import platform
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = "io.github.izuloom.korda.mxc"
-RUNTIMES = {"x86_64": "linux-x86_64", "aarch64": "linux-aarch64"}
-HOST_PREREQUISITE = "A matching Linux x86_64 or AArch64 CPU is required"
+sys.path.insert(0, str(ROOT / "eng/native"))
+from runtimes import LINUX, RUNTIME_SETS, library_name
+
+HOST_PREREQUISITE = "A Linux x86_64 execution host is required"
 
 
 def missing_prerequisite(error):
@@ -42,9 +45,9 @@ def java_support():
 
 
 def host():
-    if platform.system() != "Linux" or platform.machine() not in RUNTIMES:
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise FileNotFoundError(HOST_PREREQUISITE)
-    result = {"system": platform.system(), "cpu": platform.machine(), "runtimeId": RUNTIMES[platform.machine()],
+    result = {"system": platform.system(), "cpu": platform.machine(), "runtimeId": LINUX,
               "kernel": platform.release(), "libc": list(platform.libc_ver()),
               "distribution": platform.freedesktop_os_release(), "loadAverage": list(os.getloadavg()),
               "euid": os.geteuid()}
@@ -106,7 +109,11 @@ def candidate(output):
         if len(names) != len(set(names)):
             raise AssertionError("Duplicate entries in the candidate product JAR")
         inventory = {}
-        for runtime in RUNTIMES.values():
+        packaged = {name.split("/")[2] for name in names
+                    if name.startswith("META-INF/korda-mxc/") and name.endswith("/runtime.json")}
+        if LINUX not in packaged or packaged - set(RUNTIME_SETS["all"]):
+            raise AssertionError("Missing matching Linux runtime or unexpected runtime family")
+        for runtime in sorted(packaged):
             prefix = "META-INF/korda-mxc/" + runtime + "/"
             raw = archive.read(prefix + "runtime.json")
             manifest = json.loads(raw)
@@ -118,7 +125,7 @@ def candidate(output):
             inventory[runtime] = {"manifestSha256": hashlib.sha256(raw).hexdigest(),
                                   "uncompressedBytes": sum(info.file_size for info in archive.infolist() if info.filename.startswith(prefix)),
                                   "compressedBytes": sum(info.compress_size for info in archive.infolist() if info.filename.startswith(prefix)),
-                                  "nativeBytes": archive.getinfo(prefix + "native/libmxc_ffi.so").file_size}
+                                  "nativeBytes": archive.getinfo(prefix + "native/" + library_name(runtime)).file_size}
         selected = machine["runtimeId"]
         contents = archive.read("META-INF/korda-mxc/" + selected + "/native/libmxc_ffi.so")
         library_hash = hashlib.sha256(contents).hexdigest()

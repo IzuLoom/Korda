@@ -19,7 +19,7 @@ import run
 
 
 class PreparationTests(unittest.TestCase):
-    def test_resolute_retains_signed_mirror_and_snapshot_and_requests_both_architectures(self):
+    def test_resolute_retains_signed_mirror_snapshot_and_native_architecture(self):
         text = ("Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\n"
                 "Suites: resolute resolute-updates resolute-security\nComponents: main universe\n"
                 "Architectures: amd64\nArchitectures-Remove: arm64\nSnapshot: enable\n"
@@ -29,8 +29,7 @@ class PreparationTests(unittest.TestCase):
             self.assertIsNone(prepare.resolute_sources(path))
             path.write_text(text)
             source = prepare.resolute_sources(path)
-            self.assertEqual(source, text.replace("Architectures: amd64\nArchitectures-Remove: arm64\n", "")
-                             + "Architectures-Add: amd64 arm64\n")
+            self.assertEqual(text, source)
             self.assertEqual(text, path.read_text())
             for override in ("Trusted: yes", "Allow-Insecure: true", "Allow-Weak: 1"):
                 path.write_text(text + override + "\n")
@@ -38,12 +37,12 @@ class PreparationTests(unittest.TestCase):
             path.write_text(text.replace("ubuntu-archive-keyring", "another-keyring"))
             self.assertIsNone(prepare.resolute_sources(path))
 
-    def test_native_architecture_selection_keeps_existing_and_requires_real_foreign_packages(self):
+    def test_native_architecture_selection_keeps_native_and_neutral_packages(self):
         rows = ("libssl-dev:amd64\tinstalled\t3.5.5-1ubuntu3.8\tamd64v3\n"
                 "libssl-dev:arm64\tconfig-files\t3.5.5-1ubuntu3\t\n"
                 "acl:arm64\tinstalled\t2.3.2-2\t\nworker-tools:all\tinstalled\t1.4\t\n")
         with patch.object(prepare, "command", return_value=rows, create=True):
-            installed = prepare.installed_versions(["acl", "libssl-dev", "libssl-dev:arm64", "worker-tools"], "amd64")
+            installed = prepare.installed_versions(["acl", "libssl-dev", "worker-tools"], "amd64")
         self.assertEqual(installed, {"libssl-dev": {"version": "3.5.5-1ubuntu3.8", "architectureVariant": "amd64v3"},
                                      "worker-tools": {"version": "1.4", "architectureVariant": None}})
 
@@ -70,15 +69,17 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(run.call_args_list[0].args[0], ["sudo", "-n", "chgrp", "--", group, root, copy, lists])
             self.assertEqual(run.call_args.args[0], ["sudo", "-n", "rm", "-rf", "--", lists])
 
-    @patch("prepare.pwd.getpwnam", return_value=SimpleNamespace(pw_gid=65534))
-    def test_missing_foreign_index_stops_before_install(self, _account):
+    @unittest.skipUnless(os.name == "posix", "Requires POSIX package-manager user IDs")
+    def test_install_only_requests_native_package_inputs(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(prepare.platform, "freedesktop_os_release", return_value={"ID": "ubuntu", "VERSION_CODENAME": "resolute"}), \
-                patch.object(prepare, "installed_versions", return_value={"libssl-dev": {"version": "3.5.5"}}), \
+                patch.object(prepare, "installed_versions", return_value={}), \
+                patch.object(prepare, "apt_inputs", return_value=contextlib.nullcontext([])), \
                 patch.object(prepare, "command", return_value="", create=True), patch.object(prepare, "run") as run:
-            with self.assertRaisesRegex(RuntimeError, "No signed distribution index provides libssl-dev:arm64"):
-                prepare.system_packages(Path(directory), "x86_64")
-            self.assertFalse(any("install" in call.args[0] for call in run.call_args_list))
+            receipt = prepare.system_packages(Path(directory))
+        self.assertIn("libssl-dev", receipt["packagesRequested"])
+        self.assertTrue(all("arm64" not in package for package in receipt["packagesRequested"]))
+        self.assertFalse(any("--add-architecture" in call.args[0] for call in run.call_args_list))
 
     def test_hosted_probe_recognizes_runner_namespace_denial_only(self):
         denied = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"

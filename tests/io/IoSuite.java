@@ -108,7 +108,7 @@ public final class IoSuite {
 
     private static void incrementalQueues() {
         long initial = ResourceCounters.snapshot().endpointBufferBytes();
-        StreamEndpoint endpoint = new StreamEndpoint(-1, false, 1024 * 1024, Duration.ofSeconds(1));
+        StreamEndpoint endpoint = new StreamEndpoint(false, 1024 * 1024, Duration.ofSeconds(1));
         check(ResourceCounters.snapshot().endpointBufferBytes() == initial,
                 "An idle endpoint allocates no byte queue at its configured maximum");
         byte[] first = bytes(4000), second = bytes(2000), third = bytes(7000);
@@ -139,7 +139,7 @@ public final class IoSuite {
     }
 
     private static void closeDuringOutputRead() throws Exception {
-        StreamEndpoint output = new StreamEndpoint(7, false, 4096, Duration.ofSeconds(10));
+        StreamEndpoint output = new StreamEndpoint(false, 4096, Duration.ofSeconds(10));
         byte[] data = {1};
         var before = ResourceCounters.snapshot();
         check(output.remaining() >= data.length, "IO owner can begin the native output read");
@@ -164,7 +164,7 @@ public final class IoSuite {
         var before = ResourceCounters.snapshot();
         byte[] input = {1, 2, 3, 4};
         for (int accepted : new int[] {1, input.length}) {
-            StreamEndpoint endpoint = new StreamEndpoint(7, true, 4096, Duration.ofSeconds(1));
+            StreamEndpoint endpoint = new StreamEndpoint(true, 4096, Duration.ofSeconds(1));
             endpoint.writer().write(input);
             byte[] copy = new byte[input.length];
             check(endpoint.peek(copy, copy.length) == input.length && Arrays.equals(input, copy),

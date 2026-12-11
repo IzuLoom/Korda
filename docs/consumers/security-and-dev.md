@@ -1,4 +1,4 @@
-# Linux security, Dev and troubleshooting
+# Security, Dev and troubleshooting
 
 ## Select a usable backend
 
@@ -40,6 +40,10 @@ ID families and Windows/macOS backend blocks are refused with
 `UNSUPPORTED_CONTAINMENT` before native execution. Scope refusal takes precedence
 over a simultaneous UI block. Schema/phase errors occur before either check.
 This also applies to dry-run Dev lifecycle calls.
+
+On Apple Silicon, `Containment.process()` uses Seatbelt. On Windows x64 it uses
+ProcessContainer. Query the host before choosing a workload or requesting an
+optional feature. Each backend enforces the policy supported on its own OS.
 
 ## Explicit Dev usage in the same JAR
 
@@ -103,11 +107,11 @@ from a platform that does not implement that consent flow.
 | Symptom | Meaning and action |
 | --- | --- |
 | `NATIVE_ACCESS_DENIED` | Grant the single permission for the actual classpath or named-module mode. |
-| `UNSUPPORTED_PLATFORM` | Check OS/CPU/GNU runtime compatibility; do not select another runtime manually. |
-| `UNSUPPORTED_CONTAINMENT` | The request routes outside supported local Linux containment. |
+| `UNSUPPORTED_PLATFORM` | Check that the candidate includes your OS/CPU runtime and that the host satisfies its dependencies. |
+| `UNSUPPORTED_CONTAINMENT` | Check the SDK's supported containment routes for the execution host. |
 | `RUNTIME_MISMATCH` / integrity failure | Check that POM, SDK, embedded runtime resources and copied bytes belong to the same accepted candidate. |
-| Runtime loading error | Check the candidate's measured ELF/libc/OpenSSL dependencies and private-cache ownership/permissions. |
-| Backend exists but workload fails | Inspect kernel namespace/security policy, network and LXC permissions plus workload exit/stderr; discovery is not execution. |
+| Runtime loading error | Check the native-library requirements in the candidate manifest and the permissions of the private cache. |
+| Backend exists but workload fails | Inspect the actual backend prerequisites, host permissions and workload exit or stderr. |
 | `OUTPUT_LIMIT` / `DRAIN_TIMEOUT` | Inspect retained partial output and cleanup, then adjust an intentional bounded budget or fix the consumer drain. |
 | Close budget expired | Observe the exception's eventual `cleanup()`; no early release or successful-cleanup claim is implied. |
 

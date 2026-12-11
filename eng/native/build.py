@@ -15,9 +15,11 @@ import sys
 import tempfile
 
 from dependencies import collect_notices, production_metadata
-from elf import inspect_elf, smoke
+from elf import inspect_elf
 from macho import inspect_macho
-from runtimes import MACOS, host_runtime, library_name
+from pe import inspect_pe
+from runtimes import LINUX, MACOS, WINDOWS, host_runtime, library_name
+from smoke import smoke
 from source import ROOT, PINS, canonical_abi, command, effective_version, fetch_source, sha256, source_root, verify_source
 
 
@@ -27,6 +29,20 @@ def source_date_epoch() -> int:
     if not value.isdecimal():
         raise RuntimeError("SOURCE_DATE_EPOCH must be a nonnegative integer")
     return int(value)
+
+
+def msvc_toolchain(cc_executable: str) -> tuple[dict, dict]:
+    linker, resource = shutil.which("link.exe"), shutil.which("rc.exe")
+    if (Path(cc_executable).name.lower() != "cl.exe" or linker is None or resource is None or
+            Path(linker).parent != Path(cc_executable).parent):
+        raise RuntimeError("Activate the x64 MSVC developer environment with the Windows SDK")
+    options = {"CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER": linker, "RC_PATH": resource, "VSLANG": "1033"}
+    for name in ("CL", "_CL_", "LINK", "_LINK_", "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", "RC_PATH"):
+        if os.environ.get(name) and os.environ[name] != options.get(name):
+            raise RuntimeError("Unreviewed MSVC toolchain override: " + name)
+    identity = {"linkerExecutable": linker, "linkerExecutableSha256": sha256(Path(linker)),
+                "resourceCompilerExecutable": resource, "resourceCompilerExecutableSha256": sha256(Path(resource))}
+    return options, identity
 
 
 def compiler_environment(source: Path, target_dir: Path, epoch: int, target: str | None = None) -> tuple[dict, dict]:
@@ -55,38 +71,58 @@ def compiler_environment(source: Path, target_dir: Path, epoch: int, target: str
     sysroot = Path(command([selected, "--print", "sysroot"]).strip())
     if not sysroot.is_absolute():
         raise RuntimeError("The selected Rust compiler reported a relative sysroot")
-    rustc_path = str((sysroot / "bin/rustc").resolve())
+    rustc_path = str((sysroot / "bin" / ("rustc.exe" if os.name == "nt" else "rustc")).resolve())
     if command([rustc_path, "--version", "--verbose"]) != rustc:
         raise RuntimeError("The selected Rust proxy differs from its actual sysroot compiler")
     rust_host = next(row.split(": ", 1)[1] for row in rustc.splitlines() if row.startswith("host: "))
     target = target or rust_host
     if target not in PINS["targets"].values():
         raise RuntimeError("Unreviewed native compiler target: " + target)
+    windows = target == PINS["targets"][WINDOWS]
     cc_key = "CC_" + target.replace("-", "_")
     cc_choice = os.environ.get(cc_key) or os.environ.get("CC")
     if cc_choice is None and target != rust_host:
         raise RuntimeError("Cross construction requires an explicit " + cc_key + " compiler")
-    cc_arguments = shlex.split(cc_choice or "cc")
+    cc_arguments = [(cc_choice or "cl.exe").strip('"')] if windows else shlex.split(cc_choice or "cc")
     if len(cc_arguments) != 1:
         raise RuntimeError("The approved C compiler must be one executable; record target options in its reviewed configuration")
     cc_executable = shutil.which(cc_arguments[0])
     if cc_executable is None:
         raise RuntimeError("The selected C compiler executable is missing")
-    cc_version = command([cc_executable, "--version"]).splitlines()[0]
+    toolchain_options, toolchain_identity = msvc_toolchain(cc_executable) if windows else ({}, {})
+    if windows:
+        cc_query = subprocess.run([cc_executable, "/?"], env={**os.environ, **toolchain_options},
+                                  encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, check=True).stdout
+        cc_version = next((line for line in cc_query.splitlines() if "Compiler Version" in line), None)
+        if cc_version is None or not cc_version.rstrip().endswith(" for x64"):
+            raise RuntimeError("cl.exe did not report an x64 compiler version")
+    else:
+        cc_version = command([cc_executable, "--version"]).splitlines()[0]
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
     remap = [(source.resolve(), "/mxc/source"), (cargo_home, "/mxc/cargo"),
              (target_dir.resolve(), "/mxc/target")]
-    flags = ["--remap-path-prefix=" + str(path) + "=" + logical for path, logical in remap]
-    cflags = ["-ffile-prefix-map=" + str(path) + "=" + logical for path, logical in remap]
-    cflags += ["-fdebug-prefix-map=" + str(path) + "=" + logical for path, logical in remap]
+    remap_flags = [(str(path), logical) for path, logical in remap]
+    if windows:
+        remap_flags += [(path.as_posix(), logical) for path, logical in remap]
+    flags = ["--remap-path-prefix=" + physical + "=" + logical for physical, logical in remap_flags]
+    if windows:
+        # Avoid deploy-time dependencies on a separate VC redistributable.
+        flags.append("-Ctarget-feature=+crt-static")
+        cflags = ["/experimental:deterministic"]
+        cflags += ["/pathmap:" + physical + "=" + logical for physical, logical in remap_flags]
+        toolchain_options["CC_SHELL_ESCAPED_FLAGS"] = "1"
+    else:
+        cflags = ["-ffile-prefix-map=" + physical + "=" + logical for physical, logical in remap_flags]
+        cflags += ["-fdebug-prefix-map=" + physical + "=" + logical for physical, logical in remap_flags]
     environment = {**os.environ, "RUSTC": rustc_path, "RUSTC_WRAPPER": "",
                    "RUSTC_WORKSPACE_WRAPPER": "", "CARGO_BUILD_RUSTC_WRAPPER": "",
                    "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER": "", "CARGO_HOME": str(cargo_home),
                    "CARGO_TARGET_DIR": str(target_dir.resolve()), "CARGO_INCREMENTAL": "0",
                    "SOURCE_DATE_EPOCH": str(epoch), "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags),
                    "CFLAGS": shlex.join(cflags), "CXXFLAGS": shlex.join(cflags),
-                   cc_key: cc_executable}
-    return environment, {"rustc": rustc.strip(), "rustcExecutable": rustc_path,
+                   cc_key: cc_executable, **toolchain_options}
+    return environment, {**toolchain_identity, "rustc": rustc.strip(), "rustcExecutable": rustc_path,
                          "rustcSelected": selected,
                          "cc": cc_version, "ccExecutable": cc_executable,
                          "ccExecutableSha256": sha256(Path(cc_executable)), "ccSelector": cc_key,
@@ -153,6 +189,15 @@ def openssl_build_identity(messages: list[dict], target_dir: Path, target: str) 
 
 
 def inspect_binary(library: Path, runtime_id: str, abi: dict) -> tuple[dict, dict, list]:
+    if runtime_id == WINDOWS:
+        binary = inspect_pe(library, abi)
+        floor = binary["minimumWindows"]
+        dependencies = [{"backend": "runtime", "component": "Windows",
+                         "requirement": ">=" + floor, "probe": "runtime.pe"}]
+        dependencies.extend({"backend": "runtime", "component": name,
+                             "requirement": "Windows system library " + name, "probe": "runtime.pe"}
+                            for name in binary["needed"])
+        return binary, {"family": "win32", "minimumVersion": floor}, dependencies
     if runtime_id == MACOS:
         binary = inspect_macho(library, abi)
         floor = binary["minimumMacOS"]
@@ -244,9 +289,8 @@ def build(source: Path, runtime_id: str, target_dir: Path | None = None,
           output_root: Path | None = None) -> dict:
     source = source.resolve()
     source_identity = verify_source(source)
-    if ((runtime_id == MACOS and host_runtime() != MACOS)
-            or (runtime_id != MACOS and platform.system() != "Linux")):
-        raise RuntimeError("Native construction requires a matching operating system for " + runtime_id)
+    if host_runtime() != runtime_id:
+        raise RuntimeError("Native construction requires a matching host for " + runtime_id)
     target = PINS["targets"][runtime_id]
     target_dir = (target_dir or ROOT / "target/native-build" / runtime_id).resolve()
     output_root = (output_root or ROOT / "modules/mxc/target/native-runtime").resolve()
@@ -260,7 +304,10 @@ def build(source: Path, runtime_id: str, target_dir: Path | None = None,
         # link time so physical paths cannot influence its content-derived UUID.
         arguments[1] = "rustc"
         arguments.extend(["--", "-Clink-arg=-Wl,-install_name,@rpath/libmxc_ffi.dylib,-S,-reproducible"])
-    completed = subprocess.run(arguments, cwd=source, env=environment, text=True, stdout=subprocess.PIPE)
+    elif runtime_id == WINDOWS:
+        arguments[1] = "rustc"
+        arguments.extend(["--", "-Clink-arg=/Brepro", "-Clink-arg=/DEBUG:NONE", "-Clink-arg=/SUBSYSTEM:WINDOWS,10.00"])
+    completed = subprocess.run(arguments, cwd=source, env=environment, encoding="utf-8", stdout=subprocess.PIPE)
     messages = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
     for message in messages:
         if message.get("reason") == "compiler-message" and message["message"].get("rendered"):
@@ -286,13 +333,19 @@ def build(source: Path, runtime_id: str, target_dir: Path | None = None,
     if runtime_id == MACOS:
         provenance["machO"] = binary
         provenance["host"]["macOS"] = platform.mac_ver()[0]
+    elif runtime_id == WINDOWS:
+        provenance["pe"] = binary
+        provenance["host"]["windows"] = platform.win32_ver()[1]
     else:
         provenance["elf"] = binary
         provenance["opensslBuild"] = openssl_build_identity(messages, target_dir, target)
-    if provenance["matchingCpuExecution"]:
-        provenance["nativeSmoke"] = smoke(output_root / runtime_id / "native" / library_name(runtime_id), runtime_id != MACOS)
+    staged = output_root / runtime_id / "native" / library_name(runtime_id)
+    if runtime_id == WINDOWS:
+        # A separate process releases the loaded DLL before Windows needs to
+        # remove a temporary reproduction tree.
+        provenance["nativeSmoke"] = json.loads(command([sys.executable, Path(__file__).with_name("smoke.py"), staged]))
     else:
-        provenance["executionPending"] = "Run the exact staged runtime on a matching Linux CPU with compatible dependencies"
+        provenance["nativeSmoke"] = smoke(staged, runtime_id == LINUX)
     evidence = ROOT / "target/native" / runtime_id
     evidence.mkdir(parents=True, exist_ok=True)
     (evidence / "provenance.json").write_bytes(encode(provenance))

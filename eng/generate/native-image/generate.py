@@ -34,6 +34,8 @@ def generate(descriptors, resources, source_resources, output):
             raise ValueError("AOT input differs from the generated ABI signature inventory: " + name)
     if inventory["abiManifestSha256"] != fingerprint:
         raise ValueError("AOT ABI fingerprint differs from the binding cohort")
+    # Keep the portable JAR's finite union of MXC, POSIX and Win32 layouts.
+    # The runtime host selects the applicable adapters and their call state.
     downcalls = {canonical(entry): entry for entry in inventory["foreign"]["downcalls"]}
     # The loader's gnu_get_libc_version uses the existing mxc_version
     # descriptor; geteuid is already in the generated POSIX inventory.
