@@ -27,6 +27,7 @@ import verification
 class RoutingTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("run.platform.system", return_value="Linux"))
+        self.enterContext(patch("run.platform.machine", return_value="x86_64"))
         self.enterContext(patch.dict(os.environ, RUNNER_ENVIRONMENT="self-hosted"))
         self.previous = Path.cwd()
         temp = tempfile.TemporaryDirectory()

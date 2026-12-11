@@ -108,6 +108,7 @@ class PrerequisiteTests(unittest.TestCase):
 
     def test_observer_reports_the_real_child_environment_and_exit(self):
         name = "mxc-linux-tests"
+        machine = "linux-x86_64"
         self.driver(name)
         (self.root / CHECKS[name]["driver"]).write_text(
             "import json, os, sys\nfrom pathlib import Path\n"
@@ -119,7 +120,7 @@ class PrerequisiteTests(unittest.TestCase):
             observed = []
             with (self.subTest(current=current, blockers=blockers), patch("checks.os.geteuid", return_value=1000),
                   patch("checks.prerequisites", return_value={}), patch.dict(os.environ, TEST_DRIVER_EXIT=str(child_exit))):
-                code = checks.execute(name, self.root, current_linux=current, hosted_blockers=blockers,
+                code = checks.execute(name, self.root, machine=machine, current_linux=current, hosted_blockers=blockers,
                                       observe_driver=observed.append)
             self.assertEqual(1 if child_exit == 17 else child_exit, code)
             profile, selected, deferred = json.loads((self.root / "received.json").read_text())
@@ -128,7 +129,7 @@ class PrerequisiteTests(unittest.TestCase):
                                "missingBackendCommands": {}}], observed)
         (self.root / CHECKS[name]["driver"]).unlink()
         observed = []
-        self.assertEqual(2, checks.execute(name, self.root, observe_driver=observed.append))
+        self.assertEqual(2, checks.execute(name, self.root, machine=machine, observe_driver=observed.append))
         self.assertEqual([{"started": False, "reason": "Required task-owned driver is unavailable: " +
                            CHECKS[name]["driver"]}], observed)
 

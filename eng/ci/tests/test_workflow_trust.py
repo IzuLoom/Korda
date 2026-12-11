@@ -147,7 +147,13 @@ class WorkflowTrustTests(unittest.TestCase):
                                MXC_RELEASE_SOURCE=candidate_source, MXC_RELEASE_PRODUCT="mxc",
                                MXC_RELEASE_MODULE="", MXC_RELEASE_VERSION="0.0.37",
                                MXC_RELEASE_CANDIDATE=str(candidate))
-            result = subprocess.run([sys.executable, "eng/ci/run.py", "--check", "mxc-release-acceptance"],
+            dispatch = ("import platform, sys\n"
+                        "platform.system = lambda: 'Linux'\n"
+                        "platform.machine = lambda: 'x86_64'\n"
+                        "sys.path.insert(0, 'eng/ci')\n"
+                        "from run import main\n"
+                        "raise SystemExit(main())\n")
+            result = subprocess.run([sys.executable, "-c", dispatch, "--check", "mxc-release-acceptance"],
                                     cwd=control, env=environment, text=True, capture_output=True)
             self.assertEqual(2, result.returncode, result.stdout + result.stderr)
             self.assertIn("BLOCKED mxc-release-acceptance", result.stderr)
