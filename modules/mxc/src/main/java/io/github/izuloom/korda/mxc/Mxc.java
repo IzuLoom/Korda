@@ -6,7 +6,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletionStage;
 
 /**
- * Thread-safe Linux SDK client owning admitted operations and live process resources. Validation:
+ * Thread-safe SDK client owning admitted operations and live process resources. Validation:
  * Non-null and immutable-value rules apply. The caller owns Mxc. It tracks accepted operations,
  * child processes and active native-query leases until actual cleanup. close initiates idempotent
  * cleanup and observes it only within the configured budget; timeout or interruption never permits

@@ -13,7 +13,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import pwd
 from pathlib import Path
 import platform
 import re
@@ -28,11 +27,12 @@ import urllib.error
 import urllib.request
 import uuid
 
+if os.name != "nt":
+    import pwd
+
 ROOT = Path(__file__).resolve().parents[2]
 RUST_MANIFEST_SHA256 = "beb6ba4e41c84e9c11c80e6804a007497d0c8ba0810cd403fabc8f4a9c45b1f8"
 CYCLONEDX_REPOSITORY = "https://github.com/CycloneDX/cyclonedx-rust-cargo.git"
-ARCHES = {"x86_64": ("amd64", "x86_64-unknown-linux-gnu", "x86_64-linux-gnu"),
-          "aarch64": ("arm64", "aarch64-unknown-linux-gnu", "aarch64-linux-gnu")}
 
 
 def sha256(path):
@@ -210,9 +210,8 @@ def hosted_backend_blockers(requested, lxc_blocker=None):
             with tempfile.TemporaryDirectory(prefix="korda-mxc-lxc-log-") as directory:
                 log = Path(directory) / "lxc.log"
                 try:
-                    arch = ARCHES[platform.machine()][0]
                     if probe(profile, ["lxc-create", *args, "-l", "DEBUG", "-o", str(log),
-                                       "-t", "download", "--", "-d", "debian", "-r", "bookworm", "-a", arch], log):
+                                       "-t", "download", "--", "-d", "debian", "-r", "bookworm", "-a", "amd64"], log):
                         if probe(profile, ["lxc-start", *args, "-l", "DEBUG", "-o", str(log),
                                            "-s", "lxc.net.0.type=empty", "-d"], log):
                             probe(profile, ["lxc-attach", *args, "--", "/bin/true"])
@@ -222,7 +221,7 @@ def hosted_backend_blockers(requested, lxc_blocker=None):
     return blockers
 
 
-def rust(tool_root, downloads, host, targets):
+def rust(tool_root, downloads, host, environment):
     version = PINS["rustVersion"]
     manifest = download("https://static.rust-lang.org/dist/channel-rust-" + version + ".toml",
                         RUST_MANIFEST_SHA256, downloads / ("channel-rust-" + version + ".toml"))
@@ -230,7 +229,8 @@ def rust(tool_root, downloads, host, targets):
     if not description["pkg"]["rust"]["version"].startswith(version + " "):
         raise ValueError("Pinned Rust manifest version differs from the product compiler pin")
     prefix = tool_root / ("rust-" + version)
-    packages = [("rustc", host), ("cargo", host)] + [("rust-std", target) for target in targets]
+    windows = host == "x86_64-pc-windows-msvc"
+    packages = [(name, host) for name in ("rustc", "cargo", "rust-std")]
     receipts = {}
     for name, target in packages:
         entry = description["pkg"][name]["target"][target]
@@ -239,21 +239,27 @@ def rust(tool_root, downloads, host, targets):
         marker = prefix / (".verified-" + name + "-" + target)
         if not marker.is_file() or marker.read_text().strip() != entry["xz_hash"]:
             with archive_directory(archive, tool_root) as expanded:
-                run(["sh", expanded / "install.sh", "--prefix=" + str(prefix), "--disable-ldconfig"])
+                if windows:
+                    component, = (expanded / "components").read_text().splitlines()
+                    if component not in (name, name + "-" + target):
+                        raise ValueError("Unexpected Rust component name in the pinned archive: " + component)
+                    shutil.copytree(expanded / component, prefix, dirs_exist_ok=True, ignore=shutil.ignore_patterns("manifest.in"))
+                else:
+                    run(["sh", expanded / "install.sh", "--prefix=" + str(prefix), "--disable-ldconfig"])
             marker.write_text(entry["xz_hash"] + "\n")
-    observed = command([str(prefix / "bin/rustc"), "--version", "--verbose"])
+    compiler = prefix / "bin" / ("rustc.exe" if windows else "rustc")
+    cargo = prefix / "bin" / ("cargo.exe" if windows else "cargo")
+    observed = command([compiler, "--version", "--verbose"], env=environment)
     if observed.splitlines()[0].split()[1] != version or "host: " + host not in observed:
         raise RuntimeError("Installed Rust compiler does not match the pinned version and actual host")
-    for target in targets:
-        if not any((prefix / "lib/rustlib" / target / "lib").glob("libstd-*.rlib")):
-            raise FileNotFoundError("Pinned Rust target standard library is incomplete: " + target)
-    return prefix, {"manifestSha256": RUST_MANIFEST_SHA256, "archives": receipts,
-                    "rustc": observed.strip(), "rustcSha256": sha256(prefix / "bin/rustc"),
-                    "cargoSha256": sha256(prefix / "bin/cargo")}
+    if not any((prefix / "lib/rustlib" / host / "lib").glob("libstd-*.rlib")):
+        raise FileNotFoundError("Pinned Rust target standard library is incomplete: " + host)
+    return prefix / "bin", {"manifestSha256": RUST_MANIFEST_SHA256, "archives": receipts,
+                            "rustc": observed.strip(), "rustcSha256": sha256(compiler), "cargoSha256": sha256(cargo)}
 
 
 def resolute_sources(path):
-    """Preserve the signed system mirror, pockets and snapshot for both archive architectures."""
+    """Preserve the signed system mirror, pockets and snapshot for the native architecture."""
     if not path.is_file():
         return None
     paragraphs = []
@@ -266,15 +272,6 @@ def resolute_sources(path):
                 or any(stanza.get(option, "").strip().lower() in {"yes", "true", "1"} for option in
                        ("Trusted", "Allow-Insecure", "Allow-Weak", "Allow-Downgrade-To-Insecure"))):
             return None
-        # Add to APT's native architecture variants (e.g. amd64v3). Replacing
-        # that list with amd64/arm64 can downgrade an equal-version native package.
-        include = {"amd64", "arm64", *stanza.get("Architectures", "").split(), *stanza.get("Architectures-Add", "").split()}
-        exclude = set(stanza.get("Architectures-Remove", "").split()) - include
-        for field in ("Architectures", "Architectures-Add", "Architectures-Remove"):
-            del stanza[field]
-        stanza["Architectures-Add"] = " ".join(sorted(include))
-        if exclude:
-            stanza["Architectures-Remove"] = " ".join(sorted(exclude))
         paragraphs.append(stanza.as_string().strip())
     return "\n\n".join(paragraphs) + "\n" if paragraphs else None
 
@@ -321,8 +318,8 @@ def apt_inputs(source, privilege):
                 run([*privilege, "rm", "-rf", "--", lists])
 
 
-def system_packages(tool_root, host_cpu):
-    """Install ordinary native/cross tools using signed distribution repositories."""
+def system_packages(tool_root):
+    """Install ordinary native build tools using signed distribution repositories."""
     release = platform.freedesktop_os_release()
     distribution, codename = release.get("ID"), release.get("VERSION_CODENAME")
     if distribution not in {"ubuntu", "debian"} or not codename:
@@ -330,24 +327,17 @@ def system_packages(tool_root, host_cpu):
     privilege = [] if os.geteuid() == 0 else ["sudo", "-n"]
     if privilege and not shutil.which("sudo"):
         raise PermissionError("Normal package installation needs available noninteractive package-manager privileges")
-    run([*privilege, "dpkg", "--add-architecture", ARCHES["aarch64" if host_cpu == "x86_64" else "x86_64"][0]])
     source_list = tool_root / "signed-system-sources.list"
     lines = []
-    if distribution == "ubuntu" and codename == "resolute":
+    if distribution == "ubuntu":
         for suite in (codename, codename + "-updates", codename + "-security"):
             mirror = "security" if suite.endswith("-security") else "archive"
             lines.append(f"deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://{mirror}.ubuntu.com/ubuntu {suite} main universe")
-    elif distribution == "ubuntu":
-        for architecture, mirror in (("amd64", "https://archive.ubuntu.com/ubuntu"),
-                                     ("arm64", "https://ports.ubuntu.com/ubuntu-ports")):
-            for suite in (codename, codename + "-updates", codename + "-security"):
-                endpoint = "https://security.ubuntu.com/ubuntu" if architecture == "amd64" and suite.endswith("-security") else mirror
-                lines.append(f"deb [arch={architecture} signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] {endpoint} {suite} main universe")
     else:
         for suite, endpoint in ((codename, "https://deb.debian.org/debian"),
                                 (codename + "-updates", "https://deb.debian.org/debian"),
                                 (codename + "-security", "https://security.debian.org/debian-security")):
-            lines.append(f"deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] {endpoint} {suite} main")
+            lines.append(f"deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] {endpoint} {suite} main")
     source_list.write_text("\n".join(lines) + "\n")
     if distribution == "ubuntu" and codename == "resolute":
         configured = resolute_sources(Path("/etc/apt/sources.list.d/ubuntu.sources"))
@@ -355,25 +345,16 @@ def system_packages(tool_root, host_cpu):
             source_list = tool_root / "signed-system.sources"
             source_list.write_text(configured)
     environment = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
-    other = "aarch64" if host_cpu == "x86_64" else "x86_64"
-    cross_package = "x86-64-linux-gnu" if other == "x86_64" else ARCHES[other][2]
     packages = ["build-essential", "binutils", "pkg-config", "ca-certificates", "curl", "git", "unzip", "xz-utils",
                 "python3-venv", "openssl", "libssl-dev", "zlib1g-dev", "bubblewrap", "slirp4netns", "socat", "wget",
-                "lxc", "lxc-templates", "uidmap", "acl", "iproute2", "iptables", "dnsmasq-base",
-                "gcc-" + cross_package, "g++-" + cross_package, "binutils-" + cross_package,
-                "libssl-dev:" + ARCHES[other][0]]
-    if host_cpu == "aarch64":
-        packages += ["qemu-user", "libc6:amd64", "libgcc-s1:amd64", "libstdc++6:amd64", "zlib1g:amd64"]
-    installed = installed_versions(packages, ARCHES[host_cpu][0])
+                "lxc", "lxc-templates", "uidmap", "acl", "iproute2", "iptables", "dnsmasq-base"]
+    installed = installed_versions(packages, "amd64")
     missing = [package for package in packages if package not in installed]
     print("Already installed system packages: " + json.dumps(installed, sort_keys=True), flush=True)
     if missing:
         with apt_inputs(source_list, privilege) as options:
             run([*privilege, "apt-get", *options, "update"], environment=environment, attempts=2)
-            foreign_ssl = "libssl-dev:" + ARCHES[other][0]
             run(["apt-cache", *options, "policy", *packages])
-            if foreign_ssl in missing and not command(["apt-cache", *options, "madison", foreign_ssl]).strip():
-                raise RuntimeError("No signed distribution index provides " + foreign_ssl)
             install = ["--no-install-recommends", "--no-remove", "install", *missing]
             run([*privilege, "apt-get", *options, "--simulate", *install], environment=environment)
             run([*privilege, "apt-get", *options, "-y", "--no-allow-downgrades", *install], environment=environment, attempts=2)
@@ -386,10 +367,26 @@ def system_packages(tool_root, host_cpu):
 def tool_source(destination):
     if not destination.exists():
         destination.parent.mkdir(parents=True, exist_ok=True)
-        command(["git", "init", "--quiet", str(destination)])
-        command(["git", "remote", "add", "origin", CYCLONEDX_REPOSITORY], cwd=destination)
-        run(["git", "fetch", "--depth=1", "origin", PINS["sbom"]["sourceCommit"]], cwd=destination, attempts=3)
-        command(["git", "checkout", "--detach", PINS["sbom"]["sourceCommit"]], cwd=destination)
+        with tempfile.TemporaryDirectory(prefix="cyclonedx-", dir=destination.parent) as temporary:
+            checkout = Path(temporary) / "source"
+            command(["git", "init", "--quiet", str(checkout)])
+            command(["git", "config", "core.autocrlf", "false"], cwd=checkout)
+            if os.name == "nt":
+                command(["git", "config", "core.symlinks", "false"], cwd=checkout)
+            command(["git", "remote", "add", "origin", CYCLONEDX_REPOSITORY], cwd=checkout)
+            run(["git", "fetch", "--depth=1", "origin", PINS["sbom"]["sourceCommit"]], cwd=checkout, attempts=3)
+            command(["git", "checkout", "--detach", PINS["sbom"]["sourceCommit"]], cwd=checkout)
+            if os.name == "nt":
+                # These links all alias the present root LICENSE. Keep them sparse
+                # on hosts where an ordinary user cannot materialize symlinks.
+                patterns = "/*\n!/cargo-cyclonedx/LICENSE\n!/cyclonedx-bom/LICENSE\n!/cyclonedx-bom-macros/LICENSE\n"
+                subprocess.run(["git", "sparse-checkout", "set", "--no-cone", "--stdin"],
+                               input=patterns, text=True, cwd=checkout, check=True)
+            try:
+                checkout.rename(destination)
+            except FileExistsError:
+                if not destination.is_dir():
+                    raise
     if command(["git", "rev-parse", "HEAD"], cwd=destination).strip() != PINS["sbom"]["sourceCommit"]:
         raise ValueError("CycloneDX source checkout is not the exact reviewed commit")
     if command(["git", "status", "--porcelain", "--untracked-files=no"], cwd=destination).strip():
@@ -403,30 +400,29 @@ def prepare(*, check=None, install_system=False, tool_root=None, source=None, cy
     load_native_inputs()
     needs_abi = check not in {"mxc-native-build", "mxc-schema"}
     abi_tools = json.loads((ROOT / "eng/generate/abi/tools.json").read_text()) if needs_abi else None
-    host_cpu = platform.machine()
-    darwin = platform.system() == "Darwin" and host_cpu == "arm64"
-    if darwin:
-        host_target = PINS["targets"]["macos-aarch64"]
-        targets = [host_target]
-    elif platform.system() == "Linux" and host_cpu in ARCHES:
-        host_target = ARCHES[host_cpu][1]
-        targets = [target for runtime, target in PINS["targets"].items() if runtime.startswith("linux-")]
-    else:
+    system, host_cpu = platform.system(), platform.machine().lower()
+    runtime = {("Darwin", "arm64"): "macos-aarch64", ("Linux", "x86_64"): "linux-x86_64",
+               ("Windows", "amd64"): "windows-x86_64", ("Windows", "x86_64"): "windows-x86_64"}.get((system, host_cpu))
+    if runtime is None:
         raise RuntimeError("MXC tool provisioning requires a supported native execution host")
-    tool_root = Path(tool_root or ROOT / "target/ci-tools").resolve()
+    host_target = PINS["targets"][runtime]
+    windows = system == "Windows"
+    tool_root = Path(tool_root or os.environ.get("MXC_CI_TOOL_ROOT", ROOT / "target/ci-tools")).resolve()
     tool_root.mkdir(parents=True, exist_ok=True)
     downloads = tool_root / "downloads"
-    receipt = {"hostCpu": host_cpu, "distribution": platform.mac_ver()[0] if darwin else platform.freedesktop_os_release(),
+    distribution = {"Windows": platform.win32_ver, "Linux": platform.freedesktop_os_release,
+                    "Darwin": lambda: platform.mac_ver()[0]}[system]()
+    receipt = {"hostCpu": host_cpu, "distribution": distribution,
                "hostCapabilitiesGranted": False, "status": "preparing"}
     try:
-        if install_system and not darwin:
+        if install_system and system == "Linux":
             if check == "mxc-schema":
-                if not installed_versions(["python3-venv"], ARCHES[host_cpu][0]):
+                if not installed_versions(["python3-venv"], "amd64"):
                     privilege = [] if os.geteuid() == 0 else ["sudo", "-n"]
                     run([*privilege, "apt-get", "update"], attempts=2)
                     run([*privilege, "apt-get", "-y", "--no-install-recommends", "--no-remove", "install", "python3-venv"])
             else:
-                receipt["systemPackages"] = system_packages(tool_root, host_cpu)
+                receipt["systemPackages"] = system_packages(tool_root)
         environment = dict(os.environ)
         source = Path(source or environment.get("MXC_SOURCE_DIR", ROOT / "target/native-source/mxc")).resolve()
         if not source.exists():
@@ -449,78 +445,72 @@ def prepare(*, check=None, install_system=False, tool_root=None, source=None, cy
         environment.update(MXC_SOURCE_DIR=str(source), MXC_UPSTREAM_SOURCE=str(source))
         # A venv keeps the fixed schema validator independent of the host Python.
         python_root = tool_root / "python"
-        if not (python_root / "bin/python").is_file():
+        python_bin = python_root / ("Scripts" if windows else "bin")
+        python = python_bin / ("python.exe" if windows else "python")
+        if not python.is_file():
             run([sys.executable, "-m", "venv", python_root])
-        run([python_root / "bin/python", "-m", "pip", "install", "--disable-pip-version-check", "--requirement", ROOT / "eng/native/requirements.txt"], attempts=3)
-        environment["PATH"] = str(python_root / "bin") + os.pathsep + environment["PATH"]
+        run([python, "-m", "pip", "install", "--disable-pip-version-check", "--requirement", ROOT / "eng/native/requirements.txt"], attempts=3)
+        environment["PATH"] = str(python_bin) + os.pathsep + environment["PATH"]
         # Existing task drivers use their interpreter for imports. Expose only
         # this explicit venv's pinned third-party packages to that interpreter.
-        site = command([str(python_root / "bin/python"), "-c", "import site; print(site.getsitepackages()[0])"]).strip()
+        site = command([python, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"]).strip()
         environment["PYTHONPATH"] = site + (os.pathsep + environment["PYTHONPATH"] if environment.get("PYTHONPATH") else "")
-        receipt["pythonPackages"] = command([str(python_root / "bin/python"), "-m", "pip", "freeze"]).splitlines()
+        receipt["pythonPackages"] = command([python, "-m", "pip", "freeze"]).splitlines()
         if check == "mxc-schema":
             receipt["status"] = "prepared"
             return {key: value for key, value in environment.items() if os.environ.get(key) != value}
-        compiler, receipt["rust"] = rust(tool_root, downloads, host_target, targets)
-        environment["PATH"] = str(compiler / "bin") + os.pathsep + environment["PATH"]
         environment["CARGO_HOME"] = str(Path(environment.get("CARGO_HOME", tool_root / "cargo-home")).resolve())
-        environment["CARGO_BUILD_JOBS"] = str(min(8, os.cpu_count() or 1)) if darwin else str(min(8, len(os.sched_getaffinity(0))))
+        compiler, receipt["rust"] = rust(tool_root, downloads, host_target, environment)
+        environment["PATH"] = str(compiler) + os.pathsep + environment["PATH"]
+        cargo = compiler / ("cargo.exe" if windows else "cargo")
+        cpus = len(os.sched_getaffinity(0)) if system == "Linux" else os.cpu_count() or 1
+        environment.setdefault("CARGO_BUILD_JOBS", str(min(8, cpus)))
         cyclone_source = Path(cyclone_source or environment.get("MXC_CYCLONEDX_SOURCE", ROOT / "target/native-source/cyclonedx")).resolve()
         receipt["cyclonedxLockSha256"] = tool_source(cyclone_source)
         environment.update({"MXC_CYCLONEDX_SOURCE": str(cyclone_source),
                             "MXC_CYCLONEDX_TARGET_DIR": str(tool_root / "cyclonedx-target")})
-        for target in targets:
-            # Darwin SBOM generation reads offline metadata for the full upstream workspace.
-            restriction = [] if darwin else ["--target", target]
-            run([compiler / "bin/cargo", "fetch", "--locked", "--manifest-path",
-                 source / "src/Cargo.toml", *restriction], environment=environment, attempts=3)
-        run([compiler / "bin/cargo", "fetch", "--locked", "--manifest-path", cyclone_source / "Cargo.toml", "--target", host_target],
+        # SBOM generation reads offline metadata for the full upstream workspace on Darwin.
+        restriction = [] if system == "Darwin" else ["--target", host_target]
+        run([cargo, "fetch", "--locked", "--manifest-path", source / "src/Cargo.toml", *restriction],
+            environment=environment, attempts=3)
+        run([cargo, "fetch", "--locked", "--manifest-path", cyclone_source / "Cargo.toml", "--target", host_target],
             environment=environment, attempts=3)
         if receipt["upstream"] != verify_source(source) or receipt["cyclonedxLockSha256"] != tool_source(cyclone_source):
             raise AssertionError("Dependency provisioning changed pinned source or lock bytes")
         if needs_abi:
             cbindgen_root = tool_root / ("cbindgen-" + abi_tools["cbindgen"])
-            cbindgen = cbindgen_root / "bin/cbindgen"
-            if not cbindgen.is_file():
-                run([compiler / "bin/cargo", "install", "cbindgen", "--version", abi_tools["cbindgen"], "--locked", "--root", cbindgen_root],
+            cbindgen = cbindgen_root / "bin" / ("cbindgen.exe" if windows else "cbindgen")
+            if environment.get("CBINDGEN"):
+                cbindgen = Path(environment["CBINDGEN"]).resolve(strict=True)
+            elif not cbindgen.is_file():
+                run([cargo, "install", "cbindgen", "--version", abi_tools["cbindgen"], "--locked", "--root", cbindgen_root],
                     environment=environment, attempts=2)
             if command([str(cbindgen), "--version"]).strip() != "cbindgen " + abi_tools["cbindgen"]:
                 raise ValueError("Installed cbindgen version differs from its pin")
             environment["CBINDGEN"] = str(cbindgen)
             receipt["cbindgenSha256"] = sha256(cbindgen)
             extractor = abi_tools["jextract"]
-            if darwin:
-                extractor = extractor["macos-aarch64"]
-            archive = download(extractor["url"], extractor["sha256"], downloads / "jextract.tar.gz")
+            extractor = extractor.get(runtime, extractor)
+            if environment.get("JEXTRACT_ARCHIVE"):
+                archive = Path(environment["JEXTRACT_ARCHIVE"]).resolve(strict=True)
+                if sha256(archive) != extractor["sha256"]:
+                    raise ValueError("Supplied jextract archive SHA-256 differs from its immutable pin")
+            else:
+                archive = download(extractor["url"], extractor["sha256"], downloads / "jextract.tar.gz")
             extract_root = tool_root / "jextract-25"
-            if not (extract_root / "bin/jextract").is_file():
+            jextract = extract_root / "bin" / ("jextract.bat" if windows else "jextract")
+            if environment.get("JEXTRACT"):
+                jextract = Path(environment["JEXTRACT"]).resolve(strict=True)
+            elif not jextract.is_file():
                 with archive_directory(archive, tool_root) as expanded:
                     shutil.copytree(expanded, extract_root, dirs_exist_ok=True, symlinks=True)
-            environment.update({"JEXTRACT": str(extract_root / "bin/jextract"), "JEXTRACT_ARCHIVE": str(archive)})
-        if not darwin:
-            other_cpu = "aarch64" if host_cpu == "x86_64" else "x86_64"
-            other_arch, other_target, other_gnu = ARCHES[other_cpu]
-            linker_key = "CARGO_TARGET_" + other_target.replace("-", "_").upper() + "_LINKER"
-            linker = environment.get(linker_key) or shutil.which(other_gnu + "-gcc", path=environment["PATH"])
-            pkgconfig_key = "PKG_CONFIG_LIBDIR_" + other_target.replace("-", "_")
-            pkgconfig = environment.get(pkgconfig_key, str(Path("/usr/lib") / other_gnu / "pkgconfig"))
-            if linker is None or not any((Path(directory) / "openssl.pc").is_file() for directory in pkgconfig.split(os.pathsep)):
-                raise FileNotFoundError("Both-family construction needs the " + other_target + " linker and target OpenSSL development package; use normal system-package provisioning")
-            environment[linker_key] = linker
-            environment["CC_" + other_target.replace("-", "_")] = linker
-            environment["PKG_CONFIG_ALLOW_CROSS"] = "1"
-            environment[pkgconfig_key] = pkgconfig
-            receipt["crossCompiler"] = command([linker, "--version"]).splitlines()[0]
-            receipt["crossArchitecture"] = other_arch
+            environment.update({"JEXTRACT": str(jextract), "JEXTRACT_ARCHIVE": str(archive)})
         if needs_abi:
             probe = tool_root / "abi-tool-probe"
             run([sys.executable, ROOT / "eng/generate/abi/generate.py", "--source", source,
                  "--output", probe / "generated", "--native-output", probe / "native"], environment=environment)
             receipt["jextractProbe"] = json.loads((probe / "native/descriptors.json").read_text())
             receipt["jextractExecution"] = "native " + host_cpu
-            if not darwin and host_cpu == "aarch64":
-                receipt["jextractExecution"] = "explicit qemu-x86_64 user-mode build tool only"
-                receipt["jextractEmulatorVersion"] = command(["qemu-x86_64", "--version"]).strip()
         receipt["status"] = "prepared"
         return {key: value for key, value in environment.items() if os.environ.get(key) != value}
     except BaseException as failure:

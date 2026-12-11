@@ -1,10 +1,11 @@
 # Korda MXC for Java and Kotlin
 
-Korda exposes Microsoft MXC through Java 25 on GNU/Linux and Apple Silicon. An application uses
-one product dependency, `io.github.izuloom.korda:mxc`. The same JAR provides the
-Stable API, explicitly selected Dev API and Native Image configuration. The
-combined candidate contains `linux-x86_64`, `linux-aarch64` and `macos-aarch64`.
-The SDK selects and verifies the runtime for the current OS and CPU.
+Korda exposes Microsoft MXC through Java 25 on GNU/Linux x86_64, Apple Silicon
+macOS and Windows x64. An application uses one product dependency,
+`io.github.izuloom.korda:mxc`. The same JAR provides the Stable API, explicitly
+selected Dev API and Native Image configuration. The combined candidate contains
+`linux-x86_64`, `macos-aarch64` and `windows-x86_64`. The SDK selects and verifies
+the runtime for the current OS and CPU.
 
 **Release status:** `0.2.0` is the proposed first complete SDK, not a published
 release announcement. Build or obtain an accepted candidate before trying these
@@ -21,7 +22,7 @@ Applications migrating from that example provide their own main class and use
 - [Execution, IO, cancellation and PTY](execution.md): typed requests, ownership,
   bounded capture, concurrent drains and eventual cleanup.
 - [Security, Dev and troubleshooting](security-and-dev.md): backend prerequisites,
-  explicit policy, exact Dev requests, errors and supported Linux scope.
+  explicit policy, exact Dev requests, errors and platform scope.
 
 The maintained examples are complete applications. Their compilation is checked
 against the installed candidate JAR, including Java classpath, Java JPMS and

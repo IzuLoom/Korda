@@ -13,10 +13,10 @@ import java.lang.invoke.MethodHandle;
 
 /** Linux and Darwin LP64 pipe adapter. tests/io/posix_probe.c verifies its target ABI. */
 @SuppressWarnings("restricted")
-final class Posix implements AutoCloseable {
-    static final int POLLIN = 1, POLLOUT = 4, POLLERR = 8, POLLHUP = 16, POLLNVAL = 32;
+final class Posix extends PipeIo {
+    static final int POLLIN = 1, POLLOUT = 4, POLLHUP = 16, POLLNVAL = 32;
     private static final boolean MACOS = RuntimeTarget.isMacOs();
-    static final int EINTR = 4, EIO = 5, EAGAIN = MACOS ? 35 : 11, EPIPE = 32;
+    static final int EINTR = 4, EAGAIN = MACOS ? 35 : 11, EPIPE = 32;
     private static final int F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4;
     private static final int O_NONBLOCK = MACOS ? 4 : 2048, F_SETNOSIGPIPE = 73, FD_CLOEXEC = 1, SIGPIPE = 13;
     private static final int SIG_BLOCK = 0, SIG_SETMASK = 2;
@@ -49,7 +49,6 @@ final class Posix implements AutoCloseable {
                 ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), ERRNO);
     }
     private final MemorySegment errno;
-    final MemorySegment buffer;
     final MemorySegment polls;
     private final MemorySegment pipeSignals;
     private final MemorySegment previousSignals;
@@ -58,8 +57,12 @@ final class Posix implements AutoCloseable {
     private boolean masked;
 
     Posix(Arena arena) throws IOException {
+        this(arena, new long[3]);
+    }
+
+    Posix(Arena arena, long[] descriptors) throws IOException {
+        super(arena, descriptors);
         errno = arena.allocate(CAPTURE);
-        buffer = arena.allocate(65536);
         polls = arena.allocate(24, 4);
         if (MACOS) {
             pipeSignals = previousSignals = pendingSignals = noWait = MemorySegment.NULL;
@@ -78,6 +81,8 @@ final class Posix implements AutoCloseable {
         } catch (Throwable failure) { throw io(failure); }
     }
 
+    @Override void configureEndpoint(int index) throws IOException { configure((int) descriptors[index]); }
+
     void configure(int fd) throws IOException {
         if (MACOS) fcntl(fd, F_SETNOSIGPIPE, 1);
         int flags = fcntl(fd, F_GETFL, 0);
@@ -92,6 +97,23 @@ final class Posix implements AutoCloseable {
             return result;
         } catch (Throwable failure) { throw io(failure); }
     }
+    @Override void interest(int slot, int index) {
+        long offset = slot * 8L;
+        polls.set(ValueLayout.JAVA_INT, offset, (int) descriptors[index]);
+        polls.set(ValueLayout.JAVA_SHORT, offset + 4, (short) (index == 0 ? POLLOUT : POLLIN));
+        polls.set(ValueLayout.JAVA_SHORT, offset + 6, (short) 0);
+    }
+    @Override boolean await(int count) throws IOException {
+        int ready = poll(count);
+        if (ready < 0 && error() != EINTR) throw new IOException("poll failed with " + errorDetail());
+        return ready > 0;
+    }
+    @Override int events(int slot) {
+        int events = Short.toUnsignedInt(polls.get(ValueLayout.JAVA_SHORT, slot * 8L + 6));
+        if (events == 0) return 0;
+        if ((events & POLLNVAL) != 0) return INVALID;
+        return READY | ((events & POLLIN) == 0 ? 0 : READABLE);
+    }
     int poll(int count) throws IOException {
         try {
             if (MACOS) return (int) POLL.invokeExact(errno, polls, count, 20);
@@ -99,10 +121,15 @@ final class Posix implements AutoCloseable {
         }
         catch (Throwable failure) { throw io(failure); }
     }
+    @Override long readEndpoint(int index, int maximum) throws IOException {
+        return read((int) descriptors[index], maximum);
+    }
     long read(int fd, int maximum) throws IOException {
         try { return (long) READ.invokeExact(errno, fd, buffer, (long) maximum); }
         catch (Throwable failure) { throw io(failure); }
     }
+    @Override long writeInput(int length) throws IOException { return write((int) descriptors[0], length); }
+
     long write(int fd, int length) throws IOException {
         try {
             if (MACOS) return (long) WRITE.invokeExact(errno, fd, buffer, (long) length);
@@ -122,6 +149,9 @@ final class Posix implements AutoCloseable {
         } catch (Throwable failure) { throw io(failure); }
     }
     int error() { return errno.get(ValueLayout.JAVA_INT, ERRNO_OFFSET); }
+    @Override boolean retry(boolean writing) { return error() == EAGAIN || error() == EINTR; }
+    @Override String errorDetail() { return "errno " + error(); }
+    @Override String readinessFailure() { return "poll reported an invalid endpoint"; }
     private void check(int result, String operation) throws IOException {
         if (result < 0) throw new IOException(operation + " failed with errno " + error());
     }

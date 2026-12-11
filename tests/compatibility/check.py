@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import importlib.util
 import json
 import os
@@ -27,7 +26,8 @@ from baseline import (ABI_IDENTITY, SCHEMA_IDENTITY, UPSTREAM, canonical, compar
 sys.path.insert(0, str(ROOT / "eng/native"))
 from elf import MACHINES
 from macho import arm64_dylib
-from runtimes import MACOS, RUNTIME_SETS, library_name
+from pe import amd64_dll
+from runtimes import MACOS, RUNTIME_SETS, WINDOWS, library_name
 
 
 def module(name, path):
@@ -103,6 +103,9 @@ def inspect_artifact(product, classpath, directory, runtime_set):
             if runtime == MACOS:
                 if not arm64_dylib(library):
                     raise AssertionError("Embedded macOS runtime must be an arm64 Mach-O dylib")
+            elif runtime == WINDOWS:
+                if not amd64_dll(library):
+                    raise AssertionError("Embedded Windows runtime must be an AMD64 PE32+ DLL")
             elif library[:6] != b"\x7fELF\x02\x01" or int.from_bytes(library[18:20], "little") != MACHINES[runtime]:
                 raise AssertionError("Embedded native ELF class/byte order/CPU mismatch")
         metadata = read_json(archive.read("META-INF/native-image/io.github.izuloom.korda/mxc/reachability-metadata.json"))
@@ -221,9 +224,17 @@ def main():
     directory = ROOT / "target/compatibility-check"
     directory.parent.mkdir(parents=True, exist_ok=True)
     with (directory.parent / "compatibility-check.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
         try:
             args = parser.parse_args()
+            if os.name == "nt" and (not args.axes_only or args.runtime_set not in {"windows", "all"}):
+                parser.error("Windows compatibility requires --axes-only with --runtime-set windows or all")
         except SystemExit as exit_status:
             if exit_status.code:
                 (directory / "compatibility.json").unlink(missing_ok=True)

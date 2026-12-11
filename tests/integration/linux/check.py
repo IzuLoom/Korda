@@ -341,7 +341,7 @@ def measure(profiles, modes, output):
         raise ValueError("Linux parity requires at least one runtime mode")
     tools, jar, classpath, library, evidence = support.candidate(output)
     evidence.update(modes=modes, profiles=profiles, lanes={}, validationProfile=scope, deferredBackends=deferred)
-    evidence["platformScope"] = "Actual matching resource on this Linux host; both families verified in the candidate"
+    evidence["platformScope"] = "Linux x86_64 resource executed; every bundled runtime inventory verified"
     evidence["limits"] = ["Observed child outcomes are compared; the native PTY bridge does not report its own reader error",
                           "Raw terminal input close is not treated as a terminal half-close or application acknowledgement"]
     with tempfile.TemporaryDirectory(prefix="java-", dir=output) as workspace:

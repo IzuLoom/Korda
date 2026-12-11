@@ -13,7 +13,8 @@ import java.util.Objects;
 import java.util.Optional;
 
 /** Exact C ABI route selection without command rewriting or fallback. */
-public record NativeLaunch(String json, boolean experimental, Route route, Optional<PtySize> size) {
+public record NativeLaunch(String json, boolean experimental, Route route, Optional<PtySize> size,
+                           long pollingTimeoutNanos) {
     public enum Route { PIPE, INHERIT, PTY, CONTAINER_PIPE, CONTAINER_CAPTURE, CONTAINER_PTY }
     public NativeLaunch {
         Objects.requireNonNull(json);

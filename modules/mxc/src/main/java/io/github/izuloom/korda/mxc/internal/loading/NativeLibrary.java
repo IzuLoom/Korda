@@ -56,20 +56,20 @@ public final class NativeLibrary {
             if (runtimeDirectory.isPresent()) verifyOverride(runtimeDirectory.orElseThrow(), target);
             return info;
         }
-        long uid = effectiveUid();
         RuntimeManifest manifest;
         Path root;
         try {
+            RuntimeFileTrust trust = fileTrust(target);
             if (runtimeDirectory.isPresent()) {
                 root = runtimeDirectory.orElseThrow();
-                manifest = RuntimeLocator.externalManifest(root, target, uid);
+                manifest = RuntimeLocator.externalManifest(root, target, trust);
                 checkMinimumVersion(target, manifest.minimumVersion());
-                RuntimeLocator.verify(root, manifest, uid, true);
+                RuntimeLocator.verify(root, manifest, trust, true);
             } else {
                 manifest = RuntimeLocator.embedded(target);
                 checkMinimumVersion(target, manifest.minimumVersion());
-                root = RuntimeLocator.cache(manifest, uid);
-                RuntimeLocator.verify(root, manifest, uid, false);
+                root = RuntimeLocator.cache(manifest, trust);
+                RuntimeLocator.verify(root, manifest, trust, false);
             }
         } catch (IOException | UnsupportedOperationException error) {
             throw LoadFailure.fail(ErrorCode.IO_ERROR, "Cannot verify or extract the private MXC runtime; check cache ownership, permissions and mount policy", error);
@@ -80,6 +80,10 @@ public final class NativeLibrary {
             SymbolLookup lookup = SymbolLookup.libraryLookup(library, Arena.global());
             for (String name : RuntimeExpectations.REQUIRED_SYMBOLS)
                 LoadFailure.require(lookup.find(name).isPresent(), "MXC runtime is missing a required ABI symbol: " + name);
+            if (target == RuntimeTarget.WINDOWS_X86) {
+                for (String name : RuntimeExpectations.WINDOWS_REQUIRED_SYMBOLS)
+                    LoadFailure.require(lookup.find(name).isPresent(), "MXC runtime is missing a required Windows ABI symbol: " + name);
+            }
             for (String name : RuntimeExpectations.TEST_SYMBOLS)
                 LoadFailure.require(lookup.find(name).isEmpty(), "MXC production runtime exposes a test-only ABI symbol: " + name);
             var versionHandle = Linker.nativeLinker().downcallHandle(lookup.find("mxc_version").orElseThrow(),
@@ -121,15 +125,19 @@ public final class NativeLibrary {
 
     private static void verifyOverride(Path root, RuntimeTarget target) {
         try {
-            long uid = effectiveUid();
-            RuntimeManifest override = RuntimeLocator.externalManifest(root, target, uid);
+            RuntimeFileTrust trust = fileTrust(target);
+            RuntimeManifest override = RuntimeLocator.externalManifest(root, target, trust);
             checkMinimumVersion(target, override.minimumVersion());
-            RuntimeLocator.verify(root, override, uid, true);
+            RuntimeLocator.verify(root, override, trust, true);
             LoadFailure.require(override.digest().equals(RuntimeExpectations.MANIFEST_SHA256.get(info.runtimeId())),
                     "External runtime differs from the already loaded cohort");
         } catch (IOException | UnsupportedOperationException error) {
             throw LoadFailure.fail(ErrorCode.IO_ERROR, "Cannot verify the explicit MXC runtime directory", error);
         }
+    }
+
+    private static RuntimeFileTrust fileTrust(RuntimeTarget target) throws IOException {
+        return target == RuntimeTarget.WINDOWS_X86 ? new WindowsFileSecurity() : new RuntimeFileTrust.Posix(effectiveUid());
     }
 
     private static void checkAccess() {
@@ -154,7 +162,7 @@ public final class NativeLibrary {
     private static void checkMinimumVersion(RuntimeTarget target, String minimum) {
         try {
             String actual;
-            if (target == RuntimeTarget.MACOS_ARM) {
+            if (target != RuntimeTarget.LINUX_X86) {
                 actual = System.getProperty("os.version");
             } else {
                 Linker linker = Linker.nativeLinker();
@@ -169,8 +177,11 @@ public final class NativeLibrary {
                 int neededPart = index < required.length ? Integer.parseInt(required[index]) : 0;
                 if (actualPart > neededPart) break;
                 if (actualPart < neededPart)
-                    throw LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, target.id + " requires "
-                            + (target == RuntimeTarget.MACOS_ARM ? "macOS " : "GNU glibc ") + minimum + " or newer");
+                    throw LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, target.id + " requires " + switch (target) {
+                        case LINUX_X86 -> "GNU glibc " + minimum + " or newer";
+                        case MACOS_ARM -> "macOS " + minimum + " or newer";
+                        case WINDOWS_X86 -> "Windows " + minimum + " or newer";
+                    });
             }
         } catch (MxcException error) {
             throw error;

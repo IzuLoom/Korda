@@ -34,6 +34,14 @@ public final class NativeGateway {
         return MxcAbi.mxc_platform_support_json();
     }
 
+    public static MemorySegment mxc_probe_request_json(MemorySegment requestJson) {
+        return MxcAbi.mxc_probe_request_json(requestJson);
+    }
+
+    public static int mxc_probe_request_json_with_error(MemorySegment requestJson, MemorySegment output, MemorySegment error) {
+        return MxcAbi.mxc_probe_request_json_with_error(requestJson, output, error);
+    }
+
     public static int mxc_register_runtime_directory(MemorySegment backend_utf8, MemorySegment directory_utf8, MemorySegment out_error) {
         return MxcAbi.mxc_register_runtime_directory(backend_utf8, directory_utf8, out_error);
     }
@@ -213,6 +221,8 @@ public final class NativeGateway {
             case "mxc_string_free" -> MxcAbi.mxc_string_free$handle();
             case "mxc_available_backends_json" -> MxcAbi.mxc_available_backends_json$handle();
             case "mxc_platform_support_json" -> MxcAbi.mxc_platform_support_json$handle();
+            case "mxc_probe_request_json" -> MxcAbi.mxc_probe_request_json$handle();
+            case "mxc_probe_request_json_with_error" -> MxcAbi.mxc_probe_request_json_with_error$handle();
             case "mxc_register_runtime_directory" -> MxcAbi.mxc_register_runtime_directory$handle();
             case "mxc_version" -> MxcAbi.mxc_version$handle();
             case "mxc_telemetry_get_consent" -> MxcAbi.mxc_telemetry_get_consent$handle();
@@ -267,6 +277,8 @@ public final class NativeGateway {
             case "mxc_string_free" -> MxcAbi.mxc_string_free$descriptor();
             case "mxc_available_backends_json" -> MxcAbi.mxc_available_backends_json$descriptor();
             case "mxc_platform_support_json" -> MxcAbi.mxc_platform_support_json$descriptor();
+            case "mxc_probe_request_json" -> MxcAbi.mxc_probe_request_json$descriptor();
+            case "mxc_probe_request_json_with_error" -> MxcAbi.mxc_probe_request_json_with_error$descriptor();
             case "mxc_register_runtime_directory" -> MxcAbi.mxc_register_runtime_directory$descriptor();
             case "mxc_version" -> MxcAbi.mxc_version$descriptor();
             case "mxc_telemetry_get_consent" -> MxcAbi.mxc_telemetry_get_consent$descriptor();

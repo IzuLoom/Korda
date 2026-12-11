@@ -59,12 +59,16 @@ final class RuntimeManifest {
             equal(object, "abiManifestSha256", RuntimeExpectations.ABI_SHA256);
             equal(object, "runtimeId", target.id);
             equal(object, "targetTriple", target.triple);
-            boolean mac = target == RuntimeTarget.MACOS_ARM;
             Map<String, JsonValue> libc = object(object.get("libc"));
             keys(libc, "family minimumVersion");
-            equal(libc, "family", mac ? "libSystem" : "glibc");
+            equal(libc, "family", switch (target) {
+                case LINUX_X86 -> "glibc";
+                case MACOS_ARM -> "libSystem";
+                case WINDOWS_X86 -> "win32";
+            });
             String minimumVersion = string(libc, "minimumVersion", 32);
-            LoadFailure.require(minimumVersion.matches(mac ? "[0-9]+\\.[0-9]+(?:\\.[0-9]+)?" : "2\\.[0-9]+(?:\\.[0-9]+)?"),
+            LoadFailure.require(minimumVersion.matches(target == RuntimeTarget.LINUX_X86
+                    ? "2\\.[0-9]+(?:\\.[0-9]+)?" : "[0-9]+\\.[0-9]+(?:\\.[0-9]+)?"),
                     "Invalid native deployment minimum");
             LoadFailure.require(array(object.get("nativeFeatures")).isEmpty(), "Unexpected native features");
             List<Entry> files = new ArrayList<>();
@@ -93,10 +97,17 @@ final class RuntimeManifest {
                 LoadFailure.require(unique.add(value), "Duplicate system dependency");
                 Map<String, JsonValue> dependency = object(value);
                 keys(dependency, "backend component requirement probe");
-                LoadFailure.require((mac ? Set.of("runtime") : Set.of("runtime", "bubblewrap", "lxc")).contains(string(dependency, "backend", 32)), "Unknown dependency backend");
+                Set<String> backends = target == RuntimeTarget.LINUX_X86
+                        ? Set.of("runtime", "bubblewrap", "lxc") : Set.of("runtime");
+                LoadFailure.require(backends.contains(string(dependency, "backend", 32)), "Unknown dependency backend");
                 string(dependency, "component", 256);
                 string(dependency, "requirement", 1024);
-                LoadFailure.require((mac ? Set.of("runtime.dyld") : PROBES).contains(string(dependency, "probe", 64)), "Unknown runtime dependency probe");
+                Set<String> probes = switch (target) {
+                    case LINUX_X86 -> PROBES;
+                    case MACOS_ARM -> Set.of("runtime.dyld");
+                    case WINDOWS_X86 -> Set.of("runtime.pe");
+                };
+                LoadFailure.require(probes.contains(string(dependency, "probe", 64)), "Unknown runtime dependency probe");
             }
             unique.clear();
             List<JsonValue> licenses = array(object.get("licenses"));

@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import check
+from runtimes import RUNTIME_SETS
 
 
 class ReleaseCohortTests(unittest.TestCase):
@@ -54,7 +55,7 @@ class ReleaseCohortTests(unittest.TestCase):
                     check.reviewed_sbom_timestamp({**receipt, "sourceDateEpoch": stale})
 
         with tempfile.TemporaryDirectory() as temporary:
-            for name in ("maven-product", "native-linux-x86_64", "native-linux-aarch64"):
+            for name in ("maven-product", *("native-" + runtime for runtime in RUNTIME_SETS["all"])):
                 path = Path(temporary) / (name + ".cdx.json")
                 with self.subTest(sidecar=name):
                     current = {"metadata": {"timestamp": timestamp}}
@@ -116,7 +117,7 @@ class ReleaseCohortTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changes the reviewed product"):
                 check.verify_requested_source(receipt, env)
             git("restore", "--staged", "--worktree", "product")
-            untracked = root / "verification input\nwith newline"
+            untracked = root / ("verification input with spaces" if os.name == "nt" else "verification input\nwith newline")
             untracked.write_text("unreviewed")
             with self.assertRaisesRegex(ValueError, "changes the reviewed product"):
                 check.verify_requested_source(receipt, env)

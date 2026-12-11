@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "eng/ci"))
-from registry import CHECKS
+from registry import CHECKS, read_registry
 sys.path.insert(0, str(ROOT / "eng/compatibility"))
 from baseline import DESIGN, compare_sources, read_json
 
@@ -137,6 +137,9 @@ def validate(path):
     reviewed = record.get("reviewedCommit")
     if reviewed is not None and not contains_commit("HEAD", reviewed):
         raise ValueError("The checkout does not contain the recorded review commit")
+    # A formal approval requires the same source below. Read the reviewed
+    # registry here so a retired platform remains meaningful in historical rows.
+    reviewed_checks = read_registry(reviewed)[0] if reviewed else CHECKS
     pending = []
     prerequisites = review_inputs()
     for check, spec in CHECKS.items():
@@ -163,7 +166,8 @@ def validate(path):
             raise ValueError("Accepted task has not passed its declared CI jobs: " + check)
         lanes = row.get("lanes", [])
         machines = {lane.get("machine") for lane in lanes}
-        required = set(spec["machines"])
+        reviewed_spec = reviewed_checks[check]
+        required = set(reviewed_spec["machines"])
         if not machines or not machines <= required or len(machines) != len(lanes):
             raise ValueError("Accepted task lacks a valid, distinct execution host: " + check)
         if profile == "release" and machines != required:
@@ -175,14 +179,14 @@ def validate(path):
                 raise ValueError("Malformed backend observations for " + check)
             deferred_names = [item["backend"] for item in deferred]
             accounted = observed + deferred_names
-            if (lane.get("result") != "passed" or sorted(accounted) != sorted(spec["backends"])
-                    or (spec["backends"] and not observed)):
+            if (lane.get("result") != "passed" or sorted(accounted) != sorted(reviewed_spec["backends"])
+                    or (reviewed_spec["backends"] and not observed)):
                 raise ValueError("Missing positive evidence or duplicate backend disposition for " + check)
             if deferred and (profile != "local-linux-integration" or
                              any(not all(item.get(field) for field in ("probe", "reason", "retestCondition"))
                                  for item in deferred)):
                 raise ValueError("Deferred backend lacks a local prerequisite probe and replay condition: " + check)
-            if spec["same_main_jar"] or check in {"mxc-packaging", "mxc-compatibility"}:
+            if reviewed_spec["same_main_jar"] or check in {"mxc-packaging", "mxc-compatibility"}:
                 digest = lane.get("candidateSha256")
                 if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) or digest != record.get("candidateSha256"):
                     raise ValueError("Reviewed lane did not identify the same candidate bytes: " + check)

@@ -13,6 +13,9 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+from eng.build.commands import maven_options
+
 sys.path.insert(0, str(ROOT / "tests/consumer/java"))
 from support import (NS, argument_parser, candidate, install, java_tool, maven, reset,
                      resolve, run, write_evidence)
@@ -100,7 +103,7 @@ def main():
     tools.mkdir()
     launcher = tools / "mvn"
     launcher.write_text("#!/bin/sh\nexec " + shlex.join([str(ROOT / "mvnw"), "-B", "-ntp",
-                         *shlex.split(os.environ.get("MXC_MAVEN_ARGS", "")),
+                         *maven_options(),
                          "-Dmaven.repo.local=" + str(repository)]) + ' "$@"\n')
     launcher.chmod(0o700)
     environment = dict(os.environ, MXC_VERSION=product.version,

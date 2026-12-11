@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from eng.build.commands import java_tool, maven_options, maven_wrapper, native_executable
 from eng.package.candidate_identity import verify_candidate
 
 
@@ -21,16 +21,8 @@ def run(arguments, *, capture=False):
                           stdout=subprocess.PIPE if capture else None).stdout
 
 
-def java_tool(name):
-    home = os.environ.get("JAVA_HOME")
-    executable = Path(home) / "bin" / name if home else shutil.which(name)
-    if not executable or not Path(executable).is_file():
-        raise FileNotFoundError(f"Required Java 25 tool is unavailable: {name}")
-    return str(executable)
-
-
 def maven(*arguments):
-    return run([ROOT / "mvnw", "-B", "-ntp", *shlex.split(os.environ.get("MXC_MAVEN_ARGS", "")), *arguments])
+    return run([maven_wrapper(ROOT), "-B", "-ntp", *maven_options(), *arguments])
 
 
 def sdk(*, runtime_set=None):
@@ -68,4 +60,4 @@ def native_suite(classpath, main_class, output, *, native_access=False):
     run([java_tool("native-image"), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g",
          *(["--enable-native-access=ALL-UNNAMED"] if native_access else []),
          "-cp", classpath, main_class, output])
-    run([output])
+    run([native_executable(output)])

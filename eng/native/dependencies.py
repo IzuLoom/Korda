@@ -8,6 +8,22 @@ import re
 from source import command, PINS, sha256
 
 
+RETAINED_LICENSES = {
+    ("flatbuffers", "25.12.19"): (
+        "7e163021e59cca4f8e1e35a7c828b5c6b7915953", "flatbuffers-25.12.19/LICENSE",
+        "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    ),
+    ("tracelogging", "1.2.4"): (
+        "bdd914bd827ff6b9d6d65972d622834fdf04518a", "tracelogging/LICENSE",
+        "7dc541691bf807a74bf7c1090662712af131571f9be8fb8a6f6c1e6dbfbe2fbb",
+    ),
+    ("tracelogging_macros", "1.2.3"): (
+        "4d3c8b02da568d34daf977db7052a819ab4b18ec", "tracelogging/LICENSE",
+        "7dc541691bf807a74bf7c1090662712af131571f9be8fb8a6f6c1e6dbfbe2fbb",
+    ),
+}
+
+
 def production_metadata(source: Path, target: str) -> tuple[dict, list[dict]]:
     manifest = source / "src/ffi/mxc_ffi/Cargo.toml"
     metadata = json.loads(command(["cargo", "metadata", "--manifest-path", str(manifest),
@@ -43,7 +59,7 @@ def production_metadata(source: Path, target: str) -> tuple[dict, list[dict]]:
     ffi = packages[("mxc_ffi", PINS["nativeVersion"])]["id"]
     selected = [p for p in metadata["packages"] if p["id"] in active]
     # Stable logical path identities preserve the actual source cohort without host paths.
-    replacements = {p["id"]: "path+file:///mxc/" + str(Path(p["manifest_path"]).parent.relative_to(source))
+    replacements = {p["id"]: "path+file:///mxc/" + Path(p["manifest_path"]).parent.relative_to(source).as_posix()
                     + "#" + p["version"] for p in selected if p["source"] is None}
     remap = lambda identity: replacements.get(identity, identity)
     nodes = []
@@ -88,17 +104,17 @@ def collect_notices(source: Path, runtime_root: Path, packages: list[dict]) -> t
         # Cargo's historical dual-license slash means OR; SPDX uses the word.
         expression = expression.replace("/", " OR ")
         directory = Path(package["manifest_path"]).parent
+        retained = RETAINED_LICENSES.get((package["name"], package["version"]))
         if package["name"] in {"mxc_ffi", "mxc-sdk"}:
             notices = [source / "LICENSE.md"]
-        elif package["name"] == "flatbuffers" and package["version"] == "25.12.19":
-            # The published crate omits the upstream root license. The pinned
-            # source notice is retained here and matched to .cargo_vcs_info.
+        elif retained:
+            commit, path, digest = retained
             identity = json.loads((directory / ".cargo_vcs_info.json").read_text())
-            if identity["git"]["sha1"] != "7e163021e59cca4f8e1e35a7c828b5c6b7915953":
-                raise RuntimeError("FlatBuffers notice source identity changed")
-            notice = Path(__file__).parent / "notices/flatbuffers-25.12.19/LICENSE"
-            if sha256(notice) != "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30":
-                raise RuntimeError("FlatBuffers retained license hash changed")
+            if identity["git"]["sha1"] != commit:
+                raise RuntimeError("Notice source identity changed: " + package["name"])
+            notice = Path(__file__).parent / "notices" / path
+            if sha256(notice) != digest:
+                raise RuntimeError("Retained license hash changed: " + package["name"])
             notices = [notice]
         else:
             notices = [p for p in directory.iterdir() if p.is_file()
@@ -114,7 +130,7 @@ def collect_notices(source: Path, runtime_root: Path, packages: list[dict]) -> t
                               for p in sorted(notices)) + "\n"
         destination = runtime_root / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(content)
+        destination.write_bytes(content.encode("utf-8"))
         files.append({"path": relative, "role": "notice", "sha256": sha256(destination), "executable": False})
         url = package.get("repository") or "https://crates.io/crates/" + package["name"] + "/" + package["version"]
         if url.startswith("http://"):

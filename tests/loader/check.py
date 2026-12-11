@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
-import fcntl
 import json
 import os
 import re
@@ -12,18 +12,23 @@ import stat
 from pathlib import Path
 import platform
 import shutil
-import select
 import subprocess
 import sys
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/consumer"))
 from runtime_host import host_runtime, private_temp_root
 
 sys.path.insert(0, str(ROOT / "tests/api"))
-from support import compile_tests, java_tool, run, sdk
+from support import compile_tests, java_tool, native_executable, run, sdk
 
 MODULE = "io.github.izuloom.korda.mxc"
 MAIN = "acceptance.loader.LoaderProbe"
@@ -68,6 +73,13 @@ def check_readonly(classes, jars, cache):
     # Ordinary users and roots without that capability need no launcher.
     if platform.system() == "Darwin":
         return java(classes, jars, "readonly", "IO_ERROR", cache=cache)
+    if os.name == "nt":
+        sid = next(csv.reader([execute(["whoami", "/user", "/fo", "csv", "/nh"]).stdout.strip()]))[1]
+        execute(["icacls", cache, "/deny", "*" + sid + ":(WD,AD)"])
+        try:
+            return java(classes, jars, "readonly", "IO_ERROR", cache=cache)
+        finally:
+            execute(["icacls", cache, "/remove:d", "*" + sid])
     effective = next(line.split()[1] for line in Path("/proc/self/status").read_text().splitlines()
                      if line.startswith("CapEff:"))
     launcher = ["setpriv", "--bounding-set=-dac_override", "--"] if int(effective, 16) & (1 << 1) else []
@@ -225,6 +237,62 @@ def check(jar, classpath, *, aot=True):
         run_suite(jar, classpath, Path(temporary), aot=aot)
 
 
+def control_lock(descriptor, locked):
+    if os.name == "nt":
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_NBLCK if locked else msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.lockf(descriptor, fcntl.LOCK_EX if locked else fcntl.LOCK_UN)
+
+
+def interrupted_extraction(classes, jars, private, manifest, original, *, windows):
+    cache = private / "interrupted"
+    lock_root = cache / "izuloom/korda-mxc/v1" / manifest["sdkVersion"] / manifest["runtimeId"]
+    if windows:
+        # Create the tree with the loader's own Windows owner DACLs before
+        # holding its verified cross-process lock during a new JVM's load.
+        java(classes, jars, "load", cache=cache)
+    else:
+        current = cache
+        current.mkdir(mode=0o700)
+        for part in lock_root.relative_to(cache).parts:
+            current = current / part
+            current.mkdir(mode=0o700)
+    orphan = lock_root / ".extract-interrupted"
+    orphan.mkdir(mode=0o700)
+    (orphan / "partial").write_bytes(b"incomplete")
+    lockfile = lock_root / (sha(original) + ".lock")
+    descriptor = os.open(lockfile, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        control_lock(descriptor, True)
+        command = [java_tool("java"), "--enable-native-access=ALL-UNNAMED", "-cp",
+                   os.pathsep.join(map(str, [classes, *jars])), "acceptance.loader.LoaderInterrupted"]
+        with subprocess.Popen(command, env=environment(cache), cwd=ROOT, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                reading = pool.submit(process.stdout.readline)
+                try:
+                    handshake = reading.result(timeout=35).strip()
+                except TimeoutError:
+                    process.kill()
+                    reading.result(timeout=10)
+                    _, errors = process.communicate(timeout=10)
+                    raise AssertionError("Timed out waiting for interrupted extraction handshake: " + errors)
+            control_lock(descriptor, False)
+            try:
+                output, errors = process.communicate("released\n", timeout=120)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise
+            if handshake != "INTERRUPTED_BEFORE_NATIVE_LOAD" or process.returncode or "PRELOAD_RETRY_PASSED" not in output:
+                raise AssertionError("Interrupted extraction/retry failed: " + handshake + output + errors)
+        if not orphan.exists():
+            raise AssertionError("Loader deleted another extraction owner's staging directory")
+    finally:
+        os.close(descriptor)
+
+
 def run_suite(jar, classpath, private, *, aot):
     DIRECTORY.mkdir(parents=True, exist_ok=True)
     dependencies = [Path(item) for item in classpath.split(os.pathsep) if Path(item).resolve() != jar.resolve()]
@@ -233,13 +301,13 @@ def run_suite(jar, classpath, private, *, aot):
     compile_tests([PROBE, ROOT / "tests/loader/LoaderDefinitions.java", ROOT / "tests/loader/LoaderInterrupted.java"], classpath, classes)
     runtime, relative = host_runtime()
     macos = runtime == "macos-aarch64"
+    windows = runtime == "windows-x86_64"
     prefix = "META-INF/korda-mxc/" + runtime + "/"
     with zipfile.ZipFile(jar) as archive:
         original = archive.read(prefix + "runtime.json")
         manifest = json.loads(original)
         families = json.loads(archive.read("META-INF/korda-mxc/expected-runtimes.json"))["runtimes"]
-        required = {runtime} if macos else {"linux-x86_64", "linux-aarch64"}
-        if not required.issubset(families):
+        if runtime not in families:
             raise AssertionError("Candidate lacks a required host runtime")
         for target in families:
             raw = archive.read("META-INF/korda-mxc/" + target + "/runtime.json")
@@ -267,6 +335,8 @@ def run_suite(jar, classpath, private, *, aot):
         raise AssertionError("Racing JVMs must publish exactly one verified library")
     if macos:
         java(classes, jars, "failure", "UNSUPPORTED_PLATFORM", cache=cache, properties=["-Dos.version=10.0"])
+    if windows:
+        java(classes, jars, "failure", "UNSUPPORTED_PLATFORM", cache=cache, properties=["-Dos.version=6.3"])
     java(classes, jars, "failure", "NATIVE_ACCESS_DENIED", cache=cache, access=False)
     java(classes, jars, "failure", "UNSUPPORTED_PLATFORM", cache=cache, properties=["-Dos.name=OtherOS"])
     java(classes, jars, "failure", "UNSUPPORTED_PLATFORM", cache=cache, properties=["-Dos.arch=unsupported-cpu"])
@@ -275,38 +345,7 @@ def run_suite(jar, classpath, private, *, aot):
         java(classes, jars, mode, cache=cache)
     java(classes, jars, *map(str, jars), cache=private / "cold-definitions", main="acceptance.loader.LoaderDefinitions")
 
-    interrupted_cache = private / "interrupted"
-    lock_root = interrupted_cache / "izuloom/korda-mxc/v1" / manifest["sdkVersion"] / runtime
-    current = interrupted_cache
-    current.mkdir(mode=0o700)
-    for part in lock_root.relative_to(interrupted_cache).parts:
-        current = current / part
-        current.mkdir(mode=0o700)
-    # An abandoned private staging directory must never be mistaken for a final entry.
-    orphan = lock_root / ".extract-interrupted"
-    orphan.mkdir(mode=0o700)
-    (orphan / "partial.so").write_bytes(b"incomplete")
-    lockfile = lock_root / (sha(original) + ".lock")
-    descriptor = os.open(lockfile, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.lockf(descriptor, fcntl.LOCK_EX)
-        command = [java_tool("java"), "--enable-native-access=ALL-UNNAMED", "-cp",
-                   os.pathsep.join(map(str, [classes, *jars])), "acceptance.loader.LoaderInterrupted"]
-        process = subprocess.Popen(command, env=environment(interrupted_cache), cwd=ROOT,
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        readable, _, _ = select.select([process.stdout], [], [], 35)
-        if not readable:
-            process.kill()
-            _, errors = process.communicate(timeout=10)
-            raise AssertionError("Timed out waiting for interrupted extraction handshake: " + errors)
-        handshake = process.stdout.readline().strip()
-        fcntl.lockf(descriptor, fcntl.LOCK_UN)
-        output, errors = process.communicate("released\n", timeout=120)
-        if handshake != "INTERRUPTED_BEFORE_NATIVE_LOAD" or process.returncode or "PRELOAD_RETRY_PASSED" not in output:
-            raise AssertionError("Interrupted extraction/retry failed: " + handshake + output + errors)
-        if not orphan.exists(): raise AssertionError("Loader deleted another extraction owner's staging directory")
-    finally:
-        os.close(descriptor)
+    interrupted_extraction(classes, jars, private, manifest, original, windows=windows)
 
     mutations = DIRECTORY / "negative-fixtures"
     mutations.mkdir(exist_ok=True)
@@ -343,22 +382,36 @@ def run_suite(jar, classpath, private, *, aot):
     entry = cache / "izuloom/korda-mxc/v1" / manifest["sdkVersion"] / runtime / sha(original)
     library = entry / relative
     original_library = library.read_bytes()
-    library.chmod(0o600); library.write_bytes(modified); library.chmod(0o400)
-    java(classes, jars, "failure", "RUNTIME_MISMATCH", cache=cache)
-    library.chmod(0o600); library.write_bytes(original_library); library.chmod(0o400)
     external = private / "external-bundle"
-    if external.exists(): shutil.rmtree(external)
     shutil.copytree(entry, external)
     java(classes, jars, "external", str(external.resolve()), cache=cache)
-    library.chmod(0o440)
-    java(classes, jars, "failure", "RUNTIME_MISMATCH", cache=cache)
-    library.chmod(0o400)
+    if windows:
+        # Mutate the bytes of an explicitly private test copy and restore its
+        # original ACL before checking the digest rejection.
+        bad_bytes = private / "modified-library"
+        bad_bytes.write_bytes(modified)
+        java(classes, jars, "fixture-write", str(library), str(bad_bytes), cache=cache)
+        java(classes, jars, "failure", "RUNTIME_MISMATCH", cache=cache)
+        bad_bytes.write_bytes(original_library)
+        java(classes, jars, "fixture-write", str(library), str(bad_bytes), cache=cache)
+    else:
+        library.chmod(0o600); library.write_bytes(modified); library.chmod(0o400)
+        java(classes, jars, "failure", "RUNTIME_MISMATCH", cache=cache)
+        library.chmod(0o600); library.write_bytes(original_library); library.chmod(0o440)
+        java(classes, jars, "failure", "RUNTIME_MISMATCH", cache=cache)
+        library.chmod(0o400)
     symlink_cache = private / "symlink-cache"
-    if symlink_cache.is_symlink(): symlink_cache.unlink()
-    symlink_cache.symlink_to(cache, target_is_directory=True)
-    java(classes, jars, "failure", "RUNTIME_MISMATCH", cache=symlink_cache)
-    fixture_cases = [] if macos else ["control", "missing-symbol", "test-export", "wrong-native-version",
-                                     "elf-class", "elf-machine"]
+    if windows:
+        execute(["cmd.exe", "/d", "/c", "mklink", "/J", symlink_cache, cache])
+        try:
+            java(classes, jars, "failure", "RUNTIME_MISMATCH", cache=symlink_cache)
+        finally:
+            symlink_cache.rmdir()
+    else:
+        symlink_cache.symlink_to(cache, target_is_directory=True)
+        java(classes, jars, "failure", "RUNTIME_MISMATCH", cache=symlink_cache)
+    fixture_cases = (["control", "missing-symbol", "test-export", "wrong-native-version",
+                      "elf-class", "elf-machine"] if not (macos or windows) else [])
     for case in fixture_cases:
         isolated_native_failure(jar, dependencies, runtime, original, classes, private, case)
 
@@ -372,7 +425,7 @@ def run_suite(jar, classpath, private, *, aot):
              "-m", "korda.mxc.loader.probe/" + MAIN, "failure", "NATIVE_ACCESS_DENIED"], env=environment(cache))
 
     minimum_space = sum(item.stat().st_size + 4096 for item in entry.rglob("*")) + 1024 * 1024
-    noexec = ({"status": "linux-only"} if macos else
+    noexec = ({"status": "linux-only"} if macos or windows else
               check_noexec(classes, jars, sha(original_library), minimum_space))
     if (noexec["status"] == "blocked" and noexec["category"] == "permission"
             and os.environ.get("MXC_CI_VALIDATION_PROFILE") == "hosted-linux-integration"):
@@ -388,7 +441,7 @@ def run_suite(jar, classpath, private, *, aot):
         image = DIRECTORY / "classpath-loader"
         run([java_tool("native-image"), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g",
              "--enable-native-access=ALL-UNNAMED", "-cp", os.pathsep.join(map(str, [classes, *jars])), MAIN, image])
-        execute([image, "load"], env=environment(private / "aot-cache"))
+        execute([native_executable(image), "load"], env=environment(private / "aot-cache"))
     print(json.dumps({"suite": "loader", "jarSha256": sha(jar.read_bytes()), "runtimeId": runtime,
                       "nativeVersion": "1.1.0", "classpath": True, "jpms": True,
                       "readonly": True, "noexec": noexec["status"] == "passed", "noexecFixture": noexec, "interruptedExtraction": True,

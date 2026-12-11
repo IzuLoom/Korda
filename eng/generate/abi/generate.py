@@ -13,16 +13,36 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "eng/native"))
 from source import canonical_abi, command, source_root, verify_source
+from runtimes import MACOS, WINDOWS, WINDOWS_ONLY_EXPORTS, host_runtime
 
 HERE = Path(__file__).resolve().parent
 PACKAGE = "io.github.izuloom.korda.mxc.internal.ffi.generated"
 TOOLS = json.loads((HERE / "tools.json").read_text())
 ABI = ROOT / "eng/native/native-abi.json"
 ENTRY_COUNTS = {"function": 55, "constant": 23, "repr_c_struct": 5, "opaque_handle": 4, "callback": 1}
+
+
+def runtime_functions(abi: dict, *, windows: bool = False) -> dict:
+    return {entry["id"]: entry for entry in abi["entries"] if entry["kind"] == "function"
+            and (entry["required_in_linux_runtime"] or (windows and entry["id"] in WINDOWS_ONLY_EXPORTS))}
+
+
+def compiler() -> tuple[str, bool]:
+    executable = os.environ.get("CC", "cl" if os.name == "nt" else "cc")
+    return executable, Path(executable).stem.lower() in {"cl", "clang-cl"}
+
+
+def preprocess(header: Path, *, windows: bool = False) -> str:
+    executable, msvc = compiler()
+    flags = ["/nologo", "/EP", "/TC"] if msvc else ["-E", "-P", "-x", "c"]
+    if windows:
+        flags.append("/DMXC_WINDOWS=1" if msvc else "-DMXC_WINDOWS=1")
+    return command([executable, *flags, str(header)])
 
 
 def validate_inventory(abi: dict) -> dict:
@@ -111,11 +131,11 @@ def declarations(header: str) -> dict[str, tuple[str, list[str]]]:
     return result
 
 
-def reconcile(header: str, preprocessed: str, abi: dict) -> None:
+def reconcile(header: str, preprocessed: str, abi: dict, *, windows: bool = False) -> None:
     callback = validate_inventory(abi)
     all_functions = {e["id"]: e for e in abi["entries"] if e["kind"] == "function"}
-    linux = {name: e for name, e in all_functions.items() if e["required_in_linux_runtime"]}
-    for text, expected in ((header, all_functions), (preprocessed, linux)):
+    runtime = runtime_functions(abi, windows=windows)
+    for text, expected in ((header, all_functions), (preprocessed, runtime)):
         actual = declarations(text)
         if set(actual) != set(expected):
             raise ValueError(f"C export drift: missing={sorted(set(expected)-set(actual))}, extra={sorted(set(actual)-set(expected))}")
@@ -145,11 +165,11 @@ def reconcile(header: str, preprocessed: str, abi: dict) -> None:
         expected = [(f["name"], type_key(c_type(f["rust_type"]))) for f in entry["lp64_layout"]["fields"]]
         if fields != expected:
             raise ValueError("C structure field/order/width drift: " + name)
-    linux_clean = without_comments(preprocessed)
-    opaque = set(re.findall(r"typedef\s+struct\s+(Mxc\w+)\s+\1\s*;", linux_clean))
+    runtime_clean = without_comments(preprocessed)
+    opaque = set(re.findall(r"typedef\s+struct\s+(Mxc\w+)\s+\1\s*;", runtime_clean))
     if opaque != {e["id"] for e in abi["entries"] if e["kind"] == "opaque_handle"}:
-        raise ValueError("Linux opaque handle declarations drifted")
-    callbacks = re.findall(r"typedef\s+(\w+)\s*\(\*(Mxc\w+)\)\s*\(([^;]*)\)\s*;", linux_clean)
+        raise ValueError("Runtime opaque handle declarations drifted")
+    callbacks = re.findall(r"typedef\s+(\w+)\s*\(\*(Mxc\w+)\)\s*\(([^;]*)\)\s*;", runtime_clean)
     if len(callbacks) != 1 or callbacks[0][1] != callback["id"]:
         raise ValueError("Unknown or missing callback declaration")
     callback_types = [type_key(re.sub(r"[A-Za-z_]\w*\s*$", "", v)) for v in callbacks[0][2].split(",")]
@@ -190,8 +210,25 @@ def normalize(sources: dict[str, str], abi: dict) -> dict[str, str]:
     tracing = '    static final boolean TRACE_DOWNCALLS = Boolean.getBoolean("jextract.trace.downcalls");'
     if shared.count(tracing) != 1:
         raise ValueError("jextract tracing shape drifted")
+    # MXC declares fixed-width integers and pointer-sized values. On these
+    # targets a 64-bit carrier is always represented by C long long. jextract
+    # may spell the same layout C long on LP64. Avoid initializing an LP64
+    # cast on Windows or an LLP64 cast on POSIX, including with the all JAR.
+    c_long = re.compile(
+        r'^    public static final ValueLayout\.Of(Long|Int) C_LONG = \(ValueLayout\.Of\1\) '
+        r'Linker\.nativeLinker\(\)\.canonicalLayouts\(\)\.get\("long"\);\n', re.M)
+    c_long_match = c_long.search(shared)
+    if not c_long_match:
+        raise ValueError("jextract C long layout declaration drifted")
+    portable_long = "C_INT" if c_long_match.group(1) == "Int" else "C_LONG_LONG"
+    shared = c_long.sub("", shared)
+    shared = re.sub(r"^    public static final ValueLayout\.OfDouble C_LONG_DOUBLE = [^;]+;\n",
+                    "", shared, flags=re.M)
     output["MxcAbi$shared.java"] = shared.replace(tracing, "    static final boolean TRACE_DOWNCALLS = false;")
     for name, source in output.items():
+        source = re.sub(r"\bC_LONG\b", portable_long, source)
+        if re.search(r"\bC_LONG_DOUBLE\b", source):
+            raise ValueError("Unreviewed long double ABI declaration: " + name)
         private, count = re.subn(r"^public ((?:final )?class \S+)",
                                 '@SuppressWarnings("restricted")\n\\1', source, flags=re.M)
         if count != 1:
@@ -202,29 +239,20 @@ def normalize(sources: dict[str, str], abi: dict) -> dict[str, str]:
 
 def jextract_command(installation: Path) -> list[str]:
     """Select the pinned extractor for the actual build host."""
-    if platform.system() == "Darwin" and platform.machine() == "arm64":
+    runtime = host_runtime()
+    if runtime in {MACOS, "linux-x86_64"}:
         return [str(installation / "bin/jextract")]
-    if platform.system() != "Linux":
-        raise RuntimeError("The pinned jextract archive requires a Linux build host")
-    if platform.machine() == "x86_64":
-        return [str(installation / "bin/jextract")]
-    if platform.machine() == "aarch64":
-        emulator = shutil.which("qemu-x86_64")
-        if emulator is None:
-            raise RuntimeError("AArch64 ABI generation requires the normal qemu-user build tool and x86_64 GNU runtime libraries")
-        # This emulates only a source generator. CPU-specific native/Java test
-        # acceptance still executes on the actual matching host architecture.
-        return [emulator, "-L", "/", "-cpu", "max", str(installation / "runtime/bin/java"),
-                "-Xint", "-Xmx512m", "-XX:ActiveProcessorCount=2", "-m",
+    if runtime == WINDOWS:
+        return [str(installation / "runtime/bin/java.exe"), "-m",
                 "org.openjdk.jextract/org.openjdk.jextract.JextractTool"]
-    raise RuntimeError("Unsupported jextract build CPU: " + platform.machine())
+    raise RuntimeError("Unsupported jextract build host: " + platform.system() + " " + platform.machine())
 
 
 def foreign_type(rust: str) -> str:
     if rust.startswith("*") or rust == "MxcTelemetryConsentPresenter":
         return "void*"
     values = {"void": "void", "i32": "int", "u32": "int", "u16": "short",
-              "usize": "size_t", "isize": "long"}
+              "usize": "size_t", "isize": "long long"}
     if rust not in values:
         raise ValueError("Unreviewed foreign metadata type: " + rust)
     return values[rust]
@@ -234,22 +262,51 @@ def descriptors(abi: dict) -> dict:
     callback = validate_inventory(abi)["signature"]
     functions = {}
     unique = {}
-    for entry in abi["entries"]:
-        if entry["kind"] != "function" or not entry["required_in_linux_runtime"]:
-            continue
+    for entry in runtime_functions(abi, windows=True).values():
         descriptor = {"returnType": foreign_type(entry["return_rust_type"]),
                       "parameterTypes": [foreign_type(p["rust_type"]) for p in entry["parameters"]]}
         functions[entry["id"]] = descriptor
         unique[json.dumps(descriptor, sort_keys=True)] = descriptor
-    if len(functions) != 48 or len(unique) != 15:
-        raise ValueError("Reviewed 48-function/15-descriptor native baseline drifted")
+    if len(functions) != 50 or len(unique) != 15:
+        raise ValueError("Reviewed 50-function/15-descriptor native baseline drifted")
     posix = json.loads((HERE / "posix-signatures.json").read_text())
-    for descriptor in posix.values():
+    windows = json.loads((HERE / "windows-signatures.json").read_text())
+    for descriptor in [*posix.values(), *windows.values()]:
         unique[json.dumps(descriptor, sort_keys=True)] = descriptor
-    return {"functions": functions, "posix": posix,
+    return {"functions": functions, "posix": posix, "windows": windows,
             "consentCallback": {"returnType": foreign_type(callback["return_rust_type"]),
                                 "parameterTypes": [foreign_type(parameter["rust_type"]) for parameter in callback["parameters"]]},
             "foreign": {"downcalls": [unique[key] for key in sorted(unique)]}}
+
+
+def extract_java(extractor: list[str], options: list[str], header: Path, raw: Path, runtime: str) -> None:
+    if runtime != WINDOWS:
+        if raw.exists():
+            shutil.rmtree(raw)
+        command([*extractor, "--output", str(raw), *options, str(header)])
+        return
+
+    # jextract creates a temporary precompiled header while libclang reparses
+    # macros. After a Windows reparse crash, start one fresh process with its
+    # own temporary state and publish only a completed extraction.
+    crash = {"libclang: crash detected during reparsing",
+             "fatal: Unexpected exception java.lang.IllegalStateException: Re-parsing failed: Crashed occurred"}
+    for attempt in range(2):
+        with tempfile.TemporaryDirectory(prefix=".jextract-", dir=raw.parent) as temporary:
+            staged = Path(temporary) / "raw"
+            environment = dict(os.environ, TEMP=temporary, TMP=temporary, TMPDIR=temporary)
+            launcher = [extractor[0], "-Djava.io.tmpdir=" + temporary, *extractor[1:]]
+            try:
+                command([*launcher, "--output", str(staged), *options, str(header)], env=environment)
+            except RuntimeError as error:
+                if attempt or not crash.issubset(str(error).splitlines()):
+                    raise
+                print("Windows libclang macro reparse crashed. Retrying jextract once in a fresh process.", file=sys.stderr)
+                continue
+            if raw.exists():
+                shutil.rmtree(raw)
+            staged.replace(raw)
+            return
 
 
 def generate(source: Path, output: Path, native_output: Path) -> dict:
@@ -260,7 +317,8 @@ def generate(source: Path, output: Path, native_output: Path) -> dict:
     jextract = os.environ.get("JEXTRACT", "jextract")
     if command([cbindgen, "--version"]).strip() != "cbindgen " + TOOLS["cbindgen"]:
         raise RuntimeError("cbindgen version does not match its fixed pin")
-    extractor_pin = TOOLS["jextract"]["macos-aarch64"] if platform.system() == "Darwin" else TOOLS["jextract"]
+    runtime = host_runtime()
+    extractor_pin = TOOLS["jextract"].get(runtime, TOOLS["jextract"])
     archive = os.environ.get("JEXTRACT_ARCHIVE")
     if not archive or hashlib.sha256(Path(archive).read_bytes()).hexdigest() != extractor_pin["sha256"]:
         raise RuntimeError("Set JEXTRACT_ARCHIVE to the SHA-256 verified official pinned distribution")
@@ -284,15 +342,17 @@ def generate(source: Path, output: Path, native_output: Path) -> dict:
     header = native_output / "mxc.h"
     command([cbindgen, "--config", str(HERE / "cbindgen.toml"), "--crate", "mxc_ffi",
              "--only-target-dependencies", "--output", str(header), str(source / "src/ffi/mxc_ffi")])
-    preprocessed = command([os.environ.get("CC", "cc"), "-E", "-P", str(header)])
-    reconcile(header.read_text(), preprocessed, abi)
+    preprocessed = preprocess(header, windows=runtime == WINDOWS)
+    reconcile(header.read_text(encoding="utf-8"), preprocessed, abi, windows=runtime == WINDOWS)
     raw = native_output / "jextract-raw"
-    if raw.exists():
-        shutil.rmtree(raw)
-    args = [*extractor, "--output", str(raw), "--target-package", PACKAGE, "--header-class-name", "MxcAbi"]
+    # The portable classes expose the union of reviewed declarations. Windows
+    # probes are only looked up by the runtime on Windows.
+    options = ["--target-package", PACKAGE, "--header-class-name", "MxcAbi",
+               "--define-macro", "MXC_WINDOWS=1"]
+    functions = runtime_functions(abi, windows=True)
     for entry in abi["entries"]:
         option = None
-        if entry["kind"] == "function" and entry["required_in_linux_runtime"]:
+        if entry["id"] in functions:
             option = "--include-function"
         elif entry["kind"] == "repr_c_struct":
             option = "--include-struct"
@@ -301,16 +361,16 @@ def generate(source: Path, output: Path, native_output: Path) -> dict:
         elif entry["kind"] == "callback":
             option = "--include-typedef"
         if option:
-            args.extend([option, entry["id"]])
-    command(args + [str(header)])
-    raw_sources = {p.name: p.read_text() for p in (raw / PACKAGE.replace(".", "/")).glob("*.java")}
+            options.extend([option, entry["id"]])
+    extract_java(extractor, options, header, raw, runtime)
+    raw_sources = {p.name: p.read_text(encoding="utf-8") for p in (raw / PACKAGE.replace(".", "/")).glob("*.java")}
     normalized = normalize(raw_sources, abi)
     destination = output / PACKAGE.replace(".", "/")
     destination.mkdir(parents=True, exist_ok=True)
     for obsolete in destination.glob("*.java"):
         obsolete.unlink()
     for name, text in normalized.items():
-        (destination / name).write_text(text)
+        (destination / name).write_text(text, encoding="utf-8")
     inventory = descriptors(abi)
     inventory.update({"abiManifestSha256": fingerprint, "provenance": provenance,
                       "headerSha256": hashlib.sha256(header.read_bytes()).hexdigest(),

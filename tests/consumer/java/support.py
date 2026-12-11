@@ -17,6 +17,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
+from eng.build.commands import java_tool, maven_options, maven_wrapper
 from eng.package.candidate_identity import verify_candidate
 
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
@@ -31,21 +32,17 @@ def run(arguments, *, cwd=None, capture=False, check=True, env=None, timeout=Non
     print("+ " + shlex.join(map(str, arguments)), flush=True)
     result = subprocess.run(list(map(str, arguments)), cwd=cwd or ROOT, env=env,
                             text=True, stdout=subprocess.PIPE if capture else None,
-                            stderr=subprocess.STDOUT if capture else None, check=check, timeout=timeout)
+                            stderr=subprocess.STDOUT if capture else None, timeout=timeout)
+    if check and result.returncode:
+        if result.stdout:
+            print(result.stdout, file=sys.stderr, end="")
+        result.check_returncode()
     return result.stdout if capture and check else result
 
 
-def java_tool(name):
-    home = os.environ.get("JAVA_HOME")
-    result = Path(home) / "bin" / name if home else shutil.which(name)
-    if not result or not Path(result).is_file():
-        raise RuntimeError("Required Java 25 tool unavailable: " + name)
-    return str(result)
-
-
 def maven(project, repository, *arguments, capture=False):
-    return run([ROOT / "mvnw", "-B", "-ntp",
-                *shlex.split(os.environ.get("MXC_MAVEN_ARGS", "")),
+    return run([maven_wrapper(ROOT), "-B", "-ntp",
+                *maven_options(),
                 "-Dmaven.repo.local=" + str(repository), "-f", project / "pom.xml", *arguments],
                cwd=project, capture=capture)
 
@@ -142,22 +139,38 @@ def assert_single_dependency(pom, version):
         raise AssertionError("Consumer must not choose a native classifier or product BOM")
 
 
-def install(candidate, project, repository):
+def installed_jar(repository, candidate):
+    return repository / "io/github/izuloom/korda/mxc" / candidate.version / ("mxc-" + candidate.version + ".jar")
+
+
+def install(candidate, project, repository, *, attachments=False):
     if any(repository.glob("io/github/izuloom/korda/**")):
         raise AssertionError("Isolated product repository was not initially empty")
+    classifiers = {}
+    if attachments:
+        classifiers = {name: candidate.jar.with_name(candidate.jar.stem + "-" + name + ".jar")
+                       for name in ("sources", "javadoc")}
+        for path in classifiers.values():
+            if not path.is_file():
+                raise FileNotFoundError(path)
     maven(project, repository, "org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file",
-          "-Dfile=" + str(candidate.jar), "-DpomFile=" + str(candidate.pom), "-DgeneratePom=false")
-    installed = repository / "io/github/izuloom/korda/mxc" / candidate.version / ("mxc-" + candidate.version + ".jar")
-    if digest(installed) != candidate.sha256:
-        raise AssertionError("Installed product JAR bytes changed")
+          "-Dfile=" + str(candidate.jar), "-DpomFile=" + str(candidate.pom), "-DgeneratePom=false",
+          *(f"-D{name}={path}" for name, path in classifiers.items()))
+    installed = installed_jar(repository, candidate)
+    if digest(installed) != candidate.sha256 or digest(installed.with_suffix(".pom")) != digest(candidate.pom):
+        raise AssertionError("Installed product JAR or POM bytes changed")
+    for name, path in classifiers.items():
+        local = installed.with_name(installed.stem + "-" + name + ".jar")
+        if digest(local) != digest(path):
+            raise AssertionError("Installed attachment bytes changed: " + name)
 
 
 def resolve(project, repository, candidate):
     output = project / "dependency-classpath.txt"
     maven(project, repository, DEPENDENCY_GOAL, "-Dmdep.outputFile=" + str(output), "-DincludeScope=compile")
     paths = [Path(path) for path in output.read_text().strip().split(os.pathsep)]
-    products = [path for path in paths if "/io/github/izuloom/korda/" in str(path)]
-    if len(products) != 1 or digest(products[0]) != candidate.sha256:
+    products = [path for path in paths if path.is_relative_to(repository / "io/github/izuloom/korda")]
+    if products != [installed_jar(repository, candidate)] or digest(products[0]) != candidate.sha256:
         raise AssertionError("Consumer resolved a different or multiple Korda artifacts")
     if any("korda-reactor" in str(path) or not path.is_relative_to(repository) for path in paths):
         raise AssertionError("Consumer resolved outside its isolated repository")

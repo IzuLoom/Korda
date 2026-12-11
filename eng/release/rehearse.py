@@ -23,10 +23,15 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from eng.build.commands import maven_options
+
 sys.path.insert(0, str(ROOT / "eng/ci"))
 from check_release_pom import check as check_pom, materialize
 from product_release import SUFFIXES, artifacts, collect, sha256
 from products import MAVEN, STABLE_VERSION, load_products
+sys.path.insert(0, str(ROOT / "eng/native"))
+from runtimes import LINUX, host_runtime, library_name
 
 CHECKSUMS = {".md5": "md5", ".sha1": "sha1", ".sha256": "sha256", ".sha512": "sha512"}
 
@@ -99,12 +104,11 @@ def bundle_negatives(bundle, repository, files, directory):
 def native_environment(environment, runtime):
     result = dict(environment)
     overrides = json.loads(os.environ.get("MXC_RELEASE_NATIVE_ENV", "{}"))
-    if not isinstance(overrides, dict) or set(overrides) - {"linux-x86_64", "linux-aarch64"}:
-        raise ValueError("Native environment overrides must identify the two fixed runtime targets")
+    if not isinstance(overrides, dict) or set(overrides) - {LINUX}:
+        raise ValueError("Native environment overrides must identify the Linux x86_64 runtime")
     values = overrides.get(runtime, {})
     allowed = {"PKG_CONFIG_ALLOW_CROSS", "PKG_CONFIG_SYSROOT_DIR", "PKG_CONFIG_LIBDIR",
-               "CC_x86_64_unknown_linux_gnu", "CC_aarch64_unknown_linux_gnu",
-               "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER", "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER"}
+               "CC_x86_64_unknown_linux_gnu", "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"}
     if not isinstance(values, dict) or set(values) - allowed or any(not isinstance(value, str) for value in values.values()):
         raise ValueError("Only reviewed target compiler/pkg-config locations can be supplied for native construction")
     result.update(values)
@@ -136,7 +140,9 @@ def prepare_checkout(source, version, output):
     model = ET.parse(checkout / "modules/mxc/pom.xml").getroot()
     if model.findtext(MAVEN + "version") != "0-SNAPSHOT":
         raise ValueError("Candidate construction must begin with committed development POMs")
-    run([checkout / "scripts/ci/set-release-version.sh", "mxc", version], cwd=checkout)
+    stamp = ([sys.executable, checkout / "scripts/ci/check_release_pom.py"] if os.name == "nt"
+             else [checkout / "scripts/ci/set-release-version.sh"])
+    run([*stamp, "mxc", version], cwd=checkout)
     marker.write_text(json.dumps(identity, sort_keys=True, indent=2) + "\n")
     check_pom(ET.parse(checkout / "modules/mxc/pom.xml").getroot(), "mxc", version)
     if (checkout / "modules/mxc/pom.xml").read_bytes() != expected_pom:
@@ -150,10 +156,12 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--output", type=Path, help="Empty output directory; otherwise allocate a fresh rehearsal directory")
     parser.add_argument("--x86-64-target-dir", type=Path)
-    parser.add_argument("--aarch64-target-dir", type=Path)
     parser.add_argument("--consumer", action="store_true", help="Execute cold-repository classpath/JPMS JVM/AOT consumers after assembly")
     arguments = parser.parse_args()
     try:
+        if host_runtime() != LINUX:
+            print("BLOCKED local rehearsal: Linux x86_64 execution host required", file=sys.stderr)
+            return 2
         source_value = os.environ.get("MXC_SOURCE_DIR") or os.environ.get("MXC_UPSTREAM_SOURCE")
         tool_value = os.environ.get("MXC_CYCLONEDX_SOURCE")
         if not source_value or not Path(source_value).is_dir() or not tool_value or not Path(tool_value).is_dir():
@@ -173,13 +181,14 @@ def main():
         environment["MXC_CYCLONEDX_SOURCE"] = str(Path(tool_value).resolve())
         native_root = checkout / "modules/mxc/target/native-runtime"
         environment["MXC_NATIVE_ROOT"] = str(native_root)
-        for runtime, target in (("linux-x86_64", arguments.x86_64_target_dir), ("linux-aarch64", arguments.aarch64_target_dir)):
-            command = [sys.executable, checkout / "eng/native/build.py", "--source", source,
-                       "--runtime-id", runtime, "--output-root", native_root]
-            if target:
-                command.extend(["--target-dir", target.resolve()])
-            run(command, cwd=checkout, environment=native_environment(environment, runtime))
-        run([sys.executable, checkout / "eng/package/build.py"], cwd=checkout, environment=environment)
+        native_env = native_environment(environment, LINUX)
+        command = [sys.executable, checkout / "eng/native/build.py", "--source", source,
+                   "--runtime-id", LINUX, "--output-root", native_root]
+        if arguments.x86_64_target_dir:
+            command.extend(["--target-dir", arguments.x86_64_target_dir.resolve()])
+        run(command, cwd=checkout, environment=native_env)
+        run([sys.executable, checkout / "eng/package/build.py", "--runtime-set", "linux"],
+            cwd=checkout, environment=environment)
         with working_directory(checkout):
             packages = load_products()["mxc"]["packages"]
             if packages != ["mxc"]:
@@ -188,12 +197,10 @@ def main():
             expected = {path: sha256(path) for path in files.values()}
             repository = output / "repository"
             collect(files, repository)
-        for runtime in ("linux-x86_64", "linux-aarch64"):
-            command = [sys.executable, checkout / "eng/native/sbom.py", "--source", source, "--runtime-id", runtime]
-            if environment.get("MXC_CYCLONEDX_TARGET_DIR"):
-                command.extend(["--tool-target-dir", environment["MXC_CYCLONEDX_TARGET_DIR"]])
-            run(command,
-                cwd=checkout, environment=native_environment(environment, runtime))
+        command = [sys.executable, checkout / "eng/native/sbom.py", "--source", source, "--runtime-id", LINUX]
+        if environment.get("MXC_CYCLONEDX_TARGET_DIR"):
+            command.extend(["--tool-target-dir", environment["MXC_CYCLONEDX_TARGET_DIR"]])
+        run(command, cwd=checkout, environment=native_env)
         run([sys.executable, checkout / "eng/package/maven_sbom.py"], cwd=checkout, environment=environment)
         jar = repository / next(path for path in files if path.name == "mxc-" + arguments.version + ".jar")
         environment.update(MXC_CANDIDATE_JAR=str(jar), MXC_CANDIDATE_POM=str(jar.with_suffix(".pom")),
@@ -205,7 +212,7 @@ def main():
         # Standard archive goals bind the main and both attachments to MavenProject.
         # Register already generated sources, but run no compiler, generator or clean
         # goal. Every archive must remain byte-identical to the inspected candidate.
-        run([checkout / "mvnw", "-B", "-ntp", *shlex.split(environment.get("MXC_MAVEN_ARGS", "")),
+        run([checkout / "mvnw", "-B", "-ntp", *maven_options(environment),
              "-f", checkout / "modules/mxc/pom.xml", "-Prelease",
              "org.codehaus.mojo:build-helper-maven-plugin:3.6.1:add-source@generated-sdk-sources",
              "org.apache.maven.plugins:maven-jar-plugin:3.5.1:jar",
@@ -223,7 +230,7 @@ def main():
         validate_unsigned_bundle(bundle, repository, files)
         negatives = bundle_negatives(bundle, repository, files, output)
         sidecars = {}
-        for name in ("maven-product", "native-linux-x86_64", "native-linux-aarch64"):
+        for name in ("maven-product", "native-" + LINUX):
             path = checkout / "target/release/sbom" / (name + ".cdx.json")
             value = json.loads(path.read_text())
             if value.get("specVersion") != "1.6":
@@ -233,19 +240,17 @@ def main():
                 runtime = name.removeprefix("native-")
                 manifest = json.loads((native_root / runtime / "runtime.json").read_text())
                 sidecars[name].update(runtimeId=runtime, targetTriple=manifest["targetTriple"],
-                                     nativeSha256=sha256(native_root / runtime / "native/libmxc_ffi.so"))
+                                     nativeSha256=sha256(native_root / runtime / "native" / library_name(runtime)))
             else:
                 sidecars[name]["mainJarSha256"] = sha256(jar)
         consumer_receipt = None
         if arguments.consumer:
             host_directory = output / "consumer-evidence"
-            cpu = os.uname().machine.lower()
-            runtime = "linux-" + {"amd64": "x86_64", "arm64": "aarch64"}.get(cpu, cpu)
-            host_file = host_directory / (runtime + ".json")
+            host_file = host_directory / (LINUX + ".json")
             host_file.unlink(missing_ok=True)
             environment["MXC_PACKAGING_HOST_EVIDENCE"] = str(host_directory)
             run([sys.executable, checkout / "tests/consumer/package/check.py"], cwd=checkout, environment=environment)
-            consumer_receipt = {"runtimeId": runtime, "sha256": sha256(host_file)}
+            consumer_receipt = {"runtimeId": LINUX, "sha256": sha256(host_file)}
         result = {**identity, "product": "io.github.izuloom.korda:mxc", "mainJarSha256": sha256(jar),
                   "files": {path.as_posix(): {"sha256": sha256(repository / path), "bytes": (repository / path).stat().st_size} for path in files},
                   "sboms": sidecars, "bundle": str(bundle), "bundleSha256": sha256(bundle),

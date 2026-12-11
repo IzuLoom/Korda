@@ -8,11 +8,10 @@ python3 eng/ci/run.py --check mxc-linux-tests
 
 `MXC_CANDIDATE_JAR` selects the reviewed main JAR. `MXC_CANDIDATE_SHA256`
 pins the digest used by the local consumers. The driver verifies
-both embedded resource families, executes the selected family only, and records
+each bundled resource inventory and executes the Linux x86_64 library. It records
 the actual kernel, CPU, libc, OpenSSL, tools, namespace limits and process security
-state. One matching Linux host supplies the current integration evidence.
-Promotion requires a matching runtime execution on each supported CPU using
-the same main JAR.
+state. Full publication qualification uses the same combined main JAR across the
+matching Linux, macOS and Windows hosts.
 
 The JVM corpus uses the product's JUnit 6.1.3 test dependencies and standard
 Platform launcher. The image entry point executes the same assertions without

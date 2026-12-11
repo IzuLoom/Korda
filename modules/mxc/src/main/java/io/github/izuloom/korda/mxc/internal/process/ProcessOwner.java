@@ -124,12 +124,14 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
                 }
             }
             sandbox = launch.invoke(arena);
+            long startedNanos = System.nanoTime();
             MemorySegment output = arena.allocate(ValueLayout.ADDRESS);
             MemorySegment exit = arena.allocate(ValueLayout.JAVA_INT);
             MemorySegment running = arena.allocate(ValueLayout.JAVA_INT);
             MemorySegment timedOut = arena.allocate(ValueLayout.JAVA_INT);
-            long[] descriptors = {-1, -1, -1};
-            MemorySegment stdio = arena.allocate(NativeGateway.layout("MxcNativeStdio")).fill((byte) 0xff);
+            long absentDescriptor = IoEngine.absentDescriptor();
+            long[] descriptors = {absentDescriptor, absentDescriptor, absentDescriptor};
+            MemorySegment stdio = arena.allocate(NativeGateway.layout("MxcNativeStdio")).fill((byte) absentDescriptor);
             // Start a waiting IO owner before transfer; every later partial output goes to that owner.
             IoEngine created = IoEngine.pending(options, launch.inherited(), this::ioFailure);
             created.start();
@@ -156,6 +158,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             if (!start.succeed((P) this)) request(TerminationReason.CANCELLED, true);
             TerminationReason issued = null;
             for (;;) {
+                long remaining = launch.pollingTimeoutNanos() - (System.nanoTime() - startedNanos);
                 boolean hasExited = pollNative(sandbox, exit, running, timedOut);
                 if (hasExited) {
                     created.terminalObserved();
@@ -180,7 +183,17 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
                     issued = reason;
                 }
                 dispatchResize(sandbox);
-                LockSupport.parkNanos(20_000_000);
+                long pause = 20_000_000;
+                if (issued == null && launch.pollingTimeoutNanos() > 0) {
+                    // An expired budget still needs a native completion check before we request timeout.
+                    if (remaining <= 0) {
+                        NativeErrorReader.check(sandbox.call(NativeGateway::mxc_sandbox_kill_for_timeout));
+                        issued = TerminationReason.EXECUTION_TIMEOUT;
+                    } else {
+                        pause = Math.min(pause, remaining);
+                    }
+                }
+                LockSupport.parkNanos(pause);
             }
         } catch (Throwable failure) {
             if (NativeCleanup.unconfirmed(failure)) retainedRelease = failure;

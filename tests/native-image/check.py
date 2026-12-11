@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
@@ -16,10 +17,11 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/consumer"))
-from runtime_host import host_runtime, private_temp_root
+from runtime_host import host_runtime, private_temp_root, windows_consent, windows_process_container
 
 sys.path.insert(0, str(ROOT / "tests/api"))
 from support import compile_tests, java_tool, run, sdk
+from eng.build.commands import native_executable
 
 MODULE = "io.github.izuloom.korda.mxc"
 MAIN = "acceptance.aot.AotProbe"
@@ -62,7 +64,7 @@ def metadata(jar, inventory):
                     **inventory["consentCallback"]}
         if (required != actual or len(actual) != len(config["foreign"]["downcalls"])
                 or config["foreign"]["directUpcalls"] != [callback]):
-            raise AssertionError("Finite MXC/POSIX options or the consent trampoline are missing")
+            raise AssertionError("Finite MXC and host I/O options or the consent trampoline are missing")
         dynamic = []
         totals = {}
         for runtime in json.loads(archive.read("META-INF/korda-mxc/expected-runtimes.json"))["runtimes"]:
@@ -81,22 +83,23 @@ def invoke(command, environment, *, expected_success=True):
     return completed
 
 
-def check_resources(jar, classpath):
-    DIRECTORY.mkdir(parents=True, exist_ok=True)
+def check_resources(jar, classpath, *, directory=DIRECTORY):
+    directory.mkdir(parents=True, exist_ok=True)
     inventory = reviewed_inventory()
     config, dynamic, totals = metadata(jar, inventory)
     original_digest = sha(jar.read_bytes())
     dependencies = [item for item in classpath.split(os.pathsep) if Path(item).resolve() != jar.resolve()]
     sources = [ROOT / "tests/native-image/AotProbe.java",
                ROOT / "tests/consumer/java/src/main/java/consumer/RuntimeSmoke.java"]
-    cp_classes, modules = DIRECTORY / "classpath", DIRECTORY / "module"
+    cp_classes, modules = directory / "classpath", directory / "module"
     compile_tests([*sources, ROOT / "tests/native-image/AbiFamilies.java"], classpath, cp_classes)
     run([java_tool("javac"), "--release", "25", "-Xlint:all", "-Werror", "--module-path", classpath,
          "-d", modules, ROOT / "tests/native-image/module-info.java", *sources])
-    with tempfile.TemporaryDirectory(prefix=".korda-aot-", dir=private_temp_root()) as directory:
+    with (tempfile.TemporaryDirectory(prefix="images-", dir=directory) as work,
+          tempfile.TemporaryDirectory(prefix=".korda-aot-", dir=private_temp_root()) as caches):
         evidence = build_images(jar, classpath, dependencies, cp_classes, modules,
-                                config, dynamic, totals, original_digest, Path(directory), inventory)
-    (DIRECTORY / "resource-evidence.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
+                                config, dynamic, totals, original_digest, Path(work), Path(caches), inventory)
+    (directory / "resource-evidence.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
     print(json.dumps(evidence, sort_keys=True))
     return evidence
 
@@ -126,16 +129,22 @@ def loaded_runtime(jar, cache, stdout):
         actual = hashlib.file_digest(source, "sha256").hexdigest()
     if actual != packaged:
         raise AssertionError("Actually loaded Native Image library differs from the candidate JAR")
-    return {"runtimeId": runtime, "relativePath": relative, "librarySha256": actual}
+    observation = {"runtimeId": runtime, "relativePath": relative, "librarySha256": actual}
+    if runtime == "windows-x86_64":
+        observation["processContainer"] = windows_process_container(stdout)
+        observation["telemetryCallback"] = windows_consent(stdout)
+    return observation
 
 
-def build_images(jar, classpath, dependencies, cp_classes, modules, config, dynamic, totals, original_digest, work, inventory):
-    sizes = {}
-    loaded = {}
+def build_images(jar, classpath, dependencies, cp_classes, modules, config, dynamic, totals, original_digest,
+                 work, caches, inventory):
     native = [java_tool("native-image"), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g"]
-    for mode in ("classpath", "jpms"):
+    hashes = work / "resource-hashes.txt"
+    hashes.write_text("\n".join(dynamic) + "\n", encoding="utf-8", newline="\n")
+
+    def build_consumer(mode):
         image = work / (mode + "-consumer")
-        build_cache = work / (mode + "-build-cache")
+        build_cache = caches / (mode + "-build-cache")
         environment = dict(os.environ, XDG_CACHE_HOME=str(build_cache))
         if mode == "classpath":
             arguments = ["--enable-native-access=ALL-UNNAMED", "-cp", os.pathsep.join([str(cp_classes), classpath]), MAIN, str(image)]
@@ -147,31 +156,63 @@ def build_images(jar, classpath, dependencies, cp_classes, modules, config, dyna
         subprocess.run(run_command, cwd=ROOT, env=environment, check=True)
         if (build_cache / "izuloom").exists():
             raise AssertionError("SDK runtime extraction occurred during Native Image construction")
-        cache = work / (mode + "-runtime-cache")
+        cache = caches / (mode + "-runtime-cache")
         if cache.exists():
             raise AssertionError("Native Image validation requires a fresh runtime cache")
-        execution = invoke([image, "load", *dynamic], dict(os.environ, XDG_CACHE_HOME=str(cache)))
-        loaded[mode] = loaded_runtime(jar, cache, execution.stdout)
+        executable = native_executable(image)
+        execution = invoke([executable, "load", hashes], dict(os.environ, XDG_CACHE_HOME=str(cache)))
+        runtime = loaded_runtime(jar, cache, execution.stdout)
         if "DYNAMIC_RESOURCE_HASHES_PASSED" not in execution.stdout:
             raise AssertionError("Native executable did not run resource-backed SDK calls")
-        sizes[mode] = image.stat().st_size
         print(execution.stdout, end="")
+        return mode, executable.stat().st_size, runtime
 
-    # The independent application above uses the public API only. This separately
-    # labelled internal probe calls every reviewed MXC descriptor on the real library.
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        consumers = [workers.submit(build_consumer, mode) for mode in ("classpath", "jpms")]
+        abi = workers.submit(check_abi_families, native, classpath, cp_classes, work, caches, inventory)
+        named_resource_negative = workers.submit(check_missing_registration, native, jar, modules,
+                                                 dependencies, config, dynamic, work)
+        checks = [*consumers, abi, named_resource_negative]
+        failures = [failure for check in checks if (failure := check.exception()) is not None]
+        if failures:
+            raise ExceptionGroup("Native Image probes failed", failures)
+
+    sizes = {}
+    loaded = {}
+    for consumer in consumers:
+        mode, size, runtime = consumer.result()
+        sizes[mode] = size
+        loaded[mode] = runtime
+    if sha(jar.read_bytes()) != original_digest:
+        raise AssertionError("Candidate JAR changed during acceptance")
+    return {"jarSha256": original_digest, "resourcesPerMode": len(dynamic) // 2,
+            "resourceBytesByRuntime": totals, "executableBytes": sizes, "loadedRuntimeByMode": loaded,
+            "classpath": "real-sdk-passed", "jpms": "real-sdk-passed",
+            "executedMxcDescriptorFamilies": abi.result(),
+            "missingNamedRegistration": "compiled-then-runtime-lookup-failed"}
+
+
+def check_abi_families(native, classpath, cp_classes, work, caches, inventory):
+    # This internal probe calls every reviewed MXC descriptor on the real library.
     abi_image = work / "abi-families"
     subprocess.run([*native, "--enable-native-access=ALL-UNNAMED", "-cp",
                     os.pathsep.join([str(cp_classes), classpath]), "acceptance.aot.AbiFamilies", abi_image],
                    cwd=ROOT, check=True)
-    result = invoke([abi_image], dict(os.environ, XDG_CACHE_HOME=str(work / "abi-cache")))
+    result = invoke([native_executable(abi_image)], dict(os.environ, XDG_CACHE_HOME=str(caches / "abi-cache")))
     executed = result.stdout.splitlines()
     shapes = {json.dumps(value, sort_keys=True) for value in inventory["functions"].values()}
     observed = {json.dumps(inventory["functions"][line], sort_keys=True) for line in executed if line in inventory["functions"]}
     if observed != shapes or len(observed) != 15:
         raise AssertionError("Native Image did not execute every required MXC downcall descriptor")
+    windows_exports = {"mxc_probe_request_json", "mxc_probe_request_json_with_error"}
+    if host_runtime()[0] == "windows-x86_64" and not windows_exports.issubset(executed):
+        raise AssertionError("Native Image did not execute both Windows-specific MXC exports")
+    return len(observed)
 
+
+def check_missing_registration(native, jar, modules, dependencies, config, dynamic, work):
     # Intentionally malformed test-only product: remove just the named resource entries.
-    # The dynamic path arrives from argv, so compiler constant lookup cannot rescue it.
+    # The dynamic path arrives from an external file, after analysis has completed.
     broken = work / "negative-fixture.jar"
     malformed = dict(config, resources=[entry for entry in config["resources"] if "module" not in entry])
     with zipfile.ZipFile(jar) as source_jar, zipfile.ZipFile(broken, "w", zipfile.ZIP_DEFLATED) as output:
@@ -184,17 +225,11 @@ def build_images(jar, classpath, dependencies, cp_classes, modules, config, dyna
                    cwd=ROOT, check=True)
     target = next(path for path in dynamic[::2] if path.endswith("/runtime.json"))
     target_hash = dynamic[dynamic.index(target) + 1]
-    failure = invoke([negative, "resources", target, target_hash], os.environ.copy(), expected_success=False)
+    negative_hashes = work / "negative-resource-hash.txt"
+    negative_hashes.write_text(target + "\n" + target_hash + "\n", encoding="utf-8", newline="\n")
+    failure = invoke([native_executable(negative), "resources", negative_hashes], os.environ.copy(), expected_success=False)
     if "MISSING_DYNAMIC_SDK_RESOURCE " + target not in failure.stderr:
         raise AssertionError("Named-resource negative failed for an unrelated reason: " + failure.stderr)
-    if sha(jar.read_bytes()) != original_digest:
-        raise AssertionError("Candidate JAR changed during acceptance")
-    evidence = {"jarSha256": original_digest, "resourcesPerMode": len(dynamic) // 2,
-                "resourceBytesByRuntime": totals, "executableBytes": sizes, "loadedRuntimeByMode": loaded,
-                "classpath": "real-sdk-passed", "jpms": "real-sdk-passed",
-                "executedMxcDescriptorFamilies": len(observed),
-                "missingNamedRegistration": "compiled-then-runtime-lookup-failed"}
-    return evidence
 
 
 def main():

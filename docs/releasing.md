@@ -10,8 +10,8 @@ create tags, sign with a publishing identity or send packages to Maven Central.
 The canonical [product registry](../products.json) contains one MXC package:
 `io.github.izuloom.korda:mxc`. Its parent-free POM and main, sources and Javadoc
 JARs form the public artifact set. The main JAR contains Stable and explicit Dev
-APIs, automatic AOT configuration and both supported Linux native resource
-families. The root Maven reactor is not a public dependency. The SDK is a library
+APIs, automatic AOT configuration and the GNU/Linux x86_64, Apple Silicon
+macOS and Windows x64 runtime resources. The root Maven reactor is not a public dependency. The SDK is a library
 with no `Main-Class`; independent Java/Kotlin applications own their entrypoints.
 
 Committed development POMs remain `0-SNAPSHOT`. A disposable candidate checkout
@@ -25,16 +25,16 @@ publication and compatibility evidence.
 
 The [release driver](../eng/release/check.py) consumes the same exact source and
 artifact cohort as independent review, package consumption and all applicable
-JVM/AOT/Linux/security/performance gates. Current `mxc` acceptance requires both
-embedded native resources and real execution on one matching Linux host.
-Record each unavailable backend with its observed prerequisite and retest
-condition. Full publication qualification additionally requires execution of
-the same main-JAR SHA-256 on both matching Linux CPUs.
+JVM/AOT and backend gates. Local platform qualification requires the embedded
+native resource and real execution on the matching host. Record each unavailable
+backend with its observed prerequisite and retest condition. Full publication
+qualification requires execution of the same combined main JAR on Linux x86_64,
+Apple Silicon macOS and Windows x64.
 
 The [local rehearsal](../eng/release/rehearse.py) produces a reviewable unsigned
 Central bundle using the retained 0.12.0 plugin with upload disabled. It checks
-the four fixed artifacts and checksums, complete notices and three target-bound
-CycloneDX 1.6 sidecars. It also rejects actual tampered bundle variants. Without
+the four fixed artifacts and checksums, complete notices and the Maven and
+Linux-runtime CycloneDX 1.6 sidecars. It also rejects tampered bundle variants. Without
 separately authorized signing input, signature acceptance remains pending.
 
 ## Retained future publication controls

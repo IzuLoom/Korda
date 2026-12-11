@@ -9,12 +9,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from eng.build.commands import maven_options, maven_wrapper
 
 
 def generate(pom=ROOT / "modules/mxc/pom.xml", *, destination=ROOT / "target/release/sbom"):
@@ -25,7 +26,7 @@ def generate(pom=ROOT / "modules/mxc/pom.xml", *, destination=ROOT / "target/rel
         raise AssertionError("A real system dependency cannot be silently excluded from the production SBOM")
     destination.mkdir(parents=True, exist_ok=True)
     dependency_path = destination / "maven-classpath.txt"
-    command = [str(ROOT / "mvnw"), "-B", "-ntp", *shlex.split(os.environ.get("MXC_MAVEN_ARGS", "")),
+    command = [str(maven_wrapper(ROOT)), "-B", "-ntp", *maven_options(),
                "-f", str(pom), "org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom",
                "org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath",
                "-DincludeScope=compile", "-Dmdep.outputFile=" + str(dependency_path),

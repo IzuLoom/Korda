@@ -50,7 +50,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        if: matrix.machine == 'macos-aarch64'
+        if: runner.os != 'Linux'
         with:
           python-version: '3.12'
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -73,9 +73,23 @@ jobs:
           check-for-updates: false
           github-token: ${{ github.token }}
       - name: Execute the selected product checks
+        if: runner.os != 'Windows'
         env:
           JOB: ${{ matrix.id }}
         run: python3 eng/ci/run.py --github-event --job "$JOB" --prepare --install-system
+      - name: Execute the selected Windows x64 product checks
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          JOB: ${{ matrix.id }}
+          PYTHONUTF8: '1'
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$visualStudio) { throw 'The hosted runner lacks the Visual C++ x64 toolset' }
+          & (Join-Path $visualStudio 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          Get-Command cl.exe, link.exe, dumpbin.exe | Out-Null
+          python eng/ci/run.py --github-event --job "$env:JOB" --prepare
 
   security:
     needs: plan

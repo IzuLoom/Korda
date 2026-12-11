@@ -12,12 +12,13 @@ import os
 from pathlib import Path
 import platform
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+
+from commands import java_tool, maven_options, maven_wrapper
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCT = ROOT / "modules/mxc"
@@ -85,40 +86,40 @@ def run(command: list[str | Path], *, negative: bool = False, environment: dict[
 def maven(*arguments: str | Path) -> str:
     # Per-invocation settings/cache flags are supplied by the caller. Never
     # persist proxy credentials or host-specific paths in this repository.
-    options = shlex.split(os.environ.get("MXC_MAVEN_ARGS", ""))
+    options = maven_options()
     environment = os.environ.copy()
     # The retained wrapper hides wget/curl diagnostics by default. Verbose mode
     # preserves DNS/HTTP/TLS failures without enabling shell tracing (debug).
     environment["MVNW_VERBOSE"] = "true"
-    return run([ROOT / "mvnw", *options, "--batch-mode", "--no-transfer-progress", *arguments],
+    return run([maven_wrapper(ROOT), *options, "--batch-mode", "--no-transfer-progress", *arguments],
                environment=environment)
 
 
 def toolchain() -> Path:
-    if platform.system() != "Linux" and (platform.system(), platform.machine()) != ("Darwin", "arm64"):
-        raise PrerequisiteMissing("This acceptance lane requires Linux or Apple silicon macOS")
-    java_home = os.environ.get("JAVA_HOME")
-    java = Path(java_home) / "bin/java" if java_home else Path(shutil.which("java") or "")
-    if not java.is_file():
-        raise PrerequisiteMissing("Set JAVA_HOME to a Java 25 JDK")
+    system, cpu = platform.system(), platform.machine().lower()
+    if (system, cpu) not in {("Linux", "x86_64"), ("Darwin", "arm64"),
+                              ("Windows", "amd64"), ("Windows", "x86_64")}:
+        raise PrerequisiteMissing("This acceptance lane requires Linux x64, Apple silicon macOS or Windows x64")
+    try:
+        java, javac, jar, javap = (Path(java_tool(name)).resolve() for name in ("java", "javac", "jar", "javap"))
+    except FileNotFoundError as failure:
+        raise PrerequisiteMissing(str(failure) + ". Set JAVA_HOME to a full Java 25 JDK.") from failure
     version = run([java, "-version"])
     match = re.search(r'(?:openjdk|java) version "(\d+)', version)
     require(match is not None and int(match.group(1)) == 25,
             "Java 25 is required for MXC foundation; another Java major cannot pass")
-    jdk = java.resolve().parent
-    for executable in ["javac", "jar", "javap"]:
-        if not (jdk / executable).is_file():
-            raise PrerequisiteMissing(f"The selected Java 25 installation lacks {executable}")
-    compiler = run([jdk / "javac", "-version"])
+    if any(tool.parent != java.parent for tool in (javac, jar, javap)):
+        raise PrerequisiteMissing("Java and the selected JDK tools must come from one installation")
+    compiler = run([javac, "-version"])
     require(re.search(r"javac 25(?:[.\s]|$)", compiler) is not None,
             "The selected javac is not Java 25")
-    if not shutil.which("unzip"):
+    if system != "Windows" and not shutil.which("unzip"):
         raise PrerequisiteMissing("unzip is required for the pinned ZIP wrapper checksum")
     print(version.strip(), flush=True)
     print(compiler.strip(), flush=True)
     print(f"Host: {platform.system()} {platform.machine()}, libc {platform.libc_ver()}", flush=True)
     passed("F01", "Java 25 launcher and compiler selected; older/newer majors fail closed")
-    return jdk
+    return java.parent
 
 
 def wrapper() -> None:
@@ -268,7 +269,7 @@ def effective_poms() -> Path:
     return dependencies
 
 
-def descriptor(jdk: Path, dependencies: Path, product_pom: ET.Element) -> None:
+def descriptor(dependencies: Path, product_pom: ET.Element) -> None:
     source = FIXTURE / "src/main/java"
     source.mkdir(parents=True)
     shutil.copy2(PRODUCT / "src/main/java/module-info.java", source / "module-info.java")
@@ -278,9 +279,10 @@ def descriptor(jdk: Path, dependencies: Path, product_pom: ET.Element) -> None:
         (directory / "package-info.java").write_text(
             f"@org.jspecify.annotations.NullMarked\npackage {package};\n")
     module_path = os.pathsep.join(str(x) for x in sorted(dependencies.glob("*.jar")))
-    empty = run([jdk / "javac", "--release", "25", "--module-path", module_path,
+    javac = java_tool("javac")
+    empty = run([javac, "-XDrawDiagnostics", "--release", "25", "--module-path", module_path,
                  "-d", FIXTURE / "negative-empty", *sorted(source.rglob("*.java"))], negative=True)
-    require("package is empty or does not exist" in empty, "Empty-export negative failed for the wrong reason")
+    require("compiler.err.package.empty.or.not.found" in empty, "Empty-export negative failed for the wrong reason")
     passed("F06", "The actual descriptor rejects packages containing only package-info.java")
     for package in sorted(EXPORTS):
         (source / package.replace(".", "/") / "FoundationPackageAnchor.java").write_text(
@@ -290,7 +292,7 @@ def descriptor(jdk: Path, dependencies: Path, product_pom: ET.Element) -> None:
     (hidden / "FoundationHidden.java").write_text(
         f"package {MODULE}.internal.spi;\npublic final class FoundationHidden {{}}\n")
     classes = FIXTURE / "classes"
-    run([jdk / "javac", "--release", "25", "--module-path", module_path,
+    run([javac, "--release", "25", "--module-path", module_path,
          "-d", classes, *sorted(source.rglob("*.java"))])
     # Reuse the product's real jar-plugin configuration in an explicitly named,
     # target-only fixture. Calling the jar goal never installs or publishes it.
@@ -306,7 +308,7 @@ def descriptor(jdk: Path, dependencies: Path, product_pom: ET.Element) -> None:
     with zipfile.ZipFile(jar) as archive:
         manifest = archive.read("META-INF/MANIFEST.MF").decode()
         require(not re.search(r"(?im)^Main-Class:", manifest), "Library jar-plugin configuration added Main-Class")
-    description = run([jdk / "jar", "--describe-module", "--file", jar])
+    description = run([java_tool("jar"), "--describe-module", "--file", jar])
     require(not any(line.startswith(("qualified exports ", "opens ", "qualified opens "))
                     for line in description.splitlines()),
             "Qualified exports and open packages are forbidden")
@@ -317,14 +319,14 @@ def descriptor(jdk: Path, dependencies: Path, product_pom: ET.Element) -> None:
     require(requires == {("java.base", "mandated"), ("tools.jackson.core",),
                          ("org.jspecify", "static", "transitive")}, f"Wrong JPMS requires: {requires}")
     for package in sorted(EXPORTS):
-        info = run([jdk / "javap", "-p", "-classpath", classes, package + ".FoundationPackageAnchor"])
+        info = run([java_tool("javap"), "-p", "-classpath", classes, package + ".FoundationPackageAnchor"])
         require("public final class" not in info and "final class" in info, "Fixture anchor must be package-private")
     consumer = FIXTURE / "consumer/Probe.java"
     consumer.parent.mkdir()
     consumer.write_text(f"import {MODULE}.internal.spi.FoundationHidden;\nclass Probe {{ FoundationHidden hidden; }}\n")
-    private = run([jdk / "javac", "--release", "25", "--module-path", str(jar) + os.pathsep + module_path,
+    private = run([javac, "-XDrawDiagnostics", "--release", "25", "--module-path", str(jar) + os.pathsep + module_path,
                    "--add-modules", MODULE, "-d", FIXTURE / "negative-private", consumer], negative=True)
-    require("does not export" in private, "Private-package consumer failed for the wrong reason")
+    require("compiler.misc.not.def.access.not.exported" in private, "Private-package consumer failed for the wrong reason")
     passed("F07", "Real descriptor compiles with three exact exports, exact requires and package-private anchors")
     passed("F08", "Unexported internal SPI rejects an external consumer; reused jar configuration has no Main-Class")
 
@@ -334,7 +336,7 @@ def main() -> int:
     parser.add_argument("--toolchain-only", action="store_true", help="Validate the selected JDK without Maven")
     arguments = parser.parse_args()
     try:
-        jdk = toolchain()
+        toolchain()
         if arguments.toolchain_only:
             return 0
         wrapper()
@@ -342,7 +344,7 @@ def main() -> int:
         if FIXTURE.exists():
             shutil.rmtree(FIXTURE)
         dependencies = effective_poms()
-        descriptor(jdk, dependencies, product_pom)
+        descriptor(dependencies, product_pom)
         print("MXC foundation accepted: build/descriptor wiring only. Full SDK, JVM/AOT, native, "
               "packaging and independent consumer acceptance require their real component inputs.")
         return 0

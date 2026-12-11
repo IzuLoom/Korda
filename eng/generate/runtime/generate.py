@@ -20,7 +20,8 @@ sys.path.insert(0, str(ROOT / "eng/native"))
 from build import verify_runtime
 from elf import MACHINES
 from macho import arm64_dylib
-from runtimes import MACOS, RUNTIME_SETS, library_name
+from pe import amd64_dll
+from runtimes import MACOS, WINDOWS, WINDOWS_ONLY_EXPORTS, RUNTIME_SETS, library_name
 from source import PINS, canonical_abi, effective_version
 
 UPSTREAM = "c66201839d63cae2239db5e92f1f1d6076cf5181"
@@ -110,8 +111,10 @@ def validate_manifest(data, runtime, version, fingerprint):
         if value[key] != wanted or (key == "schemaVersion" and type(value[key]) is not int):
             raise ValueError("Runtime identity mismatch: " + key)
     exact_keys(value["libc"], "family minimumVersion")
-    family, pattern = (("libSystem", r"[0-9]+\.[0-9]+(?:\.[0-9]+)?") if runtime == MACOS else
-                       ("glibc", r"2\.[0-9]+(?:\.[0-9]+)?"))
+    family, pattern = {
+        MACOS: ("libSystem", r"[0-9]+\.[0-9]+(?:\.[0-9]+)?"),
+        WINDOWS: ("win32", r"[0-9]+\.[0-9]+"),
+    }.get(runtime, ("glibc", r"2\.[0-9]+(?:\.[0-9]+)?"))
     if value["libc"]["family"] != family or not re.fullmatch(pattern, value["libc"]["minimumVersion"]):
         raise ValueError("Invalid measured platform minimum for " + runtime)
     if not isinstance(value["files"], list) or not value["files"]:
@@ -134,7 +137,10 @@ def validate_manifest(data, runtime, version, fingerprint):
     if not isinstance(value["systemDependencies"], list):
         raise ValueError("Invalid dependency inventory")
     seen = set()
-    backends, probes = ({"runtime"}, {"runtime.dyld"}) if runtime == MACOS else ({"runtime", "bubblewrap", "lxc"}, PROBES)
+    backends, probes = {
+        MACOS: ({"runtime"}, {"runtime.dyld"}),
+        WINDOWS: ({"runtime"}, {"runtime.pe"}),
+    }.get(runtime, ({"runtime", "bubblewrap", "lxc"}, PROBES))
     for entry in value["systemDependencies"]:
         exact_keys(entry, "backend component requirement probe")
         text(entry["component"]); text(entry["requirement"], 1024)
@@ -183,6 +189,9 @@ def verify_tree(directory, manifest):
             if manifest["runtimeId"] == MACOS:
                 if not arm64_dylib(data):
                     raise ValueError("Wrong Mach-O class, byte order, type or machine")
+            elif manifest["runtimeId"] == WINDOWS:
+                if not amd64_dll(data):
+                    raise ValueError("Wrong PE32+ DLL type or machine")
             elif (data[:6] != b"\x7fELF\x02\x01" or len(data) < 64
                     or int.from_bytes(data[16:18], "little") != 3
                     or int.from_bytes(data[18:20], "little") != MACHINES[manifest["runtimeId"]]):
@@ -245,6 +254,8 @@ def generate(native_root, output_root, abi_path, version, upstream, runtime_set=
     constants.append("    static final Map<String, String> MANIFEST_SHA256 = Map.of(")
     constants.append(",\n".join("        " + quote(r) + ", " + quote(audit["runtimes"][r]["manifestSha256"]) for r in runtimes) + ");")
     constants.append("    static final List<String> REQUIRED_SYMBOLS = List.of(\n" + ",\n".join("        " + quote(s) for s in symbols) + ");")
+    constants.append("    static final List<String> WINDOWS_REQUIRED_SYMBOLS = List.of(\n"
+                     + ",\n".join("        " + quote(s) for s in sorted(WINDOWS_ONLY_EXPORTS)) + ");")
     constants.append("    static final List<String> TEST_SYMBOLS = List.of(\n" + ",\n".join("        " + quote(s) for s in excluded) + ");")
     constants.append("}")
     (sources / "RuntimeExpectations.java").write_text("\n".join(constants) + "\n", encoding="utf-8")

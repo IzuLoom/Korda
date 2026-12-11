@@ -8,6 +8,7 @@ import io.github.izuloom.korda.mxc.ErrorCode;
 import io.github.izuloom.korda.mxc.MxcException;
 import io.github.izuloom.korda.mxc.internal.ffi.generated.NativeGateway;
 import io.github.izuloom.korda.mxc.internal.lifetime.ResourceCounters;
+import io.github.izuloom.korda.mxc.internal.loading.RuntimeTarget;
 import io.github.izuloom.korda.mxc.internal.errors.NativeCleanup;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -26,6 +27,7 @@ import java.util.function.Consumer;
 
 /** The one platform IO owner for all transferred process descriptors. */
 public final class IoEngine {
+    private static final boolean WINDOWS = RuntimeTarget.isWindows();
     private enum Claim { UNCLAIMED, DIRECT, CAPTURE, DISCARD }
     private final Object lock = new Object();
     private final long[] descriptors;
@@ -70,16 +72,23 @@ public final class IoEngine {
         this.options = Objects.requireNonNull(options);
         this.inherited = inherited;
         this.failureSignal = Objects.requireNonNull(failureSignal);
-        // Resolve the destructor before transfer, while failure still owns no fds.
+        // Resolve the destructor before accepting any native endpoints.
         NativeGateway.handle("mxc_native_pipe_close");
         registerDescriptors();
     }
 
-    /** Schedule the IO owner before native transfer so thread-start failure owns no fds. */
+    /** Schedule the IO owner while thread-start failure still owns no native endpoints. */
     public static IoEngine pending(ClientOptions options, boolean inherited, Consumer<ErrorCode> failureSignal) {
-        IoEngine engine = new IoEngine(new long[] {-1, -1, -1}, options, inherited, failureSignal);
+        long absent = absentDescriptor();
+        IoEngine engine = new IoEngine(new long[] {absent, absent, absent}, options, inherited, failureSignal);
         engine.transferPending = true;
         return engine;
+    }
+
+    public static long absentDescriptor() { return WINDOWS ? 0 : -1; }
+
+    private static boolean validDescriptor(long descriptor) {
+        return WINDOWS ? descriptor != 0 && descriptor != -1 : descriptor >= 0 && descriptor <= Integer.MAX_VALUE;
     }
 
     public void acceptDescriptors(long[] values) {
@@ -94,7 +103,7 @@ public final class IoEngine {
 
     private void registerDescriptors() {
         for (int i = 0; i < 3; i++) {
-            if (descriptors[i] < 0 || descriptors[i] > Integer.MAX_VALUE) continue;
+            if (!validDescriptor(descriptors[i])) continue;
             boolean duplicate = false;
             for (int before = 0; before < i; before++) duplicate |= descriptors[before] == descriptors[i];
             if (duplicate) { released[i] = true; continue; }
@@ -179,7 +188,7 @@ public final class IoEngine {
             for (int i = 0; i < claims.length; i++) claims[i] = Claim.CAPTURE;
             // A child may have reached EOF before the caller claims capture.
             // Its bounded queues still belong to the process and must be retained.
-            if (finished.isDone()) serviceCapture(new byte[65536]);
+            if (finished.isDone()) serviceCapture(new byte[PipeIo.BUFFER_SIZE]);
         }
     }
 
@@ -230,16 +239,16 @@ public final class IoEngine {
             ResourceCounters.ioOwnerStarted();
             counted = true;
             synchronized (lock) { while (transferPending) lock.wait(); }
-            for (int i = 0; i < 3; i++) if (released[i] && descriptors[i] >= 0)
+            for (int i = 0; i < 3; i++) if (released[i] && validDescriptor(descriptors[i]))
                 throw new IOException("Native stdio transfer aliases two endpoints to the same descriptor");
             for (int index = 0; index < 3; index++) {
-                long fd = descriptors[index];
-                if (fd >= 0 && fd <= Integer.MAX_VALUE)
-                    endpoints[index] = new StreamEndpoint((int) fd, index == 0, options.streamBufferBytes(), options.closeTimeout());
+                if (validDescriptor(descriptors[index]))
+                    endpoints[index] = new StreamEndpoint(index == 0, options.streamBufferBytes(), options.closeTimeout());
             }
-            try (Arena arena = Arena.ofConfined(); Posix posix = new Posix(arena)) {
+            try (Arena arena = Arena.ofConfined();
+                 PipeIo pipe = WINDOWS ? new WindowsPipes(arena, descriptors) : new Posix(arena, descriptors)) {
                 try {
-                    pump(posix);
+                    pump(pipe);
                 } catch (OutOfMemoryError allocationFailure) {
                     // This handler is inside both resource scopes. Native Image needs
                     // the allocation edge while this owner still holds the descriptors.
@@ -258,16 +267,16 @@ public final class IoEngine {
         }
     }
 
-    private void pump(Posix posix) throws IOException {
+    private void pump(PipeIo pipe) throws IOException {
         for (int i = 0; i < 3; i++) {
-            long fd = descriptors[i];
-            if (fd < -1 || fd > Integer.MAX_VALUE) throw new IOException("Native stdio descriptor is outside the POSIX fd domain");
-            if (fd >= 0) posix.configure((int) fd);
-            else released[i] = true;
+            long descriptor = descriptors[i];
+            if (descriptor == absentDescriptor()) released[i] = true;
+            else if (validDescriptor(descriptor)) pipe.configureEndpoint(i);
+            else throw new IOException("Native stdio endpoint is outside the platform descriptor domain");
         }
         if (closing) for (StreamEndpoint endpoint : endpoints) if (endpoint != null) endpoint.requestClose(true);
         ready.complete(null);
-        byte[] scratch = new byte[65536];
+        byte[] scratch = new byte[PipeIo.BUFFER_SIZE];
         int[] interests = new int[3];
         while (!allReleased(released)) {
             serviceCapture(scratch);
@@ -295,9 +304,7 @@ public final class IoEngine {
                 }
                 if (interested) {
                     interests[count] = i;
-                    posix.polls.set(ValueLayout.JAVA_INT, count * 8L, endpoint.fd);
-                    posix.polls.set(ValueLayout.JAVA_SHORT, count * 8L + 4, (short) (i == 0 ? Posix.POLLOUT : Posix.POLLIN));
-                    posix.polls.set(ValueLayout.JAVA_SHORT, count * 8L + 6, (short) 0);
+                    pipe.interest(count, i);
                     count++;
                 }
             }
@@ -309,25 +316,23 @@ public final class IoEngine {
             }
             if (allOutputReleased()) barrier = true;
             if (allReleased(released)) break;
-            int ready = posix.poll(count);
-            if (ready < 0) {
-                int error = posix.error();
-                if (error == Posix.EINTR) continue;
-                throw new IOException("poll failed with errno " + error);
-            }
-            for (int slot = 0; slot < count; slot++) {
-                int events = Short.toUnsignedInt(posix.polls.get(ValueLayout.JAVA_SHORT, slot * 8L + 6));
-                if (events == 0) continue;
-                int index = interests[slot];
-                StreamEndpoint endpoint = endpoints[index];
-                if ((events & Posix.POLLNVAL) != 0) {
-                    failEndpoint(index, new IOException("poll reported an invalid endpoint"), released);
-                } else if (index == 0) {
-                    write(posix, endpoint, scratch, released);
-                } else {
-                    read(posix, index, endpoint, scratch, released, (events & Posix.POLLIN) != 0);
+            boolean progress = false;
+            if (pipe.await(count)) {
+                for (int slot = 0; slot < count; slot++) {
+                    int events = pipe.events(slot);
+                    if (events == 0) continue;
+                    int index = interests[slot];
+                    StreamEndpoint endpoint = endpoints[index];
+                    if ((events & PipeIo.INVALID) != 0) {
+                        failEndpoint(index, new IOException(pipe.readinessFailure()), released);
+                    } else if (index == 0) {
+                        progress |= write(pipe, endpoint, scratch, released);
+                    } else {
+                        progress |= read(pipe, index, endpoint, scratch, released, (events & PipeIo.READABLE) != 0);
+                    }
                 }
             }
+            if (!progress) pipe.idle();
         }
     }
 
@@ -358,7 +363,7 @@ public final class IoEngine {
     }
 
     private void releaseAll() {
-        for (int i = 0; i < 3; i++) if (!released[i] && descriptors[i] >= 0 && descriptors[i] <= Integer.MAX_VALUE) {
+        for (int i = 0; i < 3; i++) if (!released[i] && validDescriptor(descriptors[i])) {
             try { release(i, released); }
             catch (OutOfMemoryError failure) { recordReleaseFailure(i); }
             catch (Throwable failure) { recordReleaseFailure(i); }
@@ -382,21 +387,19 @@ public final class IoEngine {
         }
     }
 
-    private void write(Posix posix, StreamEndpoint endpoint, byte[] scratch, boolean[] released) throws IOException {
+    private boolean write(PipeIo pipe, StreamEndpoint endpoint, byte[] scratch, boolean[] released) throws IOException {
         int length = endpoint.peek(scratch, scratch.length);
-        if (length == 0) return;
-        MemorySegment.copy(scratch, 0, posix.buffer, ValueLayout.JAVA_BYTE, 0, length);
-        long written = posix.write(endpoint.fd, length);
+        if (length == 0) return false;
+        MemorySegment.copy(scratch, 0, pipe.buffer, ValueLayout.JAVA_BYTE, 0, length);
+        long written = pipe.writeInput(length);
         if (written > length) throw new IOException("Native write exceeded its offered byte count");
         if (written > 0) endpoint.completeWrite((int) written);
-        else if (written < 0) {
-            int error = posix.error();
-            if (error != Posix.EAGAIN && error != Posix.EINTR)
-                failEndpoint(0, new IOException("Stdin write failed with errno " + error), released);
-        }
+        else if (written < 0 && !pipe.retry(true))
+            failEndpoint(0, new IOException("Stdin write failed with " + pipe.errorDetail()), released);
+        return written > 0;
     }
 
-    private void read(Posix posix, int index, StreamEndpoint endpoint, byte[] scratch, boolean[] released,
+    private boolean read(PipeIo pipe, int index, StreamEndpoint endpoint, byte[] scratch, boolean[] released,
                       boolean readable) throws IOException {
         int maximum;
         synchronized (lock) {
@@ -411,21 +414,21 @@ public final class IoEngine {
                 maximum = Math.min(scratch.length, endpoint.remaining());
             }
         }
-        if (maximum == 0) return;
-        long count = posix.read(endpoint.fd, maximum);
+        if (maximum == 0) return false;
+        long count = pipe.readEndpoint(index, maximum);
+        if (count > maximum) throw new IOException("Native read exceeded its offered byte count");
         if (count == 0) { endpoint.naturalEof(); release(index, released); }
         else if (count < 0) {
-            int error = posix.error();
-            if (error != Posix.EAGAIN && error != Posix.EINTR)
-                failEndpoint(index, new IOException("Output read failed with errno " + error), released);
+            if (!pipe.retry(false)) failEndpoint(index, new IOException("Output read failed with " + pipe.errorDetail()), released);
         } else {
             int length = Math.toIntExact(count);
-            MemorySegment.copy(posix.buffer, ValueLayout.JAVA_BYTE, 0, scratch, 0, length);
+            MemorySegment.copy(pipe.buffer, ValueLayout.JAVA_BYTE, 0, scratch, 0, length);
             synchronized (lock) {
                 if (claims[index] == Claim.CAPTURE) retain(index, scratch, length);
                 else if (claims[index] != Claim.DISCARD) endpoint.enqueue(scratch, 0, length);
             }
         }
+        return count >= 0;
     }
 
     private void serviceCapture(byte[] scratch) {
@@ -493,11 +496,10 @@ public final class IoEngine {
     }
     private void release(int index, boolean[] released) {
         if (released[index]) return;
-        // Set the acquired bit before invoking close: never retry a numeric fd.
+        // An unconfirmed close cannot be retried because the OS may reuse the descriptor.
         released[index] = true;
         try {
-            // The primitive fd and this strong owner retain an unconfirmed close;
-            // no temporary segment, lambda or exception wrapper is needed here.
+            // The primitive descriptor and this strong owner retain an unconfirmed close.
             NativeGateway.mxc_native_pipe_close(descriptors[index]);
             if (tracked[index]) { tracked[index] = false; ResourceCounters.descriptorReleased(); }
         }

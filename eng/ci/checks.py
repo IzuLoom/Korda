@@ -28,9 +28,9 @@ def command_for(name, root=ROOT, *, machine=None, separate_consumers=False):
         return [sys.executable, "-m", "unittest", "discover", "-s", "eng/ci/tests", "-v"]
     arguments = []
     driver = CHECKS[name]["driver"]
-    if machine == "macos-aarch64":
+    if machine in {"macos-aarch64", "windows-x86_64"}:
         if name == "mxc-packaging":
-            arguments = ["--runtime-set", "macos"]
+            arguments = ["--runtime-set", machine.split("-", 1)[0]]
             if separate_consumers:
                 arguments.append("--separate-consumers")
         elif name == "mxc-consumers":
@@ -46,15 +46,15 @@ def selected_machine(name, requested=None):
         if requested not in profiles:
             raise ValueError(f"Machine {requested} is not registered for {name}")
         return requested
-    if requested is None and platform.system() == "Darwin" and "macos-aarch64" in profiles:
-        return "macos-aarch64"
-    if "linux" in profiles:
+    system = "Linux" if requested == "linux" else platform.system()
+    if system == "Linux" and "linux" in profiles:
         return "linux"
     cpu = platform.machine().lower()
     cpu = {"amd64": "x86_64", "arm64": "aarch64"}.get(cpu, cpu)
-    matches = [profile for profile in profiles if MACHINES[profile]["system"] == "Linux" and MACHINES[profile].get("cpu") == cpu]
+    matches = [profile for profile in profiles if MACHINES[profile]["system"] == system
+               and MACHINES[profile].get("cpu") == cpu]
     if len(matches) != 1:
-        raise FileNotFoundError(f"{name} requires a matching registered native CPU; observed {cpu}")
+        raise FileNotFoundError(f"{name} requires a matching registered native CPU and OS; observed {system} {cpu}")
     return matches[0]
 
 
@@ -67,7 +67,7 @@ def prerequisites(name, machine, *, verify_tools=True):
         cpu = {"amd64": "x86_64", "arm64": "aarch64"}.get(cpu, cpu)
         if cpu != required["cpu"]:
             raise FileNotFoundError(f"Machine {machine} requires matching CPU {required['cpu']}; observed {cpu}. Cross-builds do not satisfy execution.")
-        if required["system"] == "Darwin":
+        if required["system"] != "Linux":
             return {}
         # Ubuntu is an example runner. The task driver verifies the produced
         # binary's actual dependencies on this matching-CPU Linux host.

@@ -1,0 +1,11 @@
+{
+  "GetFileAttributesW": {"returnType":"int","parameterTypes":["void*"]},
+  "GetSystemDirectoryW": {"returnType":"int","parameterTypes":["void*","int"]},
+  "GetUserNameExW": {"returnType":"char","parameterTypes":["int","void*","void*"]},
+  "LookupAccountSidW": {"returnType":"int","parameterTypes":["void*","void*","void*","void*","void*","void*","void*"]},
+  "SetNamedPipeHandleState": {"returnType":"int","parameterTypes":["void*","void*","void*","void*"],"options":{"captureCallState":true}},
+  "SetHandleInformation": {"returnType":"int","parameterTypes":["void*","int","int"],"options":{"captureCallState":true}},
+  "PeekNamedPipe": {"returnType":"int","parameterTypes":["void*","void*","int","void*","void*","void*"],"options":{"captureCallState":true}},
+  "ReadFile": {"returnType":"int","parameterTypes":["void*","void*","int","void*","void*"],"options":{"captureCallState":true}},
+  "WriteFile": {"returnType":"int","parameterTypes":["void*","void*","int","void*","void*"],"options":{"captureCallState":true}}
+}

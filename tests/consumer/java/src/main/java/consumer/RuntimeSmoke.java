@@ -1,29 +1,69 @@
 package consumer;
 
+import io.github.izuloom.korda.mxc.BackendId;
+import io.github.izuloom.korda.mxc.ConsentActionResult;
+import io.github.izuloom.korda.mxc.ConsentDecision;
 import io.github.izuloom.korda.mxc.ErrorCode;
 import io.github.izuloom.korda.mxc.Mxc;
 import io.github.izuloom.korda.mxc.MxcException;
 import io.github.izuloom.korda.mxc.config.ContainerRequest;
 import io.github.izuloom.korda.mxc.dev.MxcDev;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Real packaged runtime probe reused by JVM, AOT, packaging and release gates. */
 public final class RuntimeSmoke {
   private RuntimeSmoke() {}
 
-  /** Exercise the default macOS containment and both captured pipes. */
+  /** Exercise the host's default process containment and both captured pipes. */
   public static void checkHostProcess(Mxc client) throws InterruptedException {
-    if (!client.runtimeInfo().runtimeId().equals("macos-aarch64")) return;
-    var request = ContainerRequest.builder("/bin/sh -c 'printf out; printf err >&2; exit 7'")
-        .timeoutMillis(10000).build();
+    String runtime = client.runtimeInfo().runtimeId();
+    String command;
+    String newline = "";
+    if (runtime.equals("macos-aarch64")) {
+      command = "/bin/sh -c 'printf out; printf err >&2; exit 7'";
+    } else if (runtime.equals("windows-x86_64")) {
+      if (!client.platformSupport().availableMethods().contains(BackendId.PROCESS_CONTAINER)) {
+        System.out.println("WINDOWS_PROCESS_CONTAINER unavailable");
+        return;
+      }
+      Path shell = Path.of(System.getenv("SystemRoot"), "System32", "cmd.exe");
+      command = "\"" + shell + "\" /d /c \"echo out&1>&2 echo err&exit /b 7\"";
+      newline = "\r\n";
+    } else {
+      return;
+    }
+    var request = ContainerRequest.builder(command).timeoutMillis(10000).build();
     var result = client.run(request);
     if (result.outcome().exitCode() != 7 || result.outcome().timedOut()
-        || !Arrays.equals(result.stdout(), "out".getBytes(StandardCharsets.US_ASCII))
-        || !Arrays.equals(result.stderr(), "err".getBytes(StandardCharsets.US_ASCII))) {
-      throw new AssertionError("Unexpected macOS process exit status or captured streams: " + result.outcome());
+        || !Arrays.equals(result.stdout(), ("out" + newline).getBytes(StandardCharsets.US_ASCII))
+        || !Arrays.equals(result.stderr(), ("err" + newline).getBytes(StandardCharsets.US_ASCII))) {
+      throw new AssertionError("Unexpected process exit status or captured streams on " + runtime + ": " + result.outcome());
     }
+    if (runtime.equals("windows-x86_64")) System.out.println("WINDOWS_PROCESS_CONTAINER executed");
+  }
+
+  /** Observe the Windows consent upcall using a dismissal that preserves stored consent. */
+  public static void checkWindowsConsent(Mxc client) {
+    if (!client.runtimeInfo().runtimeId().equals("windows-x86_64")) return;
+    var telemetry = client.telemetry();
+    if (!telemetry.needsConsentPrompt()) {
+      System.out.println("WINDOWS_CONSENT_CALLBACK unavailable");
+      return;
+    }
+    var before = telemetry.consentStatus();
+    var called = new AtomicBoolean();
+    var action = telemetry.requestConsent(prompt -> {
+      if (!called.compareAndSet(false, true)) throw new AssertionError("Consent presenter called twice");
+      return ConsentDecision.DISMISSED;
+    });
+    if (!called.get() || action.result() != ConsentActionResult.DISMISSED || !telemetry.consentStatus().equals(before)) {
+      throw new AssertionError("Consent dismissal must preserve the original status");
+    }
+    System.out.println("WINDOWS_CONSENT_CALLBACK dismissed");
   }
 
   public static void main(String[] arguments) throws InterruptedException {
@@ -42,7 +82,8 @@ public final class RuntimeSmoke {
         throw new AssertionError("The installed artifact loaded another runtime cohort");
       }
       String architecture = System.getProperty("os.arch");
-      String system = System.getProperty("os.name").equals("Mac OS X") ? "macos-" : "linux-";
+      String os = System.getProperty("os.name");
+      String system = os.startsWith("Windows") ? "windows-" : os.equals("Mac OS X") ? "macos-" : "linux-";
       String cpu = architecture.equals("aarch64") || architecture.equals("arm64") ? "aarch64" : "x86_64";
       String expected = system + cpu;
       if (!expected.equals(info.runtimeId())) throw new AssertionError("Selected runtime CPU mismatch");
@@ -50,6 +91,7 @@ public final class RuntimeSmoke {
       client.platformSupport();
       client.availableBackends();
       client.telemetry().consentStatus();
+      checkWindowsConsent(client);
       checkHostProcess(client);
     }
     if (!info.equals(client.runtimeInfo())) throw new AssertionError("Cached diagnostics lost at close");

@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "eng/build"))
 from check import maven, toolchain
+from commands import java_tool, native_executable
 
 MODULE = ROOT / "modules/mxc"
 PACKAGE = MODULE / "src/main/java/io/github/izuloom/korda/mxc"
@@ -22,7 +23,7 @@ def run(*arguments):
     subprocess.run(arguments, cwd=ROOT, check=True)
 
 
-def compile_component(jdk, directory, upstream, dependencies):
+def compile_component(directory, upstream, dependencies):
     """Compile the actual schema/config and consuming value declarations in isolation."""
     run(sys.executable, ROOT / "eng/generate/schema/generate.py", "--upstream", upstream)
     generated = MODULE / "target/generated-sources"
@@ -37,7 +38,7 @@ def compile_component(jdk, directory, upstream, dependencies):
     ]
     classes = directory / "product"
     classes.mkdir()
-    run(jdk / "javac", "--release", "25", "-Xlint:all", "-Werror", "-cp", dependencies,
+    run(java_tool("javac"), "--release", "25", "-Xlint:all", "-Werror", "-cp", dependencies,
         "-d", classes, *sources)
     return classes
 
@@ -62,7 +63,7 @@ def main():
         print("Schema candidate SHA-256=" + digest, flush=True)
     from corpus import generate
 
-    jdk = toolchain()
+    toolchain()
     if importlib.metadata.version("jsonschema") != "4.26.0":
         raise RuntimeError("The independent oracle requires Python jsonschema==4.26.0")
     upstream = os.environ.get("MXC_UPSTREAM_SOURCE") or os.environ.get("MXC_SOURCE_DIR")
@@ -82,19 +83,19 @@ def main():
               "-DincludeScope=compile", "-Dmdep.outputFile=" + str(cp_file))
         dependencies = cp_file.read_text().strip()
         if not candidate:
-            product = compile_component(jdk, directory, upstream, dependencies)
+            product = compile_component(directory, upstream, dependencies)
         product_cp = os.pathsep.join([str(product), dependencies])
         tests = directory / "tests"
         tests.mkdir()
-        run(jdk / "javac", "--release", "25", "-Xlint:all", "-Werror", "-cp", product_cp,
+        run(java_tool("javac"), "--release", "25", "-Xlint:all", "-Werror", "-cp", product_cp,
             "-d", tests, *source, ROOT / "tests/schema/SchemaBehavior.java", ROOT / "tests/schema/SchemaSuite.java")
         cp = str(tests) + os.pathsep + product_cp
-        run(jdk / "java", "-ea", "-cp", cp, "SchemaSuite")
+        run(java_tool("java"), "-ea", "-cp", cp, "SchemaSuite")
         if not arguments.jvm_only:
             binary = directory / "schema-suite"
-            run(jdk / "native-image", "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g",
+            run(java_tool("native-image"), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g",
                 "-cp", cp, "SchemaSuite", binary)
-            run(binary)
+            run(native_executable(binary))
 
 
 if __name__ == "__main__":

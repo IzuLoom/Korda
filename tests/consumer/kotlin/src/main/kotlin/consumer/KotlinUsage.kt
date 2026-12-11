@@ -3,8 +3,13 @@ package consumer
 import io.github.izuloom.korda.mxc.*
 import io.github.izuloom.korda.mxc.config.*
 import io.github.izuloom.korda.mxc.dev.*
+import java.io.OutputStream
+import java.nio.file.Files
 import java.nio.file.Path
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.time.Duration
+import java.util.HexFormat
 import java.util.Optional
 import java.util.concurrent.CompletionStage
 
@@ -38,13 +43,22 @@ internal object KotlinUsage {
 
 // Invoked only by the independent consumer's matching-host runtime check.
 fun main(arguments: Array<String>) {
-    require(arguments.size == 2)
+    require(arguments.size == 3)
     Mxc.create().use { client ->
         val info = client.runtimeInfo()
         check(info.sdkVersion() == arguments[0] && info.runtimeId() == arguments[1])
-        check(info.nativeVersion() == "1.1.0" && java.nio.file.Files.isRegularFile(info.libraryPath()))
+        check(info.nativeVersion() == "1.1.0" && Files.isRegularFile(info.libraryPath()))
+        val hash = MessageDigest.getInstance("SHA-256")
+        DigestInputStream(Files.newInputStream(info.libraryPath()), hash).use {
+            it.transferTo(OutputStream.nullOutputStream())
+        }
+        check(HexFormat.of().formatHex(hash.digest()) == arguments[2])
         MxcDev.attach(client)
         client.availableBackends()
         client.platformSupport()
+        client.telemetry().consentStatus()
+        if (info.runtimeId() == "windows-x86_64") {
+            check(info.libraryPath().fileName.toString() == "mxc_ffi.dll")
+        }
     }
 }
