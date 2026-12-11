@@ -1,11 +1,10 @@
 # Linux MXC implementation review
 
-**Decision: pending.** The implementation and its executed subgates are useful
-engineering evidence, but the remaining nodes have not received full integrated
-product acceptance. The [maintained record](mxc-implementation.json) enumerates
-all 29 task commands, known outcomes, independent findings and retest conditions.
-`eng/release/check-review.py` validates its consistency; that program is not an
-independent reviewer and cannot turn an unavailable lane into approval.
+**Decision pending.** The core SDK, independent JVM tests and Linux parity
+tests have merged into `mxc`. The frozen source, security, performance and
+compatibility evidence still require final independent review. The maintained
+record covers all 29 registered commands and preserves outstanding findings
+and their retest conditions. [Review record](mxc-implementation.json)
 
 The immutable public API, schema and ABI baseline is
 [`810366750845a5e3d43cb3369f6d53475ff4552a`](https://github.com/IzuLoom/Korda-Design/tree/810366750845a5e3d43cb3369f6d53475ff4552a).
@@ -39,22 +38,40 @@ The Schema/API owner independently reviewed runtime cleanup and used actual SDK
 security probes to find the UI preflight defect. Neither owner approved their own
 implementation as the independent reviewer.
 
-## Current Linux candidate
+## Integrated Linux evidence
 
-Korda PR #19 contains the SDK source. The local build used Java 25, pinned
-Microsoft MXC v1.1.0 and an effective POM version of `0-SNAPSHOT`. The tested
-JAR SHA-256 was `f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0`.
-The host was Debian 13, x86_64, glibc 2.41, kernel `6.12.63+deb13-amd64`.
-The package contained both inspected native resources.
+The 18 core nodes merged in `72a8ff9d48378fe3fbf585b8710ed40e445f560b`.
+The local and hosted plans each selected 22 checks in one MXC product job.
+The PR and merge checks passed. Hosted CI recorded nine privileged-LXC
+deferrals. Debian 13 x86_64, glibc 2.41 and kernel 6.12.63+deb13-amd64
+supplied the matching local runtime. The complete 22-check package ran on
+the reviewed PR tree. Each identity's executed cases are recorded in the
+handoff. [Core PR](https://github.com/IzuLoom/Korda/pull/19) · [Merge CI](https://github.com/IzuLoom/Korda/actions/runs/48616627656) · [Core and JVM handoff](https://github.com/IzuLoom/Korda-Plan/blob/60dde421f185927ae9cb82110370c461bb17ac21/ledger/evidence/batches/Korda-Mxc-01/handoff.md)
 
-The API, Dev, platform, telemetry and independent consumer checks passed.
-Bubblewrap JVM and Native Image matched the upstream engine in 20 cases and
-18 lifecycle refusal pairs. Unprivileged LXC passed 19 cases and 18 lifecycle
-refusal pairs in each mode. With the host’s privileged LXC identity, the
-SDK and pinned C engine also passed 19 cases and 18 lifecycle refusal pairs
-in each mode at test commit `75667881c70f2233e9fcd816f810340e63a66eca`.
-All six lanes used the candidate above. The matching x86_64 library SHA-256
-was `cea014aba544eb1610e603ceb5e6c03f78b1336f8d99c97c8982b4ee8885b57e`.
+The upload-disabled rehearsal on the signed core merge built
+`io.github.izuloom.korda:mxc:0.2.0`. The main JAR was
+`4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6`.
+The embedded ELF SHA-256 values were
+`cea014aba544eb1610e603ceb5e6c03f78b1336f8d99c97c8982b4ee8885b57e`
+for x86_64 and `08a259663914a0d5193b5a4699a12d2f2168d6a381ca34fb1e9f67c2a6ab297c`
+for AArch64. The standalone consumers ran the matching x86_64 bytes on JVM
+and Native Image in classpath and JPMS modes. Final local acceptance still
+requires a rehearsal on the frozen, independently reviewed source.
+
+The JVM tests merged in `3fd2cc7cb6afde8583964ee6562a5d8d52d9c029`.
+UID 1000 and UID 0 each passed 14 scoped tests and ran independent
+classpath and JPMS consumers using this 0.2.0 JAR. The original full command
+under UID 1000 returned 2 for seven privileged-LXC prerequisites.
+[JVM PR](https://github.com/IzuLoom/Korda/pull/23) · [Merge CI](https://github.com/IzuLoom/Korda/actions/runs/48620963616)
+
+Linux parity merged in `a4f84e26e0a49f49569694067801c6ff4d94472a`.
+The SDK and pinned C engine agreed in 20 Bubblewrap and 19 cases per LXC
+profile on each VM. Each of the six combinations also passed 18 lifecycle
+refusal pairs. The UID 1000 registered command returned 2 with four completed
+lanes and the two specific root prerequisites. A UID 0 run completed the two
+privileged-LXC lanes. [Linux parity PR](https://github.com/IzuLoom/Korda/pull/25) · [Merge CI](https://github.com/IzuLoom/Korda/actions/runs/48624564139)
+
+## Historical heap and IO findings
 
 A candidate that rethrew `OutOfMemoryError` directly from the POSIX FFM
 boundary changed only `Posix.class`. Three diagnostics on each candidate

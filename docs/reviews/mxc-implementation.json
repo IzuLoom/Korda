@@ -88,134 +88,188 @@
       "check": "mxc-loader",
       "command": "python3 eng/ci/run.py --check mxc-loader",
       "status": "unverified",
-      "outcome": "Earlier candidate passed actual JVM integrity/concurrency/platform cases and classpath Native Image. Final corrected candidate rerun is pending.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The packaged loader handled cold concurrent extraction, interrupted extraction, damaged inputs, read-only storage and noexec. JVM and Native Image loaded the matching ELF.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-schema",
       "command": "python3 eng/ci/run.py --check mxc-schema",
       "status": "unverified",
-      "outcome": "Earlier candidate passed the complete generated schema corpus on JVM and Native Image, including independent draft-7 oracle comparison. Final artifact identity remains pending.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The mapped schema covered 785 rows. The tests checked 191 historical cases, 496 Stable and 1,735 generated comparisons, and 108 wire assertions.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-api",
       "command": "python3 eng/ci/run.py --check mxc-api",
       "status": "unverified",
-      "outcome": "The complete registered check passed on the candidate in Korda PR #19, SHA-256 f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0. Formal integration remains pending.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The API suite checked 763 declarations in 86 types, 36 behaviors and the JPMS exports.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-errors",
       "command": "python3 eng/ci/run.py --check mxc-errors",
       "status": "unverified",
-      "outcome": "4,645 ownership/error assertions and a real bounded-heap failure passed on the candidate, with redaction, error isolation, no outstanding allocation and one matching destructor.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "Each VM mode exercised 4,645 error assertions, including native error-buffer cleanup.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-ownership",
       "command": "python3 eng/ci/run.py --check mxc-ownership",
       "status": "unverified",
-      "outcome": "The candidate passed the registered JVM and Native Image checks, including 104 lease races, real allocation failure and confirmed destruction. Integration evidence remains pending.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "In-flight lease and concurrent-close checks ran on both VMs, including 18 controls for an unconfirmed destructor.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-platform",
       "command": "python3 eng/ci/run.py --check mxc-platform",
       "status": "unverified",
-      "outcome": "The complete registered check passed on the candidate in Korda PR #19, SHA-256 f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0. Formal integration remains pending.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The platform suite exercised 71 assertions and distinguished backend discovery from an actual launch.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-container",
       "command": "python3 eng/ci/run.py --check mxc-container",
       "status": "unverified",
-      "outcome": "Unprivileged LXC executed one-shot creation, ownership, cleanup and the local lifecycle refusals. Privileged network operation requires its configured profile.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The LXC fixture exercised six container operations and the policy corpus exercised 39 unsupported lifecycle assertions.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-process",
       "command": "python3 eng/ci/run.py --check mxc-process",
       "status": "unverified",
-      "outcome": "The corrected mapped Unicode working-directory fixture and process, waiter, timeout and termination assertions passed 10,036 checks against the actual SDK on unprivileged LXC. The component PR is awaiting integrated verification.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "Process launch, wait and termination exercised 10,036 assertions per tested backend, including the corrected mapped working-directory control.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-streams",
       "command": "python3 eng/ci/run.py --check mxc-streams",
       "status": "unverified",
-      "outcome": "The single-output Native Image check with a 14 MiB heap verified actual allocation failure in StreamEndpoint.grow, descriptor closure and a subsequent public telemetry query. In the separate 32 MiB double-output case a subsequent public telemetry query stalled in one of the first 102 fresh processes. See MXC-R08.",
-      "retestCondition": "Revalidate both memory workloads and all registered stream tests on the exact reviewed SDK. Independently assess the captured stall and any proposed correction."
+      "outcome": "The two VM modes exercised full-duplex IO, slow readers and 22 allocation/rollback controls. The 72a8 stamped registered run exercised Bubblewrap and unprivileged LXC on UID 1000 and recorded the separate privileged prerequisite. R08 remains open.",
+      "retestCondition": "Match the registered command, local candidate digest and applicable per-identity evidence to the final reviewed source. Preserve the concrete prerequisite for any deferred operation.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-async",
       "command": "python3 eng/ci/run.py --check mxc-async",
       "status": "unverified",
-      "outcome": "10,113 async assertions per available backend passed on both JVM and Native Image. The strict full-profile invocation recorded the unavailable privileged LXC identity.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The suite exercised 10,116 assertions per tested backend, including a controlled live-process admission limit.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-pty",
       "command": "python3 eng/ci/run.py --check mxc-pty",
       "status": "unverified",
-      "outcome": "Bubblewrap and unprivileged LXC passed the 11 actual terminal assertions on both JVM and Native Image. Direct upstream comparison verified every output byte in the delayed-reader and pressure tests.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "JVM and Native Image checked exact 24,576-byte and 131,072-byte output and the 200 ms incomplete-drain control across the three backend profiles.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-policy",
       "command": "python3 eng/ci/run.py --check mxc-policy",
       "status": "unverified",
-      "outcome": "Both available backends passed the real file content allow, deny and allow-after-deny controls on the same fixture and candidate.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The SDK exercised 61 preflight assertions and six positive/negative filesystem checks on the selected backend.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-telemetry",
       "command": "python3 eng/ci/run.py --check mxc-telemetry",
       "status": "unverified",
-      "outcome": "The complete registered check passed on the candidate in Korda PR #19, SHA-256 f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0. Formal integration remains pending.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The Linux telemetry and consent suite exercised 518 assertions. A separate native fixture exercised 17 callback assertions.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-dev",
       "command": "python3 eng/ci/run.py --check mxc-dev",
       "status": "unverified",
-      "outcome": "The complete registered check passed on the candidate in Korda PR #19, SHA-256 f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0. Formal integration remains pending.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The Dev suite exercised default and explicitly selected public calls. The recorded Linux preflight cases made zero forbidden native calls.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-aot",
       "command": "python3 eng/ci/run.py --check mxc-aot",
       "status": "unverified",
-      "outcome": "Earlier real candidate passed dynamic hashes for all 230 resource paths in classpath and JPMS images; removed named registrations compiled then failed at runtime. Backend matrix remains blocked.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The classpath and JPMS consumer images each found 231 dynamic resources. A separate image exercised 15 FFM descriptor families. Removing named-module registration reproduced runtime lookup failure after successful compilation.",
+      "retestCondition": "Match the registered command, local candidate digest and applicable per-identity evidence to the final reviewed source. Preserve the concrete prerequisite for any deferred operation.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-consumers",
       "command": "python3 eng/ci/run.py --check mxc-consumers",
       "status": "unverified",
-      "outcome": "An isolated SDK branch checkout built candidate f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0. The registered consumer check compiled its 763 symbols and maintained guide examples in Java classpath/JPMS and Kotlin 2.5.0, and passed nine negative checks. Integrated verification is pending.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "Independent Java/Kotlin projects used the sole SDK dependency. Tests checked explicit Dev calls, JPMS boundaries and nine negative cases.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-jvm-tests",
       "command": "python3 eng/ci/run.py --check mxc-jvm-tests",
       "status": "unverified",
-      "outcome": "Installed JPMS and classpath runtime identity matched the candidate. The complete matrix found the Unicode working-directory fixture failure in mxc-process; repeat it after that correction.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "Both identified Debian invocations passed all 14 JVM cases and ran independent classpath and JPMS consumers against 0.2.0 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6. UID 1000 exercised Bubblewrap and unprivileged LXC. UID 0 exercised privileged LXC. The original UID 1000 full command returned 2 with seven specific privileged-LXC prerequisites.",
+      "retestCondition": "Match the identified local candidate, source and complete per-identity receipts to the final review freeze, then revalidate any changed input.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/23",
+      "mergeCommit": "3fd2cc7cb6afde8583964ee6562a5d8d52d9c029",
+      "ci": "passed"
     },
     {
       "check": "mxc-linux-tests",
       "command": "python3 eng/ci/run.py --check mxc-linux-tests",
       "status": "unverified",
-      "outcome": "On Debian 13 x86_64 the SDK and pinned C engine matched for 20 Bubblewrap, 19 unprivileged LXC and 19 privileged LXC cases in each of JVM and Native Image. All six lanes also passed 18 lifecycle refusal pairs apiece. The privileged replay used euid 0 at test commit 75667881c70f2233e9fcd816f810340e63a66eca. All lanes used main JAR SHA-256 f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "On the same Debian 0.2.0 candidate, SDK and direct C agreed on 116 serialized requests and 108 lifecycle refusal pairs across six backend/VM combinations. UID 1000 supplied four positive lanes and a specific root prerequisite for two lanes. An independent UID 0 invocation passed the remaining two. Combined receipt SHA-256 6b8010be1aa32e01ec3c8eb91b3d388f5318cff01bfce4822496c1c1ff7934fb.",
+      "retestCondition": "Match the identified local candidate, source and complete per-identity receipts to the final review freeze, then revalidate any changed input.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/25",
+      "mergeCommit": "a4f84e26e0a49f49569694067801c6ff4d94472a",
+      "ci": "passed"
     },
     {
       "check": "mxc-security-tests",
       "command": "python3 eng/ci/run.py --check mxc-security-tests",
-      "status": "unverified",
-      "outcome": "Both available backends passed JVM allow/deny/allow, and a refused backend preserved a host-side absence sentinel. Two damaged JARs failed with RUNTIME_MISMATCH. Remaining cases have individual dispositions in the security driver.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "status": "blocked",
+      "outcome": "Scoped local SDK/direct-C runs established file allow/deny/restore, the documented ingress configuration refusals, backend no-fallback and selected private endpoint behavior. The exact checks, source, identity and pending cases must be reconciled for the integrated security gate.",
+      "retestCondition": "Review the integrated JVM/AOT results on the same candidate, including remaining native filesystem boundaries, LXC root/init scope and native network provider loss during a live workload. Keep partial transport or lifecycle observations scoped."
     },
     {
       "check": "mxc-performance",
@@ -228,8 +282,11 @@
       "check": "mxc-packaging",
       "command": "python3 eng/ci/run.py --check mxc-packaging",
       "status": "unverified",
-      "outcome": "Actual single-JAR native inventories, compiled trust, attachments and notices inspected; Java production SBOM validated. Matching-CPU cold consumer pair and final artifact remain pending.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "Cold classpath/JPMS JVM and Native Image consumers used the same local JAR and loaded ELF. The release-candidate assembly inspected both bundled runtime families, four Maven artifacts, notices and SBOMs.",
+      "retestCondition": "Match the registered command, local candidate digest and applicable per-identity evidence to the final reviewed source. Preserve the concrete prerequisite for any deferred operation.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-compatibility",
@@ -242,22 +299,25 @@
       "check": "mxc-consumer-docs",
       "command": "python3 eng/ci/run.py --check mxc-consumer-docs",
       "status": "unverified",
-      "outcome": "Candidate 6a273504d59709849de5a7ba71d6421b2d5c5d1ed64bc8bf8912de21187f8352 compiled all literal Java/Kotlin examples and ran four JVM/AOT installation recipes. Eight backend examples remained blocked.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The downstream projects compiled ten literal Java/Kotlin examples and exercised classpath/JPMS JVM and Native Image recipes.",
+      "retestCondition": "Reconcile the integrated command, toolchain and backend evidence with the final reviewed source and revalidate changed inputs.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/19",
+      "mergeCommit": "72a8ff9d48378fe3fbf585b8710ed40e445f560b",
+      "ci": "passed"
     },
     {
       "check": "mxc-review",
       "command": "python3 eng/ci/run.py --check mxc-review",
       "status": "unverified",
-      "outcome": "Independent component reviews have concrete findings and retests; full integrated product review is pending.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "The core, JVM and Linux parity implementations have integrated. Independent final review still awaits the source-integrated security, performance and compatibility evidence and the frozen candidate.",
+      "retestCondition": "Verify all 27 prerequisite integration SHAs are ancestors of the frozen product source, independently review actual outcomes including unresolved findings, and run the registered command."
     },
     {
       "check": "mxc-release-acceptance",
       "command": "python3 eng/ci/run.py --check mxc-release-acceptance",
       "status": "unverified",
-      "outcome": "An upload-disabled preliminary assembly from the PR tree produced one main JAR, POM, source and Javadoc attachments, three SBOMs, and rejected five inventory mutations. The signed and integrated-cohort gates remain pending.",
-      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+      "outcome": "An upload-disabled 0.2.0 assembly from integrated 72a8ff9d produced the POM/main/source/Javadoc cohort and three target-associated SBOMs. Its four cold JVM/Native Image consumer modes used 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6. Rehearsal SHA-256 546a72ae3957a28422212dd5a1c54b68ad133efa5766eb0195a25af44ceabeba.",
+      "retestCondition": "Run the upload-disabled rehearsal on the frozen, independently reviewed source and verify the local bundle and actual per-mode hashes. Signing, publication and public readback require a later promotion decision."
     }
   ],
   "independentReviews": [
