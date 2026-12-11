@@ -379,9 +379,6 @@
   "scope": "Stable UI preflight, Dev scope rejection and byte-identical pinned-native UI acceptance are verified separately for each matching version and runnable backend.",
   "releasePending": [
     "Inbound packet and host-loopback traffic filtering still lack same-backend permitted traffic controls. The declaration checks record the pinned engine’s disposition for each ingress field.",
-    "C07 group 2 still lacks a link-replacement policy-boundary observation. A fixed relative alias to the regular file inside the declared volume has separate lane results.",
-    "C07 group 2 still lacks policy-boundary mount traversal evidence. Explicit read/write and read-only mounts of one owned volume have separate lane results.",
-    "C07 group 2 still lacks a policy-boundary replacement observation. Atomic publication inside one explicitly granted directory has separate per-lane evidence.",
     "LXC root/init subtree enforcement is an upstream limitation; this driver has no release observation."
   ],
   "laneControls": {
@@ -402,6 +399,17 @@
     ],
     "C07.2-ordinary-mounted-volume": [
       "filesystemVolume"
+    ],
+    "C07.2-nested-mount-boundary": [
+      "mountedVersions",
+      "mountedBoundary"
+    ],
+    "C07.2-replaced-version-link": [
+      "mountedVersions",
+      "aliasUpdates"
+    ],
+    "C07.2-readonly-publication": [
+      "readonlyPublication"
     ]
   },
   "laneControlBackends": {
