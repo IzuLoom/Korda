@@ -23,10 +23,12 @@ INTEGRATION_DESIGN = "59761bcdc01911fa4dd3f87403252e9981da53e5"
 INTEGRATION_PLAN = "e192383148a7b4090c4dc60727dc378ff7823975"
 
 
-def commit_exists(value):
-    return (isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value)
-            and subprocess.run(["git", "cat-file", "-e", value + "^{commit}"], cwd=ROOT,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
+def contains_commit(tip, value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
+        return False
+    base = subprocess.run(["git", "merge-base", value, tip], cwd=ROOT,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    return base.returncode == 0 and base.stdout.strip() == value
 
 
 def require_reviewed_tree(commit):
@@ -34,8 +36,10 @@ def require_reviewed_tree(commit):
     bookkeeping = {"docs/reviews/mxc-implementation.json", "docs/reviews/mxc-implementation.md"}
     changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", commit, "--"], cwd=ROOT)
     staged = subprocess.check_output(["git", "diff", "--cached", "--no-renames", "--name-only", "-z", commit, "--"], cwd=ROOT)
+    committed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", commit, "HEAD", "--"], cwd=ROOT)
     untracked = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=ROOT)
-    unexpected = {path.decode("utf-8") for path in (changed + staged + untracked).split(b"\0") if path} - bookkeeping
+    paths = (committed + changed + staged + untracked).split(b"\0")
+    unexpected = {path.decode("utf-8") for path in paths if path} - bookkeeping
     if unexpected:
         raise ValueError("The current product differs from the independently reviewed source: " + ", ".join(sorted(unexpected)))
 
@@ -130,6 +134,9 @@ def validate(path):
     for row in baseline["sourceDispositions"]:
         if any(task.lower() not in by_check for task in row["tasks"]):
             raise ValueError("Source disposition has no task-owned acceptance route: " + row["sourceId"])
+    reviewed = record.get("reviewedCommit")
+    if reviewed is not None and not contains_commit("HEAD", reviewed):
+        raise ValueError("The checkout does not contain the recorded review commit")
     pending = []
     prerequisites = review_inputs()
     for check, spec in CHECKS.items():
@@ -141,13 +148,16 @@ def validate(path):
             raise ValueError("The reviewed task driver is missing: " + driver)
         if row.get("status") not in {"accepted", "blocked", "unverified"}:
             raise ValueError("Unsupported review gate disposition: " + check)
+        integration = row.get("mergeCommit")
+        if integration is not None and not contains_commit(reviewed or "HEAD", integration):
+            raise ValueError("The reviewed source does not contain the recorded integration commit for " + check)
         if row["status"] != "accepted":
             if not row.get("retestCondition"):
                 raise ValueError("A pending gate requires its concrete retest condition: " + check)
             if check in prerequisites:
                 pending.append(check + ": " + row["retestCondition"])
             continue
-        if not row.get("integrationPr") or not re.fullmatch(r"[0-9a-f]{40}", row.get("mergeCommit", "")):
+        if not row.get("integrationPr") or integration is None:
             raise ValueError("Accepted task has no integrated implementation identity: " + check)
         if row.get("ci") != "passed":
             raise ValueError("Accepted task has not passed its declared CI jobs: " + check)
@@ -202,13 +212,9 @@ def validate(path):
         if "finding" in review and review["finding"] not in identifiers:
             raise ValueError("Independent review refers to an unrecorded finding: " + str(review["finding"]))
     if record.get("decision") == "approved":
-        if pending or not commit_exists(record.get("reviewedCommit")) or not re.fullmatch(r"[0-9a-f]{64}", record.get("candidateSha256", "")):
+        if pending or reviewed is None or not re.fullmatch(r"[0-9a-f]{64}", record.get("candidateSha256", "")):
             raise ValueError("Review approval contradicts missing gates, source identity or candidate digest")
-        require_reviewed_tree(record["reviewedCommit"])
-        for check in sorted(prerequisites):
-            if subprocess.run(["git", "merge-base", "--is-ancestor", by_check[check]["mergeCommit"], record["reviewedCommit"]],
-                              cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-                raise ValueError("The reviewed commit does not contain the accepted integration commit for " + check)
+        require_reviewed_tree(reviewed)
     elif record.get("decision") == "pending":
         pending.append("The integrated product has not received final independent approval")
     else:

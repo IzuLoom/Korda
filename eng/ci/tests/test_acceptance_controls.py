@@ -50,6 +50,35 @@ class AcceptanceControlTests(unittest.TestCase):
             self.assertEqual(1, invalid.returncode, invalid.stdout + invalid.stderr)
             self.assertIn("FAILED review record", invalid.stderr)
 
+    def test_recorded_integration_must_be_a_commit_in_the_reviewed_history(self):
+        owner = self.owner()
+        if owner is None:
+            return
+        record = json.loads((ROOT / "docs/reviews/mxc-implementation.json").read_text())
+        record["decision"] = "pending"
+        foundation = next(row for row in record["gates"] if row["check"] == "mxc-foundation")
+        integrated = foundation["mergeCommit"]
+
+        def revision(name):
+            return subprocess.check_output(["git", "rev-parse", name], cwd=ROOT, text=True).strip()
+
+        cases = (
+            (None, "f" * 40, "integration commit for mxc-foundation"),
+            (None, revision("HEAD:AGENTS.md"), "integration commit for mxc-foundation"),
+            (revision(integrated + "^"), integrated, "integration commit for mxc-foundation"),
+            ("f" * 40, integrated, "recorded review commit"),
+        )
+        with tempfile.TemporaryDirectory(prefix="mxc-review-history-") as temporary:
+            path = Path(temporary) / "review.json"
+            for reviewed, integration, message in cases:
+                with self.subTest(reviewed=reviewed, integration=integration):
+                    record["reviewedCommit"] = reviewed
+                    foundation["mergeCommit"] = integration
+                    path.write_text(json.dumps(record))
+                    result = self.invoke(owner, path, consistency=True)
+                    self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+                    self.assertIn(message, result.stderr)
+
     def test_review_uses_upstream_dependencies_without_a_self_or_release_cycle(self):
         owner = self.owner()
         if owner is None:
@@ -165,7 +194,8 @@ class AcceptanceControlTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("mxc_review_identity_control", owner)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        for mutation in ("clean", "bookkeeping", "ignored", "worktree", "index", "commit", "untracked", "restored-worktree", "rename"):
+        for mutation in ("clean", "bookkeeping", "ignored", "worktree", "index", "commit", "untracked",
+                         "restored-worktree", "restored-index-after-commit", "rename"):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory(prefix="mxc-review-git-") as temporary:
                 directory = Path(temporary)
                 module.ROOT = directory
@@ -200,10 +230,12 @@ class AcceptanceControlTests(unittest.TestCase):
                     product.write_text("unreviewed change")
                     if mutation != "worktree":
                         git("add", "product.java")
-                    if mutation == "commit":
+                    if mutation in {"commit", "restored-index-after-commit"}:
                         git("commit", "--quiet", "-m", "unreviewed change")
-                    if mutation == "restored-worktree":
+                    if mutation in {"restored-worktree", "restored-index-after-commit"}:
                         product.write_text("reviewed source")
+                    if mutation == "restored-index-after-commit":
+                        git("add", "product.java")
                 if mutation in {"clean", "bookkeeping", "ignored"}:
                     module.require_reviewed_tree(reviewed)
                 else:
