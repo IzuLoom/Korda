@@ -192,6 +192,16 @@ class PrerequisiteTests(unittest.TestCase):
             self.assertEqual(0, checks.execute("mxc-aot", self.root, machine="linux"))
         self.assertEqual("linux-aarch64", executed[0][1]["env"]["MXC_CI_MACHINE"])
 
+    def test_documentation_requires_the_backend_selected_by_the_published_examples(self):
+        self.driver("mxc-consumer-docs")
+        with self.host(missing=("lxc-start",)) as executed:
+            self.assertEqual(0, checks.execute("mxc-consumer-docs", self.root))
+        self.assertEqual(["bubblewrap"], json.loads(executed[0][1]["env"]["MXC_CI_BACKEND_PROFILES"]))
+
+        with self.host(missing=("bwrap",)) as executed, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, checks.execute("mxc-consumer-docs", self.root))
+        self.assertEqual([], executed)
+
     def test_native_image_setup_covers_every_packet_with_explicit_aot_execution(self):
         # These gates' pinned Validation sections explicitly execute Native Image.
         required = {"mxc-schema", "mxc-loader", "mxc-ownership", "mxc-streams", "mxc-async",
