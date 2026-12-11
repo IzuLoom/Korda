@@ -65,8 +65,9 @@ def verify_checkout(source: Path, expected_commit: str, label: str) -> dict:
         raise RuntimeError("Wrong " + label + " source commit: " + actual)
     if command(["git", "diff-index", "--cached", "--raw", "HEAD", "--"], cwd=source).strip():
         raise RuntimeError(label + " index differs from the pinned commit")
-    if command(["git", "status", "--porcelain", "--untracked-files=no"], cwd=source).strip():
-        raise RuntimeError("Tracked " + label + " source files are modified")
+    changes = command(["git", "status", "--porcelain", "--untracked-files=no"], cwd=source).splitlines()
+    if changes:
+        raise RuntimeError("Tracked " + label + " source files are modified\n" + "\n".join(changes[:3]))
     # Git status may trust assume-unchanged/skip-worktree bits. Hash every
     # materialized tracked input independently, while allowing genuinely absent
     # sparse entries to remain absent rather than inventing replacement files.

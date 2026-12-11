@@ -81,7 +81,7 @@ def producer_rejections(output: Path, source: Path) -> None:
 
 def tool_source_rejection(output: Path, source: Path) -> None:
     from sbom import build_tool
-    with tempfile.TemporaryDirectory(prefix="tool-source-rejection-", dir=output) as temporary:
+    with tempfile.TemporaryDirectory(prefix="cdx-", dir=output) as temporary:
         copied = Path(temporary) / "source"
         snapshot_checkout(source, copied, PINS["sbom"]["sourceCommit"], "cargo-cyclonedx")
         manifest = copied / "Cargo.toml"

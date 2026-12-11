@@ -63,7 +63,9 @@ def main() -> int:
         tool_source = os.environ.get("MXC_CYCLONEDX_SOURCE")
         if not tool_source:
             raise RuntimeError("Set MXC_CYCLONEDX_SOURCE to the exact reviewed cargo-cyclonedx checkout")
-        fixtures.tool_source_rejection(ROOT / "target/native-check/rejections", Path(tool_source))
+        # CycloneDX's tracked fixtures include long filenames. Keep the copy
+        # close to the workspace root so Windows Git can inspect every path.
+        fixtures.tool_source_rejection(ROOT / "target", Path(tool_source))
         tool_target = Path(os.environ.get("MXC_CYCLONEDX_TARGET_DIR", ROOT / "target/native-tools/cargo-cyclonedx"))
         tool, identity = build_tool(Path(tool_source), tool_target)
         first = generate(source, runtime, tool, identity)
