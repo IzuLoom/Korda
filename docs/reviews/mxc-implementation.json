@@ -1,0 +1,461 @@
+{
+  "schemaVersion": 1,
+  "designCommit": "810366750845a5e3d43cb3369f6d53475ff4552a",
+  "integrationDesignCommit": "59761bcdc01911fa4dd3f87403252e9981da53e5",
+  "planCommit": "e192383148a7b4090c4dc60727dc378ff7823975",
+  "sourceRows": 2212,
+  "publicDeclarations": 763,
+  "decision": "pending",
+  "reviewedCommit": null,
+  "candidateSha256": null,
+  "scope": "Linux Java 25 FFM SDK; mxc integration only; no publication authorization",
+  "gates": [
+    {
+      "check": "mxc-foundation",
+      "command": "python3 eng/ci/run.py --check mxc-foundation",
+      "status": "accepted",
+      "outcome": "Accepted parent-free product/reactor, descriptor and toolchain F01–F08 bootstrap. Real SDK component behavior is separate.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/8",
+      "mergeCommit": "166ed55a0afb0ce1420f70c300a159bd4936feaa",
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
+    },
+    {
+      "check": "mxc-ci",
+      "command": "python3 eng/ci/run.py --check mxc-ci",
+      "status": "accepted",
+      "outcome": "The Git diff selected CI, ABI and native build in one MXC package job. All 145 local CI tests passed. The hosted capability probes and explicit local routing received independent review. The PR and merge checks passed in runs 48546146131 and 48547858628.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/21",
+      "mergeCommit": "22090dfb37736a9d0b4706afd24a27c595cbf2f7",
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
+    },
+    {
+      "check": "mxc-abi-generator",
+      "command": "python3 eng/ci/run.py --check mxc-abi-generator",
+      "status": "accepted",
+      "outcome": "Five C layouts, 20 offsets, 23 constants, 48 FFM handles and 256 error/free cases ran on Debian x86_64. The original PR and merge ran both registered CPU lanes.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/13",
+      "mergeCommit": "9c5a6de8d669e89f9b3b1fd322573f8217dfa240",
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [],
+          "result": "passed"
+        },
+        {
+          "machine": "linux-aarch64",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
+    },
+    {
+      "check": "mxc-native-build",
+      "command": "python3 eng/ci/run.py --check mxc-native-build",
+      "status": "accepted",
+      "outcome": "Both GNU/Linux runtimes passed ELF, dependency, export and notice checks. The product build repeated on Debian 13 x86_64.",
+      "integrationPr": "https://github.com/IzuLoom/Korda/pull/12",
+      "mergeCommit": "4a458f88ea352806b52f33aece07b00307ab611d",
+      "ci": "passed",
+      "lanes": [
+        {
+          "machine": "linux-x86_64",
+          "backends": [],
+          "result": "passed"
+        },
+        {
+          "machine": "linux-aarch64",
+          "backends": [],
+          "result": "passed"
+        }
+      ]
+    },
+    {
+      "check": "mxc-loader",
+      "command": "python3 eng/ci/run.py --check mxc-loader",
+      "status": "unverified",
+      "outcome": "Earlier candidate passed actual JVM integrity/concurrency/platform cases and classpath Native Image. Final corrected candidate rerun is pending.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-schema",
+      "command": "python3 eng/ci/run.py --check mxc-schema",
+      "status": "unverified",
+      "outcome": "Earlier candidate passed the complete generated schema corpus on JVM and Native Image, including independent draft-7 oracle comparison. Final artifact identity remains pending.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-api",
+      "command": "python3 eng/ci/run.py --check mxc-api",
+      "status": "unverified",
+      "outcome": "The complete registered check passed on the candidate in Korda PR #19, SHA-256 f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0. Formal integration remains pending.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-errors",
+      "command": "python3 eng/ci/run.py --check mxc-errors",
+      "status": "unverified",
+      "outcome": "4,645 ownership/error assertions and a real bounded-heap failure passed on the candidate, with redaction, error isolation, no outstanding allocation and one matching destructor.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-ownership",
+      "command": "python3 eng/ci/run.py --check mxc-ownership",
+      "status": "unverified",
+      "outcome": "The candidate passed the registered JVM and Native Image checks, including 104 lease races, real allocation failure and confirmed destruction. Integration evidence remains pending.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-platform",
+      "command": "python3 eng/ci/run.py --check mxc-platform",
+      "status": "unverified",
+      "outcome": "The complete registered check passed on the candidate in Korda PR #19, SHA-256 f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0. Formal integration remains pending.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-container",
+      "command": "python3 eng/ci/run.py --check mxc-container",
+      "status": "unverified",
+      "outcome": "Unprivileged LXC executed one-shot creation, ownership, cleanup and the local lifecycle refusals. Privileged network operation requires its configured profile.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-process",
+      "command": "python3 eng/ci/run.py --check mxc-process",
+      "status": "unverified",
+      "outcome": "The corrected mapped Unicode working-directory fixture and process, waiter, timeout and termination assertions passed 10,036 checks against the actual SDK on unprivileged LXC. The component PR is awaiting integrated verification.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-streams",
+      "command": "python3 eng/ci/run.py --check mxc-streams",
+      "status": "unverified",
+      "outcome": "The single-output Native Image check with a 14 MiB heap verified actual allocation failure in StreamEndpoint.grow, descriptor closure and a subsequent public telemetry query. In the separate 32 MiB double-output case a subsequent public telemetry query stalled in one of the first 102 fresh processes. See MXC-R08.",
+      "retestCondition": "Revalidate both memory workloads and all registered stream tests on the exact reviewed SDK. Independently assess the captured stall and any proposed correction."
+    },
+    {
+      "check": "mxc-async",
+      "command": "python3 eng/ci/run.py --check mxc-async",
+      "status": "unverified",
+      "outcome": "10,113 async assertions per available backend passed on both JVM and Native Image. The strict full-profile invocation recorded the unavailable privileged LXC identity.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-pty",
+      "command": "python3 eng/ci/run.py --check mxc-pty",
+      "status": "unverified",
+      "outcome": "Bubblewrap and unprivileged LXC passed the 11 actual terminal assertions on both JVM and Native Image. Direct upstream comparison verified every output byte in the delayed-reader and pressure tests.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-policy",
+      "command": "python3 eng/ci/run.py --check mxc-policy",
+      "status": "unverified",
+      "outcome": "Both available backends passed the real file content allow, deny and allow-after-deny controls on the same fixture and candidate.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-telemetry",
+      "command": "python3 eng/ci/run.py --check mxc-telemetry",
+      "status": "unverified",
+      "outcome": "The complete registered check passed on the candidate in Korda PR #19, SHA-256 f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0. Formal integration remains pending.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-dev",
+      "command": "python3 eng/ci/run.py --check mxc-dev",
+      "status": "unverified",
+      "outcome": "The complete registered check passed on the candidate in Korda PR #19, SHA-256 f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0. Formal integration remains pending.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-aot",
+      "command": "python3 eng/ci/run.py --check mxc-aot",
+      "status": "unverified",
+      "outcome": "Earlier real candidate passed dynamic hashes for all 230 resource paths in classpath and JPMS images; removed named registrations compiled then failed at runtime. Backend matrix remains blocked.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-consumers",
+      "command": "python3 eng/ci/run.py --check mxc-consumers",
+      "status": "unverified",
+      "outcome": "An isolated SDK branch checkout built candidate f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0. The registered consumer check compiled its 763 symbols and maintained guide examples in Java classpath/JPMS and Kotlin 2.5.0, and passed nine negative checks. Integrated verification is pending.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-jvm-tests",
+      "command": "python3 eng/ci/run.py --check mxc-jvm-tests",
+      "status": "unverified",
+      "outcome": "Installed JPMS and classpath runtime identity matched the candidate. The complete matrix found the Unicode working-directory fixture failure in mxc-process; repeat it after that correction.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-linux-tests",
+      "command": "python3 eng/ci/run.py --check mxc-linux-tests",
+      "status": "unverified",
+      "outcome": "On Debian 13 x86_64 the SDK and pinned C engine matched for 20 Bubblewrap, 19 unprivileged LXC and 19 privileged LXC cases in each of JVM and Native Image. All six lanes also passed 18 lifecycle refusal pairs apiece. The privileged replay used euid 0 at test commit 75667881c70f2233e9fcd816f810340e63a66eca. All lanes used main JAR SHA-256 f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-security-tests",
+      "command": "python3 eng/ci/run.py --check mxc-security-tests",
+      "status": "unverified",
+      "outcome": "Both available backends passed JVM allow/deny/allow, and a refused backend preserved a host-side absence sentinel. Two damaged JARs failed with RUNTIME_MISMATCH. Remaining cases have individual dispositions in the security driver.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-performance",
+      "command": "python3 eng/ci/run.py --check mxc-performance",
+      "status": "unverified",
+      "outcome": "Bubblewrap completed the full exclusive C07 run at source d4628bf09ede0d9a22ad3df6a7f9831f652927af, candidate f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0. The 95 distributions include 1,000 real launches per mode and 10,000 native fixture lifecycles per JVM/image with no retained SDK handles or descriptors. Unprivileged LXC needs its own measured corpus.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-packaging",
+      "command": "python3 eng/ci/run.py --check mxc-packaging",
+      "status": "unverified",
+      "outcome": "Actual single-JAR native inventories, compiled trust, attachments and notices inspected; Java production SBOM validated. Matching-CPU cold consumer pair and final artifact remain pending.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-compatibility",
+      "command": "python3 eng/ci/run.py --check mxc-compatibility",
+      "status": "unverified",
+      "outcome": "Earlier candidate passed fixed ABI/schema/API/runtime/AOT axes, deterministic generators and actual immutable Hello-removal consumption negatives. Dependent package/AOT gates remain incomplete.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-consumer-docs",
+      "command": "python3 eng/ci/run.py --check mxc-consumer-docs",
+      "status": "unverified",
+      "outcome": "Candidate 6a273504d59709849de5a7ba71d6421b2d5c5d1ed64bc8bf8912de21187f8352 compiled all literal Java/Kotlin examples and ran four JVM/AOT installation recipes. Eight backend examples remained blocked.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-review",
+      "command": "python3 eng/ci/run.py --check mxc-review",
+      "status": "unverified",
+      "outcome": "Independent component reviews have concrete findings and retests; full integrated product review is pending.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    },
+    {
+      "check": "mxc-release-acceptance",
+      "command": "python3 eng/ci/run.py --check mxc-release-acceptance",
+      "status": "unverified",
+      "outcome": "An upload-disabled preliminary assembly from the PR tree produced one main JAR, POM, source and Javadoc attachments, three SBOMs, and rejected five inventory mutations. The signed and integrated-cohort gates remain pending.",
+      "retestCondition": "Verify the registered command on the integrated dependency cohort, with each unavailable case and its concrete replay conditions recorded under the local Linux profile."
+    }
+  ],
+  "independentReviews": [
+    {
+      "reviewer": "native_abi",
+      "owner": "root",
+      "scope": "Compiled-trust loader, cache ownership, classloader claim, generated FFM/AOT resources and packaging notices",
+      "source": "Local source review of loader/AOT 9ecdd2f and packaging 37a755f/73adddc plus original-notice correction 330ec38",
+      "conclusion": "Source audited and approved after JSpecify original-byte correction. Full product/environment acceptance remains pending."
+    },
+    {
+      "reviewer": "schema_api",
+      "owner": "runtime_core",
+      "scope": "Native cleanup ownership, retained admission/arenas, public exception detachment and exact Stable/Dev preflight",
+      "source": "Independent source review and actual source-overlay probes over candidate 34b9b4e2de7629eb87ad04af17d8fc4f823dd7feb3034d2d3097807621aebf32",
+      "conclusion": "Concrete cleanup and UI defects found; final bounded corrections and immutable-candidate revalidation pending."
+    },
+    {
+      "reviewer": "schema_api",
+      "owner": "root",
+      "scope": "Unsupported-platform error ordering in loader",
+      "source": "NativeLibrary platform selection and permission checks",
+      "conclusion": "Platform discrimination must precede native-access permission checking; corrected source awaiting final candidate regression."
+    },
+    {
+      "reviewer": "schema and loader reviewers",
+      "owner": "runtime implementation owner",
+      "scope": "IO close races and operation lease unwind on allocation failure",
+      "source": "7d946554, 742e861a and 4fe78692",
+      "conclusion": "Reproduced the failures and checked ownership corrections against the real candidate and controlled native fixtures."
+    },
+    {
+      "reviewer": "schema reviewer",
+      "owner": "runtime implementation owner",
+      "finding": "MXC-R08",
+      "candidateSha256": "80f4ba08ffc746753cc89aea810a0021ecfb8eb7d8cc69ab30bbd28a8f0f717b",
+      "scope": "Independent classification of the extended two-output post-exhaustion observation against C03, C07 and MXC-STREAMS.",
+      "source": "Product change b48444ccca02d148f60ce0825756b3c5cd3231e2 and the frozen packaged SDK. The bounded public-query diagnostic stalled on fresh process 94.",
+      "observationSha256": "c812ecfc9ddb442977dc1a351a95701cb65329fef3c35a2da69f9b5e7c9ab38e",
+      "conclusion": "The availability risk remains high and open before promotion. Integration still requires passing every prescribed full-duplex, memory-pressure, cleanup and other gate on its reviewed candidate.",
+      "observedBuildLogSha256": "4104b272b1342374fa22043be51dedd355fffaf23cf733d39490b38f10712a64",
+      "observedImageSha256": "d35019642d14fd1e04b4c8141ad02d4413853cb418a9898bf6b74eae02ac4f0f",
+      "behaviorInputsSha256": "f02449ef91f3d3a855ddf4b3fb5dc996a50f08f40f031a9df079be28d8578f2a",
+      "buildCommandSha256": "fd7d6fed1392da9743f12650196ed0a543a961c7cbb10eb773cc52ea110ae1a0"
+    },
+    {
+      "reviewer": "schema reviewer",
+      "owner": "runtime implementation owner",
+      "finding": "MXC-R08",
+      "candidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6",
+      "scope": "Local applicability of the historical R08 finding to the stamped 0.2.0 rehearsal.",
+      "source": "Independently inspected both complete JARs, the original thread dump, native image and build log. Checked the ordered compiler arguments and classpath, frozen consumer, toolchain, dependencies and heap settings.",
+      "conclusion": "The historical limitation remains applicable. A pressure replay on the stamped candidate was not performed. R08 remains open for promotion. Its required streams, performance and other candidate gates still require their own evidence.",
+      "versionStampReview": {
+        "assessedCandidateSha256": "4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6",
+        "behaviorInputsSha256": "f02449ef91f3d3a855ddf4b3fb5dc996a50f08f40f031a9df079be28d8578f2a",
+        "buildCommandSha256": "fd7d6fed1392da9743f12650196ed0a543a961c7cbb10eb773cc52ea110ae1a0",
+        "entryComparisonSha256": "f8f07b75816a77993382265c15d8538191752ced3d45ff527e83de6c8f3c97ea",
+        "jarEntries": 489,
+        "observationSha256": "c812ecfc9ddb442977dc1a351a95701cb65329fef3c35a2da69f9b5e7c9ab38e",
+        "observedBuildLogSha256": "4104b272b1342374fa22043be51dedd355fffaf23cf733d39490b38f10712a64",
+        "observedCandidateSha256": "80f4ba08ffc746753cc89aea810a0021ecfb8eb7d8cc69ab30bbd28a8f0f717b",
+        "observedImageSha256": "d35019642d14fd1e04b4c8141ad02d4413853cb418a9898bf6b74eae02ac4f0f",
+        "result": "version-stamp-only",
+        "versionChangedEntries": 10
+      },
+      "auditSha256": "a46718ed752c734e79b0a6a41444854b2b72cb930fd8260a04483f23c034ed3b"
+    },
+    {
+      "reviewer": "independent integration reviewer",
+      "owner": "packaging and consumer owners",
+      "finding": "MXC-R10",
+      "scope": "Candidate input identity at the package, schema and consumer entry points",
+      "source": "7a29f27708bf549f5870ae2ec31b81ec7f1ebad4",
+      "conclusion": "Package, schema and independent consumer entry points each rejected both a different JAR digest and a changed POM with the same coordinates. The unchanged 80f4ba08ffc746753cc89aea810a0021ecfb8eb7d8cc69ab30bbd28a8f0f717b JAR passed the package, schema, API and consumer checks."
+    },
+    {
+      "reviewer": "independent packaging reviewer",
+      "owner": "SBOM generation owner",
+      "finding": "MXC-R11",
+      "scope": "Candidate-specific SBOM identity and output isolation on concurrent generation",
+      "source": "f0ad2c9a7aeca71f862293c135818a1431a4df2e",
+      "conclusion": "Concurrent 0-SNAPSHOT and 0.2.0 runs produced the expected distinct SBOM subjects and left the recorded release outputs byte-identical. The full packaging check ran cold JVM and Native Image consumers against 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6, including the negative JPMS resource case."
+    }
+  ],
+  "findings": [
+    {
+      "id": "MXC-R01",
+      "reviewer": "schema_api",
+      "owner": "runtime_core",
+      "problem": "Reusing a stored IOException as both write and close failure triggers Java self-suppression.",
+      "disposition": "fixed",
+      "fix": "DuplexPump returns a fresh observed IOException wrapping the stored failure.",
+      "revalidation": "Actual candidate 6a273504... documentation recipes and POSIX IO regression retain a primary IOException and a distinct suppressed close failure."
+    },
+    {
+      "id": "MXC-R02",
+      "reviewer": "schema_api",
+      "owner": "runtime_core",
+      "problem": "Unconfirmed native release must retain ownership/admission, including suppression-disabled Throwable paths, while public exceptions remain detached from MemorySegment.",
+      "disposition": "fixed",
+      "fix": "Retain uncertain native ownership and admission, and expose detached public diagnostics, including when the original Throwable disables suppression.",
+      "revalidation": "Independent packaged SDK replay passed 18 release-failure assertions covering single release, retained memory/admission and detached diagnostics."
+    },
+    {
+      "id": "MXC-R03",
+      "reviewer": "native_abi",
+      "owner": "root",
+      "problem": "JSpecify notice had one added trailing LF and was not the exact upstream original.",
+      "disposition": "fixed",
+      "fix": "Retain original Git blob d645695673349e3947e8e5ae42332d0ac3164cd7 and SHA-256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.",
+      "revalidation": "Independent connector retrieval and both reviewer/owner byte-hash checks passed; all six Jackson notices match the dependency JAR."
+    },
+    {
+      "id": "MXC-R04",
+      "reviewer": "schema_api",
+      "owner": "runtime_core",
+      "problem": "Stable UI serialization is top-level ui, but the initial preflight read policy.ui and could enter native code before local refusal.",
+      "disposition": "fixed",
+      "fix": "Apply the Linux UI preflight to the actual top-level ui field before native entry.",
+      "revalidation": "The packaged SDK returned POLICY_VALIDATION without native detail for 90 Stable and 324 explicit Dev calls across nine shapes and three Dev schemas. The independent callback fixture recorded zero forbidden dispatches."
+    },
+    {
+      "id": "MXC-R05",
+      "reviewer": "schema_api",
+      "owner": "root",
+      "problem": "An unsupported OS/CPU must be diagnosed before a missing native-access flag obscures platform selection.",
+      "disposition": "fixed",
+      "fix": "Select the runtime OS and CPU before the foreign-access permission check.",
+      "revalidation": "The packaged SDK returned UNSUPPORTED_PLATFORM separately for the unsuitable OS and CPU, and NATIVE_ACCESS_DENIED on the matching host without a grant. The registered loader also passed its Native Image check."
+    },
+    {
+      "id": "MXC-R06",
+      "reviewer": "schema reviewer",
+      "owner": "runtime implementation owner",
+      "problem": "Concurrently cancelled input or directly closed output could retain queued bytes.",
+      "disposition": "fixed",
+      "fix": "Release committed reservations and discard late native output under the endpoint monitor.",
+      "revalidation": "300 blocked-input cancellations, 100 blocked-output cancellations and a deterministic late native read, with descriptor and queue counts checked."
+    },
+    {
+      "id": "MXC-R07",
+      "reviewer": "loader reviewer",
+      "owner": "runtime implementation owner",
+      "problem": "An allocation error after lease admission could retain the native operation slot.",
+      "disposition": "fixed",
+      "fix": "Unwind admission and retain native ownership through confirmed destruction.",
+      "revalidation": "On JVM and Native Image, a genuine 64 MiB allocation on a 32 MiB heap released the lease and the native destructor ran once."
+    },
+    {
+      "id": "MXC-R08",
+      "reviewer": "schema reviewer",
+      "owner": "runtime implementation owner",
+      "problem": "After two unread 16 MiB output queues exhausted a 32 MiB Native Image heap, a public telemetry downcall stalled after the consumer had released the buffers and the kernel had closed all three transferred descriptors.",
+      "disposition": "open",
+      "retestCondition": "Use the same double-output workload on fresh Native Image processes, verify physical descriptor closure and the first subsequent public native query, and capture a thread dump on timeout. Independently evaluate the cause and any proposed correction before approval.",
+      "revalidation": "An isolated candidate changed only Posix.class to rethrow OutOfMemoryError at the FFM boundary. Three first-failure diagnostics on each candidate reached the interpreted Posix.read downcall. The variant still stalled on the fourth fresh native process after all three descriptors had closed. The captured main thread waited in MethodTypeForm.setCachedInterpretEntry during first-use telemetry binding. The variant was rejected. Reserving queue space before the read fixed the data loss in R09. Three double-output diagnostics on that JAR placed the first failed allocation in the interpreted POSIX poll, and the public query still stalled in fresh process 94.",
+      "requiredFor": "promotion",
+      "integrationAssessment": {
+        "reviewer": "schema reviewer",
+        "severity": "high",
+        "candidateSha256": "80f4ba08ffc746753cc89aea810a0021ecfb8eb7d8cc69ab30bbd28a8f0f717b",
+        "contractBasis": "C03 and C07 require bounded queues, actual release, constrained-heap measurements and progress during real full-duplex operation. The MXC-STREAMS gate exercises simultaneous consumers. Those contracts give no guarantee of a new first-use native call after whole-VM heap exhaustion. All required stream and other integration outcomes still need affirmative evidence.",
+        "observation": "On a 32 MiB native-image heap with two unread 16 MiB queues, the first public telemetry downcall stalled after all three descriptors closed on the original, typed exception and pre-read reservation variants. The corrected candidate stalled in process 94.",
+        "reopenCondition": "A stall at a normal workload budget, before whole-VM heap exhaustion, or during required cleanup blocks integration. Reassess on the exact candidate before approval; promotion requires an explicit disposition.",
+        "requiredChecks": [
+          "mxc-streams",
+          "mxc-performance"
+        ]
+      }
+    },
+    {
+      "id": "MXC-R09",
+      "reviewer": "integration reviewer",
+      "owner": "runtime implementation owner",
+      "problem": "A native read removed bytes from the pipe before growing the Java output queue. A real allocation failure could therefore leave part of the output absent from both the readable Java prefix and the pipe.",
+      "disposition": "fixed",
+      "fix": "For a readable direct or unclaimed output, reserve writable queue capacity before the nonblocking read and limit the read to that capacity. Preserve empty-hangup EOF and retain unread bytes for the consumer.",
+      "revalidation": "An independent JVM comparison used a 32 MiB patterned pipe and a 14 MiB heap. Three runs against f0c66b2e3debe45c0e09a70914d04d263ecdf5a7e14b8743516d02eb9a3245b0 each lost 65,536 bytes. Three runs against 80f4ba08ffc746753cc89aea810a0021ecfb8eb7d8cc69ab30bbd28a8f0f717b matched every byte across the SDK queue and the kernel pipe. A Native Image run on the corrected JAR preserved 8 MiB in Java plus 24 MiB in the pipe and reported the allocation error."
+    },
+    {
+      "id": "MXC-R10",
+      "reviewer": "independent integration reviewer",
+      "owner": "packaging and consumer owners",
+      "problem": "Independent package and consumer checks could accept a different JAR digest or a substituted POM carrying the expected Maven coordinates. An incomplete explicit schema candidate could fall back to a source build.",
+      "disposition": "fixed",
+      "fix": "7a29f27708bf549f5870ae2ec31b81ec7f1ebad4 verifies the supplied digest, complete companion inputs, embedded POM bytes, effective version and runtime index at the consuming entry points.",
+      "revalidation": "Package, schema and independent consumer entry points each rejected both a different JAR digest and a changed POM with the same coordinates. The unchanged 80f4ba08ffc746753cc89aea810a0021ecfb8eb7d8cc69ab30bbd28a8f0f717b JAR passed the package, schema, API and consumer checks."
+    },
+    {
+      "id": "MXC-R11",
+      "reviewer": "independent packaging reviewer",
+      "owner": "SBOM generation owner",
+      "problem": "Verifying an external 0.2.0 candidate in a development checkout generated a product SBOM for 0-SNAPSHOT. Concurrent checks also shared their output directory.",
+      "disposition": "fixed",
+      "fix": "f0ad2c9a7aeca71f862293c135818a1431a4df2e generates each comparison from a private copy of the verified candidate POM in its own temporary output directory.",
+      "revalidation": "Concurrent 0-SNAPSHOT and 0.2.0 runs produced the expected distinct SBOM subjects and left the recorded release outputs byte-identical. The full packaging check ran cold JVM and Native Image consumers against 4683c70ddb94dd8acdc57d37940b63bd3cb2ed419f739b2e797d67a47c0a91a6, including the negative JPMS resource case."
+    }
+  ],
+  "validationProfile": "local-linux-integration"
+}
