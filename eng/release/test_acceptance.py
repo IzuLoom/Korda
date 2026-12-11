@@ -46,7 +46,9 @@ class ReleaseCohortTests(unittest.TestCase):
                                                 *args], cwd=root, text=True).strip()
 
             git("init", "--quiet", "--initial-branch=mxc")
-            (root / "product").write_text("reviewed")
+            product = root / "product"
+            product.write_text("reviewed")
+            (root / ".gitignore").write_text("target/\n")
             git("add", ".")
             git("commit", "--quiet", "-m", "original")
             receipt = {"sourceCommit": git("rev-parse", "HEAD"), "candidateVersion": "0.2.0"}
@@ -64,9 +66,37 @@ class ReleaseCohortTests(unittest.TestCase):
                 check.verify_requested_source(receipt, env)
             env["MXC_RELEASE_SOURCE"] = git("rev-parse", "HEAD")
             check.verify_requested_source(receipt, env)
-            (root / "product").write_text("changed")
+
+            record.write_text("staged review")
+            git("add", "--", str(record))
+            record.write_text("working review")
+            record.with_suffix(".md").write_text("untracked review")
+            build = root / "target"
+            build.mkdir()
+            (build / "output.jar").write_bytes(b"ignored")
+            check.verify_requested_source(receipt, env)
+
+            product.write_text("changed")
+            with self.assertRaisesRegex(ValueError, "changes the reviewed product"):
+                check.verify_requested_source(receipt, env)
+            git("add", "product")
+            product.write_text("reviewed")
+            with self.assertRaisesRegex(ValueError, "changes the reviewed product"):
+                check.verify_requested_source(receipt, env)
+            git("restore", "--staged", "--worktree", "product")
+            untracked = root / "verification input\nwith newline"
+            untracked.write_text("unreviewed")
+            with self.assertRaisesRegex(ValueError, "changes the reviewed product"):
+                check.verify_requested_source(receipt, env)
+            untracked.unlink()
+            check.verify_requested_source(receipt, env)
+
+            product.write_text("changed")
             git("commit", "--quiet", "-am", "unreviewed change")
             env["MXC_RELEASE_SOURCE"] = git("rev-parse", "HEAD")
+            with self.assertRaisesRegex(ValueError, "changes the reviewed product"):
+                check.verify_requested_source(receipt, env)
+            git("restore", "--source", receipt["sourceCommit"], "--staged", "--worktree", "product")
             with self.assertRaisesRegex(ValueError, "changes the reviewed product"):
                 check.verify_requested_source(receipt, env)
 

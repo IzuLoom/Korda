@@ -50,9 +50,14 @@ def verify_requested_source(receipt, environment):
     if head != requested or subprocess.run(["git", "merge-base", "--is-ancestor", reviewed, requested], cwd=root).returncode:
         raise ValueError("The requested release checkout does not contain the reviewed source")
     changes = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", reviewed, requested], cwd=root)
+    status = subprocess.check_output(["git", "status", "--porcelain=v1", "-z", "--no-renames",
+                                      "--untracked-files=all", "--ignore-submodules=none"], cwd=root)
+    changed_paths = {path for path in changes.split(b"\0") if path}
+    # With rename detection disabled, each porcelain entry is one XY status, a space and a path.
+    changed_paths.update(entry[3:] for entry in status.split(b"\0") if entry)
     records = {b"docs/reviews/mxc-implementation.json", b"docs/reviews/mxc-implementation.md"}
-    if any(path and path not in records for path in changes.split(b"\0")):
-        raise ValueError("The requested release commit changes the reviewed product or verification inputs")
+    if changed_paths - records:
+        raise ValueError("The requested release checkout changes the reviewed product or verification inputs")
 
 
 def verify_candidate_pom(pom, source, version):
