@@ -1,11 +1,15 @@
 """Exercise the boundary between a stamped local cohort and full release readiness."""
 
 import contextlib
+from datetime import datetime
 import io
+import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import check
 
@@ -35,6 +39,34 @@ class ReleaseCohortTests(unittest.TestCase):
                                  (product, "../0.2.0"), (product + "-dev", "0.2.0")):
             with self.subTest(product=name, version=identifier), self.assertRaisesRegex(ValueError, "stable MXC SDK"):
                 version(name, identifier)
+
+    def test_receipt_and_sidecar_timestamps_belong_to_the_reviewed_git_commit(self):
+        source, epoch_text = subprocess.check_output(
+            ["git", "show", "-s", "--format=%H %ct", "HEAD", "--"], cwd=check.ROOT, text=True).split()
+        epoch = int(epoch_text)
+        receipt = {"sourceCommit": source, "sourceDateEpoch": epoch}
+        with patch.dict(os.environ, {"SOURCE_DATE_EPOCH": str(epoch - 1)}):
+            timestamp = check.reviewed_sbom_timestamp(receipt)
+            self.assertTrue(timestamp.endswith("Z"))
+            self.assertEqual(epoch, datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp())
+            for stale in (epoch - 1, epoch_text, float(epoch), True, None):
+                with self.subTest(epoch=stale), self.assertRaisesRegex(ValueError, "sourceDateEpoch"):
+                    check.reviewed_sbom_timestamp({**receipt, "sourceDateEpoch": stale})
+
+        with tempfile.TemporaryDirectory() as temporary:
+            for name in ("maven-product", "native-linux-x86_64", "native-linux-aarch64"):
+                path = Path(temporary) / (name + ".cdx.json")
+                with self.subTest(sidecar=name):
+                    current = {"metadata": {"timestamp": timestamp}}
+                    path.write_text(json.dumps(current))
+                    item = {"path": str(path), "sha256": check.sha256(path)}
+                    self.assertEqual(current, check.load_reviewed_sbom(name, item, timestamp))
+                    path.write_text(json.dumps({"metadata": {"timestamp": "1970-01-01T00:00:01Z"}}))
+                    with self.assertRaisesRegex(ValueError, "changed after release inventory"):
+                        check.load_reviewed_sbom(name, item, timestamp)
+                    item["sha256"] = check.sha256(path)
+                    with self.assertRaisesRegex(ValueError, "SBOM timestamp.*" + name):
+                        check.load_reviewed_sbom(name, item, timestamp)
 
     def test_requested_release_source_allows_only_review_bookkeeping(self):
         with tempfile.TemporaryDirectory() as temporary:

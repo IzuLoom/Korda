@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
 import importlib.util
 import json
 import os
@@ -64,6 +66,26 @@ def verify_candidate_pom(pom, source, version):
     original = subprocess.check_output(["git", "show", source + ":modules/mxc/pom.xml"], cwd=ROOT)
     if pom.read_bytes() != materialize(original, "mxc", ["mxc"], version):
         raise ValueError("The staged consumer POM differs from the reviewed source at the rehearsed version")
+
+
+def reviewed_sbom_timestamp(receipt):
+    source = receipt["sourceCommit"]
+    if not isinstance(source, str) or not re.fullmatch(r"[0-9a-f]{40}", source):
+        raise ValueError("The rehearsal must identify the exact reviewed source commit")
+    epoch = int(subprocess.check_output(["git", "show", "-s", "--format=%ct", source, "--"], cwd=ROOT))
+    if type(receipt.get("sourceDateEpoch")) is not int or receipt["sourceDateEpoch"] != epoch:
+        raise ValueError("The rehearsal sourceDateEpoch differs from the reviewed Git commit timestamp")
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def load_reviewed_sbom(name, item, timestamp):
+    contents = Path(item["path"]).read_bytes()
+    if hashlib.sha256(contents).hexdigest() != item["sha256"]:
+        raise ValueError("SBOM changed after release inventory: " + name)
+    value = json.loads(contents, object_pairs_hook=unique_keys)
+    if value["metadata"].get("timestamp") != timestamp:
+        raise ValueError("SBOM timestamp differs from the reviewed Git commit: " + name)
+    return value
 
 
 def verify_consumer(receipt, directory):
@@ -166,6 +188,7 @@ def main():
                 raise ValueError("Expected the maintained upload-disabled local assembly receipt")
             version = release_version(receipt)
             verify_requested_source(receipt, os.environ)
+            timestamp = reviewed_sbom_timestamp(receipt)
             expected = {GROUP_PATH / "mxc" / version / ("mxc-" + version + suffix) for suffix in SUFFIXES}
             if set(receipt["files"]) != {path.as_posix() for path in expected}:
                 raise ValueError("Release receipt does not identify exactly POM/main/source/Javadoc")
@@ -184,9 +207,7 @@ def main():
             sys.path.insert(0, str(ROOT / "eng/native"))
             from sbom import validate_schema
             for name, item in receipt["sboms"].items():
-                if sha256(Path(item["path"])) != item["sha256"]:
-                    raise ValueError("SBOM changed after release inventory: " + name)
-                value = load_json(item["path"])
+                value = load_reviewed_sbom(name, item, timestamp)
                 validate_schema(value)
                 if name == "maven-product":
                     subject = value["metadata"]["component"]
@@ -196,7 +217,6 @@ def main():
                 else:
                     runtime = name.removeprefix("native-")
                     with zipfile.ZipFile(jar) as archive:
-                        import hashlib
                         prefix = "META-INF/korda-mxc/" + runtime + "/"
                         manifest = json.loads(archive.read(prefix + "runtime.json"), object_pairs_hook=unique_keys)
                         native_hash = hashlib.sha256(archive.read(prefix + "native/libmxc_ffi.so")).hexdigest()
