@@ -34,7 +34,7 @@ Set `JAVA_HOME` to the intended JDK and put its `bin` on `PATH`. The Maven
 Toolchains selection uses `[25,26)` and reuses the selected running JDK when it
 matches; the acceptance driver additionally rejects a launcher of another major.
 No JDK archive, credential, proxy endpoint or host-specific toolchain path belongs
-in the repository. Linux must provide Python 3, `unzip` and the wrapper's download
+in the repository. Linux and Apple silicon macOS use Python 3.12+, `unzip` and the wrapper's download
 prerequisites. `unzip` is required so the ZIP checksum is never applied to a tar
 fallback.
 

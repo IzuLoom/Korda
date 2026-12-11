@@ -35,3 +35,16 @@ internal object KotlinUsage {
         terminal.poll()
     }
 }
+
+// Invoked only by the independent consumer's matching-host runtime check.
+fun main(arguments: Array<String>) {
+    require(arguments.size == 2)
+    Mxc.create().use { client ->
+        val info = client.runtimeInfo()
+        check(info.sdkVersion() == arguments[0] && info.runtimeId() == arguments[1])
+        check(info.nativeVersion() == "1.1.0" && java.nio.file.Files.isRegularFile(info.libraryPath()))
+        MxcDev.attach(client)
+        client.availableBackends()
+        client.platformSupport()
+    }
+}

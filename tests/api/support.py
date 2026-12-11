@@ -7,6 +7,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,12 +33,13 @@ def maven(*arguments):
     return run([ROOT / "mvnw", "-B", "-ntp", *shlex.split(os.environ.get("MXC_MAVEN_ARGS", "")), *arguments])
 
 
-def sdk():
+def sdk(*, runtime_set=None):
     candidate = os.environ.get("MXC_CANDIDATE_JAR")
     if candidate:
         jar = Path(candidate).resolve(strict=True)
     else:
-        run([sys.executable, ROOT / "eng/package/build.py"])
+        selection = ["--runtime-set", runtime_set] if runtime_set is not None else []
+        run([sys.executable, ROOT / "eng/package/build.py", *selection])
         candidates = [path for path in (ROOT / "modules/mxc/target").glob("mxc-*.jar")
                       if not path.name.endswith(("-sources.jar", "-javadoc.jar", "-tests.jar"))]
         if len(candidates) != 1:
@@ -45,11 +47,13 @@ def sdk():
         jar = candidates[0]
     verify_candidate(jar, sha256=os.environ.get("MXC_CANDIDATE_SHA256"),
                      version=os.environ.get("MXC_CANDIDATE_VERSION"), pom=os.environ.get("MXC_CANDIDATE_POM"))
-    output = ROOT / "target/test-classpath.txt"
-    output.parent.mkdir(parents=True, exist_ok=True)
-    maven("-f", "modules/mxc/pom.xml", "org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath", "-DincludeScope=compile",
-          "-Dmdep.outputFile=" + str(output))
-    dependencies = output.read_text().strip()
+    target = ROOT / "target"
+    target.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="classpath-", dir=target) as work:
+        output = Path(work) / "classpath.txt"
+        maven("-f", "modules/mxc/pom.xml", "org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath",
+              "-DincludeScope=compile", "-Dmdep.outputFile=" + str(output))
+        dependencies = output.read_text().strip()
     return jar, os.pathsep.join([str(jar), dependencies])
 
 

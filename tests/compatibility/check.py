@@ -24,6 +24,12 @@ from baseline import (ABI_IDENTITY, SCHEMA_IDENTITY, UPSTREAM, canonical, compar
                       read_json, schema_fingerprint, sha256)
 
 
+sys.path.insert(0, str(ROOT / "eng/native"))
+from elf import MACHINES
+from macho import arm64_dylib
+from runtimes import MACOS, RUNTIME_SETS, library_name
+
+
 def module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     value = importlib.util.module_from_spec(spec)
@@ -63,7 +69,7 @@ def public_catalog(baseline, product, classpath, directory):
     run([java_tool("java"), "-ea", "-cp", os.pathsep.join([str(classes), classpath]), "ApiBehavior"])
 
 
-def inspect_artifact(product, classpath, directory):
+def inspect_artifact(product, classpath, directory, runtime_set):
     with zipfile.ZipFile(product.jar) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)):
@@ -72,11 +78,11 @@ def inspect_artifact(product, classpath, directory):
         if (audit["sdkVersion"], audit["nativeVersion"], audit["upstreamCommit"], audit["abiManifestSha256"]) != (
                 product.version, "1.1.0", UPSTREAM, ABI_IDENTITY):
             raise AssertionError("Packaged native cohort differs from the exact reviewed product")
-        if set(audit["runtimes"]) != {"linux-x86_64", "linux-aarch64"}:
-            raise AssertionError("Both GNU/Linux runtime families are required")
+        if set(audit["runtimes"]) != set(RUNTIME_SETS[runtime_set]):
+            raise AssertionError("Native runtime inventory differs from the requested cohort: " + runtime_set)
         expected = {key: audit[key] for key in ("sdkVersion", "nativeVersion", "upstreamCommit", "abiManifestSha256")}
         expected["schemaSha256"] = SCHEMA_IDENTITY
-        for runtime, machine in [("linux-x86_64", 62), ("linux-aarch64", 183)]:
+        for runtime in RUNTIME_SETS[runtime_set]:
             prefix = "META-INF/korda-mxc/" + runtime + "/"
             raw = archive.read(prefix + "runtime.json")
             value = read_json(raw)
@@ -93,8 +99,11 @@ def inspect_artifact(product, classpath, directory):
             for entry in value["files"]:
                 if sha256(archive.read(prefix + entry["path"])) != entry["sha256"]:
                     raise AssertionError("Native file bytes differ from manifest")
-            library = archive.read(prefix + "native/libmxc_ffi.so")
-            if library[:6] != b"\x7fELF\x02\x01" or int.from_bytes(library[18:20], "little") != machine:
+            library = archive.read(prefix + "native/" + library_name(runtime))
+            if runtime == MACOS:
+                if not arm64_dylib(library):
+                    raise AssertionError("Embedded macOS runtime must be an arm64 Mach-O dylib")
+            elif library[:6] != b"\x7fELF\x02\x01" or int.from_bytes(library[18:20], "little") != MACHINES[runtime]:
                 raise AssertionError("Embedded native ELF class/byte order/CPU mismatch")
         metadata = read_json(archive.read("META-INF/native-image/io.github.izuloom.korda/mxc/reachability-metadata.json"))
         actual_resources = {(entry.get("module"), entry["glob"]) for entry in metadata["resources"]}
@@ -126,7 +135,7 @@ def inspect_artifact(product, classpath, directory):
     return expanded, metadata
 
 
-def deterministic(upstream, product, expanded, directory, metadata):
+def deterministic(upstream, product, expanded, directory, metadata, runtime_set):
     schema = module("compat_schema_generator", ROOT / "eng/generate/schema/generate.py")
     for number in (1, 2):
         schema.generate(upstream, directory / f"schema-{number}")
@@ -148,7 +157,7 @@ def deterministic(upstream, product, expanded, directory, metadata):
     runtime = module("compat_runtime_generator", ROOT / "eng/generate/runtime/generate.py")
     native = expanded / "META-INF/korda-mxc"
     for number in (1, 2):
-        runtime.generate(native, directory / f"runtime-{number}", ROOT / "eng/native/native-abi.json", product.version, upstream)
+        runtime.generate(native, directory / f"runtime-{number}", ROOT / "eng/native/native-abi.json", product.version, upstream, runtime_set)
     if tree_bytes(directory / "runtime-1") != tree_bytes(directory / "runtime-2"):
         raise AssertionError("Runtime trust generation is not byte deterministic")
 
@@ -206,6 +215,7 @@ def publish_evidence(directory, product, status, **values):
 
 def main():
     parser = argument_parser(__doc__)
+    parser.add_argument("--runtime-set", choices=RUNTIME_SETS, default="linux")
     parser.add_argument("--axes-only", action="store_true",
                         help="Record compatibility-axis evidence without claiming package/AOT acceptance")
     directory = ROOT / "target/compatibility-check"
@@ -237,8 +247,8 @@ def verify(directory, args):
     install(product, project, repository)
     classpath = resolve(project, repository, product)
     public_catalog(baseline, product, classpath, directory)
-    expanded, metadata = inspect_artifact(product, classpath, directory)
-    deterministic(upstream, product, expanded, directory, metadata)
+    expanded, metadata = inspect_artifact(product, classpath, directory, args.runtime_set)
+    deterministic(upstream, product, expanded, directory, metadata, args.runtime_set)
     runtime_smoke = migration(product, classpath, directory, repository)
     os.environ.update(MXC_CANDIDATE_JAR=str(product.jar), MXC_CANDIDATE_POM=str(product.pom),
                       MXC_CANDIDATE_VERSION=product.version, MXC_CANDIDATE_SHA256=product.sha256)

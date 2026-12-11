@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the pinned GNU/Linux engine and stage its complete runtime inventory."""
+"""Build the pinned MXC engine and stage its complete runtime inventory."""
 from __future__ import annotations
 
 import argparse
@@ -16,13 +16,9 @@ import tempfile
 
 from dependencies import collect_notices, production_metadata
 from elf import inspect_elf, smoke
+from macho import inspect_macho
+from runtimes import MACOS, host_runtime, library_name
 from source import ROOT, PINS, canonical_abi, command, effective_version, fetch_source, sha256, source_root, verify_source
-
-
-def host_runtime() -> str | None:
-    if platform.system() != "Linux":
-        return None
-    return {"x86_64": "linux-x86_64", "aarch64": "linux-aarch64"}.get(platform.machine())
 
 
 def source_date_epoch() -> int:
@@ -156,31 +152,46 @@ def openssl_build_identity(messages: list[dict], target_dir: Path, target: str) 
             "source": "The exact Cargo target build-script result and its selected OpenSSL header"}
 
 
+def inspect_binary(library: Path, runtime_id: str, abi: dict) -> tuple[dict, dict, list]:
+    if runtime_id == MACOS:
+        binary = inspect_macho(library, abi)
+        floor = binary["minimumMacOS"]
+        dependencies = [{"backend": "runtime", "component": "macOS",
+                         "requirement": ">=" + floor, "probe": "runtime.dyld"}]
+        dependencies.extend({"backend": "runtime", "component": name,
+                             "requirement": "Apple system library " + name, "probe": "runtime.dyld"}
+                            for name in binary["needed"])
+        return binary, {"family": "libSystem", "minimumVersion": floor}, dependencies
+    binary = inspect_elf(library, runtime_id, abi)
+    return binary, {"family": "glibc", "minimumVersion": binary["requiredGlibc"]}, system_dependencies(binary)
+
+
 def stage_runtime(source: Path, library: Path, runtime_id: str, output_root: Path,
                   metadata: dict | None = None) -> tuple[dict, dict, dict]:
     """Inspect a built library before writing a final, fully inventoried tree."""
     verify_source(source)
     abi, fingerprint = canonical_abi(Path(__file__).with_name("native-abi.json"))
-    elf = inspect_elf(library, runtime_id, abi)
+    binary, libc, dependencies = inspect_binary(library, runtime_id, abi)
+    relative = "native/" + library_name(runtime_id)
     version = effective_version()
     if metadata is None:
         metadata, _ = production_metadata(source, PINS["targets"][runtime_id])
     output_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".runtime-", dir=output_root) as temporary:
         staging = Path(temporary)
-        destination = staging / "native/libmxc_ffi.so"
+        destination = staging / relative
         destination.parent.mkdir()
         shutil.copyfile(library, destination)
         destination.chmod(0o644)
         notices, licenses = collect_notices(source, staging, metadata["packages"])
-        files = [{"path": "native/libmxc_ffi.so", "role": "shared-library",
-                  "sha256": elf["sha256"], "executable": False}, *notices]
+        files = [{"path": relative, "role": "shared-library",
+                  "sha256": binary["sha256"], "executable": False}, *notices]
         manifest = {"schemaVersion": 1, "sdkVersion": version, "nativeVersion": PINS["nativeVersion"],
                     "upstreamCommit": PINS["upstreamCommit"], "runtimeId": runtime_id,
                     "targetTriple": PINS["targets"][runtime_id],
-                    "libc": {"family": "glibc", "minimumVersion": elf["requiredGlibc"]},
+                    "libc": libc,
                     "abiManifestSha256": fingerprint, "nativeFeatures": PINS["nativeFeatures"],
-                    "files": files, "systemDependencies": system_dependencies(elf), "licenses": licenses}
+                    "files": files, "systemDependencies": dependencies, "licenses": licenses}
         data = encode(manifest)
         if len(data) > 65536:
             raise RuntimeError("Runtime manifest exceeds the C06 64 KiB limit")
@@ -192,11 +203,11 @@ def stage_runtime(source: Path, library: Path, runtime_id: str, output_root: Pat
         if final.exists():
             shutil.rmtree(final)
         staging.rename(final)
-    return manifest, elf, metadata
+    return manifest, binary, metadata
 
 
 def verify_runtime(directory: Path, runtime_id: str) -> dict:
-    """Fail prepackaging if a final inventory disagrees with its actual ELF."""
+    """Fail prepackaging if a final inventory disagrees with its actual binary."""
     manifest = json.loads((directory / "runtime.json").read_text())
     abi, fingerprint = canonical_abi(Path(__file__).with_name("native-abi.json"))
     if (manifest["runtimeId"], manifest["targetTriple"], manifest["nativeVersion"],
@@ -206,7 +217,8 @@ def verify_runtime(directory: Path, runtime_id: str) -> dict:
         raise RuntimeError("Native runtime cohort differs from the reviewed inputs")
     entries = manifest["files"]
     paths = [entry["path"] for entry in entries]
-    if len(paths) != len(set(paths)) or "native/libmxc_ffi.so" not in paths:
+    relative = "native/" + library_name(runtime_id)
+    if len(paths) != len(set(paths)) or relative not in paths:
         raise RuntimeError("Native runtime file inventory is incomplete or duplicated")
     for path in directory.rglob("*"):
         if path.is_symlink():
@@ -220,20 +232,21 @@ def verify_runtime(directory: Path, runtime_id: str) -> dict:
             raise RuntimeError("Native runtime contains an unsafe file path")
         if sha256(directory / path) != entry["sha256"]:
             raise RuntimeError("Native runtime file digest mismatch: " + str(path))
-    elf = inspect_elf(directory / "native/libmxc_ffi.so", runtime_id, abi)
-    if manifest["libc"] != {"family": "glibc", "minimumVersion": elf["requiredGlibc"]}:
-        raise RuntimeError("Runtime manifest libc floor differs from the measured ELF requirement")
-    if manifest["systemDependencies"] != system_dependencies(elf):
-        raise RuntimeError("Runtime manifest dependency versions differ from the measured ELF requirements")
-    return elf
+    binary, libc, dependencies = inspect_binary(directory / relative, runtime_id, abi)
+    if manifest["libc"] != libc:
+        raise RuntimeError("Runtime manifest libc floor differs from the measured binary requirement")
+    if manifest["systemDependencies"] != dependencies:
+        raise RuntimeError("Runtime manifest dependency versions differ from the measured binary requirements")
+    return binary
 
 
 def build(source: Path, runtime_id: str, target_dir: Path | None = None,
           output_root: Path | None = None) -> dict:
     source = source.resolve()
     source_identity = verify_source(source)
-    if platform.system() != "Linux":
-        raise RuntimeError("Native MXC construction requires a documented Linux host")
+    if ((runtime_id == MACOS and host_runtime() != MACOS)
+            or (runtime_id != MACOS and platform.system() != "Linux")):
+        raise RuntimeError("Native construction requires a matching operating system for " + runtime_id)
     target = PINS["targets"][runtime_id]
     target_dir = (target_dir or ROOT / "target/native-build" / runtime_id).resolve()
     output_root = (output_root or ROOT / "modules/mxc/target/native-runtime").resolve()
@@ -242,6 +255,11 @@ def build(source: Path, runtime_id: str, target_dir: Path | None = None,
     arguments = ["cargo", "build", "--manifest-path", str(source / "src/ffi/mxc_ffi/Cargo.toml"),
                  "--locked", "--offline", "-p", "mxc_ffi", "--lib", "--release", "--target", target,
                  "--message-format=json-render-diagnostics"]
+    if runtime_id == MACOS:
+        # Cargo strips the shipped dylib after linking. Omit the debug map at
+        # link time so physical paths cannot influence its content-derived UUID.
+        arguments[1] = "rustc"
+        arguments.extend(["--", "-Clink-arg=-Wl,-install_name,@rpath/libmxc_ffi.dylib,-S,-reproducible"])
     completed = subprocess.run(arguments, cwd=source, env=environment, text=True, stdout=subprocess.PIPE)
     messages = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
     for message in messages:
@@ -249,26 +267,30 @@ def build(source: Path, runtime_id: str, target_dir: Path | None = None,
             print(message["message"]["rendered"], file=sys.stderr, end="")
     if completed.returncode:
         raise RuntimeError("Cargo native compilation failed with exit " + str(completed.returncode))
-    openssl = openssl_build_identity(messages, target_dir, target)
     if verify_source(source) != source_identity:
         raise RuntimeError("Native build changed a pinned source input")
-    library = target_dir / target / "release/libmxc_ffi.so"
-    manifest, elf, metadata = stage_runtime(source, library, runtime_id, output_root)
+    library = target_dir / target / "release" / library_name(runtime_id)
+    manifest, binary, metadata = stage_runtime(source, library, runtime_id, output_root)
     provenance = {**source_identity, "runtimeId": runtime_id, "targetTriple": target,
                   "nativeFeatures": PINS["nativeFeatures"], "buildCommand": arguments,
                   "productCommit": command(["git", "rev-parse", "HEAD"], cwd=ROOT).strip(),
                   "sourceDateEpoch": epoch, **compiler_identity,
                   "cargo": command(["cargo", "--version"]).strip(),
-                  "opensslBuild": openssl,
                   "host": {"system": platform.system(), "machine": platform.machine(),
                            "kernel": platform.release(), "libc": list(platform.libc_ver()),
                            "osRelease": Path("/etc/os-release").read_text() if Path("/etc/os-release").exists() else "unavailable"},
-                  "elf": elf, "sdkVersion": manifest["sdkVersion"],
+                  "sdkVersion": manifest["sdkVersion"],
                   "manifestSha256": sha256(output_root / runtime_id / "runtime.json"),
                   "productionPackages": len(metadata["packages"]),
                   "matchingCpuExecution": host_runtime() == runtime_id}
+    if runtime_id == MACOS:
+        provenance["machO"] = binary
+        provenance["host"]["macOS"] = platform.mac_ver()[0]
+    else:
+        provenance["elf"] = binary
+        provenance["opensslBuild"] = openssl_build_identity(messages, target_dir, target)
     if provenance["matchingCpuExecution"]:
-        provenance["nativeSmoke"] = smoke(output_root / runtime_id / "native/libmxc_ffi.so")
+        provenance["nativeSmoke"] = smoke(output_root / runtime_id / "native" / library_name(runtime_id), runtime_id != MACOS)
     else:
         provenance["executionPending"] = "Run the exact staged runtime on a matching Linux CPU with compatible dependencies"
     evidence = ROOT / "target/native" / runtime_id

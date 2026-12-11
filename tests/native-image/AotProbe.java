@@ -1,5 +1,6 @@
 package acceptance.aot;
 
+import consumer.RuntimeSmoke;
 import io.github.izuloom.korda.mxc.Mxc;
 import java.io.InputStream;
 import java.security.MessageDigest;
@@ -29,6 +30,7 @@ public final class AotProbe {
                     throw new AssertionError("Genuine native SDK did not initialize at image runtime");
                 client.availableBackends();
                 client.platformSupport();
+                RuntimeSmoke.checkHostProcess(client);
                 System.out.println("REAL_SDK " + client.runtimeInfo().runtimeId() + " " + client.runtimeInfo().libraryPath());
             }
         } else if (!arguments[0].equals("resources")) throw new IllegalArgumentException("Unknown mode");

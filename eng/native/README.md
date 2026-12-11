@@ -1,16 +1,17 @@
-# Pinned Linux native construction
+# Pinned native construction
 
 `pins.json` identifies the unmodified Microsoft MXC source, production feature
-set, Cargo lockfile, Rust compiler and two GNU targets. Every build checks the
-source commit and tracked files, checks the exact lockfile bytes before and
+set, Cargo lockfile, Rust compiler and supported target triples. Each build checks
+the source commit, tracked files and exact lockfile bytes before and
 after Cargo, and rejects unreviewed Rust compiler overrides. No engine patches,
 test-support feature, dotnetsdk feature or LXC executable sidecar are used.
 
-Provision the fixed source checkouts, Rust 1.93.0, a C compiler, binutils,
-OpenSSL 3 development libraries, Java 25, Maven wrapper requirements and the
-Python packages in `requirements.txt`. Resolve the exact locked Cargo inputs
-before the offline build. A cross-build also needs the target Rust standard
-library, linker and target OpenSSL sysroot. Supply those through Cargo's normal
+Provision the fixed source checkouts, Rust 1.93.0, Java 25, Maven wrapper
+requirements and the Python packages in `requirements.txt`. Linux needs a C
+compiler, binutils and OpenSSL 3 development libraries. macOS needs the Apple
+Command Line Tools. Resolve the locked Cargo inputs before the offline build.
+A Linux cross-build also needs the target Rust standard library, linker and
+target OpenSSL sysroot. Supply those through Cargo's normal
 target-specific environment, without editing upstream files.
 
 ```bash
@@ -19,6 +20,23 @@ python3 eng/native/build.py --source /path/to/mxc \
 python3 eng/native/build.py --source /path/to/mxc \
   --runtime-id linux-aarch64 --target-dir /path/to/aarch64-cargo-target
 ```
+
+On Apple Silicon, fetch the pinned workspace dependencies once and build the
+Darwin runtime on macOS. The build verifies the Mach-O CPU, install name, macOS
+deployment minimum, Apple system dependencies and 48 production C exports.
+
+```bash
+cargo fetch --locked --manifest-path "$MXC_SOURCE_DIR/src/Cargo.toml"
+python3 eng/native/build.py --source "$MXC_SOURCE_DIR" --runtime-id macos-aarch64
+python3 eng/package/build.py --source "$MXC_SOURCE_DIR" --runtime-set macos
+```
+
+The `macos` runtime set builds a local qualification JAR. To assemble one JAR
+with macOS and both Linux runtimes, place the three verified producer directories
+under the same `--native-root` and pass `--runtime-set all`. Run assembly on a
+host with the pinned ABI generator and GNU ELF inspection tools for the Linux
+inputs. With no runtime-set option, the package builder selects the local
+qualification cohort on Apple Silicon or both GNU/Linux runtimes on Linux.
 
 `build(source, runtime_id, target_dir=None, output_root=None)` is also available
 to the sole product assembly owner. Default staged trees are

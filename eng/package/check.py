@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Inspect the sole product and require the same JAR on the current Linux host."""
+"""Inspect the sole product and require the same JAR on the current host."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
-import platform
 import shutil
 import subprocess
 import sys
@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 
 from candidate_identity import verify_candidate
 from inventory import inspect
+from runtimes import RUNTIME_SETS, host_runtime, host_runtime_set
 from maven_sbom import generate
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,8 +38,13 @@ def check_sbom(jar, pom, version):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime-set", choices=RUNTIME_SETS, default=host_runtime_set())
+    parser.add_argument("--separate-consumers", action="store_true",
+                        help="Java/Kotlin API compilation runs in its own CI job")
+    args = parser.parse_args()
     subprocess.run([sys.executable, ROOT / "eng/package/test_candidate_identity.py"], cwd=ROOT, check=True)
-    jar, classpath = sdk()
+    jar, classpath = sdk(runtime_set=args.runtime_set)
     supplied_pom = os.environ.get("MXC_CANDIDATE_POM")
     if supplied_pom is not None:
         pom = Path(supplied_pom).resolve(strict=True)
@@ -48,16 +54,18 @@ def main():
         pom = jar.with_suffix(".pom")
         if not pom.is_file():
             pom = ROOT / "modules/mxc/pom.xml"
-    inventory = inspect(jar, pom, classpath)
+    inventory = inspect(jar, pom, classpath, args.runtime_set)
     check_sbom(jar, pom, inventory["sdkVersion"])
     environment = dict(os.environ, MXC_CANDIDATE_JAR=str(jar), MXC_CANDIDATE_POM=str(pom))
     environment.setdefault("MXC_CANDIDATE_VERSION", inventory["sdkVersion"])
     environment.setdefault("MXC_CANDIDATE_SHA256", inventory["jarSha256"])
-    subprocess.run([sys.executable, ROOT / "tests/consumer/check.py"], cwd=ROOT, env=environment, check=True)
+    if not args.separate_consumers:
+        subprocess.run([sys.executable, ROOT / "tests/consumer/check.py"], cwd=ROOT, env=environment, check=True)
     subprocess.run([sys.executable, ROOT / "tests/consumer/package/check.py"], cwd=ROOT, env=environment, check=True)
     directory = Path(os.environ.get("MXC_PACKAGING_HOST_EVIDENCE", ROOT / "target/package-check/hosts"))
-    cpu = platform.machine().lower()
-    runtime = "linux-" + {"amd64": "x86_64", "arm64": "aarch64"}.get(cpu, cpu)
+    runtime = host_runtime()
+    if runtime is None:
+        raise RuntimeError("Matching-host package verification requires a supported operating system and CPU")
     receipt = directory / (runtime + ".json")
     if not receipt.is_file():
         print("BLOCKED packaging: missing local consumer evidence for " + runtime, file=sys.stderr)

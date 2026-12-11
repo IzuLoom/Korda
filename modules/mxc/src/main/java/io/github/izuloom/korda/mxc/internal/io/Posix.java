@@ -1,5 +1,6 @@
 package io.github.izuloom.korda.mxc.internal.io;
 
+import io.github.izuloom.korda.mxc.internal.loading.RuntimeTarget;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
@@ -10,13 +11,14 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 
-/** GNU LP64 pipe adapter. tests/io/posix_probe.c verifies its target ABI. */
+/** Linux and Darwin LP64 pipe adapter. tests/io/posix_probe.c verifies its target ABI. */
 @SuppressWarnings("restricted")
 final class Posix implements AutoCloseable {
     static final int POLLIN = 1, POLLOUT = 4, POLLERR = 8, POLLHUP = 16, POLLNVAL = 32;
-    static final int EINTR = 4, EIO = 5, EAGAIN = 11, EPIPE = 32;
+    private static final boolean MACOS = RuntimeTarget.isMacOs();
+    static final int EINTR = 4, EIO = 5, EAGAIN = MACOS ? 35 : 11, EPIPE = 32;
     private static final int F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4;
-    private static final int O_NONBLOCK = 2048, FD_CLOEXEC = 1, SIGPIPE = 13;
+    private static final int O_NONBLOCK = MACOS ? 4 : 2048, F_SETNOSIGPIPE = 73, FD_CLOEXEC = 1, SIGPIPE = 13;
     private static final int SIG_BLOCK = 0, SIG_SETMASK = 2;
     private static final Linker LINKER = Linker.nativeLinker();
     private static final SymbolLookup LIBC = LINKER.defaultLookup();
@@ -28,21 +30,24 @@ final class Posix implements AutoCloseable {
     private static final MethodHandle WRITE = bind("write", FunctionDescriptor.of(ValueLayout.JAVA_LONG,
             ValueLayout.JAVA_INT, ValueLayout.ADDRESS, LINKER.canonicalLayouts().get("size_t")), ERRNO);
     private static final MethodHandle POLL = bind("poll", FunctionDescriptor.of(ValueLayout.JAVA_INT,
-            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT), ERRNO);
+            ValueLayout.ADDRESS, MACOS ? ValueLayout.JAVA_INT : ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT), ERRNO);
     private static final MethodHandle FCNTL = bind("fcntl", FunctionDescriptor.of(ValueLayout.JAVA_INT,
             ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT), ERRNO, Linker.Option.firstVariadicArg(2));
-    private static final MethodHandle SIGEMPTYSET = bind("sigemptyset", FunctionDescriptor.of(ValueLayout.JAVA_INT,
-            ValueLayout.ADDRESS), ERRNO);
-    private static final MethodHandle SIGADDSET = bind("sigaddset", FunctionDescriptor.of(ValueLayout.JAVA_INT,
-            ValueLayout.ADDRESS, ValueLayout.JAVA_INT), ERRNO);
-    private static final MethodHandle SIGPENDING = bind("sigpending", FunctionDescriptor.of(ValueLayout.JAVA_INT,
-            ValueLayout.ADDRESS), ERRNO);
-    private static final MethodHandle SIGISMEMBER = bind("sigismember", FunctionDescriptor.of(ValueLayout.JAVA_INT,
-            ValueLayout.ADDRESS, ValueLayout.JAVA_INT), ERRNO);
-    private static final MethodHandle SIGMASK = bind("pthread_sigmask", FunctionDescriptor.of(ValueLayout.JAVA_INT,
-            ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
-    private static final MethodHandle SIGTIMEDWAIT = bind("sigtimedwait", FunctionDescriptor.of(ValueLayout.JAVA_INT,
-            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), ERRNO);
+    // Darwin suppresses SIGPIPE per descriptor. Linux requires a worker-thread signal mask.
+    private static final class LinuxSignals {
+        private static final MethodHandle SIGEMPTYSET = bind("sigemptyset", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS), ERRNO);
+        private static final MethodHandle SIGADDSET = bind("sigaddset", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS, ValueLayout.JAVA_INT), ERRNO);
+        private static final MethodHandle SIGPENDING = bind("sigpending", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS), ERRNO);
+        private static final MethodHandle SIGISMEMBER = bind("sigismember", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS, ValueLayout.JAVA_INT), ERRNO);
+        private static final MethodHandle SIGMASK = bind("pthread_sigmask", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        private static final MethodHandle SIGTIMEDWAIT = bind("sigtimedwait", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), ERRNO);
+    }
     private final MemorySegment errno;
     final MemorySegment buffer;
     final MemorySegment polls;
@@ -56,20 +61,25 @@ final class Posix implements AutoCloseable {
         errno = arena.allocate(CAPTURE);
         buffer = arena.allocate(65536);
         polls = arena.allocate(24, 4);
+        if (MACOS) {
+            pipeSignals = previousSignals = pendingSignals = noWait = MemorySegment.NULL;
+            return;
+        }
         pipeSignals = arena.allocate(128, 8);
         previousSignals = arena.allocate(128, 8);
         pendingSignals = arena.allocate(128, 8);
         noWait = arena.allocate(16, 8).fill((byte) 0);
         try {
-            check((int) SIGEMPTYSET.invokeExact(errno, pipeSignals), "sigemptyset");
-            check((int) SIGADDSET.invokeExact(errno, pipeSignals, SIGPIPE), "sigaddset");
-            int error = (int) SIGMASK.invokeExact(SIG_BLOCK, pipeSignals, previousSignals);
+            check((int) LinuxSignals.SIGEMPTYSET.invokeExact(errno, pipeSignals), "sigemptyset");
+            check((int) LinuxSignals.SIGADDSET.invokeExact(errno, pipeSignals, SIGPIPE), "sigaddset");
+            int error = (int) LinuxSignals.SIGMASK.invokeExact(SIG_BLOCK, pipeSignals, previousSignals);
             if (error != 0) throw new IOException("pthread_sigmask failed with code " + error);
             masked = true;
         } catch (Throwable failure) { throw io(failure); }
     }
 
     void configure(int fd) throws IOException {
+        if (MACOS) fcntl(fd, F_SETNOSIGPIPE, 1);
         int flags = fcntl(fd, F_GETFL, 0);
         fcntl(fd, F_SETFL, flags | O_NONBLOCK);
         int descriptorFlags = fcntl(fd, F_GETFD, 0);
@@ -83,7 +93,10 @@ final class Posix implements AutoCloseable {
         } catch (Throwable failure) { throw io(failure); }
     }
     int poll(int count) throws IOException {
-        try { return (int) POLL.invokeExact(errno, polls, (long) count, 20); }
+        try {
+            if (MACOS) return (int) POLL.invokeExact(errno, polls, count, 20);
+            return (int) POLL.invokeExact(errno, polls, (long) count, 20);
+        }
         catch (Throwable failure) { throw io(failure); }
     }
     long read(int fd, int maximum) throws IOException {
@@ -92,14 +105,15 @@ final class Posix implements AutoCloseable {
     }
     long write(int fd, int length) throws IOException {
         try {
-            check((int) SIGPENDING.invokeExact(errno, pendingSignals), "sigpending");
-            int pending = (int) SIGISMEMBER.invokeExact(errno, pendingSignals, SIGPIPE);
+            if (MACOS) return (long) WRITE.invokeExact(errno, fd, buffer, (long) length);
+            check((int) LinuxSignals.SIGPENDING.invokeExact(errno, pendingSignals), "sigpending");
+            int pending = (int) LinuxSignals.SIGISMEMBER.invokeExact(errno, pendingSignals, SIGPIPE);
             check(pending, "sigismember");
             long result = (long) WRITE.invokeExact(errno, fd, buffer, (long) length);
             int savedErrno = error();
             if (result < 0 && savedErrno == EPIPE && pending == 0) {
                 int signal;
-                do { signal = (int) SIGTIMEDWAIT.invokeExact(errno, pipeSignals, MemorySegment.NULL, noWait); }
+                do { signal = (int) LinuxSignals.SIGTIMEDWAIT.invokeExact(errno, pipeSignals, MemorySegment.NULL, noWait); }
                 while (signal < 0 && error() == EINTR);
                 if (signal < 0 && error() != EAGAIN) throw new IOException("SIGPIPE draining failed with errno " + error());
             }
@@ -115,7 +129,7 @@ final class Posix implements AutoCloseable {
         if (!masked) return;
         masked = false;
         try {
-            int error = (int) SIGMASK.invokeExact(SIG_SETMASK, previousSignals, MemorySegment.NULL);
+            int error = (int) LinuxSignals.SIGMASK.invokeExact(SIG_SETMASK, previousSignals, MemorySegment.NULL);
             if (error != 0) throw new IOException("Signal mask restoration failed with code " + error);
         } catch (Throwable failure) { throw io(failure); }
     }

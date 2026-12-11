@@ -4,9 +4,13 @@
 import argparse
 import importlib.util
 import json
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "eng/native"))
+from runtimes import RUNTIME_SETS, library_name
+
 MODULE = "io.github.izuloom.korda.mxc"
 TARGET = Path("META-INF/native-image/io.github.izuloom.korda/mxc")
 RUNTIME_PACKAGES = tuple(MODULE + ".internal." + name for name in
@@ -46,12 +50,18 @@ def generate(descriptors, resources, source_resources, output):
                     relative = path.relative_to(root).as_posix()
                     if relative.startswith("META-INF/korda-mxc/") or relative in {"META-INF/LICENSE", "META-INF/NOTICE"} or relative.startswith("META-INF/licenses/"):
                         files.add(relative)
-    for runtime in ("linux-x86_64", "linux-aarch64"):
-        for name in ("runtime.json", "native/libmxc_ffi.so"):
-            if "META-INF/korda-mxc/" + runtime + "/" + name not in files:
-                raise ValueError("Both complete runtime resource families must precede AOT metadata generation")
-    if "META-INF/korda-mxc/expected-runtimes.json" not in files:
+    index = "META-INF/korda-mxc/expected-runtimes.json"
+    if index not in files:
         raise ValueError("Runtime trust audit resource is missing")
+    runtimes = set(json.loads((resources / index).read_text())["runtimes"])
+    # Validate the whole selected cohort, including qualification-only builds.
+    if not any(runtimes == set(cohort) for cohort in RUNTIME_SETS.values()):
+        raise ValueError("Incomplete or unknown runtime cohort")
+    for runtime in runtimes:
+        prefix = "META-INF/korda-mxc/" + runtime + "/"
+        library = library_name(runtime)
+        if not {prefix + "runtime.json", prefix + "native/" + library} <= files:
+            raise ValueError("Incomplete native resources for " + runtime)
     # The root MIT license is also a normal Maven resource copied to META-INF.
     files.add("META-INF/LICENSE")
     entries = []

@@ -8,7 +8,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import platform
 from pathlib import Path
 import subprocess
 import tempfile
@@ -16,6 +15,9 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/consumer"))
+from runtime_host import host_runtime, private_temp_root
+
 sys.path.insert(0, str(ROOT / "tests/api"))
 from support import compile_tests, java_tool, run, sdk
 
@@ -63,7 +65,7 @@ def metadata(jar, inventory):
             raise AssertionError("Finite MXC/POSIX options or the consent trampoline are missing")
         dynamic = []
         totals = {}
-        for runtime in ("linux-x86_64", "linux-aarch64"):
+        for runtime in json.loads(archive.read("META-INF/korda-mxc/expected-runtimes.json"))["runtimes"]:
             prefix = "META-INF/korda-mxc/" + runtime + "/"
             totals[runtime] = sum(len(archive.read(path)) for path in resources if path.startswith(prefix))
         for path in sorted(resources):
@@ -85,12 +87,13 @@ def check_resources(jar, classpath):
     config, dynamic, totals = metadata(jar, inventory)
     original_digest = sha(jar.read_bytes())
     dependencies = [item for item in classpath.split(os.pathsep) if Path(item).resolve() != jar.resolve()]
-    source = ROOT / "tests/native-image/AotProbe.java"
+    sources = [ROOT / "tests/native-image/AotProbe.java",
+               ROOT / "tests/consumer/java/src/main/java/consumer/RuntimeSmoke.java"]
     cp_classes, modules = DIRECTORY / "classpath", DIRECTORY / "module"
-    compile_tests([source, ROOT / "tests/native-image/AbiFamilies.java"], classpath, cp_classes)
+    compile_tests([*sources, ROOT / "tests/native-image/AbiFamilies.java"], classpath, cp_classes)
     run([java_tool("javac"), "--release", "25", "-Xlint:all", "-Werror", "--module-path", classpath,
-         "-d", modules, ROOT / "tests/native-image/module-info.java", source])
-    with tempfile.TemporaryDirectory(prefix=".korda-aot-", dir=Path.home()) as directory:
+         "-d", modules, ROOT / "tests/native-image/module-info.java", *sources])
+    with tempfile.TemporaryDirectory(prefix=".korda-aot-", dir=private_temp_root()) as directory:
         evidence = build_images(jar, classpath, dependencies, cp_classes, modules,
                                 config, dynamic, totals, original_digest, Path(directory), inventory)
     (DIRECTORY / "resource-evidence.json").write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n")
@@ -103,12 +106,9 @@ def loaded_runtime(jar, cache, stdout):
     if len(rows) != 1 or len(rows[0]) != 3:
         raise AssertionError("Native Image must identify exactly one loaded SDK library")
     _, reported_runtime, location = rows[0]
-    arch = platform.machine().lower()
-    runtime = {"amd64": "linux-x86_64", "x86_64": "linux-x86_64",
-               "arm64": "linux-aarch64", "aarch64": "linux-aarch64"}.get(arch)
-    if platform.system() != "Linux" or runtime is None or reported_runtime != runtime:
+    runtime, relative = host_runtime()
+    if reported_runtime != runtime:
         raise AssertionError("Loaded Native Image runtime family differs from the host")
-    relative = "native/libmxc_ffi.so"
     prefix = "META-INF/korda-mxc/" + runtime + "/"
     with zipfile.ZipFile(jar) as archive:
         raw = archive.read(prefix + "runtime.json")

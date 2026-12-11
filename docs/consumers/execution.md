@@ -9,7 +9,8 @@ them. A Dev view borrows the same client and never owns another native engine.
 
 This complete helper is used by the examples below. It grants read access to
 existing standard tool/library locations, replaces the environment explicitly,
-and chooses Bubblewrap. Review these grants for your application. The helper does
+and chooses Bubblewrap on Linux. For macOS use `Containment.process()` and
+filesystem grants appropriate to the Seatbelt workload. Review these grants for your application. The helper does
 not grant write access to the home directory or silently use the host process.
 Save it as `src/main/java/docs/Requests.java`.
 

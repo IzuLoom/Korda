@@ -2,7 +2,7 @@ Korda MXC Java SDK
 
 Copyright (c) IzuLoom contributors. Distributed under the MIT License.
 
-The main product contains two Microsoft MXC 1.1.0 native runtimes.
+The main product contains Microsoft MXC 1.1.0 native runtimes.
 Their exact production dependency notices are retained under
 META-INF/korda-mxc/<runtimeId>/licenses/ and bound by runtime.json.
 

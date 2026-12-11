@@ -30,6 +30,9 @@ class NestedCheckTests(unittest.TestCase):
                        "MXC_CANDIDATE_SHA256": hashlib.sha256(self.jar.read_bytes()).hexdigest()}
         self.enterContext(patch.dict(os.environ, environment, clear=True))
         self.enterContext(patch.object(nested_check, "execute", functools.partial(checks.execute, root=self.root)))
+        # These fixtures model the Linux backend profiles from any test host.
+        self.enterContext(patch("platform.system", return_value="Linux"))
+        self.enterContext(patch("platform.machine", return_value="aarch64"))
         self.enterContext(patch.object(checks, "prerequisites", return_value={}))
         self.enterContext(patch.object(checks.os, "geteuid", return_value=1000))
         for name in nested_check.DEPENDENCIES:

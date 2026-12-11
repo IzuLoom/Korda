@@ -7,14 +7,15 @@ import copy
 import json
 import os
 from pathlib import Path
-import platform
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "eng/native"))
 from source import PINS, command, source_root
-from build import build
+from build import build, host_runtime
+from macho import inspect_macho
+from runtimes import MACOS, library_name
 from elf import inspect_elf
 from layout import native_layout_probe
 from metadata import validate_metadata, generated_options
@@ -119,7 +120,7 @@ def metadata_rejections(inventory: dict, abi: dict, source: str) -> None:
             return
         raise AssertionError("AOT metadata drift was wrongly accepted: " + name)
     for name in ("return", "arity", "mxc-options", "posix-capture", "posix-variadic",
-                 "posix-capture-type", "posix-variadic-type", "union-capture-type",
+                 "posix-capture-type", "posix-variadic-type", "darwin-poll-width", "union-capture-type",
                  "union-variadic-type", "union", "callback"):
         # Match the emitted JSON: the generator's in-memory dictionaries can
         # alias function/POSIX entries to the deduplicated registration union.
@@ -138,6 +139,8 @@ def metadata_rejections(inventory: dict, abi: dict, source: str) -> None:
             changed["posix"]["read"]["options"]["captureCallState"] = 1
         elif name == "posix-variadic-type":
             changed["posix"]["fcntl"]["options"]["firstVariadicArg"] = 2.0
+        elif name == "darwin-poll-width":
+            changed["posix"]["poll_darwin"]["parameterTypes"][1] = "long"
         elif name == "union-capture-type":
             next(row for row in changed["foreign"]["downcalls"]
                  if row.get("options", {}).get("captureCallState") is True)["options"]["captureCallState"] = 1
@@ -159,7 +162,7 @@ def metadata_rejections(inventory: dict, abi: dict, source: str) -> None:
         pass
     else:
         raise AssertionError("A changed generated linker option was wrongly accepted")
-    print("AOT metadata controls: independent 48-function/11-POSIX/callback/option union and twelve negatives passed")
+    print("AOT metadata controls: independent 48-function/12-POSIX/callback/option union and thirteen negatives passed")
 
 
 def java_probe(output: Path, generated: Path, abi: dict, library: Path, inventory: dict) -> None:
@@ -262,16 +265,16 @@ def main() -> int:
             raise AssertionError("Clean generation is not byte deterministic")
         abi = json.loads(GEN.ABI.read_text())
         header = (native / "mxc.h").read_text()
-        preprocessed = command([os.environ.get("CC", "cc"), "-E", "-P", "-D__linux__", str(native / "mxc.h")])
+        preprocessed = command([os.environ.get("CC", "cc"), "-E", "-P", str(native / "mxc.h")])
         raw = {p.name: p.read_text() for p in (native / "jextract-raw" / GEN.PACKAGE.replace(".", "/")).glob("*.java")}
         rejection_cases(header, preprocessed, abi, raw)
         validate_metadata(first, abi)
         generated_source = (generated / GEN.PACKAGE.replace(".", "/") / "MxcAbi.java").read_text()
         generated_options(generated_source)
         metadata_rejections(first, abi, generated_source)
-        runtime = {"x86_64": "linux-x86_64", "aarch64": "linux-aarch64"}.get(platform.machine())
-        if runtime is None or platform.system() != "Linux":
-            raise RuntimeError("ABI conformance requires a matching Linux x86_64 or AArch64 CPU")
+        runtime = host_runtime()
+        if runtime is None:
+            raise RuntimeError("ABI conformance requires a matching supported native host")
         explicit_library = os.environ.get("MXC_NATIVE_LIBRARY")
         if explicit_library:
             # An explicit local input must already be a real matching build;
@@ -283,8 +286,11 @@ def main() -> int:
             # its library and Rust layout-probe dependencies in this checkout.
             target = Path(os.environ.get("MXC_NATIVE_TARGET_DIR", ROOT / "target/native-build" / runtime)).resolve()
             build(source, runtime, target, output / "native-runtime")
-            library = target / PINS["targets"][runtime] / "release/libmxc_ffi.so"
-        inspect_elf(library, runtime, abi)
+            library = target / PINS["targets"][runtime] / "release" / library_name(runtime)
+        if runtime == MACOS:
+            inspect_macho(library, abi)
+        else:
+            inspect_elf(library, runtime, abi)
         native_layout_probes(output, native / "mxc.h", abi, library)
         java_probe(output, generated, abi, library, first)
         print("ABI conformance passed on " + runtime + "; other CPU execution is a separate gate")

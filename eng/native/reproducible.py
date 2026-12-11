@@ -10,6 +10,7 @@ import shutil
 import subprocess
 
 from build import build, source_date_epoch, verify_runtime
+from runtimes import library_name
 from source import ROOT, PINS, command, sha256, source_root, verify_checkout, verify_source
 
 
@@ -120,10 +121,10 @@ def reproduce(source: Path, runtime_id: str, reference: Path, destination: Path)
                 changed = sorted(name for name in set(actual) | set(expected)
                                  if actual.get(name) != expected.get(name))
                 raise AssertionError("Fresh native runtime differs from the reference: " + ", ".join(changed))
-            library = (output / "native/libmxc_ffi.so").read_bytes()
+            library = (output / "native" / library_name(runtime_id)).read_bytes()
             for mapping in provenance["pathRemapping"]:
                 if mapping["physical"].encode() in library:
-                    raise AssertionError("Native ELF retains a physical producer path")
+                    raise AssertionError("Native payload retains a physical producer path")
             result["rounds"].append({"directory": str(root.resolve()), "inventory": actual,
                                      "compiler": provenance["rustcExecutable"],
                                      "pathRemapping": provenance["pathRemapping"]})

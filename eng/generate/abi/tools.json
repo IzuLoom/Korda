@@ -4,6 +4,10 @@
     "version": "25-jextract+2-4",
     "url": "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_linux-x64_bin.tar.gz",
     "sha256": "d0cc481abc1adb16fb9514e1c5e0bfc08d38c29228bece667fb5054ceaffaa42",
-    "outputClassCount": 8
+    "outputClassCount": 8,
+    "macos-aarch64": {
+      "url": "https://download.java.net/java/early_access/jextract/25/2/openjdk-25-jextract+2-4_macos-aarch64_bin.tar.gz",
+      "sha256": "3dd1dd1bde059d271739e2cc2290c64f93f85488c86c01e566c0e374eece798f"
+    }
   }
 }

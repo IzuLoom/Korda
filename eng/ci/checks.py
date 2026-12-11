@@ -15,7 +15,7 @@ from registry import BACKENDS, CHECKS, MACHINES
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def command_for(name, root=ROOT):
+def command_for(name, root=ROOT, *, machine=None, separate_consumers=False):
     if name not in CHECKS:
         raise ValueError(f"Unknown check: {name}")
     if name == "mxc-ci":
@@ -26,10 +26,18 @@ def command_for(name, root=ROOT):
         if suite.countTestCases() == 0:
             raise FileNotFoundError("Required CI self-test suite is empty")
         return [sys.executable, "-m", "unittest", "discover", "-s", "eng/ci/tests", "-v"]
+    arguments = []
     driver = CHECKS[name]["driver"]
+    if machine == "macos-aarch64":
+        if name == "mxc-packaging":
+            arguments = ["--runtime-set", "macos"]
+            if separate_consumers:
+                arguments.append("--separate-consumers")
+        elif name == "mxc-consumers":
+            arguments = ["--kotlin-runtime"]
     if not (root / driver).is_file():
         raise FileNotFoundError(f"Required task-owned driver is unavailable: {driver}")
-    return [sys.executable, driver]
+    return [sys.executable, driver, *arguments]
 
 
 def selected_machine(name, requested=None):
@@ -38,11 +46,13 @@ def selected_machine(name, requested=None):
         if requested not in profiles:
             raise ValueError(f"Machine {requested} is not registered for {name}")
         return requested
-    if profiles == ["linux"]:
+    if requested is None and platform.system() == "Darwin" and "macos-aarch64" in profiles:
+        return "macos-aarch64"
+    if "linux" in profiles:
         return "linux"
     cpu = platform.machine().lower()
     cpu = {"amd64": "x86_64", "arm64": "aarch64"}.get(cpu, cpu)
-    matches = [profile for profile in profiles if MACHINES[profile].get("cpu") == cpu]
+    matches = [profile for profile in profiles if MACHINES[profile]["system"] == "Linux" and MACHINES[profile].get("cpu") == cpu]
     if len(matches) != 1:
         raise FileNotFoundError(f"{name} requires a matching registered native CPU; observed {cpu}")
     return matches[0]
@@ -51,12 +61,14 @@ def selected_machine(name, requested=None):
 def prerequisites(name, machine, *, verify_tools=True):
     required = MACHINES[machine]
     if platform.system() != required["system"]:
-        raise FileNotFoundError("The registered MXC execution host must be Linux")
+        raise FileNotFoundError(f"The registered MXC execution host must be {required['system']}")
     if "cpu" in required:
         cpu = platform.machine().lower()
         cpu = {"amd64": "x86_64", "arm64": "aarch64"}.get(cpu, cpu)
         if cpu != required["cpu"]:
             raise FileNotFoundError(f"Machine {machine} requires matching CPU {required['cpu']}; observed {cpu}. Cross-builds do not satisfy execution.")
+        if required["system"] == "Darwin":
+            return {}
         # Ubuntu is an example runner. The task driver verifies the produced
         # binary's actual dependencies on this matching-CPU Linux host.
         libc = platform.libc_ver()
@@ -91,7 +103,7 @@ def prerequisites(name, machine, *, verify_tools=True):
 
 
 def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_system=False, current_linux=False,
-            unprivileged_lxc_blocker=None, hosted_blockers=None, observe_driver=None):
+            unprivileged_lxc_blocker=None, hosted_blockers=None, observe_driver=None, separate_consumers=False):
     def before_driver(status, reason):
         print(f"{'BLOCKED' if status == 2 else 'FAILED'} {name}: {reason}", file=sys.stderr, flush=True)
         if observe_driver is not None:
@@ -99,8 +111,8 @@ def execute(name, root=ROOT, *, machine=None, prepare_inputs=False, install_syst
         return status
 
     try:
-        command = command_for(name, root)
         machine = selected_machine(name, machine)
+        command = command_for(name, root, machine=machine, separate_consumers=separate_consumers)
         overrides = {}
         if prepare_inputs:
             prerequisites(name, machine, verify_tools=False)

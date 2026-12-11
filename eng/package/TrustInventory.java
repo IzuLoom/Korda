@@ -9,7 +9,7 @@ public final class TrustInventory {
         for (String name : new String[]{"SDK_VERSION", "NATIVE_VERSION", "UPSTREAM_COMMIT", "ABI_SHA256", "SCHEMA_SHA256"})
             System.out.println(name + "=" + field(type, name));
         Object raw = field(type, "MANIFEST_SHA256");
-        if (!(raw instanceof Map<?, ?> values) || values.size() != 2) throw new AssertionError("Invalid compiled runtime trust set");
+        if (!(raw instanceof Map<?, ?> values) || values.isEmpty()) throw new AssertionError("Invalid compiled runtime trust set");
         for (var entry : values.entrySet()) System.out.println(entry.getKey() + "=" + entry.getValue());
     }
     private static Object field(Class<?> type, String name) throws Exception {

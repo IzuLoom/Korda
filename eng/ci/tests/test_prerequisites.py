@@ -210,6 +210,6 @@ class PrerequisiteTests(unittest.TestCase):
                     "mxc-consumer-docs", "mxc-release-acceptance"}
         self.assertTrue(all(CHECKS[name]["graalvm"] for name in required))
         self.assertEqual([], CHECKS["mxc-schema"]["backends"])
-        self.assertEqual(["linux"], CHECKS["mxc-schema"]["machines"])
+        self.assertEqual(["linux", "macos-aarch64"], CHECKS["mxc-schema"]["machines"])
         for name in ("mxc-ci", "mxc-foundation", "mxc-api", "mxc-consumers", "mxc-review"):
             self.assertFalse(CHECKS[name]["graalvm"])

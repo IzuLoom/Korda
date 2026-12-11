@@ -12,7 +12,6 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Path;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
@@ -45,34 +44,37 @@ public final class NativeLibrary {
      */
     public static synchronized RuntimeInfo initialize(Optional<Path> runtimeDirectory) {
         Objects.requireNonNull(runtimeDirectory, "runtimeDirectory");
-        String runtimeId = runtimeId();
+        RuntimeTarget target = RuntimeTarget.host();
+        String runtimeId = target.id;
+        if (!RuntimeExpectations.MANIFEST_SHA256.containsKey(runtimeId))
+            throw LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, "This SDK does not contain the host runtime: " + runtimeId);
         checkAccess();
         if (loadFailure != null) throw loadFailure;
         if (symbols != null) {
             checkClaim();
             LoadFailure.require(info.runtimeId().equals(runtimeId), "The process already loaded another runtime cohort");
-            if (runtimeDirectory.isPresent()) verifyOverride(runtimeDirectory.orElseThrow(), runtimeId);
+            if (runtimeDirectory.isPresent()) verifyOverride(runtimeDirectory.orElseThrow(), target);
             return info;
         }
-        long uid = effectiveUidAndCheckLibc("0.0");
+        long uid = effectiveUid();
         RuntimeManifest manifest;
         Path root;
         try {
             if (runtimeDirectory.isPresent()) {
                 root = runtimeDirectory.orElseThrow();
-                manifest = RuntimeLocator.externalManifest(root, runtimeId, uid);
-                effectiveUidAndCheckLibc(manifest.minimumLibc());
+                manifest = RuntimeLocator.externalManifest(root, target, uid);
+                checkMinimumVersion(target, manifest.minimumVersion());
                 RuntimeLocator.verify(root, manifest, uid, true);
             } else {
-                manifest = RuntimeLocator.embedded(runtimeId);
-                effectiveUidAndCheckLibc(manifest.minimumLibc());
+                manifest = RuntimeLocator.embedded(target);
+                checkMinimumVersion(target, manifest.minimumVersion());
                 root = RuntimeLocator.cache(manifest, uid);
                 RuntimeLocator.verify(root, manifest, uid, false);
             }
         } catch (IOException | UnsupportedOperationException error) {
             throw LoadFailure.fail(ErrorCode.IO_ERROR, "Cannot verify or extract the private MXC runtime; check cache ownership, permissions and mount policy", error);
         }
-        Path library = root.resolve("native/libmxc_ffi.so").toAbsolutePath();
+        Path library = root.resolve(target.library).toAbsolutePath();
         claim(runtimeId, manifest.digest());
         try {
             SymbolLookup lookup = SymbolLookup.libraryLookup(library, Arena.global());
@@ -88,14 +90,14 @@ public final class NativeLibrary {
             LoadFailure.require(version.equals(RuntimeExpectations.NATIVE_VERSION), "MXC native version differs from the compiled cohort");
             RuntimeInfo resolved = new RuntimeInfo(RuntimeExpectations.SDK_VERSION, version,
                     RuntimeExpectations.UPSTREAM_COMMIT, RuntimeExpectations.ABI_SHA256, runtimeId,
-                    manifest.targetTriple(), library, "runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode")));
+                    target.triple, library, "runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode")));
             symbols = lookup;
             info = resolved;
             return resolved;
         } catch (Throwable error) {
             loadFailure = error instanceof MxcException exception ? exception
                     : LoadFailure.fail(ErrorCode.RUNTIME_MISMATCH,
-                    "Verified MXC library could not be loaded; check its ELF dependencies and executable-mapping mount policy", error);
+                    "Verified MXC library could not be loaded; check its system dependencies and executable-mapping mount policy", error);
             throw loadFailure;
         }
     }
@@ -117,11 +119,11 @@ public final class NativeLibrary {
         return info;
     }
 
-    private static void verifyOverride(Path root, String runtimeId) {
+    private static void verifyOverride(Path root, RuntimeTarget target) {
         try {
-            long uid = effectiveUidAndCheckLibc("0.0");
-            RuntimeManifest override = RuntimeLocator.externalManifest(root, runtimeId, uid);
-            effectiveUidAndCheckLibc(override.minimumLibc());
+            long uid = effectiveUid();
+            RuntimeManifest override = RuntimeLocator.externalManifest(root, target, uid);
+            checkMinimumVersion(target, override.minimumVersion());
             RuntimeLocator.verify(root, override, uid, true);
             LoadFailure.require(override.digest().equals(RuntimeExpectations.MANIFEST_SHA256.get(info.runtimeId())),
                     "External runtime differs from the already loaded cohort");
@@ -138,39 +140,42 @@ public final class NativeLibrary {
         }
     }
 
-    private static String runtimeId() {
-        if (!System.getProperty("os.name", "").equals("Linux"))
-            throw LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, "This SDK cohort supports GNU/Linux only");
-        return switch (System.getProperty("os.arch", "").toLowerCase(Locale.ROOT)) {
-            case "amd64", "x86_64" -> "linux-x86_64";
-            case "arm64", "aarch64" -> "linux-aarch64";
-            default -> throw LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, "This SDK cohort requires Linux x86_64 or AArch64");
-        };
-    }
-
-    private static long effectiveUidAndCheckLibc(String minimum) {
+    private static long effectiveUid() {
         try {
             Linker linker = Linker.nativeLinker();
-            SymbolLookup libc = linker.defaultLookup();
-            MemorySegment versionSymbol = libc.find("gnu_get_libc_version").orElseThrow(
-                    () -> LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, "This runtime requires GNU glibc"));
-            var versionHandle = linker.downcallHandle(versionSymbol, FunctionDescriptor.of(ValueLayout.ADDRESS));
-            MemorySegment version = (MemorySegment) versionHandle.invokeExact();
-            String[] parts = version.reinterpret(128).getString(0).split("\\.");
+            var uid = linker.downcallHandle(linker.defaultLookup().find("geteuid").orElseThrow(),
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT));
+            return Integer.toUnsignedLong((int) uid.invokeExact());
+        } catch (Throwable error) {
+            throw LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, "Cannot establish the effective UID", error);
+        }
+    }
+
+    private static void checkMinimumVersion(RuntimeTarget target, String minimum) {
+        try {
+            String actual;
+            if (target == RuntimeTarget.MACOS_ARM) {
+                actual = System.getProperty("os.version");
+            } else {
+                Linker linker = Linker.nativeLinker();
+                var version = linker.downcallHandle(linker.defaultLookup().find("gnu_get_libc_version").orElseThrow(),
+                        FunctionDescriptor.of(ValueLayout.ADDRESS));
+                actual = ((MemorySegment) version.invokeExact()).reinterpret(128).getString(0);
+            }
+            String[] parts = actual.split("\\.");
             String[] required = minimum.split("\\.");
             for (int index = 0; index < Math.max(parts.length, required.length); index++) {
                 int actualPart = index < parts.length ? Integer.parseInt(parts[index]) : 0;
                 int neededPart = index < required.length ? Integer.parseInt(required[index]) : 0;
                 if (actualPart > neededPart) break;
                 if (actualPart < neededPart)
-                    throw LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, "This native binary requires GNU glibc " + minimum + " or newer");
+                    throw LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, target.id + " requires "
+                            + (target == RuntimeTarget.MACOS_ARM ? "macOS " : "GNU glibc ") + minimum + " or newer");
             }
-            var uidHandle = linker.downcallHandle(libc.find("geteuid").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_INT));
-            return Integer.toUnsignedLong((int) uidHandle.invokeExact());
         } catch (MxcException error) {
             throw error;
         } catch (Throwable error) {
-            throw LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, "Cannot establish Linux libc and effective UID prerequisites", error);
+            throw LoadFailure.fail(ErrorCode.UNSUPPORTED_PLATFORM, "Cannot establish the host OS or libc version", error);
         }
     }
 

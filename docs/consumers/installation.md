@@ -1,14 +1,15 @@
 # Install and run the single SDK dependency
 
-Use Java 25 and a GNU/Linux x86_64 or AArch64 host compatible with the candidate's
-measured libc and dynamic-library requirements. Linux distribution names alone
-do not establish compatibility. Record the actual kernel, CPU, glibc, OpenSSL and
-backend versions when diagnosing a deployment. The current GNU runtime does not
-support musl, Windows or another CPU family. AArch64 execution needs an AArch64
-host; cross-compilation alone does not establish that execution result.
+Use Java 25. On Apple Silicon, use a candidate that includes
+`macos-aarch64` and a native arm64 JDK. The loader verifies the dylib and
+checks the macOS deployment version in its manifest. The upstream Seatbelt
+backend requires macOS 15 or later for process containment. On GNU/Linux x86_64 or AArch64, the selected ELF must match the host
+CPU, glibc and dynamic-library requirements in its manifest.
 
-The main JAR contains both Linux runtimes. There is no native classifier, product
-BOM, separate Dev dependency, platform detector plugin or consumer Rust/C build.
+All platforms use the same Maven coordinate. The combined candidate embeds
+both Linux runtimes and the macOS arm64 runtime. Local qualification builds can
+contain just the Linux pair or the macOS bundle. Identify the tested candidate
+by its main JAR SHA-256 and install different builds in separate local repositories.
 Jackson Core 3.3.0 and JSpecify 1.0.0 are ordinary transitive Java dependencies.
 Do not omit those dependencies when constructing a classpath or module path.
 Kotlin applications use their ordinary language runtime; the SDK itself does not
@@ -154,9 +155,9 @@ native-image -O2 -march=compatibility --enable-native-access=io.github.izuloom.k
 ./inspect-runtime
 ```
 
-The resulting executable still loads the verified GNU shared library at runtime
-and needs its host libraries and backend prerequisites. Both Linux resource trees
-remain embedded; only the current target is extracted. The SDK supplies FFM
+The executable loads the verified shared library at runtime and needs the
+selected backend’s host prerequisites. Native Image embeds every resource
+tree in the candidate and extracts only the current target. The SDK supplies FFM
 descriptors, static callback registration, runtime initialization and resource
 metadata. Applications do not write those configuration files or run a tracing
 agent. Portable acceptance uses `-march=compatibility`; a stronger CPU target is

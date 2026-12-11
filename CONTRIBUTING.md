@@ -11,7 +11,16 @@ python3 eng/ci/run.py --check mxc-packaging --prepare
 ./mvnw verify
 ```
 
-The [consumer installation guide](docs/consumers/installation.md) shows how to run an application against the built SDK on the classpath and module path. For changes to package selection or CI, run the registered CI self-tests.
+The [consumer installation guide](docs/consumers/installation.md) shows how to run an application against the built SDK on the classpath and module path. On Apple silicon, run the Darwin native checks and the Maven consumers against one local macOS candidate. Use Python 3.12+, Xcode Command Line Tools and GraalVM for JDK 25. The native producer runs first. Java, Kotlin and classpath/JPMS Native Image consumers use the same installed coordinate and JAR digest.
+
+```sh
+python3 eng/ci/run.py --machine macos-aarch64 --prepare \
+  --check mxc-native-build --check mxc-consumers --check mxc-packaging
+```
+
+The macOS packaging check exercises native-image resources and C calls from both image modes. The full `mxc-aot` conformance driver additionally exercises the Linux backend suites on Linux. To reproduce a GitHub matrix job locally, list the jobs with `python3 eng/ci/run.py --event pull_request --base origin/mxc --list`, then supply its `--job` ID and `--prepare` on the corresponding host.
+
+For changes to package selection or CI, run the registered CI self-tests.
 
 ```sh
 python3 eng/ci/run.py --check mxc-ci

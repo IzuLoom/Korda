@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -25,6 +26,7 @@ import verification
 
 class RoutingTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("run.platform.system", return_value="Linux"))
         self.enterContext(patch.dict(os.environ, RUNNER_ENVIRONMENT="self-hosted"))
         self.previous = Path.cwd()
         temp = tempfile.TemporaryDirectory()
@@ -88,7 +90,7 @@ class RoutingTests(unittest.TestCase):
         self.assertTrue(inputs <= affected)
         self.assertTrue({"mxc-aot", "mxc-jvm-tests", "mxc-consumer-docs"} <= affected)
         self.assertTrue(affected.isdisjoint({"mxc-foundation", "mxc-native-build", "mxc-abi-generator"}))
-        self.assertEqual(["mxc"], [job["product"] for job in result["product_jobs"]])
+        self.assertEqual({"mxc"}, {job["product"] for job in result["product_jobs"]})
 
     def existing_components(self, *names):
         # Source-presence fixtures exercise scheduling only, never acceptance.
@@ -99,7 +101,7 @@ class RoutingTests(unittest.TestCase):
     def test_foundation_transition_selects_real_bootstrap_and_records_future_consumers(self):
         self.write("modules/mxc/pom.xml", (self.root / "modules/mxc/pom.xml").read_text().replace("</project>", "<description>SDK</description></project>"))
         result = self.selected(head=self.commit(), event="pull_request")
-        self.assertEqual(["mxc-ci", "mxc-foundation"], [x["check"] for x in result["lanes"]])
+        self.assertEqual(["mxc-ci", "mxc-foundation"], [x["check"] for x in result["lanes"] if x["machine"] == "linux"])
         for check in ("mxc-consumers", "mxc-jvm-tests", "mxc-aot", "mxc-packaging"):
             self.assertIn(check, result["affected_checks"])
             self.assertIn("not_run", result["deferred"][check])
@@ -167,15 +169,74 @@ class RoutingTests(unittest.TestCase):
         self.write("upstream/source.lock", "Fixed native input\n")
         result = self.selected(base, self.commit())
         for name in ("mxc-native-build", "mxc-loader", "mxc-jvm-tests", "mxc-aot"):
-            lanes = [lane for lane in result["lanes"] if lane["check"] == name]
+            lanes = [lane for lane in result["lanes"] if lane["check"] == name and lane["machine"] == "linux"]
             self.assertEqual({"linux"}, {lane["machine"] for lane in lanes})
             self.assertEqual({"ubuntu-26.04"}, {lane["runner"] for lane in lanes})
             if name in {"mxc-jvm-tests", "mxc-aot"}:
                 self.assertTrue(all(lane["same_main_jar"] for lane in lanes))
             else:
                 self.assertTrue(all(lane["backends"] == [] for lane in lanes))
-        self.assertEqual(1, sum(lane["check"] == "mxc-packaging" for lane in result["lanes"]))
+        self.assertEqual({"linux", "macos-aarch64"}, {lane["machine"] for lane in result["lanes"]
+                                                      if lane["check"] == "mxc-packaging"})
         self.assertIn("same inspected main-JAR SHA-256", result["artifact_cohort_requirement"])
+
+    def test_matrix_orders_native_output_and_parallel_candidate_consumers(self):
+        base = self.existing_components("mxc-native-build", "mxc-abi-generator", "mxc-packaging",
+                                        "mxc-api", "mxc-consumers", "mxc-schema")
+        self.write("tests/schema/input.py", "# Changed schema fixture")
+        self.write("eng/native/pins.json", json.dumps({"targets": {"linux-x86_64": "x86_64-unknown-linux-gnu"}}))
+        self.write("eng/package/build.py", """
+from pathlib import Path
+assert Path("native-ready").is_file()
+out = Path("modules/mxc/target")
+out.mkdir(parents=True)
+for suffix in (".jar", "-sources.jar", "-javadoc.jar"):
+    (out / ("mxc-0-SNAPSHOT" + suffix)).write_bytes(b"one immutable candidate")
+""")
+        head = self.commit()
+        result = self.selected(base, head, event="pull_request")
+        jobs = {j["id"]: j for j in result["product_jobs"]}
+        for machine in ("linux", "macos-aarch64"):
+            self.assertEqual(["mxc-schema"], jobs["mxc-schema-" + machine]["checks"])
+            self.assertEqual({"mxc-native-build", "mxc-abi-generator", "mxc-api", "mxc-consumers", "mxc-packaging"},
+                             set(jobs["mxc-candidate-" + machine]["checks"]))
+        rendezvous = threading.Barrier(2)
+        digests = set()
+
+        def driver(name, *, machine, **options):
+            self.assertEqual("linux", machine)
+            if name == "mxc-native-build":
+                Path("native-ready").touch()
+                return 0
+            self.assertTrue(Path("native-ready").is_file())
+            if name == "mxc-abi-generator":
+                self.assertTrue(os.environ["MXC_NATIVE_LIBRARY"].endswith("/x86_64-unknown-linux-gnu/release/libmxc_ffi.so"))
+            else:
+                jar = Path(os.environ["MXC_CANDIDATE_JAR"])
+                self.assertEqual(b"one immutable candidate", jar.read_bytes())
+                digests.add(os.environ["MXC_CANDIDATE_SHA256"])
+                if name in {"mxc-api", "mxc-consumers"}:
+                    rendezvous.wait(timeout=5)
+            return 0
+
+        command = ["run.py", "--event", "pull_request", "--base", base, "--head", head]
+        with patch.dict(os.environ), patch("run.PRODUCT_ROOT", self.root), patch("run.platform.machine", return_value="x86_64"), \
+                patch("run.execute", side_effect=driver) as run_driver, contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(sys, "argv", [*command, "--job", "mxc-candidate-linux"]):
+            self.assertEqual(0, run.main())
+        self.assertEqual(5, run_driver.call_count)
+        self.assertEqual(1, len(digests))
+        for failure in (1, 2):
+            with patch("run.PRODUCT_ROOT", self.root), patch("run.platform.machine", return_value="x86_64"), \
+                    patch("run.execute", return_value=failure) as producer, contextlib.redirect_stdout(io.StringIO()), \
+                    patch.object(sys, "argv", [*command, "--job", "mxc-candidate-linux"]):
+                self.assertEqual(failure, run.main())
+                self.assertEqual(["mxc-native-build"], [call.args[0] for call in producer.call_args_list])
+        with patch("run.PRODUCT_ROOT", self.root), patch("run.execute") as execute, \
+                patch.object(sys, "argv", [*command, "--job", "mxc-candidate-macos-aarch64"]), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, run.main())
+            execute.assert_not_called()
 
     def test_schema_propagates_to_real_jvm_aot_and_packages(self):
         self.write("modules/mxc/src/main/java/io/github/izuloom/korda/mxc/config/Config.java", "class Config {}")
@@ -248,6 +309,8 @@ for suffix in (".jar", "-sources.jar", "-javadoc.jar"):
         self.assertIn("BLOCKED mxc-packaging", report.getvalue())
 
     def test_failed_assembly_run_keeps_independent_checks_and_rejects_stale_inputs(self):
+        self.write("eng/native/pins.json", json.dumps({"targets": {"linux-x86_64": "x86_64-unknown-linux-gnu",
+                                                                 "linux-aarch64": "aarch64-unknown-linux-gnu"}}))
         base = self.existing_components("mxc-packaging", "mxc-api", "mxc-abi-generator")
         self.write("eng/generate/abi/bindings.txt", "Changed real Git input")
         self.write("eng/package/build.py", """from pathlib import Path
@@ -303,6 +366,8 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
                                        hosted_blockers={"bubblewrap": "observed"})
 
     def test_package_job_prepares_once_and_returns_each_selected_driver_outcome(self):
+        self.write("eng/native/pins.json", json.dumps({"targets": {"linux-x86_64": "x86_64-unknown-linux-gnu",
+                                                                 "linux-aarch64": "aarch64-unknown-linux-gnu"}}))
         base = self.existing_components("mxc-native-build", "mxc-abi-generator")
         self.write("eng/generate/abi/input.txt", "changed ABI input")
         head = self.commit()
@@ -322,7 +387,7 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
                     patch("prepare.prepare", return_value={"MXC_TEST_PACKAGE_INPUT": "prepared"}) as provision, \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(result, run.main())
-                self.assertEqual(["mxc-abi-generator", "mxc-native-build"], [call.args[0] for call in driver.call_args_list])
+                self.assertEqual(["mxc-native-build", "mxc-abi-generator"], [call.args[0] for call in driver.call_args_list])
                 provision.assert_called_once_with(check="mxc-abi-generator", install_system=True)
 
     def test_dev_only_source_does_not_select_unrelated_native_build(self):
@@ -446,7 +511,7 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
         self.write("eng/native/check.py", "# Controlled native handler fixture.\n")
         result = self.selected(head=self.commit(), event="pull_request")
         actual = {(lane["check"], lane["machine"]) for lane in result["lanes"]}
-        self.assertEqual({("mxc-native-build", "linux")}, actual)
+        self.assertEqual({("mxc-native-build", "linux"), ("mxc-native-build", "macos-aarch64")}, actual)
         self.assertIn("mxc-loader", result["affected_checks"])
         self.assertIn("future component", result["deferred"]["mxc-loader"])
         self.assertIn("formal post-integration", result["deferred"]["mxc-review"])

@@ -7,6 +7,7 @@ import java.net.JarURLConnection;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.FileLockInterruptionException;
@@ -33,13 +34,13 @@ final class RuntimeLocator {
 
     private RuntimeLocator() {}
 
-    static RuntimeManifest embedded(String runtimeId) throws IOException {
-        String path = PREFIX + runtimeId + "/runtime.json";
+    static RuntimeManifest embedded(RuntimeTarget target) throws IOException {
+        String path = PREFIX + target.id + "/runtime.json";
         byte[] own;
         try (InputStream input = resource(path)) {
             own = limited(input, RuntimeManifest.MAX_BYTES);
         }
-        RuntimeManifest manifest = RuntimeManifest.parse(own, runtimeId);
+        RuntimeManifest manifest = RuntimeManifest.parse(own, target);
         ClassLoader definition = NativeLibrary.class.getClassLoader();
         if (definition != null) {
             Enumeration<URL> resources = definition.getResources(path);
@@ -47,12 +48,12 @@ final class RuntimeLocator {
                 try (InputStream input = openLocalResource(resources.nextElement())) {
                     byte[] duplicate = limited(input, RuntimeManifest.MAX_BYTES);
                     LoadFailure.require(Arrays.equals(own, duplicate), "Conflicting runtime resource definitions");
-                    RuntimeManifest.parse(duplicate, runtimeId);
+                    RuntimeManifest.parse(duplicate, target);
                 }
             }
         }
         for (RuntimeManifest.Entry entry : manifest.files()) {
-            String resourcePath = PREFIX + runtimeId + "/" + entry.path();
+            String resourcePath = PREFIX + target.id + "/" + entry.path();
             try (InputStream input = resource(resourcePath)) {
                 LoadFailure.require(digest(input).equals(entry.sha256()), "Bundled native resource checksum mismatch");
             }
@@ -61,13 +62,13 @@ final class RuntimeLocator {
         return manifest;
     }
 
-    static RuntimeManifest externalManifest(Path root, String runtimeId, long uid) throws IOException {
+    static RuntimeManifest externalManifest(Path root, RuntimeTarget target, long uid) throws IOException {
         LoadFailure.require(root.isAbsolute() && root.equals(root.normalize()), "External runtime directory must be absolute and normalized");
         checkAncestors(root, uid, true);
         Path path = root.resolve("runtime.json");
         checkFile(path, uid, true, false);
         try (InputStream input = Files.newInputStream(path, NOFOLLOW)) {
-            return RuntimeManifest.parse(limited(input, RuntimeManifest.MAX_BYTES), runtimeId);
+            return RuntimeManifest.parse(limited(input, RuntimeManifest.MAX_BYTES), target);
         }
     }
 
@@ -75,7 +76,7 @@ final class RuntimeLocator {
         Path base = cacheBase();
         createBase(base, uid);
         Path current = base;
-        for (String part : List.of("izuloom", "korda-mxc", "v1", RuntimeExpectations.SDK_VERSION, manifest.runtimeId())) {
+        for (String part : List.of("izuloom", "korda-mxc", "v1", RuntimeExpectations.SDK_VERSION, manifest.target().id)) {
             current = current.resolve(RuntimeManifest.safeSegment(part));
             privateDirectory(current, uid);
         }
@@ -102,7 +103,7 @@ final class RuntimeLocator {
                             directory = directory.resolve(component);
                             privateDirectory(directory, uid);
                         }
-                        String resource = PREFIX + manifest.runtimeId() + "/" + entry.path();
+                        String resource = PREFIX + manifest.target().id + "/" + entry.path();
                         try (InputStream input = resource(resource);
                              FileChannel file = FileChannel.open(output,
                                      Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW),
@@ -181,7 +182,7 @@ final class RuntimeLocator {
             try (InputStream input = Files.newInputStream(file, NOFOLLOW)) {
                 LoadFailure.require(digest(input).equals(entry.sha256()), "Extracted native file checksum mismatch");
             }
-            if (entry.role().equals("shared-library")) verifyElf(file, manifest.runtimeId());
+            if (entry.role().equals("shared-library")) verifyLibrary(file, manifest.target());
         }
     }
 
@@ -196,10 +197,18 @@ final class RuntimeLocator {
         }
     }
 
-    private static void verifyElf(Path library, String runtimeId) throws IOException {
+    private static void verifyLibrary(Path library, RuntimeTarget target) throws IOException {
         byte[] head;
         try (InputStream input = Files.newInputStream(library, NOFOLLOW)) { head = input.readNBytes(64); }
-        int machine = runtimeId.equals("linux-x86_64") ? 62 : 183;
+        if (target == RuntimeTarget.MACOS_ARM) {
+            ByteBuffer header = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
+            // mach_header_64: magic, cputype, cpusubtype, filetype (MH_DYLIB).
+            LoadFailure.require(head.length >= 32 && header.getInt(0) == 0xfeedfacf
+                    && header.getInt(4) == 0x0100000c && header.getInt(12) == 6,
+                    "Native library is not an arm64 Mach-O dylib");
+            return;
+        }
+        int machine = target == RuntimeTarget.LINUX_X86 ? 62 : 183;
         LoadFailure.require(head.length == 64 && head[0] == 127 && head[1] == 'E' && head[2] == 'L'
                 && head[3] == 'F' && head[4] == 2 && head[5] == 1 && head[6] == 1
                 && head[16] == 3 && head[17] == 0 && Byte.toUnsignedInt(head[18]) == machine && head[19] == 0,
