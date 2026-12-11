@@ -15,13 +15,17 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/api"))
 from support import compile_tests, java_tool, run, sdk
+sys.path.insert(0, str(ROOT / "eng/native"))
+from elf import MACHINES
+from macho import arm64_dylib
+from runtimes import MACOS, RUNTIME_SETS
 
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def inspect(jar, pom, classpath):
+def inspect(jar, pom, classpath, runtime_set="linux"):
     ns = {"m": "http://maven.apache.org/POM/4.0.0"}
     model = ET.parse(pom).getroot()
     def value(name):
@@ -57,9 +61,12 @@ def inspect(jar, pom, classpath):
         if any("HelloWorld" in name or name.endswith((".rs", ".c", ".o", ".log", ".py")) for name in names):
             raise AssertionError("Old bootstrap or raw producer material leaked into main JAR")
         audit = json.loads(archive.read("META-INF/korda-mxc/expected-runtimes.json"))
-        if audit["sdkVersion"] != version or set(audit["runtimes"]) != {"linux-x86_64", "linux-aarch64"}:
+        runtimes = set(audit["runtimes"])
+        trust_fields = {"SDK_VERSION", "NATIVE_VERSION", "UPSTREAM_COMMIT", "ABI_SHA256", "SCHEMA_SHA256"}
+        if (audit["sdkVersion"] != version or runtimes != set(RUNTIME_SETS[runtime_set])
+                or set(compiled) != runtimes | trust_fields):
             raise AssertionError("Wrong one-JAR runtime audit inventory")
-        for runtime, machine in (("linux-x86_64", 62), ("linux-aarch64", 183)):
+        for runtime in sorted(runtimes):
             prefix = "META-INF/korda-mxc/" + runtime + "/"
             raw = archive.read(prefix + "runtime.json")
             if sha(raw) != compiled[runtime] or sha(raw) != audit["runtimes"][runtime]["manifestSha256"]:
@@ -76,7 +83,10 @@ def inspect(jar, pom, classpath):
                 content = archive.read(name)
                 if sha(content) != file["sha256"]: raise AssertionError("JAR entry changed after native trust generation: " + name)
                 if file["role"] == "shared-library":
-                    if content[:6] != b"\x7fELF\x02\x01" or int.from_bytes(content[18:20], "little") != machine:
+                    if runtime == MACOS:
+                        if not arm64_dylib(content):
+                            raise AssertionError("Wrong embedded Mach-O architecture")
+                    elif content[:6] != b"\x7fELF\x02\x01" or int.from_bytes(content[18:20], "little") != MACHINES[runtime]:
                         raise AssertionError("Wrong embedded ELF architecture")
                 if file["role"] in {"shared-library", "notice"} and file["executable"]:
                     raise AssertionError("Non-helper runtime file has executable permission")
@@ -86,7 +96,7 @@ def inspect(jar, pom, classpath):
                               "compressed": sum(archive.getinfo(path).compress_size for path in actual_paths),
                               "manifestSha256": sha(raw)}
         namespaces = {name.split("/")[2] for name in names if name.startswith("META-INF/korda-mxc/") and not name.endswith("/")}
-        if namespaces != {"expected-runtimes.json", "linux-x86_64", "linux-aarch64"}:
+        if namespaces != {"expected-runtimes.json", *runtimes}:
             raise AssertionError("Unsupported runtime family or generated probe in the product")
         for item in json.loads((ROOT / "eng/package/license-inventory.json").read_text()):
             if sha(archive.read(item["resource"])) != item["sha256"]:
@@ -116,7 +126,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jar", type=Path, required=True)
     parser.add_argument("--pom", type=Path, required=True)
+    parser.add_argument("--runtime-set", choices=RUNTIME_SETS, default="linux")
     arguments = parser.parse_args()
     os.environ["MXC_CANDIDATE_JAR"] = str(arguments.jar.resolve(strict=True))
     candidate, classpath = sdk()
-    inspect(candidate, arguments.pom.resolve(strict=True), classpath)
+    inspect(candidate, arguments.pom.resolve(strict=True), classpath, arguments.runtime_set)

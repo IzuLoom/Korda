@@ -22,6 +22,7 @@ POSIX = {
     "read": descriptor("long", ["int", "void*", "size_t"], capture=True),
     "write": descriptor("long", ["int", "void*", "size_t"], capture=True),
     "poll": descriptor("int", ["void*", "long", "int"], capture=True),
+    "poll_darwin": descriptor("int", ["void*", "int", "int"], capture=True),
     "fcntl": descriptor("int", ["int", "int", "int"], capture=True, variadic=2),
     "sigemptyset": descriptor("int", ["void*"], capture=True),
     "sigaddset": descriptor("int", ["void*", "int"], capture=True),
@@ -58,7 +59,7 @@ def validate_metadata(inventory, abi):
     if len(functions) != 48 or not exact(inventory.get("functions"), functions):
         raise ValueError("Emitted MXC metadata differs from the 48 reviewed signatures or options")
     if not exact(inventory.get("posix"), POSIX):
-        raise ValueError("Emitted POSIX metadata differs from the eleven reviewed signatures/options")
+        raise ValueError("Emitted POSIX metadata differs from the reviewed signatures/options")
     callback = descriptor("int", ["void*", "void*"])
     if not exact(inventory.get("consentCallback"), callback):
         raise ValueError("Emitted callback metadata differs from the reviewed direct upcall")

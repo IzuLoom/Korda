@@ -10,12 +10,14 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "java"))
 from support import (ROOT, DEPENDENCY_GOAL, argument_parser, candidate, compile_java, install,
                      java_tool, materialize_project, maven, reset, resolve, run, write_evidence)
 from declarations import generate
+from runtime_host import host_runtime, private_temp_root
 
 
 def kotlin_command(project, repository, classpath):
@@ -108,6 +110,13 @@ def check_exclusive(arguments):
     maven(modular, repository, "compile")
     compiler, standard = kotlin_command(kotlin, repository, classpath)
     run([*compiler, "-Werror", "-d", kotlin / "target/classes", *sorted((kotlin / "src/main/kotlin").rglob("*.kt"))])
+    if arguments.kotlin_runtime:
+        runtime, _ = host_runtime()
+        with tempfile.TemporaryDirectory(dir=private_temp_root(), prefix=".korda-kotlin-") as cache:
+            run([java_tool("java"), "--enable-native-access=ALL-UNNAMED", "-cp",
+                 os.pathsep.join([str(kotlin / "target/classes"), kotlin_classpath, standard]),
+                 "consumer.KotlinUsageKt", product.version, runtime],
+                env=dict(os.environ, XDG_CACHE_HOME=cache))
     failures = negatives(directory, classpath, compiler)
     for project, named in [(java, False), (modular, True)]:
         run([java_tool("java"), "-ea",
@@ -124,11 +133,14 @@ def check_exclusive(arguments):
                    javaRelease=25, kotlinCompiler="2.5.0", negativeCases=failures,
                    classpath=classpath, javaClasses=str(java / "target/classes"),
                    moduleClasses=str(modular / "target/classes"), kotlinRuntime=standard,
-                   note="Compilation and pure value/nullness execution; native/backend execution is separately gated.")
+                   kotlinNativeExecuted=arguments.kotlin_runtime,
+                   note="Compiled the public API and documentation and executed Java value/nullness assertions.")
     print(f"consumer_compiled: {count} symbols; Java classpath/JPMS, Kotlin 2.5.0, {failures} negatives; "
           f"candidate={product.version} sha256={product.sha256}")
     return evidence
 
 
 if __name__ == "__main__":
-    check(argument_parser(__doc__).parse_args())
+    parser = argument_parser(__doc__)
+    parser.add_argument("--kotlin-runtime", action="store_true", help="Load the installed SDK from Kotlin on the matching host")
+    check(parser.parse_args())
