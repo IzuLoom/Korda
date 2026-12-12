@@ -1,0 +1,18 @@
+{
+  "upstreamRepository": "https://github.com/microsoft/mxc.git",
+  "upstreamCommit": "c66201839d63cae2239db5e92f1f1d6076cf5181",
+  "nativeVersion": "1.1.0",
+  "rustVersion": "1.93.0",
+  "cargoLockGitBlob": "27f3b61bbb265dd244411ce41ec839fc308fc60f",
+  "nativeFeatures": [],
+  "targets": {
+    "linux-x86_64": "x86_64-unknown-linux-gnu",
+    "macos-aarch64": "aarch64-apple-darwin",
+    "windows-x86_64": "x86_64-pc-windows-msvc"
+  },
+  "sbom": {
+    "version": "0.5.10",
+    "sourceCommit": "769fa7dc5d23ac39d58b3c198421f7bd48d2ef5f",
+    "specVersion": "1.6"
+  }
+}

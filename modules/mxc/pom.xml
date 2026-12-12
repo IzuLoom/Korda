@@ -7,7 +7,7 @@
   <artifactId>mxc</artifactId>
   <version>0-SNAPSHOT</version>
   <name>Korda MXC</name>
-  <description>A standalone Hello World library and command-line example for Korda.</description>
+  <description>Java 25 FFM SDK for Microsoft MXC with stable and explicit Dev APIs.</description>
   <url>https://github.com/IzuLoom/Korda</url>
 
   <licenses>
@@ -36,11 +36,37 @@
     <project.build.outputTimestamp>2026-12-03T00:00:00Z</project.build.outputTimestamp>
   </properties>
 
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>org.junit</groupId>
+        <artifactId>junit-bom</artifactId>
+        <version>6.1.3</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
   <dependencies>
+    <dependency>
+      <groupId>tools.jackson.core</groupId>
+      <artifactId>jackson-core</artifactId>
+      <version>3.3.0</version>
+    </dependency>
+    <dependency>
+      <groupId>org.jspecify</groupId>
+      <artifactId>jspecify</artifactId>
+      <version>1.0.0</version>
+    </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
-      <version>6.1.3</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.platform</groupId>
+      <artifactId>junit-platform-launcher</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
@@ -49,9 +75,15 @@
     <resources>
       <resource>
         <directory>src/main/resources</directory>
+        <filtering>false</filtering>
+      </resource>
+      <resource>
+        <directory>${project.build.directory}/generated-resources/runtime</directory>
+        <filtering>false</filtering>
       </resource>
       <resource>
         <directory>${project.basedir}/../..</directory>
+        <filtering>false</filtering>
         <includes>
           <include>LICENSE</include>
         </includes>
@@ -59,6 +91,47 @@
       </resource>
     </resources>
     <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-toolchains-plugin</artifactId>
+        <version>3.3.0</version>
+        <executions>
+          <execution>
+            <id>select-java-25</id>
+            <phase>validate</phase>
+            <goals>
+              <goal>select-jdk-toolchain</goal>
+            </goals>
+            <configuration>
+              <version>[25,26)</version>
+              <useJdk>IfMatch</useJdk>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>build-helper-maven-plugin</artifactId>
+        <version>3.6.1</version>
+        <executions>
+          <execution>
+            <id>generated-sdk-sources</id>
+            <phase>generate-sources</phase>
+            <goals>
+              <goal>add-source</goal>
+            </goals>
+            <configuration>
+              <!-- Generators stage verified inputs before the normal lifecycle. -->
+              <sources>
+                <source>${project.build.directory}/generated-sources/mxc-ffi</source>
+                <source>${project.build.directory}/generated-sources/mxc-schema</source>
+                <source>${project.build.directory}/generated-sources/mxc-schema-dev</source>
+                <source>${project.build.directory}/generated-sources/runtime</source>
+              </sources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-clean-plugin</artifactId>
@@ -77,24 +150,36 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
-        <version>3.6.1</version>
+        <version>3.5.4</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <version>3.5.4</version>
+        <executions>
+          <execution>
+            <goals>
+              <goal>integration-test</goal>
+              <goal>verify</goal>
+            </goals>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-jar-plugin</artifactId>
         <version>3.5.1</version>
-        <configuration>
-          <archive>
-            <manifest>
-              <mainClass>io.github.izuloom.korda.mxc.HelloWorld</mainClass>
-            </manifest>
-          </archive>
-        </configuration>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-source-plugin</artifactId>
         <version>3.4.0</version>
+        <configuration>
+          <excludes>
+            <exclude>META-INF/korda-mxc/**</exclude>
+            <exclude>META-INF/native-image/**</exclude>
+          </excludes>
+        </configuration>
         <executions>
           <execution>
             <id>attach-sources</id>
@@ -111,6 +196,7 @@
         <configuration>
           <detectJavaApiLink>false</detectJavaApiLink>
           <failOnWarnings>true</failOnWarnings>
+          <doclint>all</doclint>
         </configuration>
         <executions>
           <execution>
@@ -146,6 +232,7 @@
             <configuration>
               <signer>bc</signer>
               <bestPractices>true</bestPractices>
+              <useAgent>false</useAgent>
             </configuration>
             <executions>
               <execution>

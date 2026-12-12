@@ -1,9 +1,9 @@
 repos:
   - repo: local
     hooks:
-      - id: ci-planner-tests
-        name: Test module selection and release tag validation
+      - id: ci-title-tests
+        name: Check the PR scope catalog and workflow contracts
         language: system
-        entry: python3 -m unittest discover -s scripts/ci -p test_*.py
-        files: ^scripts/ci/.*\.py$
+        entry: node --test .github/ci/title.test.mjs
+        files: ^(\.github/|eng/build/tasks\.json)
         pass_filenames: false
