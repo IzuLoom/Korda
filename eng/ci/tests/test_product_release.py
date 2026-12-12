@@ -115,12 +115,15 @@ class ProductReleaseTests(unittest.TestCase):
         event_file = self.directory / "event.json"
         event = {"action": "product-tag-pushed"}
         event_file.write_text(json.dumps(event), encoding="utf-8")
-        commit = product_release.source_commit()
+        # The fixture reads only HEAD. Ambient Git command overrides can
+        # contain empty values that Windows drops when a test restores its env.
+        with patch.dict("os.environ", {"GIT_CONFIG_COUNT": "0"}):
+            commit = product_release.source_commit()
         expected_tag = "1" * 40
         configured = {"MAVEN_GPG_KEY": exported.decode("ascii").replace("\n", "\\n"),
                       "MAVEN_GPG_PASSPHRASE": phrase.decode("ascii").strip(),
                       "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": commit,
-                      "GITHUB_EVENT_NAME": "repository_dispatch", "GITHUB_EVENT_PATH": str(event_file),
+                      "GIT_CONFIG_COUNT": "0", "GITHUB_EVENT_NAME": "repository_dispatch", "GITHUB_EVENT_PATH": str(event_file),
                       "EXPECTED_TAG_OID": expected_tag}
         argv = ["product_release.py", "publish", "mxc", self.version, str(candidate),
                 "--candidate-sha256", candidate_digest(candidate, files), "--bundle-output", str(output)]
