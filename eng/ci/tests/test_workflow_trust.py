@@ -24,13 +24,12 @@ class WorkflowTrustTests(unittest.TestCase):
     def test_release_version_and_inputs_follow_the_verified_commit(self):
         workflow = self.workflow("build")
         release = self.workflow("release")
-        self.assertIn("commit: ${{ needs.tag.outputs.commit }}", release)
+        self.assertIn("SOURCE_COMMIT: ${{ needs.tag.outputs.commit }}", release)
         self.assertIn("release_tag_oid: ${{ needs.tag.outputs.tag_oid }}", release)
-        self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
-        self.assertIn("ref: ${{ inputs.commit }}", workflow)
+        self.assertIn("SOURCE_COMMIT: ${{ needs.stamp.outputs.source_commit }}", workflow)
         self.assertIn("fetch-depth: 0", workflow)
         self.assertNotIn("sparse-checkout", workflow)
-        self.assertIn('test "$SOURCE_COMMIT" = "$TAGGED_COMMIT"', workflow)
+        self.assertIn('git merge-base --is-ancestor "$TAGGED_COMMIT" HEAD', workflow)
         self.assertIn('test "$PRODUCT" = "$TAGGED_PRODUCT"', workflow)
         self.assertIn('test "$VERSION" = "$TAGGED_VERSION"', workflow)
         self.assertEqual(1, workflow.count("eng/ci/check_release_pom.py"))
@@ -39,10 +38,30 @@ class WorkflowTrustTests(unittest.TestCase):
         self.assertEqual(3, workflow.count("pom_sha256: ${{ needs.stamp.outputs.pom_sha256 }}"))
         self.assertIn("needs: [stamp, native]", workflow)
         self.assertIn("needs: [stamp, assemble]", workflow)
-        self.assertIn("needs: consume", workflow)
+        self.assertIn("needs: [stamp, consume]", workflow)
         for runtime in ("linux-x86_64", "macos-aarch64", "windows-x86_64"):
             self.assertIn("runtime: " + runtime, workflow)
         self.assertIn("matrix: *platforms", workflow)
+
+    def test_executable_checkout_is_event_bound_and_isolated_from_shared_caches(self):
+        build, release = self.workflow("build"), self.workflow("release")
+        for workflow in (build, release):
+            self.assertIn("\ncache-mode: none\n", workflow)
+            self.assertEqual(1, workflow.count("cache-mode:"))
+        self.assertNotIn("inputs.commit", build)
+        self.assertNotIn("      commit:", build.split("    outputs:", 1)[0])
+        self.assertEqual(1, build.count("uses: actions/checkout@"))
+        self.assertEqual(4, build.count("- *checkout"))
+        self.assertIn("ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}", build)
+        self.assertIn('SOURCE_COMMIT=$(git rev-parse HEAD)', build)
+        self.assertNotIn("ref: ${{ needs.tag.outputs.commit }}", release)
+        action = (ROOT / ".github/actions/mxc-release/action.yml").read_text()
+        self.assertIn("$env:SOURCE_COMMIT -cne (git rev-parse HEAD)", action)
+        self.assertLess(action.index("release_tag.py check-source"), action.index("git worktree add"))
+        self.assertLess(action.index("git worktree add"), action.index("eng/release/stage.py"))
+        for workflow, job in ((build, "verify"), (release, "publish"), (release, "github-release")):
+            body = workflow.split(f"  {job}:\n", 1)[1]
+            self.assertLess(body.index("release_tag.py check-source"), body.index("git switch --detach"))
 
     def test_rehearsal_uses_verified_inputs_without_publication_credentials(self):
         workflow = self.workflow("build")

@@ -99,7 +99,6 @@ jobs:
     with:
       product: mxc
       version: '0.2.0'
-      commit: ${{ github.event.pull_request.head.sha || github.sha }}
 
   security:
     needs: plan

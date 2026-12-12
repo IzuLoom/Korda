@@ -13,14 +13,25 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        name: mxc-stamp
-        path: ${{ runner.temp }}/mxc/stamp
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
       if: runner.os != 'Linux'
       with:
         python-version: '3.12'
+    - name: Select only the stamped revision within the event history
+      shell: pwsh
+      run: |
+        if ($env:SOURCE_COMMIT -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing verified source commit' }
+        if (!$env:EXPECTED_TAG_OID) {
+          if ($env:SOURCE_COMMIT -cne (git rev-parse HEAD)) { throw 'Rehearsal must use the triggering commit' }
+        } else {
+          $python = if ($IsWindows) { 'python' } else { 'python3' }
+          & $python eng/ci/release_tag.py check-source
+          if ($LASTEXITCODE -ne 0) { throw 'The live tag differs from the approved release' }
+        }
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: mxc-stamp
+        path: ${{ runner.temp }}/mxc/stamp
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       if: inputs.stage != 'consume'
       with:
@@ -49,6 +60,12 @@ runs:
           if (!$visualStudio) { throw 'The hosted runner lacks the Visual C++ x64 toolset' }
           & (Join-Path $visualStudio 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           Get-Command cl.exe, link.exe, dumpbin.exe | Out-Null
+        }
+        if ($env:EXPECTED_TAG_OID) {
+          $source = Join-Path $env:RUNNER_TEMP 'mxc-src'
+          git worktree add --detach $source $env:SOURCE_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw 'Could not select the verified release commit' }
+          Set-Location -LiteralPath $source
         }
         & $python eng/release/stage.py $env:STAGE --prepare --runtime $env:RUNTIME --version $env:VERSION `
           --commit $env:SOURCE_COMMIT --pom-sha256 $env:POM_SHA256 --root "$env:RUNNER_TEMP/mxc"

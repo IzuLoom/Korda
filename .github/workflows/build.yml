@@ -9,9 +9,6 @@ on:
       version:
         type: string
         required: true
-      commit:
-        type: string
-        required: true
       release_tag_oid:
         type: string
         default: ''
@@ -23,9 +20,12 @@ on:
 permissions:
   contents: read
 
+# The release pipeline exchanges run-scoped artifacts only.
+cache-mode: none
+
 env:
+  PRODUCT: ${{ inputs.product }}
   VERSION: ${{ inputs.version }}
-  SOURCE_COMMIT: ${{ inputs.commit }}
   PYTHONUTF8: '1'
 
 jobs:
@@ -35,10 +35,12 @@ jobs:
     timeout-minutes: 5
     outputs:
       pom_sha256: ${{ steps.version.outputs.pom_sha256 }}
+      source_commit: ${{ steps.version.outputs.source_commit }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Resolve the live annotation on the triggering main revision
@@ -50,19 +52,21 @@ jobs:
       - name: Stamp the selected source once before any native build
         id: version
         env:
-          PRODUCT: ${{ inputs.product }}
+          RELEASE_TAG_OID: ${{ inputs.release_tag_oid }}
           TAGGED_COMMIT: ${{ steps.tag.outputs.commit }}
           TAGGED_PRODUCT: ${{ steps.tag.outputs.product }}
           TAGGED_VERSION: ${{ steps.tag.outputs.version }}
         run: |
           test "$PRODUCT" = mxc
-          if [ -n "$TAGGED_COMMIT" ]; then
-            test "$SOURCE_COMMIT" = "$TAGGED_COMMIT"
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          if [ -n "$RELEASE_TAG_OID" ]; then
+            [[ "$TAGGED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
             test "$PRODUCT" = "$TAGGED_PRODUCT"
             test "$VERSION" = "$TAGGED_VERSION"
-          else
-            test "$SOURCE_COMMIT" = "$(git rev-parse HEAD)"
+            git merge-base --is-ancestor "$TAGGED_COMMIT" HEAD
+            SOURCE_COMMIT="$TAGGED_COMMIT"
           fi
+          echo "source_commit=$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
           git worktree add --detach "$RUNNER_TEMP/release-control" HEAD
           git switch --detach "$SOURCE_COMMIT"
           python3 "$RUNNER_TEMP/release-control/eng/ci/check_release_pom.py" "$PRODUCT" "$VERSION"
@@ -78,6 +82,9 @@ jobs:
   native:
     name: Native (${{ matrix.runtime }})
     needs: stamp
+    env: &source
+      SOURCE_COMMIT: ${{ needs.stamp.outputs.source_commit }}
+      EXPECTED_TAG_OID: ${{ inputs.release_tag_oid }}
     strategy:
       fail-fast: false
       matrix: &platforms
@@ -88,12 +95,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout
       - uses: ./.github/actions/mxc-release
         with:
           stage: native
@@ -110,6 +112,7 @@ jobs:
   assemble:
     name: Assemble Maven package
     needs: [stamp, native]
+    env: *source
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -135,6 +138,7 @@ jobs:
   consume:
     name: Consume (${{ matrix.runtime }})
     needs: [stamp, assemble]
+    env: *source
     strategy:
       fail-fast: false
       matrix: *platforms
@@ -162,19 +166,21 @@ jobs:
 
   verify:
     name: Verify release
-    needs: consume
+    needs: [stamp, consume]
+    env: *source
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       candidate_digest: ${{ steps.check.outputs.candidate_digest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout
       - name: Keep the triggering revision's verification and signing controls
         run: |
+          if [ -n "$EXPECTED_TAG_OID" ]; then
+            python3 eng/ci/release_tag.py check-source
+          else
+            test "$SOURCE_COMMIT" = "$(git rev-parse HEAD)"
+          fi
           git worktree add --detach "$RUNNER_TEMP/release-control" HEAD
           git switch --detach "$SOURCE_COMMIT"
       - *download

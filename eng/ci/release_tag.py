@@ -116,14 +116,28 @@ def check(ref, sha, event, expected_tag_oid=None, *, kind, prepare=False):
             **products[product]}
 
 
+def check_source(result, *, product, version, commit, tag_oid, trigger):
+    """Bind the live annotation to the stamp before running any tagged code."""
+    expected = {"product": product, "version": version, "commit": commit, "tag_oid": tag_oid}
+    if not tag_oid or any(result[key] != value for key, value in expected.items()):
+        raise ValueError("Release source differs from the approved tag, commit, product or version")
+    if git("rev-parse", "HEAD") != trigger:
+        raise ValueError("Release controls must be loaded from the triggering main revision")
+    git("merge-base", "--is-ancestor", commit, "HEAD")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["prepare", "check"], help="prepare may create a tag during dispatch")
+    parser.add_argument("command", choices=["prepare", "check", "check-source"], help="prepare may create a tag during dispatch")
     args = parser.parse_args()
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
         result = check(os.environ["GITHUB_REF"], os.environ["GITHUB_SHA"], event, os.environ.get("EXPECTED_TAG_OID"),
                        kind=os.environ["GITHUB_EVENT_NAME"], prepare=args.command == "prepare")
+        if args.command == "check-source":
+            check_source(result, product=os.environ["PRODUCT"], version=os.environ["VERSION"],
+                         commit=os.environ["SOURCE_COMMIT"], tag_oid=os.environ["EXPECTED_TAG_OID"],
+                         trigger=os.environ["GITHUB_SHA"])
     except (ValueError, KeyError, OSError, ET.ParseError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Cannot prepare product release: {exc}\n")
     print(json.dumps(result))
