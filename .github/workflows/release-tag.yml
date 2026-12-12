@@ -17,7 +17,7 @@ jobs:
       contents: write
     steps:
       # This adapter forwards event data only. The workflow on main validates
-      # the live annotation and source through canonical eng/ci/release_tag.py.
+      # the live annotation and source through canonical eng/release/release_tag.py.
       - name: Forward the annotated tag to the release workflow on main
         env:
           GH_TOKEN: ${{ github.token }}

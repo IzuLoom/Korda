@@ -1,54 +1,63 @@
 # Contributing to Korda
 
-Start a topic branch from `mxc` and open your MXC pull request against `mxc`. Each Maven package lives in `modules/<artifactId>/`. The root reactor lists the packages, and the [product catalog](products.json) groups them into independently released products. Use English for documentation, code comments, CI messages, and pull request titles and descriptions.
+Start MXC topic branches from `mxc` and open your integration PR against `mxc`. Each Maven package lives in `modules/<artifactId>/`. The root reactor lists packages and the [product catalog](products.json) groups them for publication. Use English for documentation, code comments, CI messages and pull requests.
 
-## Build and test
+## Select checks in the PR title
 
-Build and verify the Linux MXC SDK from the repository root with Python 3 and the [pinned toolchains](eng/build/toolchains.md). The packaging check prepares the build inputs, builds the product with the Maven Wrapper, and exercises independent JVM and Native Image consumers.
+Choose the scopes that describe the work you want reviewed. Put them together at the start of the title, followed by a space and the summary.
+
+- `[ci] Simplify workflow validation`
+- `[mxc][mxc-tests] Fix process shutdown`
+- `[mxc-native][mxc-aot] Adapt the FFI descriptors`
+- `[mxc-all] Promote MXC to main`
+
+The [catalog](.github/ci/scopes.json) defines the complete set. Every PR uses this convention regardless of its branches. Editing a title triggers CI again. Invalid or missing prefixes fail before product work starts. Repeated scopes and overlapping checks run once per host. Text after the summary starts has no effect on selection.
+
+| Scope | Fixed coverage |
+| --- | --- |
+| `[ci]`, `[mxc-ci]` | Workflow lint, title and gate contracts, tooling and release control self-tests. No SDK build. |
+| `[doc]` | Local Markdown link checks. |
+| `[build]` | Maven foundation and toolchain contracts on Linux, macOS and Windows. |
+| `[mxc]` | Foundation, schema, loader and API checks on all three hosts, plus the Linux SDK behavior checks. |
+| `[mxc-tests]` | JVM, Linux backend and security integration, plus macOS and Windows package behavior checks. |
+| `[mxc-native]` | Native producers and ABI checks on each host. |
+| `[mxc-aot]` | Linux Native Image conformance and the macOS and Windows installed package probes, including Native Image. |
+| `[mxc-package]` | Java and Kotlin consumers, package inventory and installed package checks on each host, plus Linux compatibility. |
+| `[mxc-doc]` | Executable MXC consumer documentation on Linux. Use `[doc]` for links alone. |
+| `[mxc-perf]` | Linux performance and retention measurements. Allow several hours. |
+| `[mxc-release]`, `[release]` | One versioned three-platform Maven product, matching-host consumers, AOT and disposable-key signing. No Central upload. |
+| `[mxc-all]` | All MXC integration suites, including CI controls, benchmarks and release rehearsal. |
+| `[all]` | All registered products and shared checks, including Markdown. |
+
+Only `[mxc-perf]`, `[mxc-all]` and `[all]` run benchmarks. Each suite includes its own build prerequisites. The two formal review and release acceptance commands require separate recorded evidence and remain explicit operations. See the [rehearsal guide](docs/releases/README.md).
+
+## Validate the change
+
+Describe observable behavior and list the checks you ran. Include platform and measurement details for performance claims. Update Javadoc, tests and consumer examples with public API changes. For FFM code, document memory ownership, handle lifetime and how native errors reach callers.
+
+For changes to CI, run the small control checks from the repository root. Hosted CI also runs actionlint and validates release tooling.
 
 ```sh
-python3 eng/ci/run.py --check mxc-packaging --prepare
+node --test .github/ci/title.test.mjs
+node .github/ci/docs.mjs
+python3 -m unittest discover -s eng/build/tests -v
+python3 -m unittest discover -s eng/release -v
+```
+
+For an SDK change use a supported native host and the [pinned toolchains](eng/build/toolchains.md). With the required tools and MXC source available, build a host package and run an individual task.
+
+```sh
+python3 eng/package/build.py
 ./mvnw verify
+python3 eng/build/check_task.py mxc-packaging
 ```
 
-The [consumer installation guide](docs/consumers/installation.md) shows how to run an application against the built SDK on the classpath and module path. On Apple silicon, run the Darwin native checks and the Maven consumers against one local macOS candidate. Use Python 3.12+, Xcode Command Line Tools and GraalVM for JDK 25. The native producer runs first. Java, Kotlin and classpath/JPMS Native Image consumers use the same installed coordinate and JAR digest.
+On Windows x64 use the Visual Studio x64 developer environment with MSVC and the Windows SDK. Use `python` and `.\\mvnw.cmd` in PowerShell. On Apple silicon use Xcode Command Line Tools. Native Image probes use GraalVM for JDK 25. See [consumer installation](docs/consumers/installation.md) for classpath and JPMS usage.
 
-```sh
-python3 eng/ci/run.py --machine macos-aarch64 --prepare \
-  --check mxc-native-build --check mxc-consumers --check mxc-packaging
-```
+## Review and promote
 
-On Windows x64, use Python 3.12+, the x64 Visual Studio developer environment
-with MSVC and the Windows SDK, and GraalVM Community for JDK 25. Run the native
-producer, C ABI, loader and independent consumers in the matching Windows lane.
+The PR author selects the suites. Reviewers check that the title covers the change. Dependency review and secret scanning remain part of PR security. CodeQL runs without a product build for scopes other than Markdown alone.
 
-```powershell
-python eng/ci/run.py --machine windows-x86_64 --prepare `
-  --check mxc-native-build --check mxc-abi-generator --check mxc-loader `
-  --check mxc-consumers --check mxc-packaging
-.\mvnw.cmd verify
-```
+`CI / Verification` uses the current Actions `needs` results. Selected workflows must succeed and unselected workflows must be skipped. The merge queue runs CI self-checks and security on its combined commit. A branch push after merging does not repeat the PR jobs.
 
-The macOS and Windows packaging checks exercise Native Image resources and C
-calls from classpath and JPMS images. The Linux `mxc-aot` conformance driver also
-exercises the Linux backend suites. To reproduce a GitHub matrix job locally,
-list the jobs with `python eng/ci/run.py --event pull_request --base origin/mxc --list`,
-then supply its `--job` ID and `--prepare` on the matching host.
-
-For changes to package selection or CI, run the registered CI self-tests.
-
-```sh
-python3 eng/ci/run.py --check mxc-ci
-```
-
-## Propose a change
-
-Describe the observable behavior and how you tested it. Update the Javadoc, tests and consumer example when changing a public API. For FFM code, document which side owns the memory or handle, when it can be released and how native errors reach the caller. Include platform and measurement details for performance claims.
-
-After the change lands on `mxc`, a maintainer reviews the `mxc` → `main` promotion in a separate pull request. Both merges run ordinary CI with the development version `0-SNAPSHOT`. To publish a reviewed product, use **Actions → Release Product** on `main` and select its name and version. Its registered packages ship together. See the [CI guide](AGENTS.md) and [release procedure](docs/releasing.md).
-
-### Required merge check
-
-Korda repositories use **CI / Verification** as the single required GitHub Actions check on integration and default branches. It runs for every pull request and merge group. Pushes, schedules and manual runs report **Branch verification** under a separate name.
-
-The gate compares the diff plan with the actual jobs from that workflow run. Documentation-only PRs still require planning, dependency review and secret scanning. Affected modules also require their builds, product rehearsals and language scans. On scanned PRs, the gate waits for GitHub's separate CodeQL verdict. A required result must be present and successful. Only skips authorized by the plan are accepted.
+After integration, open a separate `[mxc-all]` promotion PR from `mxc` to `main`. Only the [release procedure](docs/releasing.md) on `main` can publish. A PR scope cannot request a production signature or create a release tag.

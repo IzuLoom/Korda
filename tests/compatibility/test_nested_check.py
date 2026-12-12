@@ -11,7 +11,7 @@ from unittest.mock import patch
 import zipfile
 
 import nested_check
-import checks
+from eng.build import check_task
 
 
 class NestedCheckTests(unittest.TestCase):
@@ -29,14 +29,14 @@ class NestedCheckTests(unittest.TestCase):
                        "MXC_CANDIDATE_VERSION": "0.2.0",
                        "MXC_CANDIDATE_SHA256": hashlib.sha256(self.jar.read_bytes()).hexdigest()}
         self.enterContext(patch.dict(os.environ, environment, clear=True))
-        self.enterContext(patch.object(nested_check, "execute", functools.partial(checks.execute, root=self.root)))
+        self.enterContext(patch.object(nested_check, "execute", functools.partial(check_task.execute, root=self.root)))
         # These fixtures model the Linux backend profiles from any test host.
         self.enterContext(patch("platform.system", return_value="Linux"))
         self.enterContext(patch("platform.machine", return_value="x86_64"))
-        self.enterContext(patch.object(checks, "prerequisites", return_value={}))
-        self.enterContext(patch.object(checks.os, "geteuid", return_value=1000, create=True))
+        self.enterContext(patch.object(check_task, "prerequisites", return_value={}))
+        self.enterContext(patch.object(check_task.os, "geteuid", return_value=1000, create=True))
         for name in nested_check.DEPENDENCIES:
-            driver = self.root / checks.CHECKS[name]["driver"]
+            driver = self.root / check_task.CHECKS[name]["driver"]
             driver.parent.mkdir(parents=True, exist_ok=True)
             driver.write_text(
                 "import json,os,sys\nfrom pathlib import Path\n"
@@ -70,7 +70,7 @@ class NestedCheckTests(unittest.TestCase):
                 self.assertEqual(expected, nested_check.verdict(profile, False, results, observed))
                 aot = observed["mxc-aot"]
                 if profile == "full":
-                    self.assertEqual(checks.CHECKS["mxc-aot"]["backends"], aot["selectedBackends"])
+                    self.assertEqual(check_task.CHECKS["mxc-aot"]["backends"], aot["selectedBackends"])
                 else:
                     self.assertIn("euid=1000", aot["deferredBackends"]["lxc-privileged"])
                     self.assertEqual([] if profile.startswith("hosted") else ["bubblewrap", "lxc-unprivileged"],
@@ -85,7 +85,7 @@ class NestedCheckTests(unittest.TestCase):
         os.environ["DRIVER_EXIT"] = "17"
         results["mxc-aot"], observed["mxc-aot"] = nested_check.run_nested("mxc-aot")
         self.assertEqual((1, 17), (results["mxc-aot"], observed["mxc-aot"]["driverExit"]))
-        (self.root / checks.CHECKS["mxc-loader"]["driver"]).unlink()
+        (self.root / check_task.CHECKS["mxc-loader"]["driver"]).unlink()
         results["mxc-loader"], observed["mxc-loader"] = nested_check.run_nested("mxc-loader")
         self.assertEqual(2, results["mxc-loader"])
         self.assertFalse(observed["mxc-loader"]["started"])

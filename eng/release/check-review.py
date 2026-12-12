@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 from pathlib import Path
@@ -12,8 +13,6 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "eng/ci"))
-from registry import CHECKS, read_registry
 sys.path.insert(0, str(ROOT / "eng/compatibility"))
 from baseline import DESIGN, compare_sources, read_json
 
@@ -21,6 +20,9 @@ from baseline import DESIGN, compare_sources, read_json
 # profile have separately reviewed authorities.
 INTEGRATION_DESIGN = "59761bcdc01911fa4dd3f87403252e9981da53e5"
 INTEGRATION_PLAN = "e192383148a7b4090c4dc60727dc378ff7823975"
+HISTORICAL_REVIEW = "dee309426999d014762a22c3969e3ea0dc0bbd71"
+HISTORICAL_REGISTRY = "eng/ci/registry.py"
+HISTORICAL_COMMAND = "python3 eng/ci/run.py --check "
 
 
 def contains_commit(tip, value):
@@ -44,7 +46,7 @@ def require_reviewed_tree(commit):
         raise ValueError("The current product differs from the independently reviewed source: " + ", ".join(sorted(unexpected)))
 
 
-def review_inputs():
+def review_inputs(checks):
     """Require the review's actual ancestors, never itself or a downstream gate."""
     required = set()
     visited = set()
@@ -54,13 +56,35 @@ def review_inputs():
             raise ValueError("Cyclic review acceptance dependencies: " + name)
         if name in visited:
             return
-        for dependency in CHECKS[name]["dependencies"]:
+        for dependency in checks[name]["dependencies"]:
             visit(dependency, active | {name})
             required.add(dependency)
         visited.add(name)
 
     visit("mxc-review", set())
     return required
+
+
+def historical_checks(reviewed, decision="approved"):
+    """Interpret the gate table at the commit used by a historical review."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=ROOT)
+
+    revision = reviewed or HISTORICAL_REVIEW
+    if decision == "pending" and not git("ls-tree", revision, "--", HISTORICAL_REGISTRY):
+        revision = HISTORICAL_REVIEW
+    if not git("ls-tree", revision, "--", HISTORICAL_REGISTRY):
+        raise ValueError("The reviewed source does not contain its historical task table")
+    table = ast.parse(git("show", revision + ":" + HISTORICAL_REGISTRY))
+    assignments = [node.value for node in table.body if isinstance(node, ast.Assign)
+                   and any(isinstance(name, ast.Name) and name.id == "CHECKS" for name in node.targets)]
+    if len(assignments) != 1:
+        raise ValueError("Expected one literal historical task table")
+    checks = ast.literal_eval(assignments[0])
+    if not isinstance(checks, dict):
+        raise ValueError("Expected a historical task table")
+    paths = set(git("ls-tree", "-rz", "--name-only", revision, "--").split(b"\0"))
+    return checks, paths
 
 
 def finding_blocks(finding, profile, candidate, reviews, gates):
@@ -115,7 +139,7 @@ def finding_blocks(finding, profile, candidate, reviews, gates):
                for name in required)
 
 
-def validate(path):
+def validate(path, *, check_current_tree=True):
     record = read_json(Path(path).read_bytes())
     if record.get("schemaVersion") != 1 or record.get("designCommit") != DESIGN:
         raise ValueError("Review record does not identify the fixed contract cohort")
@@ -129,25 +153,23 @@ def validate(path):
         raise ValueError("Review traceability omits original source or public declaration rows")
     gates = record.get("gates", [])
     by_check = {row["check"]: row for row in gates}
-    if set(by_check) != set(CHECKS) or len(by_check) != len(gates):
+    reviewed = record.get("reviewedCommit")
+    if reviewed is not None and not contains_commit("HEAD", reviewed):
+        raise ValueError("The checkout does not contain the recorded review commit")
+    reviewed_checks, historical_paths = historical_checks(reviewed, record.get("decision"))
+    if set(by_check) != set(reviewed_checks) or len(by_check) != len(gates):
         raise ValueError("Independent review must dispose every registered task exactly once")
     for row in baseline["sourceDispositions"]:
         if any(task.lower() not in by_check for task in row["tasks"]):
             raise ValueError("Source disposition has no task-owned acceptance route: " + row["sourceId"])
-    reviewed = record.get("reviewedCommit")
-    if reviewed is not None and not contains_commit("HEAD", reviewed):
-        raise ValueError("The checkout does not contain the recorded review commit")
-    # A formal approval requires the same source below. Read the reviewed
-    # registry here so a retired platform remains meaningful in historical rows.
-    reviewed_checks = read_registry(reviewed)[0] if reviewed else CHECKS
     pending = []
-    prerequisites = review_inputs()
-    for check, spec in CHECKS.items():
+    prerequisites = review_inputs(reviewed_checks)
+    for check, spec in reviewed_checks.items():
         row = by_check[check]
-        if row.get("command") != "python3 eng/ci/run.py --check " + check or not row.get("outcome"):
+        if row.get("command") != HISTORICAL_COMMAND + check or not row.get("outcome"):
             raise ValueError("Review lacks a reproducible command or concrete outcome for " + check)
         driver = spec["driver"]
-        if driver and (check in prerequisites or row.get("status") == "accepted") and not (ROOT / driver).is_file():
+        if driver and (check in prerequisites or row.get("status") == "accepted") and driver.encode() not in historical_paths:
             raise ValueError("The reviewed task driver is missing: " + driver)
         if row.get("status") not in {"accepted", "blocked", "unverified"}:
             raise ValueError("Unsupported review gate disposition: " + check)
@@ -166,8 +188,7 @@ def validate(path):
             raise ValueError("Accepted task has not passed its declared CI jobs: " + check)
         lanes = row.get("lanes", [])
         machines = {lane.get("machine") for lane in lanes}
-        reviewed_spec = reviewed_checks[check]
-        required = set(reviewed_spec["machines"])
+        required = set(spec["machines"])
         if not machines or not machines <= required or len(machines) != len(lanes):
             raise ValueError("Accepted task lacks a valid, distinct execution host: " + check)
         if profile == "release" and machines != required:
@@ -179,14 +200,14 @@ def validate(path):
                 raise ValueError("Malformed backend observations for " + check)
             deferred_names = [item["backend"] for item in deferred]
             accounted = observed + deferred_names
-            if (lane.get("result") != "passed" or sorted(accounted) != sorted(reviewed_spec["backends"])
-                    or (reviewed_spec["backends"] and not observed)):
+            if (lane.get("result") != "passed" or sorted(accounted) != sorted(spec["backends"])
+                    or (spec["backends"] and not observed)):
                 raise ValueError("Missing positive evidence or duplicate backend disposition for " + check)
             if deferred and (profile != "local-linux-integration" or
                              any(not all(item.get(field) for field in ("probe", "reason", "retestCondition"))
                                  for item in deferred)):
                 raise ValueError("Deferred backend lacks a local prerequisite probe and replay condition: " + check)
-            if reviewed_spec["same_main_jar"] or check in {"mxc-packaging", "mxc-compatibility"}:
+            if spec["same_main_jar"] or check in {"mxc-packaging", "mxc-compatibility"}:
                 digest = lane.get("candidateSha256")
                 if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) or digest != record.get("candidateSha256"):
                     raise ValueError("Reviewed lane did not identify the same candidate bytes: " + check)
@@ -218,7 +239,8 @@ def validate(path):
     if record.get("decision") == "approved":
         if pending or reviewed is None or not re.fullmatch(r"[0-9a-f]{64}", record.get("candidateSha256", "")):
             raise ValueError("Review approval contradicts missing gates, source identity or candidate digest")
-        require_reviewed_tree(reviewed)
+        if check_current_tree:
+            require_reviewed_tree(reviewed)
     elif record.get("decision") == "pending":
         pending.append("The integrated product has not received final independent approval")
     else:
@@ -233,7 +255,7 @@ def main():
                         help="validate truthful dispositions only; this does not execute or approve formal product review")
     arguments = parser.parse_args()
     try:
-        record, pending = validate(arguments.record)
+        record, pending = validate(arguments.record, check_current_tree=not arguments.record_consistency)
         if arguments.record_consistency:
             print("Review record is consistent; final decision=" + record["decision"]
                   + "; pending evidence=" + str(len(pending)) + ". No product acceptance is inferred.")
@@ -243,7 +265,7 @@ def main():
             return 2
         print("Independent review, exact source dispositions and all integrated acceptance lanes agree")
         return 0
-    except (OSError, ValueError, AssertionError, KeyError, TypeError) as error:
+    except (OSError, SyntaxError, ValueError, AssertionError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         print("FAILED review record: " + str(error), file=sys.stderr)
         return 1
 

@@ -16,7 +16,7 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "eng/ci"), str(ROOT / "eng/native")]
+sys.path.insert(0, str(ROOT / "eng/native"))
 from check_release_pom import materialize
 from evidence import check_host, require, validate_native_evidence, validate_sbom
 from product_release import artifacts, candidate_digest, sha256

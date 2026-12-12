@@ -1,6 +1,7 @@
 # MXC release rehearsal
 
-The [CI release rehearsal](../../.github/workflows/build.yml) builds and tests
+Select `[mxc-release]` or `[release]` in the PR title for a dedicated rehearsal.
+Both `[mxc-all]` and `[all]` include it. The [CI release rehearsal](../../.github/workflows/build.yml) builds and tests
 the Maven package planned for a release. Review the result on the `mxc`
 integration PR or the `mxc` → `main` promotion PR. The workflow uses version
 `0.2.0` for rehearsal and retains the result as a CI artifact with upload to
@@ -34,7 +35,7 @@ release_root=/absolute/path/to/release-rehearsal
 version=0.2.0
 commit=$(git rev-parse HEAD)
 mkdir -p "$release_root/stamp"
-python3 eng/ci/check_release_pom.py mxc "$version"
+python3 eng/release/check_release_pom.py mxc "$version"
 cp modules/mxc/pom.xml "$release_root/stamp/pom.xml"
 pom_sha256=$(sha256sum "$release_root/stamp/pom.xml" | cut -d' ' -f1)
 ```
@@ -69,7 +70,7 @@ GITHUB_OUTPUT="$verification_output" \
   python3 eng/release/verify.py --input "$release_root/release" \
   --version "$version" --commit "$commit"
 candidate_digest=$(sed -n 's/^candidate_digest=//p' "$verification_output")
-python3 eng/ci/product_release.py rehearse mxc "$version" "$release_root/release/candidate" \
+python3 eng/release/product_release.py rehearse mxc "$version" "$release_root/release/candidate" \
   --candidate-sha256 "$candidate_digest" --check-consumer \
   --bundle-output "$release_root/central-bundle.zip"
 ```
@@ -120,8 +121,8 @@ receipt. [Review notes](../reviews/mxc-implementation.md) ·
 [Machine-readable observations](../reviews/mxc-implementation.json)
 
 ```bash
-python3 eng/ci/run.py --check mxc-review
-python3 eng/ci/run.py --check mxc-release-acceptance
+python3 eng/build/check_task.py mxc-review
+python3 eng/build/check_task.py mxc-release-acceptance
 ```
 
 The release workflow uses the current three-platform CI receipts and the

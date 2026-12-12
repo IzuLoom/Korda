@@ -14,7 +14,6 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "eng/ci"))
 from product_release import artifacts
 from products import STABLE_VERSION, unique_keys
 

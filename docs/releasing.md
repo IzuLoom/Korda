@@ -7,12 +7,12 @@ for Linux x64, macOS arm64 and Windows x64.
 
 ## Qualify and promote
 
-1. Integrate changes through a PR to `mxc`. The release rehearsal runs when
-   a change affects release inputs. It stamps a disposable checkout, builds
+1. Integrate changes through a PR to `mxc`. Include `[mxc-release]` in the
+   leading title scopes for changes to release inputs. The rehearsal stamps a disposable checkout, builds
    the three native libraries and assembles the Maven package once. Each
    platform installs the same four artifacts into a fresh Maven repository
    and runs its JVM and Native Image consumers. [Rehearsal procedure](releases/README.md)
-2. Open a separate `mxc` → `main` promotion PR. Wait for `CI / Verification`,
+2. Open a separate `mxc` → `main` promotion PR with the `[mxc-all]` title scope. Wait for `CI / Verification`,
    including the release rehearsal, and merge the reviewed promotion.
 3. Publish an authorized version by pushing a new annotated tag such as
    `mxc/v0.2.0` on the promoted commit in `main` history. **Actions → Release Product**

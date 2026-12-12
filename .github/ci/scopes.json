@@ -1,0 +1,40 @@
+{
+  "ci":          { "ci": true },
+  "doc":         { "doc": true },
+  "build":       { "foundation": true },
+  "release":     { "rehearsal": true },
+
+  "mxc": {
+    "foundation": true,
+    "schema": true,
+    "linux": [
+      "mxc-loader", "mxc-api", "mxc-errors", "mxc-ownership", "mxc-platform",
+      "mxc-container", "mxc-process", "mxc-streams", "mxc-async", "mxc-pty",
+      "mxc-policy", "mxc-telemetry", "mxc-dev"
+    ],
+    "macWindows": ["mxc-loader", "mxc-api"]
+  },
+  "mxc-native": {
+    "linux": ["mxc-native-build", "mxc-abi-generator"],
+    "macWindows": ["mxc-native-build", "mxc-abi-generator"]
+  },
+  "mxc-tests": {
+    "linux": ["mxc-jvm-tests", "mxc-linux-tests", "mxc-security-tests"],
+    "macWindows": ["mxc-packaging"]
+  },
+  "mxc-aot": {
+    "linux": ["mxc-aot"],
+    "macWindows": ["mxc-packaging"]
+  },
+  "mxc-package": {
+    "linux": ["mxc-consumers", "mxc-packaging", "mxc-compatibility"],
+    "macWindows": ["mxc-consumers", "mxc-packaging"]
+  },
+  "mxc-doc":     { "linux": ["mxc-consumer-docs"] },
+  "mxc-perf":    { "linux": ["mxc-performance"] },
+
+  "mxc-ci":      ["ci"],
+  "mxc-release": ["release"],
+  "mxc-all":     ["ci", "build", "mxc-native", "mxc", "mxc-tests", "mxc-aot", "mxc-package", "mxc-doc", "mxc-perf", "release"],
+  "all":         ["ci", "doc", "build", "mxc-native", "mxc", "mxc-tests", "mxc-aot", "mxc-package", "mxc-doc", "mxc-perf", "release"]
+}

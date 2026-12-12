@@ -48,7 +48,7 @@ jobs:
         id: tag
         env:
           EXPECTED_TAG_OID: ${{ inputs.release_tag_oid }}
-        run: python3 eng/ci/release_tag.py check
+        run: python3 eng/release/release_tag.py check
       - name: Stamp the selected source once before any native build
         id: version
         env:
@@ -69,7 +69,7 @@ jobs:
           echo "source_commit=$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
           git worktree add --detach "$RUNNER_TEMP/release-control" HEAD
           git switch --detach "$SOURCE_COMMIT"
-          python3 "$RUNNER_TEMP/release-control/eng/ci/check_release_pom.py" "$PRODUCT" "$VERSION"
+          python3 "$RUNNER_TEMP/release-control/eng/release/check_release_pom.py" "$PRODUCT" "$VERSION"
           echo "pom_sha256=$(sha256sum modules/mxc/pom.xml | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -177,7 +177,7 @@ jobs:
       - name: Keep the triggering revision's verification and signing controls
         run: |
           if [ -n "$EXPECTED_TAG_OID" ]; then
-            python3 eng/ci/release_tag.py check-source
+            python3 eng/release/release_tag.py check-source
           else
             test "$SOURCE_COMMIT" = "$(git rev-parse HEAD)"
           fi
@@ -208,7 +208,7 @@ jobs:
         env:
           DIGEST: ${{ steps.check.outputs.candidate_digest }}
         run: |
-          python3 "$RUNNER_TEMP/release-control/eng/ci/product_release.py" rehearse mxc "$VERSION" \
+          python3 "$RUNNER_TEMP/release-control/eng/release/product_release.py" rehearse mxc "$VERSION" \
             "$RUNNER_TEMP/mxc/release/candidate" --candidate-sha256 "$DIGEST" --check-consumer \
             --bundle-output "$RUNNER_TEMP/rehearsal.zip"
       - name: Keep the test-signed bundle for inspection

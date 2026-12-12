@@ -6,10 +6,8 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "eng/ci"))
-from checks import execute
-from registry import CHECKS
 sys.path.insert(0, str(ROOT))
+from eng.build.check_task import CHECKS, execute
 from eng.package.candidate_identity import verify_candidate
 
 DEPENDENCIES = ("mxc-abi-generator", "mxc-loader", "mxc-packaging", "mxc-aot")
@@ -32,7 +30,7 @@ def run_nested(check):
         if not isinstance(blockers, dict):
             raise ValueError("Expected the hosted package prerequisite observations")
         options["hosted_blockers"] = blockers
-    # The public --check command calls the same dispatcher with its default
+    # The explicit task command calls the same helper with its default
     # strict options. Its subprocess receives this candidate and its own scope.
     observations = []
     status = execute(check, observe_driver=observations.append, **options)

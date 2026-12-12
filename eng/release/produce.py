@@ -16,7 +16,6 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "eng/ci"))
 from check_release_pom import check as check_pom
 from products import STABLE_VERSION, unique_keys
 
