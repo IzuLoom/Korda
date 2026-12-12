@@ -154,6 +154,61 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual([], result["affected_checks"])
         self.assertEqual([], result["codeql_languages"])
         self.assertEqual([], result["codeql_retirements"])
+        self.assertFalse(result["release_rehearsal"])
+
+    def test_isolated_release_controls_select_rehearsal_without_unrelated_product_work(self):
+        base = self.existing_components("mxc-release-acceptance", "mxc-packaging", "mxc-performance")
+        self.write("eng/release/new.py", "# Release assembly logic")
+        self.write(".github/actions/mxc-release/action.yml", "name: Release toolchain")
+        head = self.commit()
+        for event, target, expected in (("pull_request", "mxc", True), ("merge_group", "main", True),
+                                         ("push", "mxc", True), ("push", "main", True),
+                                         ("push", "task/rehearsal", False)):
+            with self.subTest(event=event, target=target):
+                result = self.selected(base, head, event=event, target=target)
+                self.assertEqual(expected, result["release_rehearsal"])
+                self.assertEqual({"mxc-ci"}, {lane["check"] for lane in result["lanes"]})
+                self.assertIn("mxc-release-acceptance", result["deferred"])
+                self.assertNotIn("mxc-performance", result["affected_checks"])
+        self.write("docs/releases/README.md", "Release documentation")
+        self.assertFalse(self.selected(head, self.commit(), event="pull_request")["release_rehearsal"])
+
+    def test_promotion_from_actual_pre_migration_tree_and_merge_queue(self):
+        (self.root / "eng/ci/registry.py").unlink()
+        (self.root / "eng/build/check.py").unlink()
+        previous_main = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", previous_main)
+        self.write("eng/ci/registry.py", (CI / "registry.py").read_text())
+        head = self.existing_components(*(name for name, spec in registry.CHECKS.items() if spec["driver"]))
+        expected = set(registry.CHECKS) - registry.POST_INTEGRATION_CHECKS
+        for event in ("pull_request", "merge_group", "push"):
+            with self.subTest(event=event):
+                result = self.selected(previous_main, head, event=event, target="main")
+                self.assertEqual("main", result["target"])
+                self.assertEqual(previous_main, result["base"])
+                self.assertEqual(expected, {lane["check"] for lane in result["lanes"]})
+                self.assertTrue(result["release_rehearsal"])
+        self.assertEqual(previous_main, plan.plan_checks("0" * 40, head, target="main")["bootstrap_base"])
+
+    def test_main_event_bounds_keep_the_actual_target_for_dispatch_and_merge_queue(self):
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"merge_group": {"base_sha": self.base, "head_sha": "b" * 40,
+                                                     "base_ref": "refs/heads/main"}}))
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="merge_group", GITHUB_EVENT_PATH=str(event)):
+            self.assertEqual(("merge_group", self.base, "b" * 40, "main"), run.github_bounds())
+        for kind in ("schedule", "workflow_dispatch"):
+            with patch.dict(os.environ, GITHUB_EVENT_NAME=kind, GITHUB_EVENT_PATH=str(event),
+                            GITHUB_REF="refs/heads/main", GITHUB_SHA=self.base):
+                self.assertEqual((kind, None, self.base, "main"), run.github_bounds())
+
+    def test_changed_release_assembly_cannot_narrow_an_actual_native_change(self):
+        base = self.existing_components("mxc-packaging", "mxc-performance")
+        self.write("eng/release/new.py", "# Release assembly logic")
+        self.write("eng/native/build.py", "# A real runtime input also changed")
+        result = self.selected(base, self.commit(), event="pull_request")
+        self.assertTrue(result["release_rehearsal"])
+        self.assertIn("mxc-native-build", result["affected_checks"])
+        self.assertIn("mxc-performance", result["affected_checks"])
 
     def test_overlapping_abi_paths_deduplicate_all_consumers(self):
         base = self.existing_components("mxc-loader", "mxc-ownership", "mxc-jvm-tests", "mxc-aot", "mxc-packaging")
@@ -409,6 +464,7 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
         setup.assert_called_once_with()
         driver.assert_called_once_with("mxc-compatibility", machine="linux", current_linux=True,
                                        unprivileged_lxc_blocker="No existing subordinate IDs")
+        event.write_text(json.dumps({"pull_request": {"base": {"sha": base, "ref": "main"}, "head": {"sha": head}}}))
         with patch.dict(os.environ, {**environment, "RUNNER_ENVIRONMENT": "github-hosted"}), \
                 patch.object(sys, "argv", arguments), patch("run.PRODUCT_ROOT", self.root), \
                 patch("run.execute", return_value=0) as driver, patch("prepare.prepare", return_value={}), \
@@ -472,8 +528,12 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
         self.assertNotIn("mxc-native-build", result["affected_checks"])
         with self.assertRaisesRegex(ValueError, "event head"):
             self.selected(target, head, event="pull_request", checkout="HEAD")
-        with self.assertRaisesRegex(ValueError, "target mxc"):
+        with self.assertRaisesRegex(ValueError, "base commit"):
             self.selected(target, head, event="pull_request", target="main")
+        with self.assertRaisesRegex(ValueError, "base commit"):
+            self.selected(target, head, event="merge_group", target="mxc")
+        with self.assertRaisesRegex(ValueError, "target mxc or main"):
+            self.selected(target, head, event="pull_request", target="other")
 
     def test_rename_and_removed_rule_preserve_surviving_consumers(self):
         old = "modules/mxc/src/main/java/io/github/izuloom/korda/mxc/internal/loading/Move.java"
@@ -646,7 +706,8 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
             forged["deferred"]["mxc-loader"] = reason
             forged["lanes"] = [lane for lane in forged["lanes"] if lane["check"] != "mxc-loader"]
             forged["product_jobs"] = registry.product_jobs(forged["lanes"])
-            forged["job_plan"] = registry.jobs_for("pull_request", forged["lanes"], forged["codeql_languages"])
+            forged["job_plan"] = registry.jobs_for("pull_request", forged["lanes"], forged["codeql_languages"],
+                                                  release_rehearsal=forged["release_rehearsal"])
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "independently verified"):
                 self.verify_declared_plan(forged, base, head)
 
@@ -737,14 +798,24 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
         self.assertEqual([registry.RETIRED_JAVA_CONFIGURATION], result["codeql_retirements"])
         self.assertEqual(["actions", "python"], result["codeql_languages"])
 
-    def verify_declared_plan(self, declared, base, head):
+    def verify_declared_plan(self, declared, base, head, *, target="mxc"):
         event = self.root / "event.json"
-        event.write_text(json.dumps({"pull_request": {"base": {"sha": base, "ref": "mxc"}, "head": {"sha": head}}}))
+        event.write_text(json.dumps({"pull_request": {"base": {"sha": base, "ref": target}, "head": {"sha": head}}}))
         groups = {name: {"result": result} for name, result in declared["job_plan"]["groups"].items()}
         groups["plan"]["outputs"] = {"plan": json.dumps(declared)}
         with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)}):
             verification.expected_jobs("pull_request", groups)
             return verification.verify_event_plan(groups)
+
+    def test_verifier_independently_rejects_omitted_rehearsal_on_main(self):
+        self.write("eng/release/new.py", "# Release assembly input")
+        head = self.commit()
+        declared = self.selected(head=head, event="pull_request", target="main")
+        self.assertEqual(declared, self.verify_declared_plan(declared, self.base, head, target="main"))
+        forged = dict(declared, release_rehearsal=False,
+                      job_plan=registry.jobs_for("pull_request", declared["lanes"], declared["codeql_languages"]))
+        with self.assertRaisesRegex(ValueError, "independently verified"):
+            self.verify_declared_plan(forged, self.base, head, target="main")
 
     def test_verifier_independently_replans_event_and_rejects_forged_retirement(self):
         self.write("eng/ci/changed.py", "# Select real CI checks.\n")
@@ -765,7 +836,8 @@ raise SystemExit(int(os.environ['ASSEMBLY_EXIT']))
         self.assertEqual([], forged["codeql_retirements"])
         forged["codeql_retirements"] = [registry.RETIRED_JAVA_CONFIGURATION]
         forged["codeql_languages"] = ["actions", "python"]
-        forged["job_plan"] = registry.jobs_for("pull_request", forged["lanes"], forged["codeql_languages"])
+        forged["job_plan"] = registry.jobs_for("pull_request", forged["lanes"], forged["codeql_languages"],
+                                              release_rehearsal=forged["release_rehearsal"])
         with self.assertRaisesRegex(ValueError, "independently verified"):
             self.verify_declared_plan(forged, self.base, head)
 

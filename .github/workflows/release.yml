@@ -84,6 +84,7 @@ jobs:
     with:
       product: ${{ needs.tag.outputs.product }}
       version: ${{ needs.tag.outputs.version }}
+      commit: ${{ needs.tag.outputs.commit }}
       release_tag_oid: ${{ needs.tag.outputs.tag_oid }}
 
   security:
@@ -112,6 +113,8 @@ jobs:
       PRODUCT: ${{ needs.tag.outputs.product }}
       VERSION: ${{ needs.tag.outputs.version }}
       EXPECTED_TAG_OID: ${{ needs.tag.outputs.tag_oid }}
+      SOURCE_COMMIT: ${{ needs.tag.outputs.commit }}
+      CANDIDATE_DIGEST: ${{ needs.build.outputs.candidate_digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -123,17 +126,26 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: product-${{ needs.tag.outputs.product }}
-          path: ${{ runner.temp }}/candidate
+          path: ${{ runner.temp }}/release
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
           check-latest: true
+      - name: Recheck downloaded evidence and the complete approved Maven file set
+        run: |
+          test -n "$CANDIDATE_DIGEST"
+          python3 -m venv "$RUNNER_TEMP/validator"
+          "$RUNNER_TEMP/validator/bin/pip" install -r "$RUNNER_TEMP/release-control/eng/native/requirements.txt"
+          "$RUNNER_TEMP/validator/bin/python" "$RUNNER_TEMP/release-control/eng/release/verify.py" \
+            --input "$RUNNER_TEMP/release" --version "$VERSION" --commit "$SOURCE_COMMIT" \
+            --expected-digest "$CANDIDATE_DIGEST"
       - name: Check all coordinates against the tested product
         id: registry
         shell: bash
         run: |
-          state=$(python3 "$RUNNER_TEMP/release-control/eng/ci/product_release.py" status "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate")
+          state=$(python3 "$RUNNER_TEMP/release-control/eng/ci/product_release.py" status "$PRODUCT" "$VERSION" \
+            "$RUNNER_TEMP/release/candidate" --candidate-sha256 "$CANDIDATE_DIGEST")
           case "$state" in
             missing|published) echo "state=$state" >> "$GITHUB_OUTPUT" ;;
             *) echo '::error::Unrecognized Central publication state'; exit 1 ;;
@@ -151,9 +163,12 @@ jobs:
         run: |
           : "${CENTRAL_USERNAME:?Missing Central token username}" "${CENTRAL_PASSWORD:?Missing Central token password}"
           : "${MAVEN_GPG_KEY:?Missing signing key}" "${MAVEN_GPG_PASSPHRASE:?Missing signing passphrase}"
-          python3 "$RUNNER_TEMP/release-control/eng/ci/product_release.py" publish "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate"
+          python3 "$RUNNER_TEMP/release-control/eng/ci/product_release.py" publish "$PRODUCT" "$VERSION" \
+            "$RUNNER_TEMP/release/candidate" --candidate-sha256 "$CANDIDATE_DIGEST"
       - name: Read back every public artifact and run the independent SDK consumer
-        run: python3 "$RUNNER_TEMP/release-control/eng/ci/product_release.py" verify "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate"
+        run: |
+          python3 "$RUNNER_TEMP/release-control/eng/ci/product_release.py" verify "$PRODUCT" "$VERSION" \
+            "$RUNNER_TEMP/release/candidate" --candidate-sha256 "$CANDIDATE_DIGEST"
 
   github-release:
     name: Create the product's GitHub Release

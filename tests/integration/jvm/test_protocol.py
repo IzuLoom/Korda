@@ -223,6 +223,21 @@ class ReadbackProtocolTest(unittest.TestCase):
                 self.assertEqual(evidence["completeAcceptance"], result.exists())
         self.assertEqual(json.loads(result.read_text())["executed_modes"], ["classpath", "jpms"])
 
+    def test_dedicated_public_readback_executes_both_installed_modes_without_provisioning(self):
+        expected = Path(self.values["MXC_CANDIDATE_RESULT"])
+        for jpms in (1, 0):
+            with (self.subTest(jpms=jpms), patch.dict(os.environ, self.values, clear=True),
+                  patch.object(DRIVER, "ROOT", self.root),
+                  patch.object(DRIVER, "backend_scope", side_effect=AssertionError("public smoke must not select backends")),
+                  patch.object(DRIVER, "java_tool", return_value="available"),
+                  patch.object(DRIVER, "independent_candidate", return_value=(self.jar, str(self.jar), self.product)) as install,
+                  patch.object(DRIVER, "installed_consumer", side_effect=[0, jpms]) as smoke):
+                self.assertEqual(DRIVER.main(["--readback"]), jpms)
+                self.assertEqual(install.call_args.kwargs, {"attachments": True})
+                self.assertEqual([call.kwargs["named"] for call in smoke.call_args_list], [False, True])
+                self.assertEqual(expected.exists(), jpms == 0)
+        self.assertEqual(json.loads(expected.read_text())["executed_modes"], ["classpath", "jpms"])
+
 
 if __name__ == "__main__":
     unittest.main()

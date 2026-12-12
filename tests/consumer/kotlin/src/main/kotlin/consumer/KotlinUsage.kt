@@ -60,5 +60,6 @@ fun main(arguments: Array<String>) {
         if (info.runtimeId() == "windows-x86_64") {
             check(info.libraryPath().fileName.toString() == "mxc_ffi.dll")
         }
+        println("MXC_LOADED_LIBRARY ${info.libraryPath()}")
     }
 }

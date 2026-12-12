@@ -3,89 +3,219 @@ name: Verify Maven packages
 on:
   workflow_call:
     inputs:
-      release_tag_oid:
-        description: Verified annotation object for a live release request
-        type: string
-        default: ''
-      module:
-        description: Package selected by the diff planner
-        type: string
-        default: ''
       product:
-        description: Product selected for a release or PR rehearsal
         type: string
-        default: ''
+        required: true
       version:
         type: string
         required: true
+      commit:
+        type: string
+        required: true
+      release_tag_oid:
+        type: string
+        default: ''
+    outputs:
+      candidate_digest:
+        description: Digest of the four verified Maven files
+        value: ${{ jobs.verify.outputs.candidate_digest }}
 
 permissions:
   contents: read
 
+env:
+  VERSION: ${{ inputs.version }}
+  SOURCE_COMMIT: ${{ inputs.commit }}
+  PYTHONUTF8: '1'
+
 jobs:
-  build:
+  stamp:
+    name: Stamp release version
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      MODULE: ${{ inputs.module }}
-      PRODUCT: ${{ inputs.product }}
-      VERSION: ${{ inputs.version }}
+    timeout-minutes: 5
+    outputs:
+      pom_sha256: ${{ steps.version.outputs.pom_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the live release tag from the triggering main revision
-        id: tag
+      - name: Resolve the live annotation on the triggering main revision
         if: inputs.release_tag_oid != ''
+        id: tag
         env:
           EXPECTED_TAG_OID: ${{ inputs.release_tag_oid }}
         run: python3 eng/ci/release_tag.py check
-      - name: Retain all controls and task drivers from the triggering revision
-        # Keep the complete tree: canonical CI invokes task-owned drivers too.
-        run: git worktree add --detach "$RUNNER_TEMP/release-control" "$GITHUB_SHA"
-      - name: Select the verified tagged product as candidate input
-        if: inputs.release_tag_oid != ''
+      - name: Stamp the selected source once before any native build
+        id: version
         env:
+          PRODUCT: ${{ inputs.product }}
           TAGGED_COMMIT: ${{ steps.tag.outputs.commit }}
           TAGGED_PRODUCT: ${{ steps.tag.outputs.product }}
           TAGGED_VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          test "$PRODUCT" = "$TAGGED_PRODUCT"
-          test "$VERSION" = "$TAGGED_VERSION"
-          git switch --detach "$TAGGED_COMMIT"
+          test "$PRODUCT" = mxc
+          if [ -n "$TAGGED_COMMIT" ]; then
+            test "$SOURCE_COMMIT" = "$TAGGED_COMMIT"
+            test "$PRODUCT" = "$TAGGED_PRODUCT"
+            test "$VERSION" = "$TAGGED_VERSION"
+          else
+            test "$SOURCE_COMMIT" = "$(git rev-parse HEAD)"
+          fi
+          git worktree add --detach "$RUNNER_TEMP/release-control" HEAD
+          git switch --detach "$SOURCE_COMMIT"
+          python3 "$RUNNER_TEMP/release-control/eng/ci/check_release_pom.py" "$PRODUCT" "$VERSION"
+          echo "pom_sha256=$(sha256sum modules/mxc/pom.xml | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mxc-stamp
+          path: modules/mxc/pom.xml
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  native:
+    name: Native (${{ matrix.runtime }})
+    needs: stamp
+    strategy:
+      fail-fast: false
+      matrix: &platforms
+        include:
+          - { runtime: linux-x86_64, runner: ubuntu-24.04 }
+          - { runtime: macos-aarch64, runner: macos-15 }
+          - { runtime: windows-x86_64, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/mxc-release
+        with:
+          stage: native
+          runtime: ${{ matrix.runtime }}
+          pom_sha256: ${{ needs.stamp.outputs.pom_sha256 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mxc-native-${{ matrix.runtime }}
+          path: ${{ runner.temp }}/mxc/native/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  assemble:
+    name: Assemble Maven package
+    needs: [stamp, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mxc-native-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/mxc/native
+      - uses: ./.github/actions/mxc-release
+        with:
+          stage: assemble
+          runtime: linux-x86_64
+          pom_sha256: ${{ needs.stamp.outputs.pom_sha256 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mxc-assembly
+          path: ${{ runner.temp }}/mxc/release/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  consume:
+    name: Consume (${{ matrix.runtime }})
+    needs: [stamp, assemble]
+    strategy:
+      fail-fast: false
+      matrix: *platforms
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - *checkout
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mxc-assembly
+          path: ${{ runner.temp }}/mxc/release
+      - uses: ./.github/actions/mxc-release
+        with:
+          stage: consume
+          runtime: ${{ matrix.runtime }}
+          pom_sha256: ${{ needs.stamp.outputs.pom_sha256 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mxc-receipt-${{ matrix.runtime }}
+          path: ${{ runner.temp }}/mxc/consumers/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  verify:
+    name: Verify release
+    needs: consume
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      candidate_digest: ${{ steps.check.outputs.candidate_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Keep the triggering revision's verification and signing controls
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/release-control" HEAD
+          git switch --detach "$SOURCE_COMMIT"
+      - *download
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mxc-receipt-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/mxc/release/consumers
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
-          check-latest: true
-      - name: Set up the documented GraalVM Community toolchain
-        uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
-        with:
-          distribution: graalvm-community
-          version: '25.6.5.1'
-          java-version: '25'
-          check-for-updates: false
-          github-token: ${{ github.token }}
-      - name: Run full candidate acceptance using trusted controls
-        working-directory: ${{ runner.temp }}/release-control
+      - name: Bind all host receipts to the stamped Maven artifacts
+        id: check
+        run: |
+          python3 -m venv "$RUNNER_TEMP/validator"
+          "$RUNNER_TEMP/validator/bin/pip" install -r "$RUNNER_TEMP/release-control/eng/native/requirements.txt"
+          "$RUNNER_TEMP/validator/bin/python" -m unittest discover -s "$RUNNER_TEMP/release-control/eng/release" -p test_verify.py -v
+          "$RUNNER_TEMP/validator/bin/python" "$RUNNER_TEMP/release-control/eng/release/verify.py" \
+            --input "$RUNNER_TEMP/mxc/release" --version "$VERSION" --commit "$SOURCE_COMMIT"
+      - name: Rehearse signing and independent readback with a disposable key
         env:
-          MXC_RELEASE_SOURCE_ROOT: ${{ github.workspace }}
-          MXC_RELEASE_SOURCE: ${{ steps.tag.outputs.commit || github.sha }}
-          MXC_RELEASE_PRODUCT: ${{ inputs.product }}
-          MXC_RELEASE_MODULE: ${{ inputs.module }}
-          MXC_RELEASE_VERSION: ${{ inputs.version }}
-          MXC_RELEASE_CANDIDATE: ${{ runner.temp }}/candidate
-        # The owner validates source, stamps once, generates and tests the exact
-        # candidate. Its absence is BLOCKED before any candidate mutation.
-        run: python3 eng/ci/run.py --check mxc-release-acceptance
-      - name: Retain the verified product
-        if: inputs.product != '' && inputs.release_tag_oid != ''
+          DIGEST: ${{ steps.check.outputs.candidate_digest }}
+        run: |
+          python3 "$RUNNER_TEMP/release-control/eng/ci/product_release.py" rehearse mxc "$VERSION" \
+            "$RUNNER_TEMP/mxc/release/candidate" --candidate-sha256 "$DIGEST" --check-consumer \
+            --bundle-output "$RUNNER_TEMP/rehearsal.zip"
+      - name: Keep the test-signed bundle for inspection
+        if: inputs.release_tag_oid == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: product-${{ inputs.product }}
-          path: ${{ runner.temp }}/candidate/
+          name: mxc-rehearsal
+          path: ${{ runner.temp }}/rehearsal.zip
           if-no-files-found: error
-          retention-days: 14
           overwrite: true
+          retention-days: 7
+      - name: Retain the verified product
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: product-mxc
+          path: ${{ runner.temp }}/mxc/release/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

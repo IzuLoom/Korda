@@ -12,5 +12,6 @@ Use English for documentation, comments, CI messages and PRs. Target MXC integra
 ## Releases
 
 - Register each module in the Maven reactor and assign it to one product in `products.json`. Refresh the product selector with `python3 scripts/ci/sync_product_choices.py`.
+- Release rehearsal CI stamps the version once, builds the three native runtimes on matching hosts, and assembles one Maven JAR. Consumers on all three hosts must verify the same Maven artifacts before signing.
 - Run **Release Product** on `main`, or push an annotated `<product>/vX.Y.Z` tag on its history. The tag sets the version for every package in that product.
 - CI tests, signs and publishes the packages to Maven Central. It verifies the public artifacts before creating the GitHub Release. [Release guide](docs/releasing.md)

@@ -91,6 +91,16 @@ jobs:
           Get-Command cl.exe, link.exe, dumpbin.exe | Out-Null
           python eng/ci/run.py --github-event --job "$env:JOB" --prepare
 
+  rehearsal:
+    name: Release rehearsal
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).release_rehearsal
+    uses: ./.github/workflows/build.yml
+    with:
+      product: mxc
+      version: '0.2.0'
+      commit: ${{ github.event.pull_request.head.sha || github.sha }}
+
   security:
     needs: plan
     uses: ./.github/workflows/security.yml
@@ -106,7 +116,7 @@ jobs:
   verification:
     # Rulesets match the job name. Pushes retain a separate check context.
     name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'CI / Verification' || 'Branch verification' }}
-    needs: [plan, checks, security]
+    needs: [plan, checks, rehearsal, security]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

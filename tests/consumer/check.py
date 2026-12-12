@@ -16,30 +16,10 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "java"))
-from support import (ROOT, DEPENDENCY_GOAL, argument_parser, candidate, compile_java, install,
-                     java_tool, materialize_project, maven, reset, resolve, run, write_evidence)
+from support import (ROOT, argument_parser, candidate, compile_kotlin, install, java_tool, kotlin_command,
+                     materialize_project, maven, reset, resolve, run, write_evidence)
 from declarations import generate
 from runtime_host import host_runtime, private_temp_root
-
-
-def kotlin_command(project, repository, classpath):
-    tools = project / "compiler-tools"
-    tools.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(HERE / "kotlin/compiler-tools.xml", tools / "pom.xml")
-    toolpath = tools / "classpath.txt"
-    maven(tools, repository, DEPENDENCY_GOAL, "-Dmdep.outputFile=" + str(toolpath), "-DincludeScope=runtime")
-    compiler = toolpath.read_text().strip()
-    standard = [part for part in compiler.split(os.pathsep) if Path(part).name.startswith("kotlin-stdlib-")]
-    if len(standard) != 1 or "2.5.0" not in standard[0]:
-        raise AssertionError("Pinned Kotlin 2.5.0 compiler standard library not resolved")
-    home = str(Path(java_tool("java")).parent.parent)
-    command = [java_tool("java"), "-cp", compiler, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
-               "-jdk-home", home, "-jvm-target", "25", "-no-stdlib", "-no-reflect",
-               "-Xjspecify-annotations=strict", "-classpath", classpath + os.pathsep + standard[0]]
-    version = run([*command, "-version"], capture=True)
-    if "kotlinc-jvm 2.5.0" not in version:
-        raise AssertionError("Unexpected Kotlin compiler version: " + version)
-    return command, standard[0]
 
 
 def negatives(directory, classpath, kotlin):
@@ -132,7 +112,7 @@ def check_exclusive(arguments):
     shutil.copyfile(HERE / "java/module-info.java", modular / "src/main/java/module-info.java")
     maven(modular, repository, "compile")
     compiler, standard = kotlin_command(kotlin, repository, classpath)
-    run([*compiler, "-Werror", "-d", kotlin / "target/classes", *sorted((kotlin / "src/main/kotlin").rglob("*.kt"))])
+    kotlin_classes = compile_kotlin(kotlin, compiler)
     kotlin_native = None
     if arguments.kotlin_runtime:
         runtime, relative = host_runtime()
@@ -140,7 +120,7 @@ def check_exclusive(arguments):
             library_sha256 = hashlib.file_digest(library, "sha256").hexdigest()
         with tempfile.TemporaryDirectory(dir=private_temp_root(), prefix=".korda-kotlin-") as cache:
             run([java_tool("java"), "--enable-native-access=ALL-UNNAMED", "-cp",
-                 os.pathsep.join([str(kotlin / "target/classes"), kotlin_classpath, standard]),
+                 os.pathsep.join([str(kotlin_classes), kotlin_classpath, standard]),
                  "consumer.KotlinUsageKt", product.version, runtime, library_sha256],
                 env=dict(os.environ, XDG_CACHE_HOME=cache))
         kotlin_native = {"runtimeId": runtime, "librarySha256": library_sha256}

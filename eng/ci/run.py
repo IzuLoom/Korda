@@ -16,14 +16,13 @@ import sys
 
 from checks import ROOT as PRODUCT_ROOT, execute, prerequisites, selected_machine
 from plan import commit, emit, plan_checks
-from registry import BOOTSTRAP_CHECKS, CHECKS, MACHINES, lanes_for
+from registry import BOOTSTRAP_CHECKS, CHECKS, INTEGRATION_BRANCHES, MACHINES, lanes_for
 from products import maven_modules
 
 
 def github_bounds():
     kind = os.environ["GITHUB_EVENT_NAME"]
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    target = "mxc"
     if kind == "pull_request":
         pr = event["pull_request"]
         base, head, target = pr["base"]["sha"], pr["head"]["sha"], pr["base"]["ref"]
@@ -38,6 +37,7 @@ def github_bounds():
             raise ValueError("A deleted branch cannot execute product checks")
     elif kind in {"schedule", "workflow_dispatch"}:
         base, head = None, os.environ["GITHUB_SHA"]
+        target = os.environ.get("GITHUB_REF", "refs/heads/mxc").removeprefix("refs/heads/")
     else:
         raise ValueError(f"Unsupported CI event: {kind}")
     return kind, base, head, target
@@ -171,7 +171,8 @@ def main():
                     profile = next(iter(inputs))
                 os.environ.update(prepare(check=profile, install_system=args.install_system))
             preparation = {}
-        if (args.product or args.job) and host_machine == "linux" and target == "mxc" and event in {"pull_request", "merge_group", "push"}:
+        if ((args.product or args.job) and host_machine == "linux"
+                and target in INTEGRATION_BRANCHES and event in {"pull_request", "merge_group", "push"}):
             preparation["current_linux"] = True
         if native_job and any(name == "mxc-consumers" for name, _ in execution):
             preparation["separate_consumers"] = True
