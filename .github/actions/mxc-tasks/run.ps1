@@ -69,7 +69,7 @@ $runRoot = Join-Path $env:RUNNER_TEMP ("mxc-tasks-" + [guid]::NewGuid().ToString
 New-Item -ItemType Directory -Path $runRoot | Out-Null
 $candidateVariables = @('MXC_CANDIDATE_JAR', 'MXC_CANDIDATE_POM', 'MXC_CANDIDATE_VERSION', 'MXC_CANDIDATE_SHA256')
 foreach ($key in $candidateVariables) {
-    [Environment]::SetEnvironmentVariable($key, $null, 'Process')
+    Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
 }
 
 Initialize-Maven
@@ -114,7 +114,8 @@ function Invoke-Batch([string[]] $Names, [int] $Workers = 1, [switch] $Assemble)
         $step = $_
         $arguments = $step.Arguments
         Write-Host "Running $($step.Name)"
-        & $program @arguments
+        # Forward native stderr as text before the parent runspace can terminate on its first line.
+        & $program @arguments 2>&1 | ForEach-Object { [string]$_ }
         $statuses[$step.Name] = $LASTEXITCODE
     }
     foreach ($step in $steps) {

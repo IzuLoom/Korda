@@ -35,10 +35,10 @@ Only `[mxc-perf]`, `[mxc-all]` and `[all]` run benchmarks. Each suite includes i
 
 Describe observable behavior and list the checks you ran. Include platform and measurement details for performance claims. Update Javadoc, tests and consumer examples with public API changes. For FFM code, document memory ownership, handle lifetime and how native errors reach callers.
 
-For changes to CI, run the small control checks from the repository root. Hosted CI also runs actionlint and validates release tooling.
+For changes to CI, run the small control checks from the repository root. The task runner test uses PowerShell 7 (`pwsh`). Hosted CI also runs actionlint and validates release tooling.
 
 ```sh
-node --test .github/ci/title.test.mjs
+node --test .github/ci/*.test.mjs
 node .github/ci/docs.mjs
 python3 -m unittest discover -s eng/build/tests -v
 python3 -m unittest discover -s eng/release -v
