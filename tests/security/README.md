@@ -1,8 +1,8 @@
 # Linux security acceptance
 
-From the product root, `python3 eng/ci/run.py --check mxc-security-tests` runs
-the strict task gate. Ordinary `mxc` PR and push validation uses the
-`local-linux-integration` profile. To select a single measurement, run
+From the product root, `python3 eng/build/check_task.py mxc-security-tests` runs
+the full security check. The Linux hosted workflow adds `--hosted` to observe
+the runner's available backends. To select a single measurement, run
 `python3 tests/security/check.py --backend bubblewrap --mode jvm` or select
 `lxc-unprivileged` and `native-image`. The driver records the actual candidate
 hash, machine, SDK mode and individual outcomes under `target/security/`.

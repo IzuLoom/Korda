@@ -26,7 +26,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from eng.build.commands import maven_options
 
-sys.path.insert(0, str(ROOT / "eng/ci"))
 from check_release_pom import check as check_pom, materialize
 from product_release import SUFFIXES, artifacts, collect, sha256
 from products import MAVEN, STABLE_VERSION, load_products
@@ -140,9 +139,7 @@ def prepare_checkout(source, version, output):
     model = ET.parse(checkout / "modules/mxc/pom.xml").getroot()
     if model.findtext(MAVEN + "version") != "0-SNAPSHOT":
         raise ValueError("Candidate construction must begin with committed development POMs")
-    stamp = ([sys.executable, checkout / "scripts/ci/check_release_pom.py"] if os.name == "nt"
-             else [checkout / "scripts/ci/set-release-version.sh"])
-    run([*stamp, "mxc", version], cwd=checkout)
+    run([sys.executable, ROOT / "eng/release/check_release_pom.py", "mxc", version], cwd=checkout)
     marker.write_text(json.dumps(identity, sort_keys=True, indent=2) + "\n")
     check_pom(ET.parse(checkout / "modules/mxc/pom.xml").getroot(), "mxc", version)
     if (checkout / "modules/mxc/pom.xml").read_bytes() != expected_pom:

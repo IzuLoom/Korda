@@ -86,10 +86,10 @@ DNS, download and certificate errors,
 fix the invocation, then retry; do not reinterpret them as successful skipped
 validation. Keep credentials out of command logs and repository files.
 
-After the common runner is integrated, it invokes the same driver:
+The explicit task entry point invokes the same foundation driver.
 
 ```bash
-python3 eng/ci/run.py --check mxc-foundation
+python3 eng/build/check_task.py mxc-foundation
 ```
 
 ## Generation and integration boundary

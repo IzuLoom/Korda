@@ -19,7 +19,6 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "eng/ci"))
 from check_release_pom import materialize
 from product_release import GROUP_PATH, SUFFIXES, sha256, validate_bundle
 from products import GROUP, MAVEN, STABLE_VERSION, load_products, unique_keys
@@ -160,9 +159,7 @@ def main():
     parser.add_argument("--signature-keyring", type=Path, default=os.environ.get("MXC_RELEASE_SIGNATURE_KEYRING"))
     args = parser.parse_args()
     try:
-        # Reuse the one canonical release/tag/readback/verifier implementation and
-        # its real-Git safety regressions. This driver has no second product registry.
-        subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "eng/ci/tests", "-v"], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "eng/release", "-v"], cwd=ROOT, check=True)
         subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "eng/release", "-v"], cwd=ROOT, check=True)
         if load_products()["mxc"]["packages"] != ["mxc"]:
             raise ValueError("Release catalog must contain the sole consumable MXC product")

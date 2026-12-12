@@ -1,9 +1,9 @@
 # Actual Linux parity gate
 
-Run the registered check from the product root.
+Run the full check from the product root.
 
 ```bash
-python3 eng/ci/run.py --check mxc-linux-tests
+python3 eng/build/check_task.py mxc-linux-tests
 ```
 
 `MXC_CANDIDATE_JAR` selects the reviewed main JAR. `MXC_CANDIDATE_SHA256`

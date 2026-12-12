@@ -3,137 +3,113 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
-  push:
-    branches: ['*']
   merge_group:
-  workflow_dispatch:
-  schedule:
-    - cron: '13 4 * * 1'
 
 permissions:
   contents: read
 
+# An edited scope on the same head supersedes the earlier selection.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  plan:
-    name: Plan module checks
+  title:
+    name: Read PR scopes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      plan: ${{ steps.plan.outputs.plan }}
+      selected: ${{ steps.read.outputs.selected }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Check the release product dropdown against the catalog
-        run: python3 eng/ci/sync_product_choices.py --check
-      - name: Select checks from the actual Git event
-        id: plan
-        run: python3 eng/ci/run.py --github-event --list
+      - id: read
+        name: Validate the title against the scope catalog
+        env:
+          # A merge queue entry has no PR title. Its constituent PRs have already run their scopes.
+          PR_TITLE: ${{ github.event_name == 'merge_group' && '[ci] Validate merge group' || github.event.pull_request.title }}
+        run: node .github/ci/title.mjs --actions
 
-  checks:
-    name: Check ${{ matrix.id }}
-    needs: plan
-    if: fromJSON(needs.plan.outputs.plan).product_jobs[0] != null
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.plan).product_jobs }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 360
+  ci:
+    name: Check CI
+    needs: title
+    if: fromJSON(needs.title.outputs.selected).ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Source identity comes from the immutable triggering event, not job output.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        if: runner.os != 'Linux'
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        if: matrix.java
-        with:
-          distribution: temurin
-          java-version: '25'
-          check-latest: true
-          cache: maven
-          cache-dependency-path: |
-            .mvn/wrapper/maven-wrapper.properties
-            pom.xml
-            modules/*/pom.xml
-      - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
-        if: matrix.graalvm
-        with:
-          distribution: graalvm-community
-          version: '25.6.5.1'
-          java-version: '25'
-          check-for-updates: false
-          github-token: ${{ github.token }}
-      - name: Execute the selected product checks
-        if: runner.os != 'Windows'
-        env:
-          JOB: ${{ matrix.id }}
-        run: python3 eng/ci/run.py --github-event --job "$JOB" --prepare --install-system
-      - name: Execute the selected Windows x64 product checks
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          JOB: ${{ matrix.id }}
-          PYTHONUTF8: '1'
+      - *checkout
+      - name: Test titles, registered tasks and gate decisions
+        run: node --test .github/ci/*.test.mjs
+      - name: Validate workflows with pinned actionlint
         run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$visualStudio) { throw 'The hosted runner lacks the Visual C++ x64 toolset' }
-          & (Join-Path $visualStudio 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-          Get-Command cl.exe, link.exe, dumpbin.exe | Out-Null
-          python eng/ci/run.py --github-event --job "$env:JOB" --prepare
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --retry 3 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$archive"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+      - name: Test tool provisioning and release controls without building a product
+        run: |
+          python3 eng/release/sync_product_choices.py --check
+          python3 -m unittest discover -s eng/build/tests -v
+          python3 -m unittest discover -s eng/release -v
+          python3 -m unittest discover -s tests/compatibility -p test_nested_check.py -v
+
+  doc:
+    name: Check documentation
+    needs: title
+    if: fromJSON(needs.title.outputs.selected).doc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - run: node .github/ci/docs.mjs
+
+  mxc:
+    name: MXC
+    needs: title
+    if: fromJSON(needs.title.outputs.selected).mxc
+    uses: ./.github/workflows/mxc.yml
+    with:
+      selected: ${{ needs.title.outputs.selected }}
 
   rehearsal:
     name: Release rehearsal
-    needs: plan
-    if: fromJSON(needs.plan.outputs.plan).release_rehearsal
+    needs: title
+    if: fromJSON(needs.title.outputs.selected).rehearsal
     uses: ./.github/workflows/build.yml
     with:
       product: mxc
       version: '0.2.0'
 
   security:
-    needs: plan
+    needs: title
     uses: ./.github/workflows/security.yml
     with:
-      analyze: ${{ fromJSON(needs.plan.outputs.plan).codeql_languages[0] != null }}
-      languages: ${{ toJSON(fromJSON(needs.plan.outputs.plan).codeql_languages) }}
-      commit: ${{ fromJSON(needs.plan.outputs.plan).head }}
+      analyze: ${{ fromJSON(needs.title.outputs.selected).mxc || fromJSON(needs.title.outputs.selected).ci || fromJSON(needs.title.outputs.selected).rehearsal }}
+      commit: ${{ github.event.pull_request.head.sha || github.sha }}
     permissions:
       contents: read
       pull-requests: read
       security-events: write
 
   verification:
-    # Rulesets match the job name. Pushes retain a separate check context.
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'CI / Verification' || 'Branch verification' }}
-    needs: [plan, checks, rehearsal, security]
+    name: CI / Verification
+    needs: [title, ci, doc, mxc, rehearsal, security]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      actions: read
-      checks: read
-      contents: read
+    permissions: {}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-          sparse-checkout: |
-            eng/ci
-            scripts/ci
-      - name: Verify every planned check for this run
+      - name: Require every selected workflow to succeed
         env:
-          GH_TOKEN: ${{ github.token }}
-          NEEDS: ${{ toJSON(needs) }}
-        run: python3 eng/ci/verification.py
+          PASS: >-
+            ${{ needs.title.result == 'success' && needs.security.result == 'success' &&
+                needs.ci.result == (fromJSON(needs.title.outputs.selected).ci && 'success' || 'skipped') &&
+                needs.doc.result == (fromJSON(needs.title.outputs.selected).doc && 'success' || 'skipped') &&
+                needs.mxc.result == (fromJSON(needs.title.outputs.selected).mxc && 'success' || 'skipped') &&
+                needs.rehearsal.result == (fromJSON(needs.title.outputs.selected).rehearsal && 'success' || 'skipped') }}
+        run: test "$PASS" = true

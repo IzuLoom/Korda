@@ -5,16 +5,43 @@ import argparse
 from hashlib import sha256
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+import time
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "eng/ci"))
+sys.path.insert(0, str(ROOT))
 from check_release_pom import check_generation_order, materialize
-from products import git, load_products, maven_modules
+from eng.build.commands import maven_wrapper
+from products import MAVEN, git, load_products
 
 sys.path.insert(0, str(ROOT / "eng/native"))
 from runtimes import LINUX, RUNTIME_SETS, host_runtime
+
+
+def prime_maven_wrapper(environment):
+    properties = (ROOT / ".mvn/wrapper/maven-wrapper.properties").read_text(encoding="utf-8")
+    pins = [line.partition("=")[2].strip() for line in properties.splitlines()
+            if line.partition("=")[0].strip() == "distributionSha256Sum"]
+    if len(pins) != 1 or not re.fullmatch(r"[0-9a-fA-F]{64}", pins[0]):
+        raise ValueError("The release stages require a SHA-256-pinned Maven distribution")
+    arguments = [str(maven_wrapper(ROOT)), "--version"]
+    for attempt in range(1, 4):
+        completed = subprocess.run(arguments, cwd=ROOT, env=environment, encoding="utf-8", errors="replace",
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        print(completed.stdout, end="", flush=True)
+        if completed.returncode == 0:
+            return
+        output = completed.stdout
+        fetch_failed = any(line.startswith(("wget: Failed to fetch ", "curl: Failed to fetch "))
+                           for line in output.splitlines())
+        windows_transient = '"DownloadFile"' in output and re.search(r"\((?:408|429|5\d\d)\)", output)
+        if attempt == 3 or not (fetch_failed or windows_transient):
+            completed.check_returncode()
+        print("Retrying the checksum-pinned Maven Wrapper download", file=sys.stderr, flush=True)
+        time.sleep(attempt)
 
 
 def apply_stamp(root, version, commit, digest):
@@ -32,7 +59,7 @@ def apply_stamp(root, version, commit, digest):
     if pom.is_symlink() or current not in (original, stamped):
         raise ValueError("Refusing to replace an unrelated Maven model")
     if current != stamped:
-        check_generation_order(pom.parent, maven_modules(commit)["mxc"].version, version)
+        check_generation_order(pom.parent, ET.fromstring(original).findtext(MAVEN + "version"), version)
         pom.write_bytes(stamped)
     else:
         check_generation_order(pom.parent, version, version)
@@ -55,8 +82,10 @@ def main():
     root = args.root.resolve(strict=True)
     apply_stamp(root, args.version, args.commit, args.pom_sha256)
     environment = os.environ.copy()
+    if args.prepare:
+        prime_maven_wrapper(environment)
     if args.prepare and args.stage != "consume":
-        from prepare import prepare
+        from eng.build.prepare import prepare
         profile = "mxc-native-build" if args.stage == "native" else "mxc-abi-generator"
         environment.update(prepare(check=profile, install_system=args.runtime == LINUX))
     native = root / "native"

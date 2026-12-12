@@ -15,8 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
 from support import ROOT, compile_tests, java_tool, native_suite, run, sdk
 sys.path.insert(0, str(ROOT / "tests/lifetime"))
 from run_suite import backend_precondition
-sys.path.insert(0, str(ROOT / "eng/ci"))
-from registry import CHECKS
+sys.path.insert(0, str(ROOT))
+from eng.build.check_task import CHECKS
 
 
 def main():

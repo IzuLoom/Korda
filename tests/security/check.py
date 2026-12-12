@@ -21,9 +21,9 @@ from controls import filesystem_controls, hosted_ui_preflight, missing_readonly_
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / "eng/ci"))
-from products import unique_keys
-from registry import CHECKS, BACKENDS
+sys.path.insert(0, str(ROOT))
+from eng.build.check_task import BACKENDS, CHECKS
+from eng.release.products import unique_keys
 MAIN = "acceptance.security.SecurityProbe"
 MARKER = "korda-mxc-public-security-control\n"
 ELF_ERROR = "Native library is not the expected little-endian ELF64 shared object"

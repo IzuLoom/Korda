@@ -1,6 +1,6 @@
 # Linux stream allocation checks
 
-`python3 eng/ci/run.py --check mxc-streams` runs the controlled POSIX suite and
+`python3 eng/build/check_task.py mxc-streams` runs the controlled POSIX suite and
 real full-duplex backend tests on the JVM and Native Image. The allocation
 fixture transfers three genuine descriptors and emits data on stdout. Its
 16 MiB endpoint capacity is an allowed SDK setting. In a 14 MiB heap, the

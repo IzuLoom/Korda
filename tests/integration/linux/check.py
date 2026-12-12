@@ -23,9 +23,9 @@ sys.path.insert(0, str(ROOT / "tests/integration/parity"))
 import support
 from upstream import Reference
 
-sys.path.insert(0, str(ROOT / "eng/ci"))
-from products import unique_keys
-from registry import BACKENDS
+sys.path.insert(0, str(ROOT))
+from eng.build.check_task import BACKENDS
+from eng.release.products import unique_keys
 
 PROFILES = ("bubblewrap", "lxc-unprivileged", "lxc-privileged")
 MAIN = "acceptance.parity.ParityMain"

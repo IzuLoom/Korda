@@ -25,7 +25,7 @@ runs:
           if ($env:SOURCE_COMMIT -cne (git rev-parse HEAD)) { throw 'Rehearsal must use the triggering commit' }
         } else {
           $python = if ($IsWindows) { 'python' } else { 'python3' }
-          & $python eng/ci/release_tag.py check-source
+          & $python eng/release/release_tag.py check-source
           if ($LASTEXITCODE -ne 0) { throw 'The live tag differs from the approved release' }
         }
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

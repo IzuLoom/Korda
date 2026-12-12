@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       commit:
-        description: Exact product commit selected by the trusted event plan
+        description: Exact product commit selected by the triggering event
         type: string
         default: ''
       tag_ref:
@@ -12,7 +12,7 @@ on:
         type: string
         default: ''
       languages:
-        description: Languages selected from committed analyzable sources
+        description: Languages to scan without building a product
         type: string
         default: '["actions","java-kotlin","python"]'
       analyze:

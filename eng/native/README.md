@@ -129,10 +129,10 @@ upstream index and object identity.
 
 ## Matching-host gate
 
-From the Korda repository root, run the Plan command:
+From the Korda repository root, run the native build check.
 
 ```bash
-python3 eng/ci/run.py --check mxc-native-build
+python3 eng/build/check_task.py mxc-native-build
 ```
 
 `MXC_SOURCE_DIR`, `MXC_NATIVE_TARGET_DIR`, `MXC_NATIVE_OUTPUT_ROOT`,

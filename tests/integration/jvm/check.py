@@ -19,9 +19,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests/api"))
 from support import compile_tests, java_tool, maven, run
-sys.path.insert(0, str(ROOT / "eng/ci"))
-from products import unique_keys
-from registry import BACKENDS, CHECKS
+sys.path.insert(0, str(ROOT))
+from eng.build.check_task import BACKENDS, CHECKS
+from eng.release.products import unique_keys
 
 
 def backend_scope():

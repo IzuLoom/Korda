@@ -1,0 +1,82 @@
+name: MXC checks
+
+on:
+  workflow_call:
+    inputs:
+      selected:
+        description: Explicit tasks from the title catalog
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  foundation:
+    name: Foundation (${{ matrix.runner }})
+    if: fromJSON(inputs.selected).foundation
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: &hosts
+        runner: [ubuntu-26.04, macos-15, windows-2025]
+    timeout-minutes: 20
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - &python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: runner.os != 'Linux'
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: ./.github/actions/mxc-tasks
+        with:
+          tasks: mxc-foundation
+
+  schema:
+    name: Schema (${{ matrix.runner }})
+    if: fromJSON(inputs.selected).schema
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: *hosts
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *python
+      - &graalvm
+        uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
+        with:
+          distribution: graalvm-community
+          version: '25.6.5.1'
+          java-version: '25'
+          check-for-updates: false
+          github-token: ${{ github.token }}
+      - uses: ./.github/actions/mxc-tasks
+        with:
+          tasks: mxc-schema
+
+  candidate:
+    name: Product (${{ matrix.runner }})
+    if: fromJSON(inputs.selected).linux != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(fromJSON(inputs.selected).macWindows != '' && '["ubuntu-26.04","macos-15","windows-2025"]' || '["ubuntu-26.04"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    steps:
+      - *checkout
+      - *python
+      - *graalvm
+      - uses: ./.github/actions/mxc-tasks
+        with:
+          tasks: ${{ runner.os == 'Linux' && fromJSON(inputs.selected).linux || fromJSON(inputs.selected).macWindows }}
