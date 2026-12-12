@@ -81,8 +81,9 @@ def registry_identity(revision):
 
 
 def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", checkout=None):
-    if event in {"pull_request", "merge_group"} and target != "mxc":
-        raise ValueError("MXC integration pull requests must target mxc")
+    merge_event = event in {"pull_request", "merge_group"}
+    if merge_event and target not in checks_registry.INTEGRATION_BRANCHES:
+        raise ValueError("MXC integration pull requests must target mxc or main")
     head = commit(head)
     if checkout is not None and commit(checkout) != head:
         raise ValueError("The checked-out commit differs from the event head")
@@ -94,10 +95,13 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
     else:
         base = None
         full = True
-    if event in {"pull_request", "merge_group"}:
+    if merge_event:
         if base is None:
             raise ValueError("Pull request and merge queue events require the actual base commit")
-        base = git("merge-base", base, head).decode().strip()
+        common = git("merge-base", base, head).decode().strip()
+        if common != base and (event == "merge_group" or target == "main"):
+            raise ValueError("The checked head must contain the actual base commit for a promotion or merge queue")
+        base = common
     head_files = checks_registry.files_at(head)
     previous_files = checks_registry.files_at(base)
     if base:
@@ -112,35 +116,37 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
     if full:
         selected = set(current)
     else:
-        new = checks_registry.closure(checks_registry.classify(changed, current, current_rules), current)
-        old = checks_registry.closure(checks_registry.classify(changed, previous, previous_rules), previous)
+        new = checks_registry.affected_checks(changed, current, current_rules)
+        old = checks_registry.affected_checks(changed, previous, previous_rules)
         selected = (new | old) & current.keys()
     bootstrap_base = base
     bootstrap_paths = changed
     if base is None:
-        # A first push still selects the full suite. Its bootstrap exception uses
-        # only the explicitly authorized integration branch, never a guessed default.
-        reference = "refs/remotes/origin/mxc"
+        # A first push to main uses main history. Feature branches use the
+        # prior MXC integration history for staging.
+        integration = "main" if target == "main" else "mxc"
+        reference = "refs/remotes/origin/" + integration
         if subprocess.run(["git", "show-ref", "--verify", "--quiet", reference]).returncode != 0:
-            raise ValueError("First-push/full planning requires fetched origin/mxc; fetch the authorized target history")
+            raise ValueError(f"First-push/full planning requires fetched origin/{integration}; fetch the authorized target history")
         try:
             bootstrap_base = git("merge-base", reference, head).decode().strip()
         except subprocess.CalledProcessError as exc:
-            raise ValueError("Cannot establish origin/mxc ancestry; fetch complete target and head history") from exc
+            raise ValueError(f"Cannot establish origin/{integration} ancestry; fetch complete target and head history") from exc
         previous_files = checks_registry.files_at(bootstrap_base)
         bootstrap_paths = paths("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", bootstrap_base, head)
         previous, previous_rules, _ = checks_registry.read_registry(bootstrap_base)
     bootstrap = checks_registry.bootstrap_change(bootstrap_paths, previous_files, head_files)
     # A first-push inventory includes unrelated repository scaffolding. Use its
-    # exact mxc-relative changed inputs for stage readiness, while retaining the
+    # exact target-relative changed inputs for stage readiness, while retaining the
     # complete first-push impact population above.
     stage_changed = bootstrap_paths if base is None else changed
+    rules = previous_rules + current_rules
     stage_roots = (checks_registry.classify(stage_changed, current, current_rules)
                    | checks_registry.classify(stage_changed, previous, previous_rules))
     control_checks = {}
     if selected.intersection(checks_registry.POST_INTEGRATION_CHECKS) and any(
             checks_registry.matches(path, pattern) and set(owners).intersection(checks_registry.POST_INTEGRATION_CHECKS)
-            for path in stage_changed for pattern, owners in previous_rules + current_rules):
+            for path in stage_changed for pattern, owners in rules):
         selected.add("mxc-ci")
         control_checks["mxc-ci"] = "regress changed review/release controls without asserting formal product acceptance"
     deferred, stage_evidence = checks_registry.integration_deferred(selected, stage_roots, stage_changed,
@@ -148,18 +154,24 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
     stage_base = bootstrap_base if base is None else base
     stage_comparison = {"before": registry_identity(stage_base), "head": registry_identity(head)}
     impact_reasons = {}
-    unknown_inputs = sorted(path for path in changed if not documentation(path) and not any(
-                            checks_registry.matches(path, pattern) for pattern, _ in previous_rules + current_rules))
+    direct_owners = {path: checks_registry.path_owners(path, rules) for path in changed}
+    unknown_inputs = sorted(path for path, owners in direct_owners.items() if not owners and not documentation(path))
     for name in sorted(selected):
-        direct = sorted(path for path in changed if any(name in owners and checks_registry.matches(path, pattern)
-                        for pattern, owners in previous_rules + current_rules))
+        direct = sorted(path for path, owners in direct_owners.items() if name in owners)
         dependencies = set(previous.get(name, {}).get("dependencies", [])) | set(current[name]["dependencies"])
         impact_reasons[name] = {"changed_inputs": direct, "affected_dependencies": sorted(dependencies & selected)}
         if unknown_inputs:
             impact_reasons[name]["unregistered_inputs"] = unknown_inputs
         if name in control_checks:
             impact_reasons[name]["control_regression"] = control_checks[name]
-    lanes = checks_registry.lanes_for(selected - deferred.keys(), current, machines)
+    active = selected - deferred.keys()
+    lanes = checks_registry.lanes_for(active, current, machines)
+    release_rehearsal = (
+        (merge_event or (event == "push" and target in checks_registry.INTEGRATION_BRANCHES))
+        and (any(checks_registry.release_control(path) for path in stage_changed)
+             or (bool({"mxc-packaging", "mxc-jvm-tests"} & active)
+                 and any(not documentation(path) for path in stage_changed)))
+    )
     metadata_only = (checks_registry.reviewed_java_metadata(stage_base, previous_files)
                      and checks_registry.reviewed_java_metadata(head, head_files))
     retirements = [checks_registry.RETIRED_JAVA_CONFIGURATION] if selected and metadata_only else []
@@ -167,11 +179,12 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
     # two-tree metadata exception above is the sole narrow retirement proof.
     languages = checks_registry.languages_for(previous_files | head_files, selected, metadata_only=metadata_only)
     result = plan(base, head, full=full)
-    result.update({"schema_version": 1, "event": event, "base": base, "head": head,
+    result.update({"schema_version": 1, "event": event, "target": target, "base": base, "head": head,
                    "changed_paths": sorted(changed), "bootstrap_base": bootstrap_base, "affected_checks": sorted(selected),
                    "deferred": deferred, "stage_comparison": stage_comparison, "stage_evidence": stage_evidence,
                    "impact_reasons": impact_reasons, "control_checks": control_checks, "lanes": lanes,
                    "product_jobs": checks_registry.product_jobs(lanes), "codeql_languages": languages,
+                   "release_rehearsal": release_rehearsal,
                    "codeql_retirements": retirements,
                    "machine_requirements": {lane["machine"]: machines[lane["machine"]] for lane in lanes},
                    "artifact_cohort_requirement": (
@@ -179,7 +192,7 @@ def plan_checks(base, head="HEAD", *, full=False, event="push", target="mxc", ch
                        "Matching-host qualification covers GNU/Linux x64, macOS arm64 and Windows x64. "
                        "Each scheduled consumer must independently report its realized component evidence."
                        if "mxc-packaging" in selected or any(current[name].get("same_main_jar") for name in selected) else None),
-                   "job_plan": checks_registry.jobs_for(event, lanes, languages)})
+                   "job_plan": checks_registry.jobs_for(event, lanes, languages, release_rehearsal=release_rehearsal)})
     return result
 
 
@@ -194,6 +207,9 @@ def emit(result):
             print("## MXC check plan\n", file=summary)
             print("Event: `" + result["event"] + "`; head: `" + result["head"] + "`.\n", file=summary)
             print("Scheduled: " + (", ".join(lane["check"] for lane in result["lanes"]) or "none") + ".\n", file=summary)
+            if result["release_rehearsal"]:
+                print("The release rehearsal assembles and consumes a single Maven candidate on three matching hosts.\n",
+                      file=summary)
             if result["artifact_cohort_requirement"]:
                 print(result["artifact_cohort_requirement"] + "\n", file=summary)
             for machine, requirements in result["machine_requirements"].items():

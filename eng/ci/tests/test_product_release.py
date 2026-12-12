@@ -1,26 +1,34 @@
 """Protect product bundle boundaries and immutable Maven Central reruns."""
 
 import contextlib
+import hashlib
 import io
+import json
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
+import warnings
 import zipfile
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
-import sys
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from product_release import GROUP_PATH, SIDECARS, artifacts, upload, validate_bundle, verify_public
+import product_release
+from product_release import (
+    GROUP_PATH, SIDECARS, artifacts, candidate_digest, exact_signed_bundle, upload, validate_bundle, verify_public,
+)
 
 
 class ProductReleaseTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
+        # Darwin's default temp path can put a nested GPG Unix socket over 104 bytes.
+        temp = tempfile.TemporaryDirectory(dir="/tmp" if sys.platform == "darwin" else None)
         self.addCleanup(temp.cleanup)
-        self.directory = Path(temp.name)
+        self.directory = Path(temp.name).resolve()
         self.candidate = self.directory / "candidate"
         self.version = "1.2.3"
         self.files = artifacts(["example-core", "example-api"], self.version)
@@ -39,7 +47,8 @@ class ProductReleaseTests(unittest.TestCase):
                 if path != exclude:
                     archive.writestr(path.as_posix(), payload)
                 for sidecar in SIDECARS:
-                    value = b"-----BEGIN PGP SIGNATURE-----" if sidecar == ".asc" else b"digest"
+                    value = (b"-----BEGIN PGP SIGNATURE-----" if sidecar == ".asc"
+                             else hashlib.new(sidecar[1:], payload, usedforsecurity=False).hexdigest())
                     archive.writestr(path.as_posix() + sidecar, value)
             for path, payload in (additions or {}).items():
                 archive.writestr(path, payload)
@@ -58,6 +67,102 @@ class ProductReleaseTests(unittest.TestCase):
         (self.candidate / jar).write_bytes(b"modified")
         with self.assertRaisesRegex(ValueError, "differs from tested artifact"):
             validate_bundle(bundle, self.candidate, self.files)
+
+    def test_rehearsal_signs_original_artifacts_and_checks_their_digest(self):
+        if not shutil.which("gpg") or not shutil.which("gpgconf"):
+            self.skipTest("GnuPG tooling is unavailable")
+        digest = candidate_digest(self.candidate, self.files)
+        output = self.directory / "signed.zip"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(output, exact_signed_bundle(self.candidate, self.files, output, digest, rehearsal=True))
+        validate_bundle(output, self.candidate, self.files)
+        self.assertEqual(digest, candidate_digest(self.candidate, self.files))
+        self.assertEqual({"candidate", "signed.zip"}, {item.name for item in self.directory.iterdir()})
+
+    def test_publish_signs_with_the_configured_key_and_checks_the_live_tag(self):
+        if not shutil.which("gpg") or not shutil.which("gpgconf"):
+            self.skipTest("GnuPG tooling is unavailable")
+        keyring = self.directory / "keyring"
+        keyring.mkdir(mode=0o700)
+        prefix = ["gpg", "--no-options", "--homedir", "keyring", "--batch", "--pinentry-mode", "loopback",
+                  "--passphrase-fd", "0"]
+        phrase = b"disposable signing test\n"
+        try:
+            generated = subprocess.run([*prefix, "--status-fd", "1", "--quick-generate-key",
+                                        "Korda Test <korda@example.invalid>", "rsa2048", "cert", "1d"],
+                                       cwd=self.directory, input=phrase, capture_output=True, check=True)
+            fingerprint, = [line.split()[-1].decode("ascii") for line in generated.stdout.splitlines()
+                            if line.startswith(b"[GNUPG:] KEY_CREATED ")]
+            subprocess.run([*prefix, "--quick-add-key", fingerprint, "rsa2048", "sign", "1d"],
+                           cwd=self.directory, input=phrase, capture_output=True, check=True)
+            exported = subprocess.run([*prefix, "--armor", "--export-secret-keys"],
+                                      cwd=self.directory, input=phrase, capture_output=True, check=True).stdout
+        finally:
+            subprocess.run(["gpgconf", "--homedir", "keyring", "--kill", "gpg-agent"],
+                           cwd=self.directory, capture_output=True, check=True)
+        candidate = self.directory / "verified"
+        files = artifacts(["mxc"], self.version)
+        for path in files:
+            artifact = candidate / path
+            artifact.parent.mkdir(parents=True, exist_ok=True)
+            if path.suffix == ".pom":
+                artifact.write_text('<project xmlns="http://maven.apache.org/POM/4.0.0">'
+                                    '<groupId>io.github.izuloom.korda</groupId><artifactId>mxc</artifactId>'
+                                    f'<version>{self.version}</version></project>', encoding="utf-8")
+            else:
+                artifact.write_bytes(path.name.encode("ascii"))
+        output = self.directory / "signed.zip"
+        event_file = self.directory / "event.json"
+        event = {"action": "product-tag-pushed"}
+        event_file.write_text(json.dumps(event), encoding="utf-8")
+        # The fixture reads only HEAD. Ambient Git command overrides can
+        # contain empty values that Windows drops when a test restores its env.
+        with patch.dict("os.environ", {"GIT_CONFIG_COUNT": "0"}):
+            commit = product_release.source_commit()
+        expected_tag = "1" * 40
+        configured = {"MAVEN_GPG_KEY": exported.decode("ascii").replace("\n", "\\n"),
+                      "MAVEN_GPG_PASSPHRASE": phrase.decode("ascii").strip(),
+                      "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": commit,
+                      "GIT_CONFIG_COUNT": "0", "GITHUB_EVENT_NAME": "repository_dispatch", "GITHUB_EVENT_PATH": str(event_file),
+                      "EXPECTED_TAG_OID": expected_tag}
+        argv = ["product_release.py", "publish", "mxc", self.version, str(candidate),
+                "--candidate-sha256", candidate_digest(candidate, files), "--bundle-output", str(output)]
+        live = {"product": "mxc", "version": self.version, "commit": commit}
+        with (patch.dict("os.environ", configured), patch.object(sys, "argv", argv),
+              patch("product_release.check_tag") as tag, patch("product_release.upload") as transport,
+              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as errors):
+            tag.return_value = dict(live, commit="0" * 40)
+            with self.assertRaises(SystemExit) as rejected:
+                product_release.main()
+            self.assertEqual(rejected.exception.code, 1)
+            self.assertIn("must match the live release tag", errors.getvalue())
+            transport.assert_not_called()
+            self.assertFalse(output.exists())
+            tag.return_value = live
+            product_release.main()
+            transport.assert_called_once_with("mxc", self.version, output)
+            self.assertEqual(tag.call_count, 3)
+            tag.assert_called_with("refs/heads/main", commit, event, expected_tag, kind="repository_dispatch")
+        validate_bundle(output, candidate, files)
+
+    def test_bundle_rejects_stale_checksums_and_repeated_entries(self):
+        path = next(iter(self.files)).as_posix()
+        bundle = self.bundle()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with zipfile.ZipFile(bundle, "a") as archive:
+                archive.writestr(path, b"duplicate")
+        with self.assertRaisesRegex(ValueError, "exactly the selected artifacts"):
+            validate_bundle(bundle, self.candidate, self.files)
+        clean = self.bundle()
+        with zipfile.ZipFile(clean) as archive:
+            entries = {name: archive.read(name) for name in archive.namelist()}
+        entries[path + ".sha256"] = "0" * 64
+        with zipfile.ZipFile(clean, "w") as archive:
+            for name, value in entries.items():
+                archive.writestr(name, value)
+        with self.assertRaisesRegex(ValueError, "Bundle checksum differs"):
+            validate_bundle(clean, self.candidate, self.files)
 
     def test_product_upload_sends_one_bundle_then_waits_for_that_deployment(self):
         deployment = "b4051985-16fc-4039-95c4-83f0e54fe913"
@@ -128,7 +233,7 @@ class SdkPublicReadbackTests(unittest.TestCase):
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(path.name.encode())
         self.control = self.directory / "trusted"
-        runner = self.control / "eng/ci/run.py"
+        runner = self.control / "tests/integration/jvm/check.py"
         runner.parent.mkdir(parents=True)
         runner.write_text("raise SystemExit(2)\n")
         controls = patch.object(release, "CONTROL_ROOT", self.control)
@@ -154,7 +259,7 @@ class SdkPublicReadbackTests(unittest.TestCase):
 
         def consumer(command, *, cwd, env):
             self.assertEqual(self.control, cwd)
-            self.assertEqual([str(self.control / "eng/ci/run.py"), "--check", "mxc-jvm-tests"], command[1:])
+            self.assertEqual([str(self.control / "tests/integration/jvm/check.py"), "--readback"], command[1:])
             self.assertEqual("1", env["MXC_CANDIDATE_PROTOCOL"])
             self.assertEqual(str(self.downloaded.resolve()), env["MXC_CANDIDATE_REPOSITORY"])
             self.assertEqual(self.version, env["MXC_CANDIDATE_VERSION"])

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import fcntl
 import hashlib
 import importlib.util
@@ -51,7 +52,7 @@ def backend_scope():
     return profile, selected, deferred
 
 
-def readback_context(scope=None):
+def readback_context(scope=None, *, require_backend_scope=True):
     """Honor the canonical public-readback protocol without a source-build fallback."""
     names = ("PROTOCOL", "REPOSITORY", "VERSION", "SHA256", "SOURCE", "RESULT")
     values = {name: os.environ.get("MXC_CANDIDATE_" + name) for name in names}
@@ -59,9 +60,10 @@ def readback_context(scope=None):
         return None
     if not all(values.values()) or values["PROTOCOL"] != "1":
         raise ValueError("Incomplete or unsupported downloaded-artifact protocol")
-    profile, selected, deferred = scope if scope is not None else backend_scope()
-    if profile != "full" or deferred or set(selected) != set(CHECKS["mxc-jvm-tests"]["backends"]):
-        raise ValueError("Public readback requires the full JVM backend scope")
+    if require_backend_scope:
+        profile, selected, deferred = scope if scope is not None else backend_scope()
+        if profile != "full" or deferred or set(selected) != set(CHECKS["mxc-jvm-tests"]["backends"]):
+            raise ValueError("Public readback through the JVM matrix requires the full JVM backend scope")
     if (not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", values["VERSION"])
             or values["VERSION"] == "0.1.0" or not re.fullmatch(r"[0-9a-f]{64}", values["SHA256"])
             or not re.fullmatch(r"[0-9a-f]{40}", values["SOURCE"])):
@@ -86,7 +88,7 @@ def readback_context(scope=None):
     return values, repository, result, before
 
 
-def independent_candidate(directory):
+def independent_candidate(directory, *, attachments=False):
     """Resolve the real product POM in an initially empty, isolated Maven repository."""
     spec = importlib.util.spec_from_file_location("jvm_consumer_support", ROOT / "tests/consumer/java/support.py")
     consumer = importlib.util.module_from_spec(spec)
@@ -98,7 +100,7 @@ def independent_candidate(directory):
     application = workspace / "application"
     repository = workspace / "repository"
     consumer.materialize_project(ROOT / "tests/consumer/java", application, product.version)
-    consumer.install(product, application, repository)
+    consumer.install(product, application, repository, attachments=attachments)
     classpath = consumer.resolve(application, repository, product)
     installed = [Path(path) for path in classpath.split(os.pathsep) if Path(path).name == product.jar.name]
     if len(installed) != 1 or consumer.digest(installed[0]) != product.sha256:
@@ -162,7 +164,12 @@ def publish_receipt(path, value, *, exclusive=False):
             staged.replace(path)
 
 
-def main():
+def main(argv=()):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--readback", action="store_true",
+                        help="Validate the freshly downloaded Maven SDK with independent JVM consumers")
+    if parser.parse_args(argv).readback:
+        return public_readback()
     directory = ROOT / "target/jvm-integration"
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / "run.lock").open("a") as lock:
@@ -173,6 +180,37 @@ def main():
             raise ValueError("Public readback and local JVM evidence need separate paths")
         evidence.unlink(missing_ok=True)
         return verify(directory, evidence)
+
+
+def public_readback():
+    readback = readback_context(require_backend_scope=False)
+    if readback is None:
+        raise ValueError("Public readback requires the downloaded-artifact protocol")
+    parent = ROOT / "target/jvm-readback"
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="consumer-", dir=parent) as temporary:
+        workspace = Path(temporary)
+        installed, classpath, product = independent_candidate(workspace, attachments=True)
+        for named, label in ((False, "classpath"), (True, "JPMS")):
+            result = execute_case(label, installed_consumer, workspace, classpath, product, product.sha256, named=named)
+            if result:
+                return result
+        for path, digest in readback[3].items():
+            if hashlib.sha256(installed.with_name(path.name).read_bytes()).hexdigest() != digest:
+                raise AssertionError("Installed Maven artifact changed during public readback: " + path.name)
+    receipt, value = public_result(readback, product.sha256)
+    publish_receipt(receipt, value, exclusive=True)
+    return 0
+
+
+def public_result(readback, digest):
+    values, repository, receipt, before = readback
+    if before != {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in before}:
+        raise AssertionError("Downloaded artifacts changed during independent JVM verification")
+    return receipt, {"protocol": 1, "product": "mxc", "version": values["VERSION"],
+                     "source_commit": values["SOURCE"], "main_jar_sha256": digest,
+                     "repository": str(repository), "integration_verified": True,
+                     "executed_modes": ["classpath", "jpms"]}
 
 
 def verify(directory, evidence):
@@ -196,14 +234,9 @@ def verify(directory, evidence):
         "deferredBackends": deferred, "completeAcceptance": complete}
     public_receipt = None
     if readback:
-        values, repository, receipt, before = readback
-        if before != {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in before}:
-            raise AssertionError("Downloaded artifacts changed during independent JVM verification")
+        receipt, result = public_result(readback, digest)
         if complete:
-            public_receipt = {"protocol": 1, "product": "mxc", "version": values["VERSION"],
-                              "source_commit": values["SOURCE"], "main_jar_sha256": digest,
-                              "repository": str(repository), "integration_verified": True,
-                              "executed_modes": ["classpath", "jpms"]}
+            public_receipt = result
     publish_receipt(evidence, summary)
     if public_receipt is not None:
         try:
@@ -219,4 +252,4 @@ def verify(directory, evidence):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

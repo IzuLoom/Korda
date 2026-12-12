@@ -183,6 +183,33 @@ def compile_java(sources, classpath, destination, *, modular=False):
          "--module-path" if modular else "-classpath", classpath, "-d", destination, *sources])
 
 
+def kotlin_command(project, repository, classpath):
+    tools = project / "compiler-tools"
+    tools.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "tests/consumer/kotlin/compiler-tools.xml", tools / "pom.xml")
+    toolpath = tools / "classpath.txt"
+    maven(tools, repository, DEPENDENCY_GOAL, "-Dmdep.outputFile=" + str(toolpath), "-DincludeScope=runtime")
+    compiler = toolpath.read_text().strip()
+    standard = [part for part in compiler.split(os.pathsep) if Path(part).name.startswith("kotlin-stdlib-")]
+    if len(standard) != 1 or Path(standard[0]).name != "kotlin-stdlib-2.5.0.jar":
+        raise AssertionError("Pinned Kotlin 2.5.0 compiler standard library not resolved")
+    home = str(Path(java_tool("java")).parent.parent)
+    command = [java_tool("java"), "-cp", compiler, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+               "-jdk-home", home, "-jvm-target", "25", "-no-stdlib", "-no-reflect",
+               "-Xjspecify-annotations=strict", "-classpath", classpath + os.pathsep + standard[0]]
+    version = run([*command, "-version"], capture=True)
+    if "kotlinc-jvm 2.5.0" not in version:
+        raise AssertionError("Unexpected Kotlin compiler version: " + version)
+    return command, standard[0]
+
+
+def compile_kotlin(project, compiler):
+    classes = project / "target/classes"
+    sources = sorted((project / "src/main/kotlin").rglob("*.kt"))
+    run([*compiler, "-Werror", "-d", classes, *sources])
+    return classes
+
+
 def write_evidence(path, candidate, **values):
     path.write_text(json.dumps({"candidateVersion": candidate.version, "candidateSha256": candidate.sha256,
                                 "candidateJar": str(candidate.jar), **values}, indent=2) + "\n")

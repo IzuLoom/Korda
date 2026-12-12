@@ -409,6 +409,31 @@ REQUIRED_CHECKS = frozenset({
 })
 
 BOOTSTRAP_CHECKS = {"mxc-foundation", "mxc-ci"}
+INTEGRATION_BRANCHES = {"mxc", "main"}
+REHEARSAL_TARGETS = ("linux-x86_64", "macos-aarch64", "windows-x86_64")
+REHEARSAL_NAME = "Release rehearsal"
+RELEASE_CONTROLS = (
+    ".github/actions/mxc-release/",
+    ".github/workflows/build.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/release-tag.yml",
+    "eng/release/",
+    "eng/ci/check_release_pom.py",
+    "eng/ci/product_release.py",
+    "eng/ci/release_notes.py",
+    "eng/ci/release_tag.py",
+    "eng/ci/sync_product_choices.py",
+    "eng/ci/tests/test_product_release.py",
+    "eng/ci/tests/test_release*.py",
+    "scripts/ci/check_release_pom.py",
+    "scripts/ci/product_release.py",
+    "scripts/ci/release_notes.py",
+    "scripts/ci/release_tag.py",
+    "scripts/ci/set-release-version.sh",
+    "scripts/ci/sync_product_choices.py",
+    "scripts/ci/test_product_release.py",
+    "scripts/ci/test_release*.py",
+)
 # These remain explicit fail-closed commands. Their final evidence consumes the
 # integrated component results, so ordinary source PRs cannot preaccept them.
 POST_INTEGRATION_CHECKS = {"mxc-review", "mxc-release-acceptance"}
@@ -519,7 +544,7 @@ def product_jobs(lanes):
 def classify(changed, checks, rules):
     roots = set()
     for path in changed:
-        selected = {owner for pattern, owners in rules if matches(path, pattern) for owner in owners}
+        selected = path_owners(path, rules)
         if selected:
             roots.update(selected)
         elif not documentation(path):
@@ -535,6 +560,25 @@ def closure(roots, checks):
         if not added:
             return selected
         selected.update(added)
+
+
+def release_control(path):
+    return not documentation(path) and any(matches(path, pattern) for pattern in RELEASE_CONTROLS)
+
+
+def path_owners(path, rules):
+    owners = {owner for pattern, registered in rules if matches(path, pattern) for owner in registered}
+    if release_control(path):
+        return {"mxc-ci"} | (owners & POST_INTEGRATION_CHECKS)
+    return owners
+
+
+def affected_checks(changed, checks, rules):
+    # Release controls do not drive the ordinary product fixture builders.
+    # Their own control tests and reusable rehearsal cover the changed path.
+    release = [path for path in changed if release_control(path)]
+    ordinary = [path for path in changed if not release_control(path)]
+    return closure(classify(ordinary, checks, rules), checks) | classify(release, checks, rules)
 
 
 def files_at(revision):
@@ -585,7 +629,7 @@ def integration_deferred(selected, roots, changed, before_files, head_files, pre
     old_inputs = component_inputs(before_files, previous, previous_rules)
     new_inputs = component_inputs(head_files, current, current_rules)
     present = BOOTSTRAP_CHECKS | {name for name in current if old_inputs.get(name) or new_inputs.get(name)}
-    unknown = any(not documentation(path) and not any(matches(path, pattern)
+    unknown = any(not documentation(path) and not release_control(path) and not any(matches(path, pattern)
                   for pattern, _ in previous_rules + current_rules) for path in changed)
     deferred = {}
     evidence = {name: {"before_inputs": old_inputs.get(name, []), "head_inputs": new_inputs.get(name, []),
@@ -635,7 +679,7 @@ def languages_for(head_files, selected, *, metadata_only=False):
     return sorted(languages)
 
 
-def jobs_for(event, lanes, languages):
+def jobs_for(event, lanes, languages, *, release_rehearsal=False):
     required = ["Plan module checks", "security / Secret scan"]
     skips = []
     if event == "pull_request":
@@ -650,5 +694,16 @@ def jobs_for(event, lanes, languages):
         required.extend(f"security / CodeQL ({language})" for language in languages)
     else:
         skips.append("security / CodeQL (${{ matrix.language }})")
+    if release_rehearsal:
+        required.extend(f"{REHEARSAL_NAME} / {name}" for name in (
+            "Stamp release version",
+            *(f"Native ({target})" for target in REHEARSAL_TARGETS),
+            "Assemble Maven package",
+            *(f"Consume ({target})" for target in REHEARSAL_TARGETS),
+            "Verify release",
+        ))
+    else:
+        skips.append(REHEARSAL_NAME)
     return {"required": sorted(required), "allowed_skips": sorted(skips),
-            "groups": {"plan": "success", "checks": "success" if lanes else "skipped", "security": "success"}}
+            "groups": {"plan": "success", "checks": "success" if lanes else "skipped", "security": "success",
+                       "rehearsal": "success" if release_rehearsal else "skipped"}}

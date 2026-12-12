@@ -69,6 +69,21 @@ class ReleaseTagTests(unittest.TestCase):
         event = {"ref": ref.removeprefix("refs/heads/"), "inputs": {"product": product, "version": version}}
         return release_tag.check(ref, sha or self.commit, event, pin, kind="workflow_dispatch", prepare=prepare)
 
+    def test_source_selection_binds_the_approved_tag_and_triggering_history(self):
+        tip = self.new_commit()
+        self.git("push", "-q", "origin", "main")
+        result = self.forward(pin=self.oid)
+        source = dict(product="suite", version="0.1.0", commit=self.commit, tag_oid=self.oid, trigger=tip)
+        release_tag.check_source(result, **source)
+        for field, value in (("commit", tip), ("tag_oid", ""), ("tag_oid", tip), ("version", "1.0.1"),
+                             ("product", "other"), ("trigger", self.commit)):
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                release_tag.check_source(result, **{**source, field: value})
+        self.git("switch", "--quiet", "--detach", self.commit)
+        future = {**result, "commit": tip}
+        with self.assertRaises(subprocess.CalledProcessError):
+            release_tag.check_source(future, **{**source, "commit": tip, "trigger": self.commit})
+
     def test_forwarded_push_uses_tagged_catalog_and_commit_even_after_main_changes(self):
         registry = json.loads(Path("products.json").read_text())
         registry["successor"] = registry.pop("suite")

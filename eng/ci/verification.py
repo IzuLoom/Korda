@@ -62,7 +62,10 @@ def expected_jobs(event, needs):
         raise ValueError("Invalid retired CodeQL configuration plan")
     if retirements and languages != ["actions", "python"]:
         raise ValueError("Retired Java configuration requires successful active Actions and Python analyses")
-    declared = jobs_for(event, lanes, languages)
+    rehearsal = plan["release_rehearsal"]
+    if type(rehearsal) is not bool:
+        raise ValueError("Invalid release rehearsal selection")
+    declared = jobs_for(event, lanes, languages, release_rehearsal=rehearsal)
     if plan["job_plan"] != declared:
         raise ValueError("The declared jobs differ from the canonical lane plan")
     if set(needs) != set(declared["groups"]):

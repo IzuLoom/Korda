@@ -9,7 +9,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from registry import CHECKS, MACHINES, RETIRED_JAVA_CONFIGURATION, jobs_for, lanes_for, product_jobs
+from registry import CHECKS, MACHINES, REHEARSAL_NAME, RETIRED_JAVA_CONFIGURATION, jobs_for, lanes_for, product_jobs
 from verification import GATE, Pending, expected_jobs, latest_jobs, verify_codeql, verify_jobs
 
 SCOPE = {"head": "a" * 40, "repository": "IzuLoom/Korda"}
@@ -20,13 +20,14 @@ def job(name, conclusion="success", *, attempt=1, status="completed"):
     return {"name": name, "run_attempt": attempt, "conclusion": conclusion, "status": status}
 
 
-def needs(checks=(), *, event="pull_request", languages=None):
+def needs(checks=(), *, event="pull_request", languages=None, release_rehearsal=False):
     languages = list(languages if languages is not None else (["actions", "python"] if checks else []))
     lanes = lanes_for(checks)
     plan = {"schema_version": 1, "event": event, "affected_checks": list(checks), "deferred": {},
             "lanes": lanes, "product_jobs": product_jobs(lanes), "codeql_languages": languages, "codeql_retirements": [],
+            "release_rehearsal": release_rehearsal,
             "machine_requirements": {lane["machine"]: MACHINES[lane["machine"]] for lane in lanes},
-            "job_plan": jobs_for(event, lanes, languages)}
+            "job_plan": jobs_for(event, lanes, languages, release_rehearsal=release_rehearsal)}
     groups = {name: {"result": result} for name, result in plan["job_plan"]["groups"].items()}
     groups["plan"]["outputs"] = {"plan": json.dumps(plan)}
     return groups
@@ -43,9 +44,32 @@ class VerificationTests(unittest.TestCase):
     def test_readme_only_pr(self):
         required, skips, codeql = expected_jobs("pull_request", needs())
         self.assertEqual(required, {"Plan module checks", "security / Secret scan", "security / Dependency review"})
+        self.assertIn(REHEARSAL_NAME, skips)
         self.assertFalse(codeql)
         jobs = [job(name) for name in required] + [job(name, "skipped") for name in skips]
         verify_jobs(jobs + [job(GATE, None, status="in_progress")], required, skips, GATE)
+
+    def test_rehearsal_requires_each_reusable_job_for_the_merge_queue(self):
+        groups = needs(["mxc-ci"], event="merge_group", release_rehearsal=True)
+        required, skips, _ = expected_jobs("merge_group", groups)
+        stages = {REHEARSAL_NAME + " / " + name for name in (
+            "Stamp release version", "Assemble Maven package", "Verify release",
+            "Native (linux-x86_64)", "Native (macos-aarch64)", "Native (windows-x86_64)",
+            "Consume (linux-x86_64)", "Consume (macos-aarch64)", "Consume (windows-x86_64)",
+        )}
+        self.assertEqual(stages, {name for name in required if name.startswith(REHEARSAL_NAME)})
+        self.assertNotIn(REHEARSAL_NAME, skips)
+        verify_jobs([job(name) for name in required], required, skips, GATE)
+        for name in stages:
+            with self.subTest(name=name):
+                others = [job(value) for value in required - {name}]
+                with self.assertRaises(Pending):
+                    verify_jobs(others, required, skips, GATE)
+                with self.assertRaises(ValueError):
+                    verify_jobs(others + [job(name, "skipped")], required, skips, GATE)
+        groups["rehearsal"]["result"] = "skipped"
+        with self.assertRaisesRegex(ValueError, "rehearsal: expected success"):
+            expected_jobs("merge_group", groups)
 
     def test_each_planned_matrix_member_must_finish(self):
         required, skips, codeql = expected_jobs("pull_request", needs(["mxc-foundation", "mxc-ci"]))
