@@ -37,6 +37,16 @@ final class PlatformNative implements AutoCloseable {
     static final int UNAVAILABLE = 4;
     static final byte[] EMPTY = new byte[0];
     static final Linker LINKER = Linker.nativeLinker();
+    private static final int INTERRUPTED = 4;
+    private static final int INPUT_OUTPUT_ERROR = 5;
+    private static final short POLLIN = 1;
+    private static final short POLLOUT = 4;
+    private static final short POLLERR = 8;
+    private static final short POLLHUP = 16;
+    private static final short POLLNVAL = 32;
+    private static final boolean DARWIN = System.getProperty("os.name").startsWith("Mac");
+    private static final int WOULD_BLOCK = DARWIN ? 35 : 11;
+    private static final int O_NONBLOCK = DARWIN ? 4 : 2048;
     final Arena arena = Arena.ofConfined();
     private final Arena systemArena = Arena.ofShared();
     private final boolean windows;
@@ -45,6 +55,8 @@ final class PlatformNative implements AutoCloseable {
     private final Map<String, MethodHandle> handles = new HashMap<>();
     private final MethodHandle read;
     private final MethodHandle write;
+    private final MethodHandle poll;
+    private final MethodHandle fcntl;
     private final MemoryLayout readState;
     private final VarHandle operatingSystemError;
 
@@ -68,6 +80,12 @@ final class PlatformNative implements AutoCloseable {
                 : LINKER.downcallHandle(system.findOrThrow("write"),
                         FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG),
                         Linker.Option.captureCallState(errorName));
+        poll = windows ? null : LINKER.downcallHandle(system.findOrThrow("poll"),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, DARWIN ? JAVA_INT : JAVA_LONG, JAVA_INT),
+                Linker.Option.captureCallState(errorName));
+        fcntl = windows ? null : LINKER.downcallHandle(system.findOrThrow("fcntl"),
+                FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT),
+                Linker.Option.captureCallState(errorName), Linker.Option.firstVariadicArg(2));
     }
 
     /** Releases the independent native library lookup after every sandbox and pipe has closed. */
@@ -225,20 +243,23 @@ final class PlatformNative implements AutoCloseable {
                 for (long offset = 0; offset < 24; offset += 8) {
                     require(duplicate.get(JAVA_LONG, offset) == 0, "Failed Windows transfer did not clear output slots");
                 }
+            } else {
+                configurePosixPipes(pipe);
             }
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
             var stdout = new ByteArrayOutputStream();
             if (pty) {
                 byte[] initial = "24 80\r\n".getBytes(StandardCharsets.US_ASCII);
-                readInitial(pipe[1], initial);
+                readInitial(pipe[1], initial, deadline);
                 stdout.writeBytes(initial);
                 requireSuccess(status("mxc_sandbox_pty_resize", new MemoryLayout[] {ADDRESS, JAVA_SHORT, JAVA_SHORT},
                         handle, (short) 37, (short) 92), "mxc_sandbox_pty_resize");
             }
             long output = pipe[1];
             long error = pipe[2];
-            var reader = start(() -> drain(output, pty));
-            var errors = start(() -> drain(error, false));
-            writeAll(pipe[0], input);
+            var reader = start(() -> drain(output, pty, deadline));
+            var errors = start(() -> drain(error, false, deadline));
+            writeAll(pipe[0], input, deadline);
             closePipe(pipe[0]);
             pipe[0] = absent();
             if (pty) stdout.writeBytes(reader.get(45, TimeUnit.SECONDS));
@@ -272,15 +293,41 @@ final class PlatformNative implements AutoCloseable {
         return task;
     }
 
-    /** Reads the initial PTY size before resize, keeping subsequent bytes in the pipe. */
-    private void readInitial(long pipe, byte[] expected) throws Throwable {
+    /** Makes transferred POSIX endpoints nonblocking and uses Darwin's per-descriptor SIGPIPE suppression. */
+    private void configurePosixPipes(long[] pipes) throws Throwable {
+        try (var work = Arena.ofConfined()) {
+            var captured = work.allocate(readState);
+            for (long pipe : pipes) {
+                if (pipe == absent()) continue;
+                int fd = Math.toIntExact(pipe);
+                int flags = changeFlags(captured, fd, 3, 0);
+                changeFlags(captured, fd, 4, flags | O_NONBLOCK);
+            }
+            if (DARWIN) changeFlags(captured, Math.toIntExact(pipes[0]), 73, 1);
+        }
+    }
+
+    /** Gets or sets descriptor flags using the native variadic fcntl signature. */
+    private int changeFlags(MemorySegment captured, int fd, int operation, int flags) throws Throwable {
+        int result = (int) fcntl.invokeExact(captured, fd, operation, flags);
+        if (result < 0) {
+            throw new IllegalStateException("POSIX fcntl " + operation + " failed with errno " + operatingSystemError.get(captured, 0L));
+        }
+        return result;
+    }
+
+    /** Reads the initial PTY size before resize, keeping later bytes in the pipe. */
+    private void readInitial(long pipe, byte[] expected, long deadline) throws Throwable {
         try (var work = Arena.ofConfined()) {
             var buffer = work.allocate(expected.length);
+            var count = work.allocate(JAVA_INT);
+            var captured = work.allocate(readState);
+            var readiness = work.allocate(8, 4);
             int offset = 0;
             while (offset < expected.length) {
-                int count = read(pipe, buffer.asSlice(offset), work.allocate(JAVA_INT), work.allocate(readState), true);
-                require(count > 0, "Native PTY ended before the initial terminal dimensions");
-                offset += count;
+                int received = read(pipe, buffer.asSlice(offset), count, captured, readiness, true, deadline);
+                require(received > 0, "Native PTY ended before the initial terminal dimensions");
+                offset += received;
             }
             require(Arrays.equals(buffer.toArray(java.lang.foreign.ValueLayout.JAVA_BYTE), expected),
                     "Native PTY did not start at 24 rows and 80 columns");
@@ -288,13 +335,14 @@ final class PlatformNative implements AutoCloseable {
     }
 
     /** Drains a pipe in a private arena, leaving ownership with the controlling thread. */
-    private byte[] drain(long pipe, boolean pty) throws Exception {
+    private byte[] drain(long pipe, boolean pty, long deadline) throws Exception {
         if (pipe == absent()) return EMPTY;
         try (var work = Arena.ofConfined(); var output = new ByteArrayOutputStream()) {
             var buffer = work.allocate(8192);
             var count = work.allocate(JAVA_INT);
             var captured = work.allocate(readState);
-            for (int size; (size = read(pipe, buffer, count, captured, pty)) > 0;) {
+            var readiness = work.allocate(8, 4);
+            for (int size; (size = read(pipe, buffer, count, captured, readiness, pty, deadline)) > 0;) {
                 output.writeBytes(buffer.asSlice(0, size).toArray(java.lang.foreign.ValueLayout.JAVA_BYTE));
             }
             return output.toByteArray();
@@ -304,7 +352,8 @@ final class PlatformNative implements AutoCloseable {
     }
 
     /** Reads from a Win32 HANDLE or a POSIX descriptor up to EOF. */
-    private int read(long pipe, MemorySegment buffer, MemorySegment count, MemorySegment captured, boolean pty) throws Throwable {
+    private int read(long pipe, MemorySegment buffer, MemorySegment count, MemorySegment captured,
+                     MemorySegment readiness, boolean pty, long deadline) throws Throwable {
         if (windows) {
             int ok = (int) read.invokeExact(captured, MemorySegment.ofAddress(pipe), buffer,
                     (int) buffer.byteSize(), count, NULL);
@@ -313,22 +362,29 @@ final class PlatformNative implements AutoCloseable {
             require(code == 109, "ReadFile failed with Win32 error " + code);
             return 0;
         }
+        int fd = Math.toIntExact(pipe);
         while (true) {
-            int result = (int) (long) read.invokeExact(captured, Math.toIntExact(pipe), buffer, buffer.byteSize());
+            requirePipeTime(deadline);
+            int result = (int) (long) read.invokeExact(captured, fd, buffer, buffer.byteSize());
             if (result >= 0) return result;
             int code = (int) operatingSystemError.get(captured, 0L);
-            if (pty && code == 5) return 0;
-            if (code != 4) throw new IllegalStateException("POSIX read failed with errno " + code);
+            if (pty && code == INPUT_OUTPUT_ERROR) return 0;
+            if (code == INTERRUPTED) continue;
+            if (code != WOULD_BLOCK) throw new IllegalStateException("POSIX read failed with errno " + code);
+            int events = awaitReady(captured, readiness, fd, POLLIN, deadline);
+            if ((events & POLLIN) == 0 && (events & POLLHUP) != 0) return 0;
+            if ((events & POLLIN) == 0 && (events & POLLERR) != 0) throw new IllegalStateException("POSIX reader endpoint failed");
         }
     }
 
     /** Writes the complete input before the caller closes its owned pipe. */
-    private void writeAll(long pipe, byte[] input) throws Throwable {
+    private void writeAll(long pipe, byte[] input, long deadline) throws Throwable {
         if (input.length == 0) return;
         try (var work = Arena.ofConfined()) {
             var data = work.allocateFrom(java.lang.foreign.ValueLayout.JAVA_BYTE, input);
             var count = work.allocate(JAVA_INT);
             var captured = work.allocate(readState);
+            var readiness = work.allocate(8, 4);
             while (data.byteSize() > 0) {
                 int size;
                 if (windows) {
@@ -336,16 +392,54 @@ final class PlatformNative implements AutoCloseable {
                     require(ok != 0, "WriteFile could not write the native workload input");
                     size = count.get(JAVA_INT, 0);
                 } else {
-                    size = (int) (long) write.invokeExact(captured, Math.toIntExact(pipe), data, data.byteSize());
+                    requirePipeTime(deadline);
+                    int fd = Math.toIntExact(pipe);
+                    size = (int) (long) write.invokeExact(captured, fd, data, data.byteSize());
                     if (size < 0) {
                         int code = (int) operatingSystemError.get(captured, 0L);
-                        if (code == 4) continue;
+                        if (code == INTERRUPTED) continue;
+                        if (code == WOULD_BLOCK) {
+                            int events = awaitReady(captured, readiness, fd, POLLOUT, deadline);
+                            require((events & (POLLERR | POLLHUP)) == 0, "POSIX input closed before all fixture bytes were sent");
+                            continue;
+                        }
                         throw new IllegalStateException("POSIX write failed with errno " + code);
                     }
                 }
                 require(size > 0 && size <= data.byteSize(), "The native pipe made no write progress");
                 data = data.asSlice(size);
             }
+        }
+    }
+
+    /** Returns the remaining fixture I/O budget, preventing indefinite interruption or backpressure retries. */
+    private static long requirePipeTime(long deadline) {
+        long left = deadline - System.nanoTime();
+        require(left > 0, "POSIX fixture I/O exceeded its deadline");
+        return left;
+    }
+
+    /** Waits for data, room or a terminal event on exactly one transferred POSIX descriptor. */
+    private int awaitReady(MemorySegment captured, MemorySegment descriptor, int fd, short events, long deadline)
+            throws Throwable {
+        descriptor.set(JAVA_INT, 0, fd);
+        descriptor.set(JAVA_SHORT, 4, events);
+        while (true) {
+            descriptor.set(JAVA_SHORT, 6, (short) 0);
+            int timeout = (int) Math.max(1, TimeUnit.NANOSECONDS.toMillis(requirePipeTime(deadline)));
+            int count = DARWIN
+                    ? (int) poll.invokeExact(captured, descriptor, 1, timeout)
+                    : (int) poll.invokeExact(captured, descriptor, 1L, timeout);
+            if (count < 0) {
+                int code = (int) operatingSystemError.get(captured, 0L);
+                if (code == INTERRUPTED) continue;
+                throw new IllegalStateException("POSIX poll failed with errno " + code);
+            }
+            if (count == 0) continue;
+            int result = Short.toUnsignedInt(descriptor.get(JAVA_SHORT, 6));
+            require((result & POLLNVAL) == 0, "POSIX poll observed an invalid transferred descriptor");
+            require((result & (events | POLLERR | POLLHUP)) != 0, "POSIX poll returned no applicable event: " + result);
+            return result;
         }
     }
 

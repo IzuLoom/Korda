@@ -160,7 +160,9 @@ internal object LinuxHost {
                     System.err.println("LXC host probe timed out. The full selected test will execute: ${failure.message}")
                 }
             }
-            return block(LinuxBackends(requested.filterNot(deferred::containsKey), deferred, env.toMap(), hosted))
+            val active = requested.filterNot(deferred::containsKey)
+            println("Linux backend selection: githubHosted=$hosted uid=$uid active=$active deferred=$deferred")
+            return block(LinuxBackends(active, deferred, env.toMap(), hosted))
         }
     }
 

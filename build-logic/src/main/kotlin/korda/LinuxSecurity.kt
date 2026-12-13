@@ -2,7 +2,9 @@ package korda
 
 import groovy.json.JsonOutput
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
@@ -97,20 +99,33 @@ private fun securityProbe(
     return lines
 }
 
-/** Check the validated external runtime and reject group-writable copies. */
+/** Check an owned external copy under trusted home ancestors, then reject it when made writable by others. */
 private fun externalControls(launcher: List<String>, env: Map<String, String>, work: Path) {
     val cache = Path.of(env.getValue("XDG_CACHE_HOME")).resolve("izuloom/korda-mxc/v1")
     val library = Files.walk(cache).use { candidates ->
         candidates.filter { it.fileName.toString() == "libmxc_ffi.so" }.toList().single()
     }
-    val external = library.parent.parent
-    securityProbe(launcher, listOf("external", external.toString()), env, work, "EXTERNAL_VERIFIED external")
-    val permissions = Files.getPosixFilePermissions(external)
+    val extracted = library.parent.parent
+    val home = Path.of(System.getProperty("user.home")).toRealPath()
+    val scratch = Files.createTempDirectory(home, ".korda-security-")
     try {
-        Files.setPosixFilePermissions(external, PosixFilePermissions.fromString("rwx-w--w-"))
-        securityProbe(launcher, listOf("external-writable", external.toString()), env, work, "EXTERNAL_VERIFIED external-writable")
+        val external = scratch.resolve("runtime")
+        // The cache may live under a sticky directory allowed only for embedded extraction.
+        Files.walk(extracted).use { paths ->
+            paths.forEach { path ->
+                Files.copy(path, external.resolve(extracted.relativize(path)), COPY_ATTRIBUTES, NOFOLLOW_LINKS)
+            }
+        }
+        securityProbe(launcher, listOf("external", external.toString()), env, work, "EXTERNAL_VERIFIED external")
+        val permissions = Files.getPosixFilePermissions(external)
+        try {
+            Files.setPosixFilePermissions(external, PosixFilePermissions.fromString("rwx-w--w-"))
+            securityProbe(launcher, listOf("external-writable", external.toString()), env, work, "EXTERNAL_VERIFIED external-writable")
+        } finally {
+            Files.setPosixFilePermissions(external, permissions)
+        }
     } finally {
-        Files.setPosixFilePermissions(external, permissions)
+        linuxDeleteScratch(scratch)
     }
 }
 

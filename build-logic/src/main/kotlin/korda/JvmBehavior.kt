@@ -276,7 +276,6 @@ internal class JvmHarness(
             "MXC_TEST_ALLOCATION_FIXTURE" to fixtures.resolve("allocation_fixture.so").toString(),
             "MXC_TEST_IO_FIXTURE" to fixtures.resolve("pipe_fixture.so").toString(),
             "MXC_TEST_CONSENT_FIXTURE" to fixtures.resolve("consent_fixture.so").toString(),
-            "MXC_TEST_BEHAVIOR_WORKLOAD" to fixtures.resolve("workload").toString(),
             "XDG_CACHE_HOME" to directory.resolve("cache").toString(),
         )
         val backendCases = setOf("container", "process", "streams", "async", "pty", "policy", "dev")
@@ -292,7 +291,7 @@ internal class JvmHarness(
             val blocked = mutableListOf<String>()
             val passed = mutableListOf<String>()
             val knownDeferred = excluded + backends?.deferred.orEmpty()
-            val baseEnvironment = env + backends?.env.orEmpty()
+            val baseEnvironment = backends?.env.orEmpty() + env
             if (suites.any { it.startsWith("io-") || it == "streams" }) {
                 print(run(listOf(fixtures.resolve("posix-probe").toString())).stdout)
             }
@@ -344,7 +343,15 @@ internal class JvmHarness(
                 }
                 for (profile in profiles) {
                     val profileEnv = baseEnvironment + ("MXC_TEST_BACKEND" to profile) + ("MXC_TEST_PTY_BURST_BYTES" to burst)
-                    val result = run(command, profileEnv, 600, directory, null)
+                    // The mapped LXC user cannot traverse a private checkout. Stage the same
+                    // read-only tool and private writable directory used by the C parity checks.
+                    val result = LinuxHost.withFixture(profile, fixtures.resolve("workload"), profileEnv) { fixture ->
+                        val childEnv = profileEnv + mapOf(
+                            "MXC_TEST_BEHAVIOR_WORKLOAD" to fixture.workload.toString(),
+                            "MXC_TEST_BEHAVIOR_SANDBOX" to fixture.sandbox.toString(),
+                        )
+                        run(command, childEnv, 600, directory, null)
+                    }
                     print(result.stdout)
                     when (result.exit) {
                         0 -> passed += "$suite/$profile"

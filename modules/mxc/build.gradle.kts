@@ -25,7 +25,7 @@ dependencies {
     api(libs.jspecify)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
-    testRuntimeOnly(libs.junit.launcher)
+    testImplementation(libs.junit.launcher)
 }
 
 val generatedSources = listOf("ffi", "schema", "runtime").map { layout.buildDirectory.dir("generated/sources/$it") }

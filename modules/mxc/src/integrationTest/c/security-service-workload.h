@@ -56,8 +56,14 @@ static int fixture_proxy(const char *uri) {
     if (!port || port <= proxy + 7 || port - (proxy + 7) >= INET_ADDRSTRLEN) return 42;
     char host[INET_ADDRSTRLEN] = {0};
     memcpy(host, proxy + 7, (size_t) (port - (proxy + 7)));
+    /* The SDK can normalize an empty HTTP path to "/". Only the port belongs in the address. */
+    const char *digits = port + 1;
+    size_t length = strspn(digits, "0123456789");
+    if (!length || length > 5 || (digits[length] && strcmp(digits + length, "/"))) return 42;
+    char number[6] = {0};
+    memcpy(number, digits, length);
     struct sockaddr_in address = {0};
-    if (!fixture_address(&address, host, port + 1)) return 42;
+    if (!fixture_address(&address, host, number)) return 42;
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) return 1;
     int status = 9, socket_error = 0;

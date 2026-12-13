@@ -27,6 +27,7 @@ fun Project.configureLinuxTests() {
     val launcher = tools.launcherFor(toolchain)
     val compiler = tools.compilerFor(toolchain)
     val runtime = configurations.named("runtimeClasspath")
+    val testCompile = configurations.named("testCompileClasspath")
     val testRuntime = configurations.named("testRuntimeClasspath")
     val module = layout.projectDirectory.asFile.toPath()
     val header = layout.buildDirectory.dir("generated/abi")
@@ -52,7 +53,8 @@ fun Project.configureLinuxTests() {
         doLast {
             linuxEvidence(output.get().asFile.toPath().resolve("test")) { work, receipt ->
                 LinuxHost.withBackends(work, LinuxHost.requested(backends.orNull, linuxProfiles)) { scope ->
-                    linuxParity(candidate.get(), testRuntime.get().files.map { it.toPath() }, header.get().asFile.toPath(),
+                    linuxParity(candidate.get(), testCompile.get().files.map { it.toPath() },
+                        testRuntime.get().files.map { it.toPath() }, header.get().asFile.toPath(),
                         work, scope, receipt)
                 }
             }

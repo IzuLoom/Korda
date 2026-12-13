@@ -85,7 +85,8 @@ private fun replayCorpus(
 
 /** Preserve the original JVM and image corpus on each selected backend, plus lifecycle-only controls. */
 internal fun linuxParity(
-    inputs: LinuxTestInputs, testClasspath: List<Path>, header: Path, work: Path, backends: LinuxBackends, receipt: Path,
+    inputs: LinuxTestInputs, testCompile: List<Path>, testRuntime: List<Path>, header: Path, work: Path,
+    backends: LinuxBackends, receipt: Path,
 ) {
     val original = linuxSha256(inputs.jar)
     val shared = inputs.module.resolve("src/nativeTest")
@@ -95,7 +96,7 @@ internal fun linuxParity(
     inputs.compile(sources, emptyList(), classes, env)
     val junit = work.resolve("junit")
     inputs.compile(listOf("ParityTest.java", "ParityLauncher.java").map { inputs.module.resolve("src/integrationTest/java/$it") },
-        testClasspath + classes, junit, env)
+        testCompile + listOf(classes), junit, env)
     val aot = inputs.image("acceptance.parity.ParityMain", classes, work.resolve("image"), env)
     val workload = work.resolve("workload")
     LinuxHost.run(listOf(env["CC"] ?: "cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
@@ -118,7 +119,7 @@ internal fun linuxParity(
             LinuxHost.withFixture(profile, workload, env) { fixture ->
                 val java = listOf(inputs.java.toString(), "--enable-native-access=ALL-UNNAMED", "-ea",
                     "-Dmxc.parity.output=$output", "-Dmxc.parity.workload=${fixture.workload}", "-Dmxc.parity.backend=$profile",
-                    "-Dmxc.parity.runtime=linux-x86_64", "-cp", inputs.classpath(classes, extra = testClasspath + junit),
+                    "-Dmxc.parity.runtime=linux-x86_64", "-cp", inputs.classpath(classes, extra = testRuntime + listOf(junit)),
                     "acceptance.linux.ParityLauncher")
                 val command = if (mode == "jvm") java else listOf(aot.toString(), output.toString(), fixture.workload.toString(),
                     profile, "linux-x86_64")
