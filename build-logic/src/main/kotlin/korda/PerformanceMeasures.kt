@@ -2,8 +2,13 @@ package korda
 
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
+import java.io.IOException
+import java.io.UncheckedIOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
@@ -69,6 +74,24 @@ internal data class PerformanceResult(
     }
 }
 
+/** Ends sampling on procfs ENOENT or ESRCH, preserving permission errors and unrelated I/O failures. */
+internal fun <T : Any> readProcSample(read: () -> T): T? {
+    try {
+        return read()
+    } catch (failure: Exception) {
+        // Files.list wraps iteration errors. Opening a vanished PID reports a path and
+        // reason, while reading an already open status file can throw a plain IOException.
+        val error = when (failure) {
+            is UncheckedIOException -> failure.cause ?: throw failure
+            is IOException -> failure
+            else -> throw failure
+        }
+        val reason = if (error is FileSystemException) error.reason else error.message
+        if (error is NoSuchFileException || reason == "No such process") return null
+        throw error
+    }
+}
+
 /** Monitors a Linux launcher independently of metrics emitted by the benchmark. */
 internal class PerformanceMonitor(private val directory: Path) {
     /** Runs a launcher with concurrent output draining, sampling, and a verified-wave watchdog. */
@@ -114,11 +137,7 @@ internal class PerformanceMonitor(private val directory: Path) {
             val sampler = threads.submit {
                 if (!sample) return@submit
                 while (child.isAlive) {
-                    val counters = try {
-                        (proc / "status").readLines()
-                    } catch (_: java.nio.file.NoSuchFileException) {
-                        break
-                    }
+                    val counters = readProcSample { (proc / "status").readLines() } ?: break
                     for (line in counters) {
                         val key = when {
                             line.startsWith("VmRSS:") || line.startsWith("VmHWM:") -> "peakRssBytes"
@@ -132,13 +151,10 @@ internal class PerformanceMonitor(private val directory: Path) {
                         stats["maxDecoderThreads"] = maxOf(stats.getValue("maxDecoderThreads"), decoderThreads(child))
                     stats["samples"] = stats.getValue("samples") + 1
                     try {
-                        Files.list(proc / "fd").use { files ->
-                            stats["peakFds"] = maxOf(stats.getValue("peakFds"), files.count())
-                        }
+                        val count = readProcSample { Files.list(proc / "fd").use { it.count() } } ?: break
+                        stats["peakFds"] = maxOf(stats.getValue("peakFds"), count)
                         stats["fdSamples"] = stats.getValue("fdSamples") + 1
-                    } catch (_: java.nio.file.NoSuchFileException) {
-                        break
-                    } catch (_: java.nio.file.AccessDeniedException) {
+                    } catch (_: AccessDeniedException) {
                         stats["fdSamplesDenied"] = stats.getValue("fdSamplesDenied") + 1
                     }
                     Thread.sleep(10)

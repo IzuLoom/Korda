@@ -118,10 +118,12 @@ private fun comparePerformanceControls(scratch: Path) {
 private fun runWatchdogControls(scratch: Path) {
     val monitor = PerformanceMonitor(scratch)
     /** Exercises the watchdog with a shell fixture and an expected number of progress records. */
-    fun run(script: String, n: Int, seconds: Long = 1) =
-        monitor.run(listOf("/bin/sh", "-c", script), emptyMap(), seconds, n, sample = false)
-    val complete = run("printf 'VERIFIED_WARMUP\\n'; for i in 1 2 3 4 5; do sleep 0.3; printf 'SAMPLE {}\\n'; done", 6)
+    fun run(script: String, n: Int, sample: Boolean = false) =
+        monitor.run(listOf("/bin/sh", "-c", script), emptyMap(), 1, n, sample = sample)
+    val complete = run("printf 'VERIFIED_WARMUP\\n'; for i in 1 2 3 4 5; do sleep 0.3; printf 'SAMPLE {}\\n'; done", 6,
+        sample = true)
     check(complete.code == 0 && complete.stdout.lineSequence().count { it == "SAMPLE {}" } == 5)
+    check(complete.counters.getValue("fdSamples") != 0L)
     requireControlFailure("0/1 waves") { run("while :; do echo working; printf 'SAMPLE {}\\n' >&2; sleep 0.05; done", 1) }
     requireControlFailure("1/1 waves") { run("printf 'SAMPLE {}\\n'; sleep 10", 1) }
     requireControlFailure("0/1 benchmark waves") { run("echo 'no measured wave'", 1) }
