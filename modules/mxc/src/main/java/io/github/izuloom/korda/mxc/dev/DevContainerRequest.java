@@ -7,29 +7,20 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Typed development one-shot authoring. Its exact serialized version is fixed to 1.1.0-alpha.
- * Validation: Non-null and immutable-value rules apply. Values own defensive immutable copies;
- * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and are
- * unmodifiable. No native resource is retained. Immutable values may be freely shared across
- * threads.
+ * Instances are immutable.
  *
  * @param common All typed Linux-common stable authoring fields, re-encoded under Dev rather than
- *     embedding version 1.0.0. Returns the immutable component without native access.
- * @param test Optional exact Dev test feature. Returns the immutable component without native
- *     access.
+ *     embedding version 1.0.0.
+ * @param test Optional exact Dev test feature.
  */
 public record DevContainerRequest(ContainerRequest common, Optional<TestFeature> test) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Creates a typed Dev request with the supplied common fields and test feature.
    *
    * @param common All typed Linux-common stable authoring fields, re-encoded under Dev rather than
    *     embedding version 1.0.0.
    * @param test Optional exact Dev test feature.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
    */
   public DevContainerRequest(ContainerRequest common, Optional<TestFeature> test) {
     Objects.requireNonNull(common, "common");
@@ -40,38 +31,25 @@ public record DevContainerRequest(ContainerRequest common, Optional<TestFeature>
   }
 
   /**
-   * All typed Linux-common stable authoring fields, re-encoded under Dev rather than embedding
-   * version 1.0.0. Returns the immutable component without native access. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return all typed Linux-common stable authoring fields, re-encoded under Dev rather than
+   * embedding version 1.0.0}
    */
   public ContainerRequest common() {
     return common;
   }
 
   /**
-   * Optional exact Dev test feature. Returns the immutable component without native access. Values
-   * own defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return optional exact Dev test feature}
    */
   public Optional<TestFeature> test() {
     return test;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof DevContainerRequest that
@@ -80,54 +58,40 @@ public record DevContainerRequest(ContainerRequest common, Optional<TestFeature>
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(common, test);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "DevContainerRequest[redacted]";
   }
 
   /**
-   * Creates a Dev request with omitted TestFeature. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Creates a Dev request with omitted TestFeature.
    *
    * @param common Stable-shaped common authoring value.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @return a Dev request with omitted TestFeature
+   * @throws NullPointerException if {@code common} is {@code null}
    */
   public static DevContainerRequest of(ContainerRequest common) {
     return new DevContainerRequest(common, Optional.empty());
   }
 
   /**
-   * Returns a new typed Dev request retaining all common fields. Values own defensive immutable
-   * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null
-   * members and are unmodifiable. No native resource is retained. Immutable values may be freely
-   * shared across threads.
+   * Returns a new typed Dev request retaining all common fields.
    *
    * @param test Explicit development feature.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
+   * @return a new Dev request with the specified test feature
+   * @throws NullPointerException if {@code test} is {@code null}
    */
   public DevContainerRequest withTest(TestFeature test) {
     return new DevContainerRequest(common, Optional.of(Objects.requireNonNull(test)));
@@ -135,11 +99,8 @@ public record DevContainerRequest(ContainerRequest common, Optional<TestFeature>
 
   /**
    * Returns 1.1.0-alpha; the JSON document itself still cannot grant experimental permission.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
    *
-   * @return the value described above
+   * @return 1.1.0-alpha
    */
   public String contractVersion() {
     return "1.1.0-alpha";
@@ -147,11 +108,8 @@ public record DevContainerRequest(ContainerRequest common, Optional<TestFeature>
 
   /**
    * Serializes complete common fields plus optional TestFeature under exact version 1.1.0-alpha.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
    *
-   * @return the observed result described above
+   * @return an exact request containing the serialized Dev document
    */
   public ExactRequest toExactRequest() {
     return ExactRequest.of(

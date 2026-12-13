@@ -6,34 +6,26 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Protocol and optional port/range selector. Validation: Each present port is 1..65535; endPort
- * requires port and must be &gt;= port. ICMP cannot carry port or endPort. Invalid combinations
- * throw IllegalArgumentException. Values own defensive immutable copies; byte-array inputs and
- * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
- * native resource is retained. Immutable values may be freely shared across threads.
+ * Protocol and optional port/range selector. Each present port is 1..65535; endPort requires port
+ * and must be &gt;= port. ICMP cannot carry port or endPort. Invalid combinations throw
+ * IllegalArgumentException. Instances are immutable.
  *
- * @param protocol Omission preserves the native protocol default. Returns the immutable component
- *     without native access.
- * @param port Optional inclusive start port in 1..65535. Returns the immutable component without
- *     native access.
+ * @param protocol Omission preserves the native protocol default.
+ * @param port Optional inclusive start port in 1..65535.
  * @param endPort Optional inclusive end port in 1..65535; requires port and cannot precede it.
- *     Returns the immutable component without native access.
  */
 public record NetworkPort(
     Optional<NetworkProtocol> protocol, Optional<Integer> port, Optional<Integer> endPort) {
   /**
-   * Creates an immutable value. Each present port is 1..65535; endPort requires port and must be
-   * &gt;= port. ICMP cannot carry port or endPort. Invalid combinations throw
-   * IllegalArgumentException. Values own defensive immutable copies; byte-array inputs and outputs
-   * are cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Each present port is 1..65535; endPort requires port and must be &gt;= port. ICMP cannot carry
+   * port or endPort. Invalid combinations throw IllegalArgumentException.
    *
    * @param protocol Omission preserves the native protocol default.
    * @param port Optional inclusive start port in 1..65535.
    * @param endPort Optional inclusive end port in 1..65535; requires port and cannot precede it.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws IllegalArgumentException if a port is outside 1 to 65535, the range is invalid or ICMP
+   *     is combined with a port
    */
   public NetworkPort(
       Optional<NetworkProtocol> protocol, Optional<Integer> port, Optional<Integer> endPort) {
@@ -52,50 +44,35 @@ public record NetworkPort(
   }
 
   /**
-   * Omission preserves the native protocol default. Returns the immutable component without native
-   * access. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * Omission preserves the native protocol default.
    *
-   * @return the observed result described above
+   * @return the selected protocol, or an empty optional for the backend default
    */
   public Optional<NetworkProtocol> protocol() {
     return protocol;
   }
 
   /**
-   * Optional inclusive start port in 1..65535. Returns the immutable component without native
-   * access. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return optional inclusive start port in 1..65535}
    */
   public Optional<Integer> port() {
     return port;
   }
 
   /**
-   * Optional inclusive end port in 1..65535; requires port and cannot precede it. Returns the
-   * immutable component without native access. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Optional inclusive end port in 1..65535; requires port and cannot precede it.
    *
-   * @return the observed result described above
+   * @return optional inclusive end port in 1..65535
    */
   public Optional<Integer> endPort() {
     return endPort;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof NetworkPort that
@@ -105,24 +82,18 @@ public record NetworkPort(
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(protocol, port, endPort);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "NetworkPort[redacted]";

@@ -5,21 +5,14 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
- * All C ABI diagnostic fields; there is deliberately no fabricated Rust details field. Validation:
- * Non-null and immutable-value rules apply. Native diagnostic text is copied before release.
- * Exception values never retain pointers, arenas or borrowed native strings. A cleanup exception
- * may retain an observer-only cleanup stage. Stored SDK fields are immutable; inherited Throwable
- * mutation methods retain their JDK contracts.
+ * A detached snapshot of the fields returned by the native error ABI. Diagnostic text can contain
+ * sensitive request data. Inspect it before writing it to a log.
  *
- * @param status Exact nonzero C ABI status. Returns the immutable component without native access.
- * @param message Copied native message, preserving absent versus empty. Returns the immutable
- *     component without native access.
- * @param operation Copied native operation, preserving absent versus empty. Returns the immutable
- *     component without native access.
- * @param nativeCode Copied native status text, preserving absent versus empty. Returns the
- *     immutable component without native access.
- * @param remediation Copied native remediation, preserving absent versus empty. Returns the
- *     immutable component without native access.
+ * @param status Exact nonzero C ABI status.
+ * @param message Copied native message, preserving absent versus empty.
+ * @param operation Copied native operation, preserving absent versus empty.
+ * @param nativeCode Copied native status text, preserving absent versus empty.
+ * @param remediation Copied native remediation, preserving absent versus empty.
  */
 public record NativeErrorDetail(
     int status,
@@ -28,19 +21,14 @@ public record NativeErrorDetail(
     Optional<String> nativeCode,
     Optional<String> remediation) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Native diagnostic text is
-   * copied before release. Exception values never retain pointers, arenas or borrowed native
-   * strings. A cleanup exception may retain an observer-only cleanup stage. Stored SDK fields are
-   * immutable; inherited Throwable mutation methods retain their JDK contracts.
+   * Creates the value from its supplied components.
    *
    * @param status Exact nonzero C ABI status.
    * @param message Copied native message, preserving absent versus empty.
    * @param operation Copied native operation, preserving absent versus empty.
    * @param nativeCode Copied native status text, preserving absent versus empty.
    * @param remediation Copied native remediation, preserving absent versus empty.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
    */
   public NativeErrorDetail(
       int status,
@@ -61,78 +49,45 @@ public record NativeErrorDetail(
   }
 
   /**
-   * Exact nonzero C ABI status. Returns the immutable component without native access. Native
-   * diagnostic text is copied before release. Exception values never retain pointers, arenas or
-   * borrowed native strings. A cleanup exception may retain an observer-only cleanup stage. Stored
-   * SDK fields are immutable; inherited Throwable mutation methods retain their JDK contracts.
-   *
-   * @return the observed result described above
+   * {@return exact nonzero C ABI status}
    */
   public int status() {
     return status;
   }
 
   /**
-   * Copied native message, preserving absent versus empty. Returns the immutable component without
-   * native access. Native diagnostic text is copied before release. Exception values never retain
-   * pointers, arenas or borrowed native strings. A cleanup exception may retain an observer-only
-   * cleanup stage. Stored SDK fields are immutable; inherited Throwable mutation methods retain
-   * their JDK contracts.
-   *
-   * @return the observed result described above
+   * {@return copied native message, preserving absent versus empty}
    */
   public Optional<String> message() {
     return message;
   }
 
   /**
-   * Copied native operation, preserving absent versus empty. Returns the immutable component
-   * without native access. Native diagnostic text is copied before release. Exception values never
-   * retain pointers, arenas or borrowed native strings. A cleanup exception may retain an
-   * observer-only cleanup stage. Stored SDK fields are immutable; inherited Throwable mutation
-   * methods retain their JDK contracts.
-   *
-   * @return the observed result described above
+   * {@return copied native operation, preserving absent versus empty}
    */
   public Optional<String> operation() {
     return operation;
   }
 
   /**
-   * Copied native status text, preserving absent versus empty. Returns the immutable component
-   * without native access. Native diagnostic text is copied before release. Exception values never
-   * retain pointers, arenas or borrowed native strings. A cleanup exception may retain an
-   * observer-only cleanup stage. Stored SDK fields are immutable; inherited Throwable mutation
-   * methods retain their JDK contracts.
-   *
-   * @return the observed result described above
+   * {@return copied native status text, preserving absent versus empty}
    */
   public Optional<String> nativeCode() {
     return nativeCode;
   }
 
   /**
-   * Copied native remediation, preserving absent versus empty. Returns the immutable component
-   * without native access. Native diagnostic text is copied before release. Exception values never
-   * retain pointers, arenas or borrowed native strings. A cleanup exception may retain an
-   * observer-only cleanup stage. Stored SDK fields are immutable; inherited Throwable mutation
-   * methods retain their JDK contracts.
-   *
-   * @return the observed result described above
+   * {@return copied native remediation, preserving absent versus empty}
    */
   public Optional<String> remediation() {
     return remediation;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Native diagnostic text is copied before release. Exception values never retain pointers, arenas
-   * or borrowed native strings. A cleanup exception may retain an observer-only cleanup stage.
-   * Stored SDK fields are immutable; inherited Throwable mutation methods retain their JDK
-   * contracts.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof NativeErrorDetail that
@@ -144,26 +99,18 @@ public record NativeErrorDetail(
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Native diagnostic text is copied before release. Exception values never retain pointers, arenas
-   * or borrowed native strings. A cleanup exception may retain an observer-only cleanup stage.
-   * Stored SDK fields are immutable; inherited Throwable mutation methods retain their JDK
-   * contracts.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(status, message, operation, nativeCode, remediation);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Native diagnostic text is copied before release. Exception
-   * values never retain pointers, arenas or borrowed native strings. A cleanup exception may retain
-   * an observer-only cleanup stage. Stored SDK fields are immutable; inherited Throwable mutation
-   * methods retain their JDK contracts.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "NativeErrorDetail[redacted]";

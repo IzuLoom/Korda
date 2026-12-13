@@ -4,79 +4,113 @@ on:
   workflow_call:
     inputs:
       selected:
-        description: Explicit tasks from the title catalog
+        description: Gradle suites and matching hosts selected by the PR title
         required: true
         type: string
 
 permissions:
   contents: read
 
+cache-mode: none
+
 jobs:
-  foundation:
-    name: Foundation (${{ matrix.runner }})
-    if: fromJSON(inputs.selected).foundation
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix: &hosts
-        runner: [ubuntu-26.04, macos-15, windows-2025]
-    timeout-minutes: 20
+  linux:
+    name: Product (ubuntu-26.04)
+    if: fromJSON(inputs.selected).linux.tasks != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    env:
+      MXC_TASKS: >-
+        ${{ format('{0}{1}', fromJSON(inputs.selected).linux.tasks,
+            fromJSON(inputs.selected).performance && ' :mxc:stageMaven' || '') }}
+      MXC_NATIVE_IMAGE: ${{ fromJSON(inputs.selected).linux.nativeImage }}
+      MXC_LINUX_BACKENDS: ${{ fromJSON(inputs.selected).linux.linuxBackends }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.sha }}
           persist-credentials: false
-      - &python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        if: runner.os != 'Linux'
+      - &tools
+        uses: ./.github/actions/mxc-tools
         with:
-          python-version: '3.12'
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+          native-image: ${{ env.MXC_NATIVE_IMAGE }}
+          linux-backends: ${{ env.MXC_LINUX_BACKENDS }}
+      - &run
+        name: Run selected Gradle suites once
+        shell: pwsh
+        run: |
+          if ($env:MXC_TASKS -cnotmatch '^:mxc:[a-zA-Z]+( :mxc:[a-zA-Z]+)*$') {
+            throw 'The CI catalog must select Gradle tasks in the MXC module.'
+          }
+          $tasks = $env:MXC_TASKS.Split(' ')
+          $wrapper = if ($IsWindows) { './gradlew.bat' } else { './gradlew' }
+          & $wrapper --no-daemon @tasks
+          exit $LASTEXITCODE
+      - name: Collect the staged Maven repository and any Linux parity receipt
+        if: fromJSON(inputs.selected).performance
+        run: |
+          mkdir -p "$RUNNER_TEMP/mxc-performance-input"
+          cp -R modules/mxc/build/repository "$RUNNER_TEMP/mxc-performance-input/"
+          if [[ -f modules/mxc/build/linux/test/evidence.json ]]; then
+            cp modules/mxc/build/linux/test/evidence.json "$RUNNER_TEMP/mxc-performance-input/parity.json"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: fromJSON(inputs.selected).performance
         with:
-          distribution: temurin
-          java-version: '25'
-      - uses: ./.github/actions/mxc-tasks
-        with:
-          tasks: mxc-foundation
+          name: mxc-performance-candidate
+          path: ${{ runner.temp }}/mxc-performance-input
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
 
-  schema:
-    name: Schema (${{ matrix.runner }})
-    if: fromJSON(inputs.selected).schema
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix: *hosts
-    timeout-minutes: 60
-    steps:
-      - *checkout
-      - *python
-      - &graalvm
-        uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
-        with:
-          distribution: graalvm-community
-          version: '25.6.5.1'
-          java-version: '25'
-          check-for-updates: false
-          github-token: ${{ github.token }}
-      - uses: ./.github/actions/mxc-tasks
-        with:
-          tasks: mxc-schema
-
-  candidate:
+  other:
     name: Product (${{ matrix.runner }})
-    if: fromJSON(inputs.selected).linux != ''
+    if: fromJSON(inputs.selected).other[0] != null
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(fromJSON(inputs.selected).macWindows != '' && '["ubuntu-26.04","macos-15","windows-2025"]' || '["ubuntu-26.04"]') }}
+        include: ${{ fromJSON(inputs.selected).other }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      MXC_TASKS: ${{ matrix.tasks }}
+      MXC_NATIVE_IMAGE: ${{ matrix.nativeImage }}
+      MXC_LINUX_BACKENDS: 'false'
+    steps:
+      - *checkout
+      - *tools
+      - *run
+
+  performance:
+    name: Performance (ubuntu-26.04)
+    needs: linux
+    if: >-
+      !cancelled() && fromJSON(inputs.selected).performance &&
+      (needs.linux.result == 'success' || needs.linux.result == 'skipped')
+    runs-on: ubuntu-26.04
     timeout-minutes: 360
     steps:
       - *checkout
-      - *python
-      - *graalvm
-      - uses: ./.github/actions/mxc-tasks
+      - uses: ./.github/actions/mxc-tools
         with:
-          tasks: ${{ runner.os == 'Linux' && fromJSON(inputs.selected).linux || fromJSON(inputs.selected).macWindows }}
+          native-image: 'true'
+          linux-backends: 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.linux.result == 'success'
+        with:
+          name: mxc-performance-candidate
+          path: ${{ runner.temp }}/mxc-performance-input
+      - name: Run the isolated performance suite
+        env:
+          REUSE_CANDIDATE: ${{ needs.linux.result == 'success' }}
+        run: |
+          args=()
+          if [[ "$REUSE_CANDIDATE" == true ]]; then
+            input="$RUNNER_TEMP/mxc-performance-input"
+            args+=("-PcandidateRepo=$input/repository")
+            if [[ -f "$input/parity.json" ]]; then
+              args+=("-PperformanceParityReceipt=$input/parity.json")
+            fi
+          fi
+          ./gradlew --no-daemon :mxc:performanceTest "${args[@]}"

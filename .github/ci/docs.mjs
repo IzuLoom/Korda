@@ -16,5 +16,7 @@ for (const path of files) {
     }
   }
 }
-if (!files.length || !checked) throw new Error('No tracked Markdown links found');
+if (!files.includes('README.md') || !files.includes('AGENTS.md')) {
+  throw new Error('The repository README and contributor instructions must be tracked.');
+}
 console.log('Checked %d relative links across %d Markdown files.', checked, files.length);

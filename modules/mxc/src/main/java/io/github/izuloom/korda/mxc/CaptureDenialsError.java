@@ -6,30 +6,23 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Typed known denial-capture failure metadata, retained for complete output decoding. Validation:
- * Non-null and immutable-value rules apply. Values own defensive immutable copies; byte-array
- * inputs and outputs are cloned. Collections preserve order, reject null members and are
- * unmodifiable. No native resource is retained. Immutable values may be freely shared across
- * threads.
+ * Typed known denial-capture failure metadata, retained for complete output decoding. Instances are
+ * immutable.
  *
  * @param message Copied finalization explanation; inspect explicitly because it may contain
- *     sensitive paths. Returns the immutable component without native access.
- * @param etlPath Retained trace file path; no automatic deletion is performed. Returns the
- *     immutable component without native access.
+ *     sensitive paths.
+ * @param etlPath Retained trace file path; no automatic deletion is performed.
  */
 public record CaptureDenialsError(String message, Path etlPath) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Records the finalization error and location of the retained trace.
    *
    * @param message Copied finalization explanation; inspect explicitly because it may contain
    *     sensitive paths.
    * @param etlPath Retained trace file path; no automatic deletion is performed.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws IllegalArgumentException if the message or path text is malformed or too long, or the
+   *     path contains NUL
    */
   public CaptureDenialsError(String message, Path etlPath) {
     Objects.requireNonNull(message, "message");
@@ -42,37 +35,27 @@ public record CaptureDenialsError(String message, Path etlPath) {
 
   /**
    * Copied finalization explanation; inspect explicitly because it may contain sensitive paths.
-   * Returns the immutable component without native access. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
    *
-   * @return the value described above
+   * @return copied finalization explanation
    */
   public String message() {
     return message;
   }
 
   /**
-   * Retained trace file path; no automatic deletion is performed. Returns the immutable component
-   * without native access. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Retained trace file path; no automatic deletion is performed.
    *
-   * @return the observed result described above
+   * @return retained trace file path
    */
   public Path etlPath() {
     return etlPath;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof CaptureDenialsError that
@@ -81,24 +64,18 @@ public record CaptureDenialsError(String message, Path etlPath) {
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(message, etlPath);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "CaptureDenialsError[redacted]";

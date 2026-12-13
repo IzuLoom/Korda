@@ -20,8 +20,10 @@ import java.util.Optional;
 @SuppressWarnings("try")
 public final class PlatformQueries {
     private final ClientLifetime lifetime;
+    /** Binds platform queries to the client whose lifetime must cover native calls. */
     public PlatformQueries(ClientLifetime lifetime) { this.lifetime = java.util.Objects.requireNonNull(lifetime); }
 
+    /** Queries native platform support and releases its string under a client lease. */
     public PlatformSupport platformSupport() {
         try (var lease = lifetime.query()) {
             try { return parseSupport(NativeStrings.take(NativeGateway.mxc_platform_support_json())); }
@@ -35,6 +37,7 @@ public final class PlatformQueries {
         }
     }
 
+    /** Queries the available native backends and releases their JSON under a client lease. */
     public List<AvailableBackend> availableBackends() {
         try (var lease = lifetime.query()) {
             try { return parseBackends(NativeStrings.take(NativeGateway.mxc_available_backends_json())); }
@@ -48,6 +51,7 @@ public final class PlatformQueries {
         }
     }
 
+    /** Decodes platform support and optional network information from native JSON. */
     public static PlatformSupport parseSupport(String json) {
         var fields = JsonFields.object(parse(json));
         Optional<BubblewrapNetworkSupport> network = Optional.empty();
@@ -66,6 +70,7 @@ public final class PlatformQueries {
                 JsonFields.strings(fields.get("availableMethods")).stream().map(BackendId::new).toList(), network);
     }
 
+    /** Decodes the backend names, isolation tiers and capabilities reported by native discovery. */
     public static List<AvailableBackend> parseBackends(String json) {
         return JsonFields.array(parse(json)).stream().map(value -> {
             var row = JsonFields.object(value);
@@ -76,11 +81,13 @@ public final class PlatformQueries {
         }).toList();
     }
 
+    /** Parses native JSON, converting invalid input to an internal protocol error. */
     public static JsonValue parse(String text) {
         try { return JsonValue.parse(text); }
         catch (IllegalArgumentException invalid) { throw NativeStrings.protocol("Native JSON result is malformed or exceeds its budget"); }
     }
 
+    /** Reads a string list, using an empty list when the native field is absent. */
     private static List<String> stringsOrEmpty(Map<String, JsonValue> object, String field) {
         JsonValue value = object.get(field);
         return value == null ? List.of() : JsonFields.strings(value);

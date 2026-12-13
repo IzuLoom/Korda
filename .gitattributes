@@ -1,8 +1,10 @@
 * text=auto eol=lf
 
 *.java text diff=java
-*.py text diff=python
-mvnw text eol=lf
+*.kt text diff=java
+*.kts text diff=java
+gradlew text eol=lf
+*.bat text eol=crlf
 *.cmd text eol=crlf
 
 *.class binary

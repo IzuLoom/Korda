@@ -1,44 +1,38 @@
 package io.github.izuloom.korda.mxc;
 
 /**
- * Synchronous host-presenter choice; mapped internally to ABI 1, 0 and 2 respectively. Validation:
- * Non-null and immutable-value rules apply. Values own defensive immutable copies; byte-array
- * inputs and outputs are cloned. Collections preserve order, reject null members and are
- * unmodifiable. No native resource is retained. Immutable values may be freely shared across
- * threads.
+ * Synchronous host-presenter choice; mapped internally to ABI 1, 0 and 2 respectively. Instances
+ * are immutable.
  */
 public enum ConsentDecision {
   /**
-   * Exact wire value: yes. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: yes.
    */
   YES("yes"),
   /**
-   * Exact wire value: no. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: no.
    */
   NO("no"),
   /**
-   * Exact wire value: dismissed. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: dismissed.
    */
   DISMISSED("dismissed");
   private final String wireName;
 
+  /**
+   * Associates the constant with the protocol spelling.
+   *
+   * @param wireName the exact spelling used in the native protocol
+   */
   private ConsentDecision(String wireName) {
     this.wireName = wireName;
   }
 
   /**
    * Returns this constant's exact, case-sensitive wire spelling. This value is never inferred from
-   * enum.name(). Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * enum.name().
    *
-   * @return the value described above
+   * @return the exact case-sensitive wire identifier
    */
   public String wireName() {
     return wireName;

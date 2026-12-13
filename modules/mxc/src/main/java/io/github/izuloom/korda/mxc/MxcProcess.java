@@ -9,27 +9,19 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeoutException;
 
 /**
- * Owned live process with bounded full-duplex Java streams and serialized native control.
- * Validation: Non-null and immutable-value rules apply. The caller owns the returned process. Its
- * stdio wrappers are borrowed children closed by process close. A stream accessor claims the
- * direction for manual consumption; capture atomically claims untouched stdio and refuses competing
- * access. Process control is thread-safe and serialized privately. Each returned
- * InputStream/OutputStream serializes concurrent calls on the same wrapper; separate directions
- * progress independently. Multiple readers share one logical byte sequence, not cloned independent
- * streams. No direct concurrent Rust handle access is permitted.
+ * A caller-owned process with bounded streams and serialized native process control. Closing the
+ * process closes its borrowed stream wrappers.
+ *
+ * <p>A stream accessor claims that endpoint for direct use. Capture needs all available endpoints
+ * to remain unclaimed. Concurrent calls on one wrapper share a single byte sequence. Different
+ * streams can progress independently.
  */
 public interface MxcProcess extends AutoCloseable {
   /**
-   * Returns the cached unsigned 32-bit native process identifier widened to long; it is not a
-   * native pointer and may identify a launcher as documented by the backend. The caller owns the
-   * returned process. Its stdio wrappers are borrowed children closed by process close. A stream
-   * accessor claims the direction for manual consumption; capture atomically claims untouched stdio
-   * and refuses competing access. Process control is thread-safe and serialized privately. Each
-   * returned InputStream/OutputStream serializes concurrent calls on the same wrapper; separate
-   * directions progress independently. Multiple readers share one logical byte sequence, not cloned
-   * independent streams. No direct concurrent Rust handle access is permitted.
+   * Reads the cached native process identifier. The identifier may refer to the backend's launcher
+   * process.
    *
-   * @return the observed result described above
+   * @return the unsigned 32-bit process identifier as a {@code long}
    */
   public long pid();
 
@@ -39,15 +31,9 @@ public interface MxcProcess extends AutoCloseable {
    * finalization first waits for natural bridge-output EOF or an explicitly recorded
    * drain/forced-close outcome, so publication can follow the configured post-terminal drain
    * interval. It claims/discards no endpoint, registers no observer and performs no native call;
-   * terminal observation does not imply physical IO cleanup. The caller owns the returned process.
-   * Its stdio wrappers are borrowed children closed by process close. A stream accessor claims the
-   * direction for manual consumption; capture atomically claims untouched stdio and refuses
-   * competing access. Process control is thread-safe and serialized privately. Each returned
-   * InputStream/OutputStream serializes concurrent calls on the same wrapper; separate directions
-   * progress independently. Multiple readers share one logical byte sequence, not cloned
-   * independent streams. No direct concurrent Rust handle access is permitted.
+   * terminal observation does not imply physical IO cleanup.
    *
-   * @return the observed result described above
+   * @return the published terminal result, or an empty optional while finalization is pending
    */
   public Optional<WaitResult> poll();
 
@@ -60,17 +46,11 @@ public interface MxcProcess extends AutoCloseable {
    * own completion protocol and are not promised terminal EOF. The returned wrapper serializes
    * concurrent calls. Queue write/flush interruption throws InterruptedIOException with
    * bytesTransferred where applicable and restores interrupt status. Endpoint close alone does not
-   * request process termination. The caller owns the returned process. Its stdio wrappers are
-   * borrowed children closed by process close. A stream accessor claims the direction for manual
-   * consumption; capture atomically claims untouched stdio and refuses competing access. Process
-   * control is thread-safe and serialized privately. Each returned InputStream/OutputStream
-   * serializes concurrent calls on the same wrapper; separate directions progress independently.
-   * Multiple readers share one logical byte sequence, not cloned independent streams. No direct
-   * concurrent Rust handle access is permitted.
+   * request process termination.
    *
-   * @return the observed result described above
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the borrowed stdin stream, if the process has a Java-managed input endpoint
+   * @throws IllegalStateException if the stdin endpoint is closing or already assigned to another
+   *     consumer
    */
   public Optional<OutputStream> stdin();
 
@@ -81,17 +61,11 @@ public interface MxcProcess extends AutoCloseable {
    * direct reads), never successful EOF. The returned wrapper serializes concurrent calls. Queue
    * read interruption throws InterruptedIOException and restores interrupt status. Stream close
    * discards its buffered remainder, observes owner-side closure within client closeTimeout and
-   * reports overdue closure as IOException; it does not request process termination. The caller
-   * owns the returned process. Its stdio wrappers are borrowed children closed by process close. A
-   * stream accessor claims the direction for manual consumption; capture atomically claims
-   * untouched stdio and refuses competing access. Process control is thread-safe and serialized
-   * privately. Each returned InputStream/OutputStream serializes concurrent calls on the same
-   * wrapper; separate directions progress independently. Multiple readers share one logical byte
-   * sequence, not cloned independent streams. No direct concurrent Rust handle access is permitted.
+   * reports overdue closure as IOException; it does not request process termination.
    *
-   * @return the observed result described above
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the borrowed stdout stream, if the process has a Java-managed output endpoint
+   * @throws IllegalStateException if the stdout endpoint is closing or already assigned to another
+   *     consumer
    */
   public Optional<InputStream> stdout();
 
@@ -100,17 +74,11 @@ public interface MxcProcess extends AutoCloseable {
    * stdio and for merged PTY output. The returned wrapper serializes concurrent calls. Queue read
    * interruption throws InterruptedIOException and restores interrupt status. Stream close discards
    * its buffered remainder, observes owner-side closure within client closeTimeout and reports
-   * overdue closure as IOException; it does not request process termination. The caller owns the
-   * returned process. Its stdio wrappers are borrowed children closed by process close. A stream
-   * accessor claims the direction for manual consumption; capture atomically claims untouched stdio
-   * and refuses competing access. Process control is thread-safe and serialized privately. Each
-   * returned InputStream/OutputStream serializes concurrent calls on the same wrapper; separate
-   * directions progress independently. Multiple readers share one logical byte sequence, not cloned
-   * independent streams. No direct concurrent Rust handle access is permitted.
+   * overdue closure as IOException; it does not request process termination.
    *
-   * @return the observed result described above
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the borrowed stderr stream, if the process has a separate Java-managed error endpoint
+   * @throws IllegalStateException if the stderr endpoint is closing or already assigned to another
+   *     consumer
    */
   public Optional<InputStream> stderr();
 
@@ -120,41 +88,27 @@ public interface MxcProcess extends AutoCloseable {
    * the caller's responsibility. For PTY, normal finalization waits for natural bridge-output EOF,
    * or records drain timeout/explicit forced closure before calling native wait; this avoids the
    * native finalizer's one-second bridge cutoff. Native exit alone can therefore precede completion
-   * of this observation. Interruption affects observation only. The caller owns the returned
-   * process. Its stdio wrappers are borrowed children closed by process close. A stream accessor
-   * claims the direction for manual consumption; capture atomically claims untouched stdio and
-   * refuses competing access. Process control is thread-safe and serialized privately. Each
-   * returned InputStream/OutputStream serializes concurrent calls on the same wrapper; separate
-   * directions progress independently. Multiple readers share one logical byte sequence, not cloned
-   * independent streams. No direct concurrent Rust handle access is permitted.
+   * of this observation. Interruption affects observation only.
    *
-   * @return the observed result described above
-   * @throws InterruptedException if this waiting observer is interrupted; the operation-specific
-   *     cancellation rule still applies
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the published terminal result
+   * @throws InterruptedException if the calling thread is interrupted while waiting
+   * @throws MxcException if native process finalization fails
    */
   public WaitResult waitFor() throws InterruptedException;
 
   /**
    * Same ownership and PTY finalization ordering as waitFor(); throws TimeoutException on observer
    * deadline without killing the process or setting its native timeout bit. A timeout may occur
-   * after native exit while output draining or native finalization remains pending. The caller owns
-   * the returned process. Its stdio wrappers are borrowed children closed by process close. A
-   * stream accessor claims the direction for manual consumption; capture atomically claims
-   * untouched stdio and refuses competing access. Process control is thread-safe and serialized
-   * privately. Each returned InputStream/OutputStream serializes concurrent calls on the same
-   * wrapper; separate directions progress independently. Multiple readers share one logical byte
-   * sequence, not cloned independent streams. No direct concurrent Rust handle access is permitted.
+   * after native exit while output draining or native finalization remains pending.
    *
    * @param timeout Nonnegative monotonic observer budget; zero only checks current completion.
-   * @return the observed result described above
-   * @throws InterruptedException if this waiting observer is interrupted; the operation-specific
-   *     cancellation rule still applies
+   * @return the published terminal result
+   * @throws InterruptedException if the calling thread is interrupted while waiting
    * @throws TimeoutException if only the observer deadline expires
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @throws NullPointerException if {@code timeout} is {@code null}
+   * @throws MxcException if native process finalization fails
+   * @throws IllegalArgumentException if the timeout is negative or exceeds the signed nanosecond
+   *     range
    */
   public WaitResult waitFor(Duration timeout) throws InterruptedException, TimeoutException;
 
@@ -162,17 +116,10 @@ public interface MxcProcess extends AutoCloseable {
    * Creates a cancellation-independent wait observer, applying the same unclaimed-stdio transition
    * and PTY drain-before-finalization ordering as waitFor. Cancelling it never terminates the
    * shared process and removes its registry entry in O(1). At most 1024 live wait registrations are
-   * permitted per process; additional registrations fail RESOURCE_LIMIT. The caller owns the
-   * returned process. Its stdio wrappers are borrowed children closed by process close. A stream
-   * accessor claims the direction for manual consumption; capture atomically claims untouched stdio
-   * and refuses competing access. Process control is thread-safe and serialized privately. Each
-   * returned InputStream/OutputStream serializes concurrent calls on the same wrapper; separate
-   * directions progress independently. Multiple readers share one logical byte sequence, not cloned
-   * independent streams. No direct concurrent Rust handle access is permitted.
+   * permitted per process; additional registrations fail RESOURCE_LIMIT.
    *
-   * @return the observed result described above
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return an independent wait operation that observes the terminal result
+   * @throws MxcException if the maximum number of live wait observers is reached
    */
   public MxcOperation<WaitResult> waitForAsync();
 
@@ -182,17 +129,9 @@ public interface MxcProcess extends AutoCloseable {
    * terminal observation it applies the same first-wait transition: discard unclaimed outputs and
    * close unclaimed stdin; directly claimed and capture-owned endpoints retain their owners.
    * Internal cancellation/termination flags do not apply this public transition or steal capture
-   * ownership. The stage is read-only and termination still owes reaping and stream cleanup. The
-   * caller owns the returned process. Its stdio wrappers are borrowed children closed by process
-   * close. A stream accessor claims the direction for manual consumption; capture atomically claims
-   * untouched stdio and refuses competing access. Process control is thread-safe and serialized
-   * privately. Each returned InputStream/OutputStream serializes concurrent calls on the same
-   * wrapper; separate directions progress independently. Multiple readers share one logical byte
-   * sequence, not cloned independent streams. No direct concurrent Rust handle access is permitted.
+   * ownership. The stage is read-only and termination still owes reaping and stream cleanup.
    *
-   * @return the observed result described above
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the read-only stage that publishes the terminal result
    */
   public CompletionStage<WaitResult> terminate();
 
@@ -204,19 +143,13 @@ public interface MxcProcess extends AutoCloseable {
    * application. On native terminal observation, start the configured drain deadline and obtain
    * natural bridge-output EOF before native wait; an expired deadline is DRAIN_TIMEOUT with
    * available partial output, never successful capture. Upstream bridge errors that become EOF
-   * without ABI diagnostics cannot be inferred or assigned a synthetic truncation flag. The caller
-   * owns the returned process. Its stdio wrappers are borrowed children closed by process close. A
-   * stream accessor claims the direction for manual consumption; capture atomically claims
-   * untouched stdio and refuses competing access. Process control is thread-safe and serialized
-   * privately. Each returned InputStream/OutputStream serializes concurrent calls on the same
-   * wrapper; separate directions progress independently. Multiple readers share one logical byte
-   * sequence, not cloned independent streams. No direct concurrent Rust handle access is permitted.
+   * without ABI diagnostics cannot be inferred or assigned a synthetic truncation flag.
    *
    * @param options Bounded retained output, stdin payload and drain policy.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the operation that publishes the captured output and terminal result
+   * @throws NullPointerException if {@code options} is {@code null}
+   * @throws IllegalStateException if the process uses inherited streams, a stream is already
+   *     claimed or cleanup has begun
    */
   public MxcOperation<ExecutionResult> capture(CaptureOptions options);
 
@@ -224,29 +157,17 @@ public interface MxcProcess extends AutoCloseable {
    * Returns the latest immutable cached native warning snapshot; it does not race a Rust handle
    * getter. The final snapshot is refreshed after serialized native wait finalization and before
    * terminal-result publication; PTY bridge failures that upstream does not report are not invented
-   * as warnings. The caller owns the returned process. Its stdio wrappers are borrowed children
-   * closed by process close. A stream accessor claims the direction for manual consumption; capture
-   * atomically claims untouched stdio and refuses competing access. Process control is thread-safe
-   * and serialized privately. Each returned InputStream/OutputStream serializes concurrent calls on
-   * the same wrapper; separate directions progress independently. Multiple readers share one
-   * logical byte sequence, not cloned independent streams. No direct concurrent Rust handle access
-   * is permitted.
+   * as warnings.
    *
-   * @return the observed result described above
+   * @return the latest immutable cached native warning snapshot
    */
   public List<String> warnings();
 
   /**
    * Returns the latest detached metadata snapshot; the final snapshot is refreshed after serialized
-   * native wait finalization and before terminal-result publication. The caller owns the returned
-   * process. Its stdio wrappers are borrowed children closed by process close. A stream accessor
-   * claims the direction for manual consumption; capture atomically claims untouched stdio and
-   * refuses competing access. Process control is thread-safe and serialized privately. Each
-   * returned InputStream/OutputStream serializes concurrent calls on the same wrapper; separate
-   * directions progress independently. Multiple readers share one logical byte sequence, not cloned
-   * independent streams. No direct concurrent Rust handle access is permitted.
+   * native wait finalization and before terminal-result publication.
    *
-   * @return the observed result described above
+   * @return the latest detached metadata snapshot
    */
   public Optional<ExecutionMetadata> outputMetadata();
 
@@ -255,17 +176,9 @@ public interface MxcProcess extends AutoCloseable {
    * starts safe cleanup. Explicit close may force endpoint closure and discard unread data; it
    * never turns incomplete capture into a successful result. Returns the same semantic read-only
    * cleanup result; no premature free occurs, including while native PTY bridge threads are being
-   * joined. The caller owns the returned process. Its stdio wrappers are borrowed children closed
-   * by process close. A stream accessor claims the direction for manual consumption; capture
-   * atomically claims untouched stdio and refuses competing access. Process control is thread-safe
-   * and serialized privately. Each returned InputStream/OutputStream serializes concurrent calls on
-   * the same wrapper; separate directions progress independently. Multiple readers share one
-   * logical byte sequence, not cloned independent streams. No direct concurrent Rust handle access
-   * is permitted.
+   * joined.
    *
-   * @return the observed result described above
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the read-only stage that completes with the actual cleanup report
    */
   public CompletionStage<CleanupReport> closeAsync();
 
@@ -274,16 +187,10 @@ public interface MxcProcess extends AutoCloseable {
    * MxcCleanupException with CLEANUP_TIMEOUT on budget exhaustion; interruption restores the thread
    * interrupt flag and throws that exception with CANCELLED and InterruptedException cause;
    * completed cleanup failures use the first failure code. The exception preserves actual cleanup,
-   * which may remain pending. Idempotent and safe under concurrent calls. The caller owns the
-   * returned process. Its stdio wrappers are borrowed children closed by process close. A stream
-   * accessor claims the direction for manual consumption; capture atomically claims untouched stdio
-   * and refuses competing access. Process control is thread-safe and serialized privately. Each
-   * returned InputStream/OutputStream serializes concurrent calls on the same wrapper; separate
-   * directions progress independently. Multiple readers share one logical byte sequence, not cloned
-   * independent streams. No direct concurrent Rust handle access is permitted.
+   * which may remain pending. Idempotent and safe under concurrent calls.
    *
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @throws MxcCleanupException if cleanup exceeds the budget, reports failure or the caller is
+   *     interrupted
    */
   public void close();
 }

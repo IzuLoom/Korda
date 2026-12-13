@@ -6,20 +6,13 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Exact fields of the local C ABI platform-support response. Validation: Non-null and immutable-value
- * rules apply. Values own defensive
- * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
- * null members and are unmodifiable. No native resource is retained. Immutable values may be freely
- * shared across threads.
+ * Exact fields of the local C ABI platform-support response. Instances are immutable.
  *
- * @param supported Native current-host SDK tooling support, not a privilege guarantee. Returns the
- *     immutable component without native access.
- * @param reason Native explanation when unsupported. Returns the immutable component without native
- *     access.
- * @param availableMethods SDK-launchable method names reported by the native function. Returns the
- *     immutable component without native access.
+ * @param supported Native current-host SDK tooling support, not a privilege guarantee.
+ * @param reason Native explanation when unsupported.
+ * @param availableMethods SDK-launchable method names reported by the native function.
  * @param bubblewrapNetwork Absent when Bubblewrap itself is unavailable; present unsupported
- *     differs from absent. Returns the immutable component without native access.
+ *     differs from absent.
  */
 public record PlatformSupport(
     boolean supported,
@@ -27,19 +20,14 @@ public record PlatformSupport(
     List<BackendId> availableMethods,
     Optional<BubblewrapNetworkSupport> bubblewrapNetwork) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Records host tooling support and the methods reported by the native query.
    *
    * @param supported Native current-host SDK tooling support, not a privilege guarantee.
    * @param reason Native explanation when unsupported.
    * @param availableMethods SDK-launchable method names reported by the native function.
    * @param bubblewrapNetwork Absent when Bubblewrap itself is unavailable; present unsupported
    *     differs from absent.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
    */
   public PlatformSupport(
       boolean supported,
@@ -57,62 +45,40 @@ public record PlatformSupport(
   }
 
   /**
-   * Native current-host SDK tooling support, not a privilege guarantee. Returns the immutable
-   * component without native access. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
-   *
-   * @return the value described above
+   * {@return native current-host SDK tooling support, not a privilege guarantee}
    */
   public boolean supported() {
     return supported;
   }
 
   /**
-   * Native explanation when unsupported. Returns the immutable component without native access.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return native explanation when unsupported}
    */
   public Optional<String> reason() {
     return reason;
   }
 
   /**
-   * SDK-launchable method names reported by the native function. Returns the immutable component
-   * without native access. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return SDK-launchable method names reported by the native function}
    */
   public List<BackendId> availableMethods() {
     return availableMethods;
   }
 
   /**
-   * Absent when Bubblewrap itself is unavailable; present unsupported differs from absent. Returns
-   * the immutable component without native access. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Absent when Bubblewrap itself is unavailable; present unsupported differs from absent.
    *
-   * @return the observed result described above
+   * @return Bubblewrap network support, or an empty optional when Bubblewrap is absent
    */
   public Optional<BubblewrapNetworkSupport> bubblewrapNetwork() {
     return bubblewrapNetwork;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof PlatformSupport that
@@ -123,24 +89,18 @@ public record PlatformSupport(
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(supported, reason, availableMethods, bubblewrapNetwork);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "PlatformSupport[redacted]";

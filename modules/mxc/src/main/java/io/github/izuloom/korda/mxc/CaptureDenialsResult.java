@@ -9,21 +9,16 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Readable cross-platform output metadata; retaining this shape does not claim Linux denial-capture
- * support. Validation: totalDenials must fit unsigned 64-bit. Preserve path text; ownership of an
- * upstream-retained trace remains the caller's. Values own defensive immutable copies; byte-array
- * inputs and outputs are cloned. Collections preserve order, reject null members and are
- * unmodifiable. No native resource is retained. Immutable values may be freely shared across
- * threads.
+ * support. totalDenials must fit unsigned 64-bit. Preserve path text; ownership of an
+ * upstream-retained trace remains the caller's. Instances are immutable.
  *
  * @param outputPath Native-reported denials report path; the SDK neither reads nor deletes it
- *     implicitly. Returns the immutable component without native access.
- * @param exitCode Native workload exit code. Returns the immutable component without native access.
+ *     implicitly.
+ * @param exitCode Native workload exit code.
  * @param totalDenials Unsigned native usize count; exact range 0..18446744073709551615 on the
- *     selected LP64 targets. Returns the immutable component without native access.
- * @param deniedResourcesTruncated Native truncation marker. Returns the immutable component without
- *     native access.
- * @param etlPath Retained trace path, absent when not reported. Returns the immutable component
- *     without native access.
+ *     selected LP64 targets.
+ * @param deniedResourcesTruncated Native truncation marker.
+ * @param etlPath Retained trace path, absent when not reported.
  */
 public record CaptureDenialsResult(
     Path outputPath,
@@ -32,11 +27,8 @@ public record CaptureDenialsResult(
     boolean deniedResourcesTruncated,
     Optional<Path> etlPath) {
   /**
-   * Creates an immutable value. totalDenials must fit unsigned 64-bit. Preserve path text;
-   * ownership of an upstream-retained trace remains the caller's. Values own defensive immutable
-   * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null
-   * members and are unmodifiable. No native resource is retained. Immutable values may be freely
-   * shared across threads.
+   * totalDenials must fit unsigned 64-bit. Preserve path text; ownership of an upstream-retained
+   * trace remains the caller's.
    *
    * @param outputPath Native-reported denials report path; the SDK neither reads nor deletes it
    *     implicitly.
@@ -45,9 +37,9 @@ public record CaptureDenialsResult(
    *     selected LP64 targets.
    * @param deniedResourcesTruncated Native truncation marker.
    * @param etlPath Retained trace path, absent when not reported.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws IllegalArgumentException if the denial count does not fit an unsigned 64-bit value or a
+   *     supplied path has invalid text
    */
   public CaptureDenialsResult(
       Path outputPath,
@@ -70,25 +62,16 @@ public record CaptureDenialsResult(
   }
 
   /**
-   * Native-reported denials report path; the SDK neither reads nor deletes it implicitly. Returns
-   * the immutable component without native access. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Native-reported denials report path; the SDK neither reads nor deletes it implicitly.
    *
-   * @return the observed result described above
+   * @return native-reported denials report path
    */
   public Path outputPath() {
     return outputPath;
   }
 
   /**
-   * Native workload exit code. Returns the immutable component without native access. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return native workload exit code}
    */
   public int exitCode() {
     return exitCode;
@@ -96,49 +79,34 @@ public record CaptureDenialsResult(
 
   /**
    * Unsigned native usize count; exact range 0..18446744073709551615 on the selected LP64 targets.
-   * Returns the immutable component without native access. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
    *
-   * @return the observed result described above
+   * @return unsigned native usize count
    */
   public BigInteger totalDenials() {
     return totalDenials;
   }
 
   /**
-   * Native truncation marker. Returns the immutable component without native access. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
-   *
-   * @return the value described above
+   * {@return native truncation marker}
    */
   public boolean deniedResourcesTruncated() {
     return deniedResourcesTruncated;
   }
 
   /**
-   * Retained trace path, absent when not reported. Returns the immutable component without native
-   * access. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * Retained trace path, absent when not reported.
    *
-   * @return the observed result described above
+   * @return the retained trace path, or an empty optional when the native output omits it
    */
   public Optional<Path> etlPath() {
     return etlPath;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof CaptureDenialsResult that
@@ -150,44 +118,33 @@ public record CaptureDenialsResult(
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(outputPath, exitCode, totalDenials, deniedResourcesTruncated, etlPath);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "CaptureDenialsResult[redacted]";
   }
 
   /**
-   * Exact native output discriminator captureDenials; not an executable feature promise. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
+   * Exact native output discriminator captureDenials; not an executable feature promise.
    */
   public static final String TYPE = "captureDenials";
 
   /**
    * Returns the fixed TYPE discriminator captureDenials without storing a mutable/redundant
-   * discriminator component. Values own defensive immutable copies; byte-array inputs and outputs
-   * are cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * discriminator component.
    *
-   * @return the value described above
+   * @return the fixed {@code captureDenials} discriminator
    */
   public String type() {
     return TYPE;

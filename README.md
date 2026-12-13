@@ -1,13 +1,11 @@
 # Korda
 
-Korda brings proven infrastructure engines to Java and Kotlin through independent, strongly typed libraries. Each product has its own Maven packages, so applications can adopt just the capabilities they need.
+Independent libraries for Java and Kotlin applications on the JVM and GraalVM Native Image.
 
-Korda targets the JVM and GraalVM Native Image. Java defines the public APIs, with Kotlin DSLs where they make a domain easier to express. For native engines, each library makes resource ownership and performance costs explicit so callers know what they allocate, copy and release.
+| Module | Purpose |
+| --- | --- |
+| [MXC](modules/mxc) | Java bindings for [Microsoft eXecution Container](https://github.com/microsoft/mxc) on Linux x64, macOS arm64 and Windows x64. |
 
-## MXC
+Open the repository root in IntelliJ IDEA with the Gradle wrapper and a JDK 21 or newer. Run `build` for the current host. Gradle manages the Java 25 toolchain, Rust and binding generators. The generated Javadoc describes the public API.
 
-[Microsoft eXecution Container (MXC)](https://github.com/microsoft/mxc) is a Rust engine that runs commands in a sandbox with configurable filesystem and network access.
-
-Korda MXC is its Java binding for GNU/Linux x86_64, Apple Silicon macOS and
-Windows x64. See the [consumer guides](docs/consumers/README.md) for the Maven
-dependency and Java 25 and Native Image setup.
+Native builds require Git, tar and the host C toolchain. Use Visual Studio C++ x64 Build Tools with the Windows SDK, Xcode Command Line Tools on macOS, or a Linux compiler with binutils, pkg-config, OpenSSL and zlib development headers.

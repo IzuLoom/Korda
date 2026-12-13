@@ -6,28 +6,26 @@ import java.util.Objects;
 import java.util.concurrent.CompletionStage;
 
 /**
- * Thread-safe SDK client owning admitted operations and live process resources. Validation:
- * Non-null and immutable-value rules apply. The caller owns Mxc. It tracks accepted operations,
- * child processes and active native-query leases until actual cleanup. close initiates idempotent
- * cleanup and observes it only within the configured budget; timeout or interruption never permits
- * early free. MxcCleanupException preserves the live cleanup stage. Pending native work retains its
- * resources until quiescence. The facade is thread-safe. Per-native-handle calls are serialized by
- * the private control owner. No user continuation runs under the control lock.
+ * An owned, thread-safe client for the verified native runtime. Close the client to stop admission
+ * and release its operations, processes and native queries.
+ *
+ * <p>{@link #close()} waits within the configured budget. {@link MxcCleanupException} provides the
+ * ongoing cleanup stage if that wait fails. Active native work retains its resources until it can
+ * safely release them. Calls on each native handle are serialized. User continuations run outside
+ * the control lock.
+ *
+ * <p>On Linux, execution rejects any supplied UI policy with {@link ErrorCode#POLICY_VALIDATION}
+ * because Bubblewrap and LXC ignore it. Requests can retain that field for authoring and
+ * serialization.
  */
 public final class Mxc implements AutoCloseable {
   /**
    * Creates a client with ClientOptions.defaults(), validates native access and loads one verified
-   * exact runtime cohort. Fails before accepting work when loading cannot meet the contract. The
-   * caller owns Mxc. It tracks accepted operations, child processes and active native-query leases
-   * until actual cleanup. close initiates idempotent cleanup and observes it only within the
-   * configured budget; timeout or interruption never permits early free. MxcCleanupException
-   * preserves the live cleanup stage. Pending native work retains its resources until quiescence.
-   * The facade is thread-safe. Per-native-handle calls are serialized by the private control owner.
-   * No user continuation runs under the control lock.
+   * exact runtime cohort. Fails before accepting work when loading cannot meet the contract.
    *
-   * @return the observed result described above
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return an open client owned by the caller
+   * @throws MxcException if native access is unavailable or the selected runtime cannot be verified
+   *     or loaded
    */
   public static Mxc create() {
     return create(ClientOptions.defaults());
@@ -35,20 +33,13 @@ public final class Mxc implements AutoCloseable {
 
   /**
    * Creates a client using the supplied immutable options; native library lifetime remains
-   * process-wide. The caller owns Mxc. It tracks accepted operations, child processes and active
-   * native-query leases until actual cleanup. close initiates idempotent cleanup and observes it
-   * only within the configured budget; timeout or interruption never permits early free.
-   * MxcCleanupException preserves the live cleanup stage. Pending native work retains its resources
-   * until quiescence. The facade is thread-safe. Per-native-handle calls are serialized by the
-   * private control owner. No user continuation runs under the control lock.
+   * process-wide.
    *
    * @param options Explicit resource budgets and optional verified runtime directory.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return an open client owned by the caller
+   * @throws NullPointerException if {@code options} is {@code null}
+   * @throws MxcException if native access is unavailable or the selected runtime cannot be verified
+   *     or loaded
    */
   public static Mxc create(ClientOptions options) {
     return new Mxc(Objects.requireNonNull(options));
@@ -56,14 +47,9 @@ public final class Mxc implements AutoCloseable {
 
   /**
    * Returns the verified immutable runtime identity snapshot without a native call or query lease;
-   * it remains readable after client close. The caller owns Mxc. It tracks accepted operations,
-   * child processes and active native-query leases until actual cleanup. close initiates idempotent
-   * cleanup and observes it only within the configured budget; timeout or interruption never
-   * permits early free. MxcCleanupException preserves the live cleanup stage. Pending native work
-   * retains its resources until quiescence. The facade is thread-safe. Per-native-handle calls are
-   * serialized by the private control owner. No user continuation runs under the control lock.
+   * it remains readable after client close.
    *
-   * @return the observed result described above
+   * @return the loaded runtime's verified identity
    */
   public RuntimeInfo runtimeInfo() {
     return engine.runtimeInfo();
@@ -74,17 +60,10 @@ public final class Mxc implements AutoCloseable {
    * block. Acquires a counted open-client query lease atomically with the close gate, frees all
    * native return storage before releasing it, and fails CLOSED if admission has closed. Client
    * close waits for an existing query lease; this lease does not consume a process/lifecycle
-   * admission slot. The result is advisory and does not authorize weaker fallback. The caller owns
-   * Mxc. It tracks accepted operations, child processes and active native-query leases until actual
-   * cleanup. close initiates idempotent cleanup and observes it only within the configured budget;
-   * timeout or interruption never permits early free. MxcCleanupException preserves the live
-   * cleanup stage. Pending native work retains its resources until quiescence. The facade is
-   * thread-safe. Per-native-handle calls are serialized by the private control owner. No user
-   * continuation runs under the control lock.
+   * admission slot. The result is advisory and does not authorize weaker fallback.
    *
-   * @return the observed result described above
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the current host's native tooling capabilities and any reported limits
+   * @throws MxcException if the client is closed or native tooling discovery fails
    */
   public PlatformSupport platformSupport() {
     return engine.platformSupport();
@@ -95,17 +74,10 @@ public final class Mxc implements AutoCloseable {
    * block. Acquires a counted open-client query lease atomically with the close gate and releases
    * it only after all native return storage is freed. New calls after admission closes fail CLOSED;
    * close waits for existing query leases, which do not consume process/lifecycle slots. A reported
-   * Hyperlight backend is still unavailable through the pinned SDK streaming dispatch. The caller
-   * owns Mxc. It tracks accepted operations, child processes and active native-query leases until
-   * actual cleanup. close initiates idempotent cleanup and observes it only within the configured
-   * budget; timeout or interruption never permits early free. MxcCleanupException preserves the
-   * live cleanup stage. Pending native work retains its resources until quiescence. The facade is
-   * thread-safe. Per-native-handle calls are serialized by the private control owner. No user
-   * continuation runs under the control lock.
+   * Hyperlight backend is still unavailable through the pinned SDK streaming dispatch.
    *
-   * @return the observed result described above
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the backends currently reported by native discovery
+   * @throws MxcException if the client is closed or native backend discovery fails
    */
   public List<AvailableBackend> availableBackends() {
     return engine.availableBackends();
@@ -114,17 +86,10 @@ public final class Mxc implements AutoCloseable {
   /**
    * Returns the same borrowed telemetry view after checking that the client is open; retrieval
    * after close fails CLOSED. The cached view does not itself hold a query lease. Each native
-   * method on it acquires its own counted open-client query lease. The caller owns Mxc. It tracks
-   * accepted operations, child processes and active native-query leases until actual cleanup. close
-   * initiates idempotent cleanup and observes it only within the configured budget; timeout or
-   * interruption never permits early free. MxcCleanupException preserves the live cleanup stage.
-   * Pending native work retains its resources until quiescence. The facade is thread-safe.
-   * Per-native-handle calls are serialized by the private control owner. No user continuation runs
-   * under the control lock.
+   * method on it acquires its own counted open-client query lease.
    *
-   * @return the observed result described above
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the borrowed telemetry view for this client
+   * @throws MxcException if the client is closed
    */
   public Telemetry telemetry() {
     engine.checkOpen();
@@ -135,24 +100,13 @@ public final class Mxc implements AutoCloseable {
    * Runs owned byte-preserving capture and releases its process resources; nonzero exit remains
    * result data. Uses default capture limits with this client drainTimeout. On
    * InterruptedException, the synchronous convenience requests cancellation of its still-owned
-   * operation before returning; the client retains cleanup tracking. The pinned Bubblewrap/LXC
-   * engine accepts and ignores a supplied ui block (models.rs ui_specified documentation). Java
-   * deliberately rejects every present ui object, including {}, with POLICY_VALIDATION and
-   * nativeDetail empty before native entry. Structural authoring/ExactRequest may retain the field;
-   * invocation cannot pretend it is enforced. The caller owns Mxc. It tracks accepted operations,
-   * child processes and active native-query leases until actual cleanup. close initiates idempotent
-   * cleanup and observes it only within the configured budget; timeout or interruption never
-   * permits early free. MxcCleanupException preserves the live cleanup stage. Pending native work
-   * retains its resources until quiescence. The facade is thread-safe. Per-native-handle calls are
-   * serialized by the private control owner. No user continuation runs under the control lock.
+   * operation before returning; the client retains cleanup tracking.
    *
    * @param request Immutable complete stable Linux request.
-   * @return the observed result described above
-   * @throws InterruptedException if this waiting observer is interrupted; the operation-specific
-   *     cancellation rule still applies
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the captured output and terminal result
+   * @throws InterruptedException if the calling thread is interrupted while waiting
+   * @throws NullPointerException if {@code request} is {@code null}
+   * @throws MxcException if the request cannot be admitted or the native operation fails
    */
   public ExecutionResult run(ContainerRequest request) throws InterruptedException {
     return run(request, captureDefaults());
@@ -161,22 +115,13 @@ public final class Mxc implements AutoCloseable {
   /**
    * Admits a bounded asynchronous run operation. Cancellation before publication prevents ownership
    * transfer; cancellation after terminal publication returns ALREADY_COMPLETED. Uses default
-   * capture limits with this client drainTimeout. The pinned Bubblewrap/LXC engine accepts and
-   * ignores a supplied ui block (models.rs ui_specified documentation). Java deliberately rejects
-   * every present ui object, including {}, with POLICY_VALIDATION and nativeDetail empty before
-   * native entry. Structural authoring/ExactRequest may retain the field; invocation cannot pretend
-   * it is enforced. The caller owns Mxc. It tracks accepted operations, child processes and active
-   * native-query leases until actual cleanup. close initiates idempotent cleanup and observes it
-   * only within the configured budget; timeout or interruption never permits early free.
-   * MxcCleanupException preserves the live cleanup stage. Pending native work retains its resources
-   * until quiescence. The facade is thread-safe. Per-native-handle calls are serialized by the
-   * private control owner. No user continuation runs under the control lock.
+   * capture limits with this client drainTimeout.
    *
    * @param request Immutable complete stable Linux request.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the operation that publishes the captured output and terminal result
+   * @throws NullPointerException if {@code request} is {@code null}
+   * @throws MxcException if the client is closed, rejects admission or cannot accept the requested
+   *     execution policy
    */
   public MxcOperation<ExecutionResult> runAsync(ContainerRequest request) {
     return runAsync(request, captureDefaults());
@@ -185,26 +130,14 @@ public final class Mxc implements AutoCloseable {
   /**
    * Runs owned byte-preserving capture and releases its process resources; nonzero exit remains
    * result data. On InterruptedException, the synchronous convenience requests cancellation of its
-   * still-owned operation before returning; the client retains cleanup tracking. The pinned
-   * Bubblewrap/LXC engine accepts and ignores a supplied ui block (models.rs ui_specified
-   * documentation). Java deliberately rejects every present ui object, including {}, with
-   * POLICY_VALIDATION and nativeDetail empty before native entry. Structural authoring/ExactRequest
-   * may retain the field; invocation cannot pretend it is enforced. The caller owns Mxc. It tracks
-   * accepted operations, child processes and active native-query leases until actual cleanup. close
-   * initiates idempotent cleanup and observes it only within the configured budget; timeout or
-   * interruption never permits early free. MxcCleanupException preserves the live cleanup stage.
-   * Pending native work retains its resources until quiescence. The facade is thread-safe.
-   * Per-native-handle calls are serialized by the private control owner. No user continuation runs
-   * under the control lock.
+   * still-owned operation before returning; the client retains cleanup tracking.
    *
    * @param request Immutable complete stable Linux request.
    * @param options Explicit bounded invocation options.
-   * @return the observed result described above
-   * @throws InterruptedException if this waiting observer is interrupted; the operation-specific
-   *     cancellation rule still applies
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the captured output and terminal result
+   * @throws InterruptedException if the calling thread is interrupted while waiting
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws MxcException if the request cannot be admitted or the native operation fails
    */
   public ExecutionResult run(ContainerRequest request, CaptureOptions options)
       throws InterruptedException {
@@ -214,23 +147,14 @@ public final class Mxc implements AutoCloseable {
   /**
    * Admits a bounded asynchronous run operation. Cancellation before publication prevents ownership
    * transfer; cancellation after terminal publication returns ALREADY_COMPLETED. Uses explicit
-   * options. The pinned Bubblewrap/LXC engine accepts and ignores a supplied ui block (models.rs
-   * ui_specified documentation). Java deliberately rejects every present ui object, including {},
-   * with POLICY_VALIDATION and nativeDetail empty before native entry. Structural
-   * authoring/ExactRequest may retain the field; invocation cannot pretend it is enforced. The
-   * caller owns Mxc. It tracks accepted operations, child processes and active native-query leases
-   * until actual cleanup. close initiates idempotent cleanup and observes it only within the
-   * configured budget; timeout or interruption never permits early free. MxcCleanupException
-   * preserves the live cleanup stage. Pending native work retains its resources until quiescence.
-   * The facade is thread-safe. Per-native-handle calls are serialized by the private control owner.
-   * No user continuation runs under the control lock.
+   * options.
    *
    * @param request Immutable complete stable Linux request.
    * @param options Explicit bounded invocation options.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the operation that publishes the captured output and terminal result
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws MxcException if the client is closed, rejects admission or cannot accept the requested
+   *     execution policy
    */
   public MxcOperation<ExecutionResult> runAsync(ContainerRequest request, CaptureOptions options) {
     return engine.run(Objects.requireNonNull(request), Objects.requireNonNull(options));
@@ -240,24 +164,13 @@ public final class Mxc implements AutoCloseable {
    * Spawns a caller-owned process; successful native spawn may still be followed by launcher
    * failure and does not certify initialized isolation. Uses PIPE stdio. On InterruptedException,
    * the synchronous convenience requests cancellation of its still-owned operation before
-   * returning; the client retains cleanup tracking. The pinned Bubblewrap/LXC engine accepts and
-   * ignores a supplied ui block (models.rs ui_specified documentation). Java deliberately rejects
-   * every present ui object, including {}, with POLICY_VALIDATION and nativeDetail empty before
-   * native entry. Structural authoring/ExactRequest may retain the field; invocation cannot pretend
-   * it is enforced. The caller owns Mxc. It tracks accepted operations, child processes and active
-   * native-query leases until actual cleanup. close initiates idempotent cleanup and observes it
-   * only within the configured budget; timeout or interruption never permits early free.
-   * MxcCleanupException preserves the live cleanup stage. Pending native work retains its resources
-   * until quiescence. The facade is thread-safe. Per-native-handle calls are serialized by the
-   * private control owner. No user continuation runs under the control lock.
+   * returning; the client retains cleanup tracking.
    *
    * @param request Immutable complete stable Linux request.
-   * @return the observed result described above
-   * @throws InterruptedException if this waiting observer is interrupted; the operation-specific
-   *     cancellation rule still applies
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the caller-owned process
+   * @throws InterruptedException if the calling thread is interrupted while waiting
+   * @throws NullPointerException if {@code request} is {@code null}
+   * @throws MxcException if the request cannot be admitted or the native operation fails
    */
   public MxcProcess spawn(ContainerRequest request) throws InterruptedException {
     return spawn(request, SpawnOptions.defaults());
@@ -266,22 +179,13 @@ public final class Mxc implements AutoCloseable {
   /**
    * Admits a bounded asynchronous spawn operation. Cancellation before publication prevents
    * ownership transfer; cancellation after terminal publication returns ALREADY_COMPLETED. Uses
-   * PIPE stdio. The pinned Bubblewrap/LXC engine accepts and ignores a supplied ui block (models.rs
-   * ui_specified documentation). Java deliberately rejects every present ui object, including {},
-   * with POLICY_VALIDATION and nativeDetail empty before native entry. Structural
-   * authoring/ExactRequest may retain the field; invocation cannot pretend it is enforced. The
-   * caller owns Mxc. It tracks accepted operations, child processes and active native-query leases
-   * until actual cleanup. close initiates idempotent cleanup and observes it only within the
-   * configured budget; timeout or interruption never permits early free. MxcCleanupException
-   * preserves the live cleanup stage. Pending native work retains its resources until quiescence.
-   * The facade is thread-safe. Per-native-handle calls are serialized by the private control owner.
-   * No user continuation runs under the control lock.
+   * PIPE stdio.
    *
    * @param request Immutable complete stable Linux request.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the operation that publishes the caller-owned process on success
+   * @throws NullPointerException if {@code request} is {@code null}
+   * @throws MxcException if the client is closed, rejects admission or cannot accept the requested
+   *     execution policy
    */
   public MxcOperation<MxcProcess> spawnAsync(ContainerRequest request) {
     return spawnAsync(request, SpawnOptions.defaults());
@@ -291,25 +195,14 @@ public final class Mxc implements AutoCloseable {
    * Spawns a caller-owned process; successful native spawn may still be followed by launcher
    * failure and does not certify initialized isolation. On InterruptedException, the synchronous
    * convenience requests cancellation of its still-owned operation before returning; the client
-   * retains cleanup tracking. The pinned Bubblewrap/LXC engine accepts and ignores a supplied ui
-   * block (models.rs ui_specified documentation). Java deliberately rejects every present ui
-   * object, including {}, with POLICY_VALIDATION and nativeDetail empty before native entry.
-   * Structural authoring/ExactRequest may retain the field; invocation cannot pretend it is
-   * enforced. The caller owns Mxc. It tracks accepted operations, child processes and active
-   * native-query leases until actual cleanup. close initiates idempotent cleanup and observes it
-   * only within the configured budget; timeout or interruption never permits early free.
-   * MxcCleanupException preserves the live cleanup stage. Pending native work retains its resources
-   * until quiescence. The facade is thread-safe. Per-native-handle calls are serialized by the
-   * private control owner. No user continuation runs under the control lock.
+   * retains cleanup tracking.
    *
    * @param request Immutable complete stable Linux request.
    * @param options Explicit bounded invocation options.
-   * @return the observed result described above
-   * @throws InterruptedException if this waiting observer is interrupted; the operation-specific
-   *     cancellation rule still applies
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the caller-owned process
+   * @throws InterruptedException if the calling thread is interrupted while waiting
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws MxcException if the request cannot be admitted or the native operation fails
    */
   public MxcProcess spawn(ContainerRequest request, SpawnOptions options)
       throws InterruptedException {
@@ -319,23 +212,14 @@ public final class Mxc implements AutoCloseable {
   /**
    * Admits a bounded asynchronous spawn operation. Cancellation before publication prevents
    * ownership transfer; cancellation after terminal publication returns ALREADY_COMPLETED. Uses
-   * explicit options. The pinned Bubblewrap/LXC engine accepts and ignores a supplied ui block
-   * (models.rs ui_specified documentation). Java deliberately rejects every present ui object,
-   * including {}, with POLICY_VALIDATION and nativeDetail empty before native entry. Structural
-   * authoring/ExactRequest may retain the field; invocation cannot pretend it is enforced. The
-   * caller owns Mxc. It tracks accepted operations, child processes and active native-query leases
-   * until actual cleanup. close initiates idempotent cleanup and observes it only within the
-   * configured budget; timeout or interruption never permits early free. MxcCleanupException
-   * preserves the live cleanup stage. Pending native work retains its resources until quiescence.
-   * The facade is thread-safe. Per-native-handle calls are serialized by the private control owner.
-   * No user continuation runs under the control lock.
+   * explicit options.
    *
    * @param request Immutable complete stable Linux request.
    * @param options Explicit bounded invocation options.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the operation that publishes the caller-owned process on success
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws MxcException if the client is closed, rejects admission or cannot accept the requested
+   *     execution policy
    */
   public MxcOperation<MxcProcess> spawnAsync(ContainerRequest request, SpawnOptions options) {
     return engine.spawn(Objects.requireNonNull(request), Objects.requireNonNull(options));
@@ -344,25 +228,14 @@ public final class Mxc implements AutoCloseable {
   /**
    * Spawns an explicit caller-owned merged-output PTY without an implicit terminal for ordinary
    * spawn. Cancellation before successful publication owns cleanup; the synchronous form requests
-   * cancellation on interruption. The pinned Bubblewrap/LXC engine accepts and ignores a supplied
-   * ui block (models.rs ui_specified documentation). Java deliberately rejects every present ui
-   * object, including {}, with POLICY_VALIDATION and nativeDetail empty before native entry.
-   * Structural authoring/ExactRequest may retain the field; invocation cannot pretend it is
-   * enforced. The caller owns Mxc. It tracks accepted operations, child processes and active
-   * native-query leases until actual cleanup. close initiates idempotent cleanup and observes it
-   * only within the configured budget; timeout or interruption never permits early free.
-   * MxcCleanupException preserves the live cleanup stage. Pending native work retains its resources
-   * until quiescence. The facade is thread-safe. Per-native-handle calls are serialized by the
-   * private control owner. No user continuation runs under the control lock.
+   * cancellation on interruption.
    *
    * @param request Stable Linux request.
    * @param size Explicit initial terminal dimensions.
-   * @return the observed result described above
-   * @throws InterruptedException if this waiting observer is interrupted; the operation-specific
-   *     cancellation rule still applies
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the caller-owned PTY process
+   * @throws InterruptedException if the calling thread is interrupted while waiting
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws MxcException if the request cannot be admitted or the native operation fails
    */
   public MxcPtyProcess spawnPty(ContainerRequest request, PtySize size)
       throws InterruptedException {
@@ -372,23 +245,14 @@ public final class Mxc implements AutoCloseable {
   /**
    * Spawns an explicit caller-owned merged-output PTY without an implicit terminal for ordinary
    * spawn. Cancellation before successful publication owns cleanup; the synchronous form requests
-   * cancellation on interruption. The pinned Bubblewrap/LXC engine accepts and ignores a supplied
-   * ui block (models.rs ui_specified documentation). Java deliberately rejects every present ui
-   * object, including {}, with POLICY_VALIDATION and nativeDetail empty before native entry.
-   * Structural authoring/ExactRequest may retain the field; invocation cannot pretend it is
-   * enforced. The caller owns Mxc. It tracks accepted operations, child processes and active
-   * native-query leases until actual cleanup. close initiates idempotent cleanup and observes it
-   * only within the configured budget; timeout or interruption never permits early free.
-   * MxcCleanupException preserves the live cleanup stage. Pending native work retains its resources
-   * until quiescence. The facade is thread-safe. Per-native-handle calls are serialized by the
-   * private control owner. No user continuation runs under the control lock.
+   * cancellation on interruption.
    *
    * @param request Stable Linux request.
    * @param size Explicit initial terminal dimensions.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the operation that publishes a caller-owned PTY process on success
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws MxcException if the client is closed, rejects admission or cannot accept the requested
+   *     execution policy
    */
   public MxcOperation<MxcPtyProcess> spawnPtyAsync(ContainerRequest request, PtySize size) {
     return engine.spawnPty(Objects.requireNonNull(request), Objects.requireNonNull(size));
@@ -397,16 +261,8 @@ public final class Mxc implements AutoCloseable {
   /**
    * Atomically closes admission, requests closure of owned pending/live resources, and completes
    * only at actual safe cleanup. Calls are idempotent and expose one semantic read-only completion.
-   * The caller owns Mxc. It tracks accepted operations, child processes and active native-query
-   * leases until actual cleanup. close initiates idempotent cleanup and observes it only within the
-   * configured budget; timeout or interruption never permits early free. MxcCleanupException
-   * preserves the live cleanup stage. Pending native work retains its resources until quiescence.
-   * The facade is thread-safe. Per-native-handle calls are serialized by the private control owner.
-   * No user continuation runs under the control lock.
    *
-   * @return the observed result described above
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the read-only stage that completes with the actual cleanup report
    */
   public CompletionStage<CleanupReport> closeAsync() {
     return engine.closeAsync();
@@ -417,16 +273,10 @@ public final class Mxc implements AutoCloseable {
    * throws MxcCleanupException with CLEANUP_TIMEOUT. Interruption restores the current thread
    * interrupt flag and throws MxcCleanupException with CANCELLED and InterruptedException cause.
    * Completed cleanup failures throw with the first failure code. Every case retains actual cleanup
-   * observation and never frees resources still accessible by native work. The caller owns Mxc. It
-   * tracks accepted operations, child processes and active native-query leases until actual
-   * cleanup. close initiates idempotent cleanup and observes it only within the configured budget;
-   * timeout or interruption never permits early free. MxcCleanupException preserves the live
-   * cleanup stage. Pending native work retains its resources until quiescence. The facade is
-   * thread-safe. Per-native-handle calls are serialized by the private control owner. No user
-   * continuation runs under the control lock.
+   * observation and never frees resources still accessible by native work.
    *
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @throws MxcCleanupException if cleanup exceeds the budget, reports failure or the caller is
+   *     interrupted
    */
   public void close() {
     engine.close();
@@ -443,16 +293,34 @@ public final class Mxc implements AutoCloseable {
     });
   }
 
+  /**
+   * Opens the client engine and creates its borrowed telemetry view.
+   *
+   * @param options the resource limits and runtime selection for this client
+   */
   private Mxc(ClientOptions options) {
     this.options = options;
     this.engine = io.github.izuloom.korda.mxc.internal.container.ClientEngineImpl.open(options);
     this.telemetry = new Telemetry(engine.telemetry());
   }
 
+  /**
+   * Applies the client's configured drain budget to the default capture options.
+   *
+   * @return the client-adjusted capture options
+   */
   private CaptureOptions captureDefaults() {
     return CaptureOptions.defaults().withDrainTimeout(options.drainTimeout());
   }
 
+  /**
+   * Awaits an operation that this call owns and requests its cancellation on interruption.
+   *
+   * @param <T> the operation result type
+   * @param operation the operation to observe
+   * @return the published result
+   * @throws InterruptedException if this wait is interrupted
+   */
   private static <T> T awaitOwned(MxcOperation<T> operation) throws InterruptedException {
     try {
       return operation.await();

@@ -5,29 +5,21 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Detached canonical consent message. It is output data, never UI authored by the SDK. Validation:
- * Non-null and immutable-value rules apply. Values own defensive immutable copies; byte-array
- * inputs and outputs are cloned. Collections preserve order, reject null members and are
- * unmodifiable. No native resource is retained. Immutable values may be freely shared across
- * threads.
+ * Detached canonical consent message. It is output data, never UI authored by the SDK. Instances
+ * are immutable.
  *
- * @param id Canonical independently localizable message identifier. Returns the immutable component
- *     without native access.
- * @param text Canonical localized message text. Returns the immutable component without native
- *     access.
+ * @param id Canonical independently localizable message identifier.
+ * @param text Canonical localized message text.
  */
 public record ConsentMessage(String id, String text) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Creates a localized message using the supplied identifier and text.
    *
    * @param id Canonical independently localizable message identifier.
    * @param text Canonical localized message text.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws IllegalArgumentException if the identifier contains NUL or either string is malformed
+   *     Unicode or exceeds the UTF-8 budget
    */
   public ConsentMessage(String id, String text) {
     Objects.requireNonNull(id, "id");
@@ -39,37 +31,24 @@ public record ConsentMessage(String id, String text) {
   }
 
   /**
-   * Canonical independently localizable message identifier. Returns the immutable component without
-   * native access. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
-   *
-   * @return the value described above
+   * {@return canonical independently localizable message identifier}
    */
   public String id() {
     return id;
   }
 
   /**
-   * Canonical localized message text. Returns the immutable component without native access. Values
-   * own defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
-   *
-   * @return the value described above
+   * {@return canonical localized message text}
    */
   public String text() {
     return text;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof ConsentMessage that
@@ -78,24 +57,18 @@ public record ConsentMessage(String id, String text) {
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(id, text);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "ConsentMessage[redacted]";

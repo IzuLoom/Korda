@@ -5,28 +5,21 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Per-request instrumentation preference, independent of experimental authorization. Validation:
- * Non-null Optional wrappers and immutable-value rules apply; native semantic validation remains
- * authoritative. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
- * Collections preserve order, reject null members and are unmodifiable. No native resource is
- * retained. Immutable values may be freely shared across threads.
+ * Per-request instrumentation preference, independent of experimental authorization. Non-null
+ * Optional wrappers and immutable-value rules apply; native semantic validation remains
+ * authoritative.
  *
  * @param enabled Optional request telemetry compatibility preference; not a permission to collect
- *     on Linux. Returns the immutable component without native access.
+ *     on Linux.
  */
 public record TelemetryOptions(Optional<Boolean> enabled) {
   /**
-   * Creates an immutable value. Non-null Optional wrappers and immutable-value rules apply; native
-   * semantic validation remains authoritative. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Non-null Optional wrappers and immutable-value rules apply; native semantic validation remains
+   * authoritative.
    *
    * @param enabled Optional request telemetry compatibility preference; not a permission to collect
    *     on Linux.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if {@code enabled} is {@code null}
    */
   public TelemetryOptions(Optional<Boolean> enabled) {
     Objects.requireNonNull(enabled, "enabled");
@@ -36,49 +29,36 @@ public record TelemetryOptions(Optional<Boolean> enabled) {
 
   /**
    * Optional request telemetry compatibility preference; not a permission to collect on Linux.
-   * Returns the immutable component without native access. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
    *
-   * @return the observed result described above
+   * @return optional request telemetry compatibility preference
    */
   public Optional<Boolean> enabled() {
     return enabled;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof TelemetryOptions that && Objects.equals(this.enabled, that.enabled);
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(enabled);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "TelemetryOptions[redacted]";
@@ -86,11 +66,9 @@ public record TelemetryOptions(Optional<Boolean> enabled) {
 
   /**
    * Returns a value whose optional fields are all omitted; it does not rewrite omission to
-   * permissive values. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * permissive values.
    *
-   * @return the observed result described above
+   * @return a value with every optional field omitted
    */
   public static TelemetryOptions defaults() {
     return new TelemetryOptions(Optional.empty());

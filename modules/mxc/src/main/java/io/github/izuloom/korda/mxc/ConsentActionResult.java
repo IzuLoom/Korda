@@ -1,68 +1,54 @@
 package io.github.izuloom.korda.mxc;
 
 /**
- * Exact consent action result, preserving dismissal and policy-blocked distinctions. Validation:
- * Non-null and immutable-value rules apply. Values own defensive immutable copies; byte-array
- * inputs and outputs are cloned. Collections preserve order, reject null members and are
- * unmodifiable. No native resource is retained. Immutable values may be freely shared across
- * threads.
+ * Exact consent action result, preserving dismissal and policy-blocked distinctions. Instances are
+ * immutable.
  */
 public enum ConsentActionResult {
   /**
-   * Exact wire value: granted. Values own defensive immutable copies; byte-array inputs and outputs
-   * are cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: granted.
    */
   GRANTED("granted"),
   /**
-   * Exact wire value: denied. Values own defensive immutable copies; byte-array inputs and outputs
-   * are cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: denied.
    */
   DENIED("denied"),
   /**
-   * Exact wire value: dismissed. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: dismissed.
    */
   DISMISSED("dismissed"),
   /**
-   * Exact wire value: withdrawn. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: withdrawn.
    */
   WITHDRAWN("withdrawn"),
   /**
-   * Exact wire value: alreadyGranted. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: alreadyGranted.
    */
   ALREADY_GRANTED("alreadyGranted"),
   /**
-   * Exact wire value: policyBlocked. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: policyBlocked.
    */
   POLICY_BLOCKED("policyBlocked"),
   /**
-   * Exact wire value: notApplicable. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: notApplicable.
    */
   NOT_APPLICABLE("notApplicable");
   private final String wireName;
 
+  /**
+   * Associates the constant with the protocol spelling.
+   *
+   * @param wireName the exact spelling used in the native protocol
+   */
   private ConsentActionResult(String wireName) {
     this.wireName = wireName;
   }
 
   /**
    * Returns this constant's exact, case-sensitive wire spelling. This value is never inferred from
-   * enum.name(). Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * enum.name().
    *
-   * @return the value described above
+   * @return the exact case-sensitive wire identifier
    */
   public String wireName() {
     return wireName;

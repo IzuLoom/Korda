@@ -17,25 +17,36 @@ import java.util.concurrent.CompletionStage;
 
 /** Private engine boundary behind the supported Mxc facade. */
 public interface ClientEngine extends DevGateway {
+  /** Returns the loaded native runtime identity. */
   RuntimeInfo runtimeInfo();
 
+  /** Checks that the runtime still accepts client work. */
   void checkOpen();
 
+  /** Queries support information from the currently loaded native runtime. */
   PlatformSupport platformSupport();
 
+  /** Queries the native runtime for currently available containment backends. */
   List<AvailableBackend> availableBackends();
 
+  /** Returns the telemetry operations bound to this client lifetime. */
   TelemetryAccess telemetry();
 
+  /** Returns the client defaults for output capture. */
   CaptureOptions defaultCaptureOptions();
 
+  /** Submits a typed request for execution and bounded output capture. */
   MxcOperation<ExecutionResult> run(ContainerRequest request, CaptureOptions options);
 
+  /** Submits a typed request and observes ownership transfer of the created process. */
   MxcOperation<MxcProcess> spawn(ContainerRequest request, SpawnOptions options);
 
+  /** Submits a typed request and observes ownership transfer of the created PTY process. */
   MxcOperation<MxcPtyProcess> spawnPty(ContainerRequest request, PtySize size);
 
+  /** Requests client close and observes final native cleanup. */
   CompletionStage<CleanupReport> closeAsync();
 
+  /** Requests client close and waits for cleanup according to its configured budget. */
   void close();
 }

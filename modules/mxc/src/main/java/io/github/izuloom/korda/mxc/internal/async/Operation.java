@@ -23,10 +23,12 @@ public final class Operation<T> implements MxcOperation<T> {
     private boolean terminal;
     private boolean cancelled;
 
+    /** Creates an observation with a dedicated lock and the supplied cancellation and cleanup hooks. */
     public Operation(Runnable onCancel, CompletionStage<CleanupReport> cleanup) {
         this(new Object(), onCancel, cleanup);
     }
 
+    /** Creates an observation sharing the owner's lock so completion and cancellation are serialized. */
     public Operation(Object lock, Runnable onCancel, CompletionStage<CleanupReport> cleanup) {
         this.lock = Objects.requireNonNull(lock);
         this.onCancel = Objects.requireNonNull(onCancel);
@@ -34,9 +36,12 @@ public final class Operation<T> implements MxcOperation<T> {
         this.cleanup = Objects.requireNonNull(cleanup).toCompletableFuture().minimalCompletionStage();
     }
 
+    /** Returns a read only view of the terminal observation. */
     @Override public CompletionStage<T> completion() { return view; }
+    /** Returns a stage that completes when native cleanup has finished. */
     @Override public CompletionStage<CleanupReport> cleanup() { return cleanup; }
 
+    /** Claims cancellation while open, signals the owner and publishes cancellation to observers. */
     @Override public CancellationDisposition cancel() {
         synchronized (lock) {
             if (cancelled) return CancellationDisposition.ALREADY_REQUESTED;
@@ -50,9 +55,12 @@ public final class Operation<T> implements MxcOperation<T> {
         return CancellationDisposition.ACCEPTED;
     }
 
+    /** Reports whether a caller has claimed cancellation. */
     public boolean cancelled() { synchronized (lock) { return cancelled; } }
+    /** Reports whether a terminal outcome has been claimed, even before observers receive it. */
     public boolean terminal() { synchronized (lock) { return terminal; } }
 
+    /** Publishes a successful value if no other outcome has claimed the operation. */
     public boolean succeed(T value) {
         Objects.requireNonNull(value);
         synchronized (lock) {
@@ -63,6 +71,7 @@ public final class Operation<T> implements MxcOperation<T> {
         return true;
     }
 
+    /** Publishes a failure if no other outcome has claimed the operation. */
     public boolean fail(Throwable failure) {
         Objects.requireNonNull(failure);
         synchronized (lock) {
@@ -73,11 +82,13 @@ public final class Operation<T> implements MxcOperation<T> {
         return true;
     }
 
+    /** Waits interruptibly for the value and propagates its underlying failure. */
     @Override public T await() throws InterruptedException {
         try { return result.get(); }
         catch (ExecutionException failure) { throw unchecked(failure.getCause()); }
     }
 
+    /** Waits interruptibly up to the observation timeout without changing native execution. */
     @Override public T await(Duration timeout) throws InterruptedException, TimeoutException {
         Objects.requireNonNull(timeout);
         if (timeout.isNegative()) throw new IllegalArgumentException("Negative observation timeout");
@@ -88,6 +99,7 @@ public final class Operation<T> implements MxcOperation<T> {
         catch (ExecutionException failure) { throw unchecked(failure.getCause()); }
     }
 
+    /** Propagates runtime failures and errors and wraps an unexpected checked failure. */
     private static RuntimeException unchecked(Throwable failure) {
         if (failure instanceof RuntimeException runtime) return runtime;
         if (failure instanceof Error error) throw error;

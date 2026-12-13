@@ -3,10 +3,9 @@ package io.github.izuloom.korda.mxc.config;
 import java.util.List;
 
 /**
- * Pure Linux policy helpers matching the pinned Rust source. Validation: Non-null and
- * immutable-value rules apply. Helpers return independent immutable path fragments and grant
- * nothing until the caller adds them to a request. Stateless helpers are thread-safe;
- * filesystem/environment reads are snapshots and can become stale before launch.
+ * Pure Linux policy helpers matching the pinned Rust source. Helpers return independent immutable
+ * path fragments and grant nothing until the caller adds them to a request. Stateless helpers are
+ * thread-safe; filesystem/environment reads are snapshots and can become stale before launch.
  */
 public final class FilesystemPolicies {
   /**
@@ -14,11 +13,9 @@ public final class FilesystemPolicies {
    * colon, omit empty entries, lexically resolve against cwd, preserve first-seen order,
    * deduplicate, keep existing directories, and remove the pinned system-critical directory set. No
    * Windows ACL/PowerShell behavior occurs. This overload explicitly snapshots the current host
-   * environment. Helpers return independent immutable path fragments and grant nothing until the
-   * caller adds them to a request. Stateless helpers are thread-safe; filesystem/environment reads
-   * are snapshots and can become stale before launch.
+   * environment.
    *
-   * @return the observed result described above
+   * @return the read-only fragment derived from the discovered tool directories
    */
   public static FilesystemPolicyFragment availableTools() {
     return availableTools(ambient());
@@ -28,16 +25,11 @@ public final class FilesystemPolicies {
    * Reads PATH (then Path), plus the exact pinned SDK-variable registry. Split list variables on
    * colon, omit empty entries, lexically resolve against cwd, preserve first-seen order,
    * deduplicate, keep existing directories, and remove the pinned system-critical directory set. No
-   * Windows ACL/PowerShell behavior occurs. Uses only the supplied entries. Helpers return
-   * independent immutable path fragments and grant nothing until the caller adds them to a request.
-   * Stateless helpers are thread-safe; filesystem/environment reads are snapshots and can become
-   * stale before launch.
+   * Windows ACL/PowerShell behavior occurs. Uses only the supplied entries.
    *
    * @param environment Exact environment snapshot; first matching key follows the Rust lookup rule.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @return the read-only fragment derived from the discovered tool directories
+   * @throws NullPointerException if {@code environment} or an entry is {@code null}
    */
   public static FilesystemPolicyFragment availableTools(List<EnvironmentEntry> environment) {
     return io.github.izuloom.korda.mxc.internal.policy.PolicyHelpers.availableTools(
@@ -47,12 +39,9 @@ public final class FilesystemPolicies {
   /**
    * Returns existing HOME/.local/bin and HOME/.local/lib directories as read-only in that order;
    * read-write paths are empty. No home expansion or system-user lookup substitutes for an absent
-   * HOME. This overload explicitly snapshots the current host environment. Helpers return
-   * independent immutable path fragments and grant nothing until the caller adds them to a request.
-   * Stateless helpers are thread-safe; filesystem/environment reads are snapshots and can become
-   * stale before launch.
+   * HOME. This overload explicitly snapshots the current host environment.
    *
-   * @return the observed result described above
+   * @return the read-only fragment for the directories found in the user profile
    */
   public static FilesystemPolicyFragment userProfile() {
     return userProfile(ambient());
@@ -61,15 +50,11 @@ public final class FilesystemPolicies {
   /**
    * Returns existing HOME/.local/bin and HOME/.local/lib directories as read-only in that order;
    * read-write paths are empty. No home expansion or system-user lookup substitutes for an absent
-   * HOME. Uses only the supplied entries. Helpers return independent immutable path fragments and
-   * grant nothing until the caller adds them to a request. Stateless helpers are thread-safe;
-   * filesystem/environment reads are snapshots and can become stale before launch.
+   * HOME. Uses only the supplied entries.
    *
    * @param environment Exact environment snapshot; first matching key follows the Rust lookup rule.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @return the read-only fragment for the directories found in the user profile
+   * @throws NullPointerException if {@code environment} or an entry is {@code null}
    */
   public static FilesystemPolicyFragment userProfile(List<EnvironmentEntry> environment) {
     return io.github.izuloom.korda.mxc.internal.policy.PolicyHelpers.userProfile(
@@ -79,12 +64,9 @@ public final class FilesystemPolicies {
   /**
    * Returns existing TMPDIR as one read-write path, or /tmp only when TMPDIR is absent. A
    * set-but-empty or nonexistent TMPDIR gives an empty fragment; it is not replaced by /tmp. This
-   * overload explicitly snapshots the current host environment. Helpers return independent
-   * immutable path fragments and grant nothing until the caller adds them to a request. Stateless
-   * helpers are thread-safe; filesystem/environment reads are snapshots and can become stale before
-   * launch.
+   * overload explicitly snapshots the current host environment.
    *
-   * @return the observed result described above
+   * @return the read-write fragment for the selected temporary directory, if it exists
    */
   public static FilesystemPolicyFragment temporaryFiles() {
     return temporaryFiles(ambient());
@@ -93,23 +75,27 @@ public final class FilesystemPolicies {
   /**
    * Returns existing TMPDIR as one read-write path, or /tmp only when TMPDIR is absent. A
    * set-but-empty or nonexistent TMPDIR gives an empty fragment; it is not replaced by /tmp. Uses
-   * only the supplied entries. Helpers return independent immutable path fragments and grant
-   * nothing until the caller adds them to a request. Stateless helpers are thread-safe;
-   * filesystem/environment reads are snapshots and can become stale before launch.
+   * only the supplied entries.
    *
    * @param environment Exact environment snapshot; first matching key follows the Rust lookup rule.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @return the read-write fragment for the selected temporary directory, if it exists
+   * @throws NullPointerException if {@code environment} or an entry is {@code null}
    */
   public static FilesystemPolicyFragment temporaryFiles(List<EnvironmentEntry> environment) {
     return io.github.izuloom.korda.mxc.internal.policy.PolicyHelpers.temporaryFiles(
         List.copyOf(environment));
   }
 
+  /**
+   * Prevents construction of this stateless utility.
+   */
   private FilesystemPolicies() {}
 
+  /**
+   * Snapshots the environment of the current Java process.
+   *
+   * @return the snapshot as immutable environment entries
+   */
   private static List<EnvironmentEntry> ambient() {
     return System.getenv().entrySet().stream()
         .map(e -> new EnvironmentEntry(e.getKey(), e.getValue()))

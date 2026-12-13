@@ -6,19 +6,12 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Complete C ABI status response: separate stored/effective consent states, optional reason and
- * co-observed policy. Validation: Non-null and immutable-value rules apply. Values own defensive
- * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
- * null members and are unmodifiable. No native resource is retained. Immutable values may be freely
- * shared across threads.
+ * co-observed policy. Instances are immutable.
  *
- * @param storedState Stored native consent state. Returns the immutable component without native
- *     access.
- * @param effectiveState Effective state after native record/version checks. Returns the immutable
- *     component without native access.
- * @param reason Absent when no ineffective-state reason is reported. Returns the immutable
- *     component without native access.
- * @param policy Administrative policy captured in the same native status response. Returns the
- *     immutable component without native access.
+ * @param storedState Stored native consent state.
+ * @param effectiveState Effective state after native record/version checks.
+ * @param reason Absent when no ineffective-state reason is reported.
+ * @param policy Administrative policy captured in the same native status response.
  */
 public record ConsentStatus(
     ConsentState storedState,
@@ -26,18 +19,13 @@ public record ConsentStatus(
     Optional<ConsentStatusReason> reason,
     TelemetryPolicy policy) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Records the stored and effective consent states and their associated policy.
    *
    * @param storedState Stored native consent state.
    * @param effectiveState Effective state after native record/version checks.
    * @param reason Absent when no ineffective-state reason is reported.
    * @param policy Administrative policy captured in the same native status response.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
    */
   public ConsentStatus(
       ConsentState storedState,
@@ -56,61 +44,40 @@ public record ConsentStatus(
   }
 
   /**
-   * Stored native consent state. Returns the immutable component without native access. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return stored native consent state}
    */
   public ConsentState storedState() {
     return storedState;
   }
 
   /**
-   * Effective state after native record/version checks. Returns the immutable component without
-   * native access. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return effective state after native record/version checks}
    */
   public ConsentState effectiveState() {
     return effectiveState;
   }
 
   /**
-   * Absent when no ineffective-state reason is reported. Returns the immutable component without
-   * native access. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * Absent when no ineffective-state reason is reported.
    *
-   * @return the observed result described above
+   * @return the reported reason for ineffective consent, if present
    */
   public Optional<ConsentStatusReason> reason() {
     return reason;
   }
 
   /**
-   * Administrative policy captured in the same native status response. Returns the immutable
-   * component without native access. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return administrative policy captured in the same native status response}
    */
   public TelemetryPolicy policy() {
     return policy;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof ConsentStatus that
@@ -121,24 +88,18 @@ public record ConsentStatus(
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(storedState, effectiveState, reason, policy);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "ConsentStatus[redacted]";

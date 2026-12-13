@@ -15,13 +15,32 @@ import java.util.Optional;
 /** Exact C ABI route selection without command rewriting or fallback. */
 public record NativeLaunch(String json, boolean experimental, Route route, Optional<PtySize> size,
                            long pollingTimeoutNanos) {
-    public enum Route { PIPE, INHERIT, PTY, CONTAINER_PIPE, CONTAINER_CAPTURE, CONTAINER_PTY }
+    /** Identifies the native launch entry point and the stdio ownership route. */
+    public enum Route {
+        /** Launches a new sandbox with piped standard streams. */
+        PIPE,
+        /** Launches a new sandbox inheriting the parent's standard streams. */
+        INHERIT,
+        /** Launches a new sandbox attached to a pseudoterminal. */
+        PTY,
+        /** Starts a process with pipes in an existing native container. */
+        CONTAINER_PIPE,
+        /** Starts a process with captured output in an existing native container. */
+        CONTAINER_CAPTURE,
+        /** Starts a process with a pseudoterminal in an existing native container. */
+        CONTAINER_PTY
+    }
+    /** Validates required launch inputs before dispatch. */
     public NativeLaunch {
         Objects.requireNonNull(json);
         Objects.requireNonNull(route);
         Objects.requireNonNull(size);
     }
 
+    /**
+     * Invokes the selected native entry point and transfers a successful sandbox handle to the current
+     * owner.
+     */
     public OwnedSandbox invoke(Arena arena) {
         MemorySegment request = NativeStrings.input(arena, json);
         MemorySegment out = arena.allocate(ValueLayout.ADDRESS).fill((byte) 0);
@@ -57,6 +76,8 @@ public record NativeLaunch(String json, boolean experimental, Route route, Optio
             throw failure;
         }
     }
+    /** Reports whether this route connects standard IO through a PTY. */
     public boolean pty() { return route == Route.PTY || route == Route.CONTAINER_PTY; }
+    /** Reports whether this route leaves standard IO inherited from the parent. */
     public boolean inherited() { return route == Route.INHERIT; }
 }

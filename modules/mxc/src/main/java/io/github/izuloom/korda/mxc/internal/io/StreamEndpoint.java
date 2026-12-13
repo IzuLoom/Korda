@@ -11,6 +11,7 @@ import io.github.izuloom.korda.mxc.internal.lifetime.ResourceCounters;
 /** One bounded byte queue. Only the IO owner releases its native endpoint. */
 final class StreamEndpoint {
     final boolean input;
+    /** Shared backing array for endpoints with no allocated queue storage. */
     private static final byte[] EMPTY = new byte[0];
     private byte[] queue = EMPTY;
     private final int capacity;
@@ -28,14 +29,19 @@ final class StreamEndpoint {
     private final InputStream reader = new Reader();
     private final OutputStream writer = new Writer();
 
+    /** Creates a bounded stream endpoint with a close wait budget in nanoseconds. */
     StreamEndpoint(boolean input, int capacity, Duration closeTimeout) {
         this.input = input;
         this.capacity = capacity;
         closeNanos = closeTimeout.toNanos();
     }
+    /** Returns the borrowed input stream used to consume this output endpoint. */
     InputStream reader() { return reader; }
+    /** Returns the borrowed output stream used to write this input endpoint. */
     OutputStream writer() { return writer; }
+    /** Returns the number of bytes currently in the endpoint queue. */
     synchronized int size() { return size; }
+    /** Returns the unused capacity of the endpoint queue. */
     synchronized int remaining() { return capacity - size; }
     /** The IO owner is the sole producer on an output endpoint. */
     synchronized int writableForRead(int maximum) {
@@ -43,11 +49,16 @@ final class StreamEndpoint {
         if (size == queue.length) grow(size + 1);
         return Math.min(maximum, queue.length - size);
     }
+    /** Reports whether the native owner has released the endpoint. */
     synchronized boolean released() { return released; }
+    /** Reports whether closure of the endpoint has been requested. */
     synchronized boolean closing() { return closing; }
+    /** Reports whether the owner can close now, including after graceful stdin delivery. */
     synchronized boolean shouldClose() { return closing && (!input || forced || size == 0); }
+    /** Returns the first retained endpoint failure, or null if none was observed. */
     synchronized IOException failure() { return failure; }
 
+    /** Appends as much of the requested slice as fits in the open queue. */
     synchronized int enqueue(byte[] source, int offset, int length) {
         // A direct reader may close while the owner is in a native read.
         if (closing || released) return 0;
@@ -64,6 +75,7 @@ final class StreamEndpoint {
         notifyAll();
         return count;
     }
+    /** Grows the ring buffer up to its configured capacity while preserving byte order and accounting. */
     private void grow(int minimum) {
         if (minimum <= queue.length) return;
         int length = Math.min(capacity, Math.max(minimum, Math.max(4096, queue.length * 2)));
@@ -82,6 +94,7 @@ final class StreamEndpoint {
             ResourceCounters.endpointBufferBytes(replaced ? -previousLength : -length);
         }
     }
+    /** Copies queued bytes to the start of the target buffer without consuming them. */
     synchronized int peek(byte[] target, int maximum) {
         int count = Math.min(size, maximum);
         int first = Math.min(count, queue.length - head);
@@ -89,6 +102,7 @@ final class StreamEndpoint {
         System.arraycopy(queue, 0, target, first, count - first);
         return count;
     }
+    /** Removes completed queue bytes and updates delivery and resource accounting. */
     synchronized void remove(int count) {
         if (count < 0 || count > size) throw new IllegalStateException("Queue progress exceeds queued bytes");
         if (count == 0) return;
@@ -99,6 +113,10 @@ final class StreamEndpoint {
         releaseBufferIfDone();
         notifyAll();
     }
+    /**
+     * Accounts for successful native input delivery even if a forced close has already discarded the
+     * queue.
+     */
     synchronized void completeWrite(int count) {
         if (forced) {
             // A forced close discarded and uncharged the queue while this owner's
@@ -109,19 +127,26 @@ final class StreamEndpoint {
             remove(count);
         }
     }
+    /** Drops all queued bytes and wakes callers waiting for progress. */
     synchronized void discard() {
         ResourceCounters.queuedBytes(-size);
         head = 0; size = 0;
         releaseBufferIfDone();
         notifyAll();
     }
+    /**
+     * Records closure, discarding buffered output or forced input while permitting graceful input to
+     * drain.
+     */
     synchronized void requestClose(boolean force) {
         closing = true;
         forced |= force;
         if (force || !input) discard();
         notifyAll();
     }
+    /** Records natural output EOF and wakes blocked readers. */
     synchronized void naturalEof() { eof = true; notifyAll(); }
+    /** Records the first failure and forces closure, discarding undeliverable input. */
     synchronized void failed(IOException error) {
         if (failure == null) failure = error;
         closing = true;
@@ -129,7 +154,9 @@ final class StreamEndpoint {
         if (input) discard();
         notifyAll();
     }
+    /** Records native release and clears physical buffer storage once no data remains. */
     synchronized void releasedByOwner() { released = true; releaseBufferIfDone(); notifyAll(); }
+    /** Frees accounting for the backing buffer once its owner and all queued bytes are released. */
     private void releaseBufferIfDone() {
         if (released && size == 0 && queue.length != 0) {
             ResourceCounters.endpointBufferBytes(-queue.length);
@@ -138,6 +165,7 @@ final class StreamEndpoint {
         }
     }
 
+    /** Requests stream close and waits within the configured limit for native release. */
     private synchronized void closeStream() throws IOException {
         if (closeFailure != null) throw observed(closeFailure);
         if (released) { requestClose(true); if (input && failure != null) throw observed(failure); return; }
@@ -161,17 +189,22 @@ final class StreamEndpoint {
         if (input && failure != null) { closeFailure = failure; throw observed(failure); }
     }
 
+    /** Waits on this endpoint's monitor for the supplied nanosecond budget. */
     private void timedWait(long nanos) throws InterruptedException {
         long millis = nanos / 1_000_000;
         int remainder = (int) (nanos % 1_000_000);
         wait(millis, remainder);
     }
+    /**
+     * Restores thread interruption and describes how many bytes were transferred before the interruption.
+     */
     private static InterruptedIOException interrupted(String message, int count) {
         Thread.currentThread().interrupt();
         InterruptedIOException error = new InterruptedIOException(message);
         error.bytesTransferred = count;
         return error;
     }
+    /** Copies a retained failure while preserving interruption progress for an observing caller. */
     private static IOException observed(IOException failure) {
         // Separate observations must not share the thrown instance: write/close in
         // try-with-resources would otherwise trigger Throwable self-suppression.
@@ -184,11 +217,14 @@ final class StreamEndpoint {
         return new IOException(failure.getMessage(), failure);
     }
 
+    /** Borrowed output reader that consumes the bounded endpoint queue. */
     private final class Reader extends InputStream {
+        /** Returns the next unsigned byte or minus one at natural EOF. */
         @Override public synchronized int read() throws IOException {
             byte[] one = new byte[1];
             return read(one, 0, 1) < 0 ? -1 : Byte.toUnsignedInt(one[0]);
         }
+        /** Reads queued output into a caller buffer, waiting for data, EOF or failure. */
         @Override public synchronized int read(byte[] target, int offset, int length) throws IOException {
             Objects.checkFromIndexSize(offset, length, target.length);
             if (length == 0) return 0;
@@ -208,12 +244,17 @@ final class StreamEndpoint {
                 return count;
             }
         }
+        /** Returns the number of queued bytes that can be read without waiting. */
         @Override public synchronized int available() { return size(); }
+        /** Requests endpoint close and waits for native release within the budget. */
         @Override public void close() throws IOException { closeStream(); }
     }
 
+    /** Borrowed input writer that queues bytes for asynchronous native delivery. */
     private final class Writer extends OutputStream {
+        /** Queues the low eight bits of the supplied value for delivery to process stdin. */
         @Override public synchronized void write(int value) throws IOException { write(new byte[] {(byte) value}); }
+        /** Queues the requested bytes and waits for space when the endpoint reaches capacity. */
         @Override public synchronized void write(byte[] source, int offset, int length) throws IOException {
             Objects.checkFromIndexSize(offset, length, source.length);
             int progress = 0;
@@ -228,6 +269,7 @@ final class StreamEndpoint {
                 }
             }
         }
+        /** Waits until the native process has received the bytes accepted before this call. */
         @Override public synchronized void flush() throws IOException {
             synchronized (StreamEndpoint.this) {
                 long target = accepted;
@@ -239,6 +281,7 @@ final class StreamEndpoint {
                 }
             }
         }
+        /** Requests input closure, preserving graceful delivery within the close wait budget. */
         @Override public void close() throws IOException { closeStream(); }
     }
 }

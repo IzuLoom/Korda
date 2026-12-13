@@ -9,6 +9,7 @@ import java.util.Objects;
 
 /** Shared nonreflective value checks; this package is not exported. */
 public final class Values {
+  /** Prevents construction of the value validation utility. */
   private Values() {}
 
   /** Checks UTF-16 before counting encoded bytes or passing text to C. */

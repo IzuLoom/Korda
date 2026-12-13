@@ -13,7 +13,9 @@ import java.util.Optional;
 
 /** Known native metadata fields plus immutable unknown output extensions. */
 public final class NativeMetadata {
+    /** Prevents construction of the execution metadata decoder. */
     private NativeMetadata() {}
+    /** Decodes known denial capture fields and preserves unrecognized native metadata. */
     public static ExecutionMetadata parse(String text) {
         Map<String, JsonValue> fields = new LinkedHashMap<>(JsonFields.object(PlatformQueries.parse(text)));
         Optional<CaptureDenialsResult> capture = Optional.empty();

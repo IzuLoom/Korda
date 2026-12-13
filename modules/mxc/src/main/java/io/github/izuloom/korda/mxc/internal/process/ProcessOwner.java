@@ -75,6 +75,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
     private volatile OwnedSandbox retainedSandbox;
     private volatile Arena retainedArena;
 
+    /** Prepares shared observations and retains the launch request before admitting the process. */
     public ProcessOwner(ClientLifetime client, ClientOptions options, NativeLaunch launch) {
         this.client = Objects.requireNonNull(client);
         this.options = Objects.requireNonNull(options);
@@ -83,7 +84,9 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         start = new Operation<>(lock, () -> request(TerminationReason.CANCELLED, true), cleanupView);
     }
 
+    /** Returns the operation that transfers the process once startup has published it. */
     public Operation<P> startOperation() { return start; }
+    /** Claims initial capture before starting the native owner and returns its observation. */
     public Operation<ExecutionResult> captureBeforeStart(CaptureOptions options) {
         synchronized (lock) {
             if (started) throw new IllegalStateException("Initial capture must precede admission");
@@ -93,6 +96,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         }
     }
 
+    /** Registers the process with the client and starts the sole native control thread. */
     public void startOwner() {
         synchronized (lock) {
             if (started) throw new IllegalStateException("Native owner already scheduled");
@@ -108,6 +112,9 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         }
     }
 
+    /**
+     * Owns the sandbox from launch through terminal observation, metadata collection and physical cleanup.
+     */
     @SuppressWarnings("unchecked")
     private void control() {
         ResourceCounters.controlOwnerStarted();
@@ -247,10 +254,12 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         }
     }
 
+    /** Performs the nonblocking native wait and reports whether the child has stopped. */
     private boolean pollNative(OwnedSandbox sandbox, MemorySegment exit, MemorySegment running, MemorySegment timedOut) {
         NativeErrorReader.check(sandbox.call(handle -> NativeGateway.mxc_sandbox_try_wait(handle, exit, running, timedOut)));
         return !booleanResult(running.get(ValueLayout.JAVA_INT, 0));
     }
+    /** Decodes a native zero or one flag and rejects any other carrier value. */
     private static boolean booleanResult(int value) {
         return switch (value) {
             case 0 -> false;
@@ -259,6 +268,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         };
     }
 
+    /** Refreshes warnings and output metadata while releasing the native strings after copying them. */
     private void refreshMetadata(OwnedSandbox sandbox, MemorySegment out) {
         out.fill((byte) 0);
         List<String> nextWarnings = NativeCleanup.withRelease(out, () -> {
@@ -276,14 +286,20 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         }, ProcessOwner::freeOutput);
         synchronized (lock) { warnings = nextWarnings; metadata = nextMetadata; }
     }
+    /** Releases a native string returned through the provided output pointer. */
     private static void freeOutput(MemorySegment out) {
         MemorySegment pointer = out.get(ValueLayout.ADDRESS, 0);
         if (pointer.address() != 0) NativeCleanup.release(pointer, NativeGateway::mxc_string_free);
     }
 
+    /** Signals native termination on an IO failure and distinguishes capture limit failures. */
     private void ioFailure(ErrorCode code) {
         request(code == ErrorCode.CAPTURE_LIMIT ? TerminationReason.CAPTURE_LIMIT : TerminationReason.TERMINATED, false);
     }
+    /**
+     * Records the first requested termination reason and wakes the control owner, optionally forcing IO
+     * closed.
+     */
     private void request(TerminationReason reason, boolean closeIo) {
         synchronized (lock) {
             if (requested == null) requested = reason;
@@ -292,6 +308,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             lock.notifyAll();
         }
     }
+    /** Requests process closure, rejects pending resizes and keeps unreleased native state reachable. */
     private void requestClose() {
         synchronized (lock) { closing = true; }
         request(TerminationReason.CLIENT_CLOSED, true);
@@ -301,6 +318,9 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         java.lang.ref.Reference.reachabilityFence(retainedArena);
     }
 
+    /**
+     * Publishes the authoritative terminal result to registered waiters and termination observers once.
+     */
     private void publishTerminal(WaitResult value) {
         synchronized (lock) {
             if (terminal != null || terminalFailure != null) return;
@@ -314,6 +334,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             lock.notifyAll();
         }
     }
+    /** Publishes a process failure to applicable observers while preserving an earlier terminal result. */
     private void publishFailure(MxcException error) {
         synchronized (lock) {
             if (operationFailure == null) operationFailure = error;
@@ -328,9 +349,11 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             lock.notifyAll();
         }
     }
+    /** Records a physical cleanup failure for inclusion in the final cleanup report. */
     private void recordCleanup(MxcException error) {
         synchronized (lock) { cleanupFailures.add(new CleanupFailure(error.code(), "MXC physical cleanup reported a failure", error.nativeDetail())); }
     }
+    /** Finishes client admission and publishes cleanup only when native release can be confirmed. */
     private void finishCleanup() {
         CleanupReport report;
         synchronized (lock) {
@@ -345,13 +368,23 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         Notifications.succeed(cleanup, report);
     }
 
+    /** Returns the cached process identifier supplied by the native backend. */
     @Override public long pid() { synchronized (lock) { return pid; } }
+    /** Returns the cached terminal result without polling native state. */
     @Override public Optional<WaitResult> poll() { synchronized (lock) { return Optional.ofNullable(terminal); } }
+    /** Claims and returns the optional borrowed stream for writing process input. */
     @Override public Optional<OutputStream> stdin() { synchronized (lock) { return requiredIo().stdin(); } }
+    /** Claims and returns the optional borrowed stream for reading process output. */
     @Override public Optional<InputStream> stdout() { synchronized (lock) { return requiredIo().stdout(); } }
+    /** Claims and returns the optional borrowed stream for reading process diagnostics. */
     @Override public Optional<InputStream> stderr() { synchronized (lock) { return requiredIo().stderr(); } }
+    /** Returns the process stream owner once initialized. */
     private IoEngine requiredIo() { if (io == null) throw new IllegalStateException("Process stdio is not initialized"); return io; }
 
+    /**
+     * Waits interruptibly for authoritative termination after applying the unclaimed stream observation
+     * policy.
+     */
     @Override public WaitResult waitFor() throws InterruptedException {
         synchronized (lock) {
             requiredIo().observeTerminal();
@@ -360,6 +393,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             return terminal;
         }
     }
+    /** Waits up to the caller's observation budget for authoritative termination. */
     @Override public WaitResult waitFor(Duration timeout) throws InterruptedException, TimeoutException {
         Objects.requireNonNull(timeout);
         if (timeout.isNegative()) throw new IllegalArgumentException("Negative observation timeout");
@@ -379,6 +413,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         }
     }
 
+    /** Registers a cancellable wait observer subject to the live observer limit. */
     @Override public MxcOperation<WaitResult> waitForAsync() {
         synchronized (lock) {
             requiredIo().observeTerminal();
@@ -401,6 +436,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         }
     }
 
+    /** Requests native termination once and returns the shared view of the eventual wait result. */
     @Override public CompletionStage<WaitResult> terminate() {
         synchronized (lock) {
             requiredIo().observeTerminal();
@@ -413,6 +449,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             return termination.minimalCompletionStage();
         }
     }
+    /** Claims capture and returns an operation that observes its bounded output result. */
     @Override public MxcOperation<ExecutionResult> capture(CaptureOptions requested) {
         synchronized (lock) {
             if (capture != null) throw new IllegalStateException("Capture already owns this process");
@@ -422,6 +459,10 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             return capture;
         }
     }
+    /**
+     * Resolves capture after terminal state and IO cleanup, including any recorded partial result or
+     * failure.
+     */
     private void finishCapture() {
         synchronized (lock) {
             try {
@@ -448,12 +489,18 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             } finally { if (io != null) io.releaseCapture(); }
         }
     }
+    /** Returns the most recently copied native warning list. */
     @Override public List<String> warnings() { synchronized (lock) { return warnings; } }
+    /** Returns the most recently copied optional execution metadata. */
     @Override public Optional<ExecutionMetadata> outputMetadata() { synchronized (lock) { return metadata; } }
+    /** Requests closure and returns the shared observation of physical cleanup. */
     @Override public CompletionStage<CleanupReport> closeAsync() { requestClose(); return cleanupView; }
+    /** Closes the process and waits for cleanup within the client's configured budget. */
     @Override public void close() { CloseSupport.await(closeAsync(), options.closeTimeout()); }
 
+    /** Returns the last acknowledged terminal size. */
     protected PtySize currentSize() { synchronized (lock) { return Objects.requireNonNull(size); } }
+    /** Enqueues a resize for the native control owner within the pending resize limit. */
     protected MxcOperation<PtySize> resizeOperation(PtySize nextSize) {
         Objects.requireNonNull(nextSize);
         synchronized (lock) {
@@ -471,6 +518,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             return operation;
         }
     }
+    /** Dispatches the next eligible resize on the native owner and publishes its result. */
     private void dispatchResize(OwnedSandbox sandbox) {
         Resize resize;
         synchronized (lock) {
@@ -490,6 +538,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         } catch (Throwable failure) { resize.operation.fail(asFailure(failure)); }
         finally { Notifications.succeed(resize.cleanup, new CleanupReport(true, List.of())); }
     }
+    /** Rejects outstanding resizes once closing prevents their dispatch. */
     private void rejectResizes() {
         synchronized (lock) {
             for (Resize resize : resizes.values()) {
@@ -499,11 +548,15 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             resizes.clear();
         }
     }
+    /** Counts currently registered asynchronous wait observers. */
     public int waitRegistrationCount() { synchronized (lock) { return waiters.size(); } }
+    /** Carries a queued terminal size, resize operation and cleanup completion. */
     private record Resize(PtySize size, Operation<PtySize> operation, CompletableFuture<CleanupReport> cleanup) {}
+    /** Constructs a process failure with no native detail or partial result. */
     public static MxcException failure(ErrorCode code, String message) {
         return new MxcException(code, message, Optional.empty(), Optional.empty(), Optional.empty());
     }
+    /** Normalizes failures from native ownership to an MXC exception, detaching retained cleanup state. */
     private static MxcException asFailure(Throwable failure) {
         if (NativeCleanup.unconfirmed(failure)) return NativeCleanup.detachedFailure(failure);
         return failure instanceof MxcException value ? value : new MxcException(ErrorCode.INTERNAL_ERROR,

@@ -1,29 +1,29 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { scopes, select } from './title.mjs';
 
 const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
-const tasks = JSON.parse(readFileSync('eng/build/tasks.json', 'utf8')).tasks;
-const words = value => value ? value.split(' ') : [];
+const product = readFileSync('.github/workflows/mxc.yml', 'utf8');
 const run = name => select('[' + name + '] Example change');
+const hosts = selection => [selection.linux, ...selection.other].filter(host => host.tasks);
 
-test('the title alone selects work and the summary is inert', () => {
+test('the title selects work and the summary remains inert', () => {
   const control = {
-    ci: true, doc: false, foundation: false, schema: false, rehearsal: false,
-    linux: '', macWindows: '', mxc: false
+    ci: true, doc: false, build: false, rehearsal: false, performance: false,
+    linux: { tasks: '' }, other: [], mxc: false,
   };
   assert.deepEqual(run('ci'), control);
   assert.deepEqual(run('mxc-ci'), control);
   assert.deepEqual(select('[ci] Fix [all] logic $(exit 1) "quoted"'), control);
   assert.deepEqual(run('doc'), { ...control, ci: false, doc: true });
-  assert.deepEqual(run('build'), { ...control, ci: false, foundation: true, mxc: true });
+  assert.deepEqual(run('build'), { ...control, ci: false, build: true });
   assert.deepEqual(run('release'), { ...control, ci: false, rehearsal: true });
   assert.deepEqual(run('mxc-release'), run('release'));
   assert.doesNotMatch(workflow, /github\.base_ref|github\.head_ref|pull_request\.(base|body|labels)|^  push:/m);
 });
 
-test('reject absent, unknown and malformed scopes before starting work', () => {
+test('reject malformed and unknown scopes before starting any selected work', () => {
   for (const title of ['', 'Fix [mxc]', '[unknown] Fix', '[ci][bad] Fix', '[mxc-ALL] Fix',
     '[constructor] Fix', '[ci] [mxc] Fix', '[ci]', '[ci]  ', '[ci]Fix', '[ci] x\n[all] y',
     '[mxc,ci] Fix', '[mxc-perf] [unknown] Summary', '[mxc-main] Fix']) {
@@ -31,65 +31,91 @@ test('reject absent, unknown and malformed scopes before starting work', () => {
   }
 });
 
-test('scope aliases resolve once and every scope selects at least one configured job', () => {
-  for (const [key, value] of Object.entries(scopes)) {
-    assert.match(key, /^[a-z][a-z0-9-]*$/);
-    if (Array.isArray(value)) {
-      assert.ok(value.length);
-      for (const entry of value) {
-        assert.ok(Object.hasOwn(scopes, entry) && !Array.isArray(scopes[entry]), key + ' references ' + entry);
+test('each scope selects work and the catalog stores only module Gradle task names', () => {
+  const flags = ['ci', 'doc', 'build', 'rehearsal', 'performance'];
+  const groups = ['allHosts', 'linux', 'macWindows'];
+  for (const [name, scope] of Object.entries(scopes)) {
+    assert.match(name, /^[a-z][a-z0-9-]*$/);
+    if (Array.isArray(scope)) {
+      assert.ok(scope.length);
+      for (const entry of scope) {
+        assert.ok(Object.hasOwn(scopes, entry) && !Array.isArray(scopes[entry]), name + ' references ' + entry);
       }
     } else {
-      for (const [job, spec] of Object.entries(value)) {
-        if (['ci', 'doc', 'foundation', 'schema', 'rehearsal'].includes(job)) assert.equal(spec, true);
+      for (const [key, spec] of Object.entries(scope)) {
+        if (flags.includes(key)) assert.equal(spec, true);
         else {
-          assert.ok(['linux', 'macWindows'].includes(job), job);
+          assert.ok(groups.includes(key), key);
           assert.ok(Array.isArray(spec) && spec.length > 0);
-          for (const id of spec) assert.ok(Object.hasOwn(tasks, id), id);
+          for (const task of spec) assert.match(task, /^[a-zA-Z]+$/);
         }
       }
     }
-    const plan = run(key);
-    assert.ok(plan.ci || plan.doc || plan.mxc || plan.rehearsal, key);
-    assert.ok(!plan.macWindows || plan.linux, key);
-    assert.equal(words(plan.linux).includes('mxc-performance'), ['mxc-perf','mxc-all','all'].includes(key));
-    assert.equal(plan.rehearsal, ['release','mxc-release','mxc-all','all'].includes(key));
+    const selected = run(name);
+    assert.ok([...flags, 'mxc'].some(flag => selected[flag]), name);
+    assert.equal(selected.rehearsal, ['release', 'mxc-release', 'mxc-all', 'all'].includes(name));
   }
 });
 
-test('combined scopes run shared work once, regardless of order', () => {
+test('the selected suites run once and in catalog order regardless of title order', () => {
   const combined = select('[mxc-tests][mxc-package][mxc-aot] Test the SDK');
   assert.deepEqual(combined, select('[mxc-aot][mxc-package][mxc-tests][mxc-tests] Test the SDK'));
-  assert.equal(words(combined.macWindows).filter(name => name === 'mxc-packaging').length, 1);
   assert.equal(combined.rehearsal, false);
-  assert.ok(!combined.linux.includes('performance'));
-  assert.deepEqual(run('all'), select('[doc][mxc-all] Full checks'));
-});
-
-test('mxc-all covers every integration task on its registered hosts', () => {
-  const full = run('mxc-all');
-  assert.ok(full.ci && full.foundation && full.schema && full.rehearsal && full.mxc);
-  assert.deepEqual(run('mxc-perf').linux, 'mxc-performance');
-  assert.equal(run('mxc-perf').macWindows, '');
-  const formal = ['mxc-review','mxc-release-acceptance'];
-  for (const host of ['linux', 'macos-aarch64', 'windows-x86_64']) {
-    const selected = ['mxc-foundation','mxc-schema', ...words(host === 'linux' ? full.linux : full.macWindows)];
-    const expected = Object.entries(tasks).filter(([id, task]) =>
-      !formal.includes(id) && task.machines.some(machine => machine === host || (host === 'linux' && machine === 'linux-x86_64'))
-    ).map(([id]) => id);
-    assert.deepEqual(selected.sort(), expected.sort(), host);
-    for (const id of selected) assert.ok(existsSync(tasks[id].driver), id);
+  for (const host of hosts(combined)) {
+    const tasks = host.tasks.split(' ');
+    assert.equal(tasks.length, new Set(tasks).size);
   }
+  assert.deepEqual(run('all'), select('[doc][mxc-all] Full checks'));
+  assert.deepEqual(run('mxc-all'), select('[mxc-native][mxc-all][mxc-perf] Full SDK'));
 });
 
-test('the only gate uses current Actions results, including planned skips', () => {
+test('full qualification includes all three hosts and Linux performance is selectable on its own', () => {
+  const full = run('mxc-all');
+  assert.ok(full.ci && full.build && full.rehearsal && full.mxc);
+  assert.deepEqual(hosts(full).map(host => [host.runner, host.tasks]), [
+    ['ubuntu-26.04', ':mxc:checkHost'], ['macos-15', ':mxc:checkHost'], ['windows-2025', ':mxc:checkHost'],
+  ]);
+  assert.ok(full.performance);
+  assert.deepEqual(hosts(run('mxc-perf')), []);
+  assert.ok(run('mxc-perf').performance);
+  assert.ok(hosts(run('mxc-native')).every(host => !host.nativeImage));
+  assert.deepEqual(hosts(run('mxc-aot')).map(host => host.tasks), [
+    ':mxc:checkAot', ':mxc:checkPackage', ':mxc:checkPackage',
+  ]);
+});
+
+test('review and merge runs share scope selection and use their event commits', () => {
+  assert.match(workflow, /types: \[opened, synchronize, reopened, edited, closed\]/);
+  assert.match(workflow, /github.event.action == 'closed' && github.event.pull_request.merged/);
+  assert.match(workflow, /github.event.pull_request.state == 'open'/);
+  assert.match(workflow, /github.event.action != 'edited' \|\| github.event.changes.title \|\| github.event.changes.base/);
+  assert.match(workflow, /github.event.pull_request.state == 'closed' \|\|/);
+  assert.match(workflow, /github.run_id \|\| github.event.pull_request.number/);
+  assert.match(workflow, /PR_TITLE: .*github.event.pull_request.title/);
+  const revision = /ref: \$\{\{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha \|\| github.sha \}\}/;
+  assert.match(workflow, revision);
+  assert.match(product, revision);
+});
+
+test('performance can reuse the Linux candidate without depending on other hosts', () => {
+  const performance = product.split('\n  performance:\n')[1];
+  assert.match(performance, /needs: linux/);
+  assert.match(performance, /needs.linux.result == 'success' \|\| needs.linux.result == 'skipped'/);
+  assert.match(performance, /name: mxc-performance-candidate/);
+  assert.match(performance, /:mxc:performanceTest /);
+  assert.match(performance, /-PcandidateRepo=/);
+});
+
+test('the required check uses current job results and ignores metadata-only events', () => {
   const gate = workflow.split('\n  verification:\n')[1];
-  assert.match(gate, /name: CI \/ Verification/);
-  assert.match(gate, /if: always\(\)/);
-  assert.match(gate, /needs: \[title, ci, doc, mxc, rehearsal, security\]/);
+  assert.match(gate, /needs.title.result == 'skipped' && 'Ignored PR event' \|\| 'CI \/ Verification'/);
+  assert.match(gate, /if: always\(\) && needs.title.result != 'skipped'/);
+  assert.match(gate, /needs: \[title, ci, build, doc, mxc, rehearsal, security\]/);
   assert.match(gate, /needs.title.result == 'success' && needs.security.result == 'success'/);
-  for (const group of ['ci','doc','mxc','rehearsal']) {
-    assert.ok(gate.includes('needs.' + group + ".result == (fromJSON(needs.title.outputs.selected)." + group + " && 'success' || 'skipped')"));
+  for (const group of ['ci', 'build', 'doc', 'mxc', 'rehearsal']) {
+    const result = 'needs.' + group + ".result == (fromJSON(needs.title.outputs.selected)." + group +
+      " && 'success' || 'skipped')";
+    assert.ok(gate.includes(result));
     assert.ok(workflow.includes('if: fromJSON(needs.title.outputs.selected).' + group + '\n'));
   }
   assert.doesNotMatch(gate, /actions\/runs|github\.token|gh api|run_attempt|python/);

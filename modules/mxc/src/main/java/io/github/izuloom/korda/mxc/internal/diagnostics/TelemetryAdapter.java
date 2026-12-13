@@ -36,25 +36,34 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Actual native telemetry controls; Linux's not-applicable values remain native results. */
 @SuppressWarnings({"restricted", "try"})
 public final class TelemetryAdapter implements TelemetryAccess {
+    /** Monotonic source of opaque consent presenter keys. */
     private static final AtomicLong NEXT_CONTEXT = new AtomicLong();
+    /** Active consent presenters indexed by the native callback context. */
     private static final ConcurrentHashMap<Long, ConsentPresenter> PRESENTERS = new ConcurrentHashMap<>();
+    /** Method handle used to create the arena scoped native consent callback. */
     private static final MethodHandle TRAMPOLINE = trampolineHandle();
     private final ClientLifetime lifetime;
 
+    /** Binds telemetry operations to the client lifetime that protects their native calls. */
     public TelemetryAdapter(ClientLifetime lifetime) { this.lifetime = Objects.requireNonNull(lifetime); }
 
+    /** Reads and decodes the native consent value. */
     @Override public ConsentState consent() {
         return state(stringCall(NativeGateway::mxc_telemetry_get_consent));
     }
+    /** Reads the consent value and its optional native availability reason. */
     @Override public ConsentStatus consentStatus() {
         return status(JsonFields.object(PlatformQueries.parse(stringCall(NativeGateway::mxc_telemetry_get_consent_status))));
     }
+    /** Reads and decodes the native telemetry policy. */
     @Override public TelemetryPolicy policy() {
         return policy(stringCall(NativeGateway::mxc_telemetry_get_policy));
     }
+    /** Requests consent withdrawal and decodes the native outcome. */
     @Override public ConsentActionOutcome withdrawConsent() {
         return action(stringCall(NativeGateway::mxc_telemetry_withdraw_consent));
     }
+    /** Queries whether a prompt is required, rejecting invalid native boolean carriers. */
     @Override public boolean needsConsentPrompt() {
         return query(() -> { try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(ValueLayout.JAVA_INT).fill((byte) 0);
@@ -67,6 +76,9 @@ public final class TelemetryAdapter implements TelemetryAccess {
         } });
     }
 
+    /**
+     * Registers the supplied presenter for an arena scoped native consent request and copies its outcome.
+     */
     @Override public ConsentActionOutcome requestConsent(Optional<ConsentPresenter> presenter, Optional<String> locale) {
         Objects.requireNonNull(presenter);
         Objects.requireNonNull(locale).ifPresent(NativeStrings::requireText);
@@ -93,13 +105,17 @@ public final class TelemetryAdapter implements TelemetryAccess {
         } catch (Throwable failure) { PRESENTERS.remove(identity); throw failure; }
     }
 
+    /** Owns the presenter registration for an upcall whose native stub is scoped to the request. */
     static final class Presentation implements AutoCloseable {
         final MemorySegment stub;
         final MemorySegment context;
+        /** Associates the native upcall stub with the registered presenter context. */
         Presentation(MemorySegment stub, MemorySegment context) { this.stub = stub; this.context = context; }
+        /** Removes the presenter when native code no longer calls the stub. */
         @Override public void close() { PRESENTERS.remove(context.address()); }
     }
 
+    /** Executes a telemetry string call, copies the UTF-8 result and releases the output allocation. */
     private String stringCall(NativeStringCall call) {
         return query(() -> { try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(ValueLayout.ADDRESS).fill((byte) 0);
@@ -110,10 +126,12 @@ public final class TelemetryAdapter implements TelemetryAccess {
         } });
     }
 
+    /** Frees a non-null string returned through a native output pointer. */
     private static void freeString(MemorySegment out) {
         MemorySegment result = out.get(ValueLayout.ADDRESS, 0);
         if (result.address() != 0) NativeCleanup.release(result, NativeGateway::mxc_string_free);
     }
+    /** Keeps the client query lease open for the call and retains it if native release is unconfirmed. */
     private <T> T query(java.util.function.Supplier<T> body) {
         try (var lease = lifetime.query()) {
             try { return body.get(); }
@@ -127,12 +145,14 @@ public final class TelemetryAdapter implements TelemetryAccess {
         }
     }
 
+    /** Allocates a positive presenter context identifier without allowing reuse on overflow. */
     private static long nextContext() {
         long value = NEXT_CONTEXT.incrementAndGet();
         if (value <= 0) throw new IllegalStateException("Consent context identity exhausted");
         return value;
     }
 
+    /** Resolves the method handle used to route native consent callbacks. */
     private static MethodHandle trampolineHandle() {
         try {
             return MethodHandles.lookup().findStatic(TelemetryAdapter.class, "present",
@@ -159,11 +179,13 @@ public final class TelemetryAdapter implements TelemetryAccess {
         } catch (Throwable failure) { return -1; }
     }
 
+    /** Decodes a prompt message's identifier and text. */
     private static ConsentMessage message(JsonValue value) {
         var fields = JsonFields.object(value);
         return new ConsentMessage(JsonFields.string(fields.get("id")), JsonFields.string(fields.get("text")));
     }
 
+    /** Maps native JSON for a consent action to its typed result and status. */
     public static ConsentActionOutcome action(String json) {
         Map<String, JsonValue> fields = JsonFields.object(PlatformQueries.parse(json));
         String result = JsonFields.string(fields.get("result"));
@@ -173,6 +195,7 @@ public final class TelemetryAdapter implements TelemetryAccess {
         return new ConsentActionOutcome(action, status(fields));
     }
 
+    /** Decodes typed consent state and the optional reason returned by the runtime. */
     private static ConsentStatus status(Map<String, JsonValue> fields) {
         Optional<ConsentStatusReason> reason = JsonFields.optionalString(fields, "reason").map(text ->
                 java.util.Arrays.stream(ConsentStatusReason.values()).filter(value -> value.wireName().equals(text))
@@ -180,13 +203,23 @@ public final class TelemetryAdapter implements TelemetryAccess {
         return new ConsentStatus(state(JsonFields.string(fields.get("storedState"))),
                 state(JsonFields.string(fields.get("effectiveState"))), reason, policy(JsonFields.string(fields.get("policy"))));
     }
+    /** Decodes the native wire value of a consent state. */
     private static ConsentState state(String text) {
         for (ConsentState value : ConsentState.values()) if (value.wireName().equals(text)) return value;
         throw NativeStrings.protocol("Native consent state is incompatible");
     }
+    /** Decodes the native wire value of a telemetry policy. */
     private static TelemetryPolicy policy(String text) {
         for (TelemetryPolicy value : TelemetryPolicy.values()) if (value.wireName().equals(text)) return value;
         throw NativeStrings.protocol("Native telemetry policy is incompatible");
     }
-    @FunctionalInterface private interface NativeStringCall { int invoke(MemorySegment out); }
+    /**
+     * Describes a native telemetry call that returns a status and writes an allocated string to its output
+     * pointer.
+     */
+    @FunctionalInterface
+    private interface NativeStringCall {
+        /** Writes the native telemetry string to the output pointer and returns the operation status. */
+        int invoke(MemorySegment out);
+    }
 }

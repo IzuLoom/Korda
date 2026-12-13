@@ -1,10 +1,9 @@
 version: 2
 updates:
-  - package-ecosystem: maven
+  - package-ecosystem: gradle
     commit-message:
-      prefix: "[build] "
+      prefix: "[build][mxc] "
     directory: /
-    target-branch: mxc
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -13,7 +12,6 @@ updates:
     commit-message:
       prefix: "[ci] "
     directory: /
-    target-branch: mxc
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

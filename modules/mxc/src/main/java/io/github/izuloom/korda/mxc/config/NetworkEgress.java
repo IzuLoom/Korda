@@ -6,36 +6,26 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Typed directional egress policy; native precedence and backend limits are retained. Validation:
- * Non-null Optional wrappers and immutable-value rules apply; native semantic validation remains
- * authoritative. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
- * Collections preserve order, reject null members and are unmodifiable. No native resource is
- * retained. Immutable values may be freely shared across threads.
+ * Typed directional egress policy; native precedence and backend limits are retained. Non-null
+ * Optional wrappers and immutable-value rules apply; native semantic validation remains
+ * authoritative.
  *
- * @param defaultAction Exact egress.default choice or omission. Returns the immutable component
- *     without native access.
- * @param allow Ordered allow rules; an explicit empty list is preserved. Returns the immutable
- *     component without native access.
- * @param deny Ordered deny rules; an explicit empty list is preserved. Returns the immutable
- *     component without native access.
+ * @param defaultAction Exact egress.default choice or omission.
+ * @param allow Ordered allow rules; an explicit empty list is preserved.
+ * @param deny Ordered deny rules; an explicit empty list is preserved.
  */
 public record NetworkEgress(
     Optional<NetworkAction> defaultAction,
     Optional<List<NetworkRule>> allow,
     Optional<List<NetworkRule>> deny) {
   /**
-   * Creates an immutable value. Non-null Optional wrappers and immutable-value rules apply; native
-   * semantic validation remains authoritative. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Non-null Optional wrappers and immutable-value rules apply; native semantic validation remains
+   * authoritative.
    *
    * @param defaultAction Exact egress.default choice or omission.
    * @param allow Ordered allow rules; an explicit empty list is preserved.
    * @param deny Ordered deny rules; an explicit empty list is preserved.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
    */
   public NetworkEgress(
       Optional<NetworkAction> defaultAction,
@@ -51,49 +41,35 @@ public record NetworkEgress(
   }
 
   /**
-   * Exact egress.default choice or omission. Returns the immutable component without native access.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return exact egress.default choice or omission}
    */
   public Optional<NetworkAction> defaultAction() {
     return defaultAction;
   }
 
   /**
-   * Ordered allow rules; an explicit empty list is preserved. Returns the immutable component
-   * without native access. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Ordered allow rules; an explicit empty list is preserved.
    *
-   * @return the observed result described above
+   * @return ordered allow rules
    */
   public Optional<List<NetworkRule>> allow() {
     return allow;
   }
 
   /**
-   * Ordered deny rules; an explicit empty list is preserved. Returns the immutable component
-   * without native access. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Ordered deny rules; an explicit empty list is preserved.
    *
-   * @return the observed result described above
+   * @return ordered deny rules
    */
   public Optional<List<NetworkRule>> deny() {
     return deny;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof NetworkEgress that
@@ -103,24 +79,18 @@ public record NetworkEgress(
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(defaultAction, allow, deny);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "NetworkEgress[redacted]";

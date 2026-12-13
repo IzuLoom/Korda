@@ -6,25 +6,19 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Strongly typed exact native isolation-tier name; retaining legacy values does not promise a Linux
- * tier ladder. Validation: Nonempty well-formed Unicode without NUL; retain unknown names without
- * coercion. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
- * Collections preserve order, reject null members and are unmodifiable. No native resource is
- * retained. Immutable values may be freely shared across threads.
+ * tier ladder. Nonempty well-formed Unicode without NUL; retain unknown names without coercion.
+ * Instances are immutable.
  *
- * @param wireName Nonempty exact case-sensitive wire identifier. Returns the immutable component
- *     without native access.
+ * @param wireName Nonempty exact case-sensitive wire identifier.
  */
 public record IsolationTier(String wireName) {
   /**
-   * Creates an immutable value. Nonempty well-formed Unicode without NUL; retain unknown names
-   * without coercion. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Nonempty well-formed Unicode without NUL; retain unknown names without coercion.
    *
    * @param wireName Nonempty exact case-sensitive wire identifier.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if {@code wireName} is {@code null}
+   * @throws IllegalArgumentException if the wire name is empty, contains NUL, is malformed Unicode
+   *     or exceeds the UTF-8 budget
    */
   public IsolationTier(String wireName) {
     Objects.requireNonNull(wireName, "wireName");
@@ -33,74 +27,54 @@ public record IsolationTier(String wireName) {
   }
 
   /**
-   * Nonempty exact case-sensitive wire identifier. Returns the immutable component without native
-   * access. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * Nonempty exact case-sensitive wire identifier.
    *
-   * @return the value described above
+   * @return the exact case-sensitive wire identifier
    */
   public String wireName() {
     return wireName;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof IsolationTier that && Objects.equals(this.wireName, that.wireName);
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(wireName);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "IsolationTier[redacted]";
   }
 
   /**
-   * Known wire identifier base-container. Values own defensive immutable copies; byte-array inputs
-   * and outputs are cloned. Collections preserve order, reject null members and are unmodifiable.
-   * No native resource is retained. Immutable values may be freely shared across threads.
+   * Known wire identifier base-container.
    */
   public static final IsolationTier BASE_CONTAINER = new IsolationTier("base-container");
 
   /**
-   * Known wire identifier appcontainer-bfs. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Known wire identifier appcontainer-bfs.
    */
   public static final IsolationTier APPCONTAINER_BFS = new IsolationTier("appcontainer-bfs");
 
   /**
-   * Known wire identifier appcontainer-dacl. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Known wire identifier appcontainer-dacl.
    */
   public static final IsolationTier APPCONTAINER_DACL = new IsolationTier("appcontainer-dacl");
 }

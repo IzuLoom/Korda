@@ -9,24 +9,21 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Client resource budgets and runtime selection; these are design limits, not measured throughput
- * claims. Validation: Reject out-of-range counts/capacities, zero/negative durations, duration
- * overflow beyond signed nanoseconds, nonabsolute explicit runtime paths, NUL or malformed UTF-16.
- * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
- * preserve order, reject null members and are unmodifiable. No native resource is retained.
- * Immutable values may be freely shared across threads.
+ * claims. Reject out-of-range counts/capacities, zero/negative durations, duration overflow beyond
+ * signed nanoseconds, nonabsolute explicit runtime paths, NUL or malformed UTF-16. Instances are
+ * immutable.
  *
  * @param maxActiveProcesses Maximum shared process/lifecycle admission slots, including pending
  *     starts, live children, cleanup-retained work and envelope-only lifecycle calls; default 64,
- *     range 1..4096. Native-query leases use a separate count. Returns the immutable component
- *     without native access.
+ *     range 1..4096. Native-query leases use a separate count.
  * @param streamBufferBytes Per-endpoint bounded Java queue capacity; default 262144 bytes, range
- *     4096..16777216. Returns the immutable component without native access.
+ *     4096..16777216.
  * @param drainTimeout Default post-exit output drain limit; default two seconds, positive and
- *     finite. Returns the immutable component without native access.
+ *     finite.
  * @param closeTimeout Synchronous close observation budget; default five seconds, positive and
- *     finite. Returns the immutable component without native access.
+ *     finite.
  * @param runtimeDirectory Explicit verified runtime-directory override, otherwise the packaged
- *     runtime selection policy. Returns the immutable component without native access.
+ *     runtime selection policy.
  */
 public record ClientOptions(
     int maxActiveProcesses,
@@ -35,11 +32,8 @@ public record ClientOptions(
     Duration closeTimeout,
     Optional<Path> runtimeDirectory) {
   /**
-   * Creates an immutable value. Reject out-of-range counts/capacities, zero/negative durations,
-   * duration overflow beyond signed nanoseconds, nonabsolute explicit runtime paths, NUL or
-   * malformed UTF-16. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Reject out-of-range counts/capacities, zero/negative durations, duration overflow beyond signed
+   * nanoseconds, nonabsolute explicit runtime paths, NUL or malformed UTF-16.
    *
    * @param maxActiveProcesses Maximum shared process/lifecycle admission slots, including pending
    *     starts, live children, cleanup-retained work and envelope-only lifecycle calls; default 64,
@@ -52,9 +46,9 @@ public record ClientOptions(
    *     finite.
    * @param runtimeDirectory Explicit verified runtime-directory override, otherwise the packaged
    *     runtime selection policy.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws IllegalArgumentException if a resource limit or duration is outside its documented
+   *     range or the runtime directory is relative or invalid
    */
   public ClientOptions(
       int maxActiveProcesses,
@@ -84,51 +78,37 @@ public record ClientOptions(
   /**
    * Maximum shared process/lifecycle admission slots, including pending starts, live children,
    * cleanup-retained work and envelope-only lifecycle calls; default 64, range 1..4096.
-   * Native-query leases use a separate count. Returns the immutable component without native
-   * access. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * Native-query leases use a separate count.
    *
-   * @return the observed result described above
+   * @return maximum shared process/lifecycle admission slots, including pending starts, live
+   *     children, cleanup-retained work and envelope-only lifecycle calls
    */
   public int maxActiveProcesses() {
     return maxActiveProcesses;
   }
 
   /**
-   * Per-endpoint bounded Java queue capacity; default 262144 bytes, range 4096..16777216. Returns
-   * the immutable component without native access. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Per-endpoint bounded Java queue capacity; default 262144 bytes, range 4096..16777216.
    *
-   * @return the observed result described above
+   * @return per-endpoint bounded Java queue capacity
    */
   public int streamBufferBytes() {
     return streamBufferBytes;
   }
 
   /**
-   * Default post-exit output drain limit; default two seconds, positive and finite. Returns the
-   * immutable component without native access. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Default post-exit output drain limit; default two seconds, positive and finite.
    *
-   * @return the observed result described above
+   * @return default post-exit output drain limit
    */
   public Duration drainTimeout() {
     return drainTimeout;
   }
 
   /**
-   * Synchronous close observation budget; default five seconds, positive and finite. Returns the
-   * immutable component without native access. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Synchronous close observation budget; default five seconds, positive and finite.
    *
-   * @return the observed result described above
+   * @return synchronous close observation budget
    */
   public Duration closeTimeout() {
     return closeTimeout;
@@ -136,25 +116,18 @@ public record ClientOptions(
 
   /**
    * Explicit verified runtime-directory override, otherwise the packaged runtime selection policy.
-   * Returns the immutable component without native access. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
    *
-   * @return the observed result described above
+   * @return the explicit runtime directory, or an empty optional for packaged selection
    */
   public Optional<Path> runtimeDirectory() {
     return runtimeDirectory;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof ClientOptions that
@@ -166,12 +139,9 @@ public record ClientOptions(
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(
@@ -179,24 +149,18 @@ public record ClientOptions(
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "ClientOptions[redacted]";
   }
 
   /**
-   * Returns the documented resource defaults; no native load occurs. Values own defensive immutable
-   * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null
-   * members and are unmodifiable. No native resource is retained. Immutable values may be freely
-   * shared across threads.
+   * Returns the documented resource defaults; no native load occurs.
    *
-   * @return the observed result described above
+   * @return the default client options
    */
   public static ClientOptions defaults() {
     return new ClientOptions(
@@ -204,38 +168,27 @@ public record ClientOptions(
   }
 
   /**
-   * Returns a builder initialized to ClientOptions.defaults(). Values own defensive immutable
-   * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null
-   * members and are unmodifiable. No native resource is retained. Immutable values may be freely
-   * shared across threads.
+   * Returns a builder initialized to ClientOptions.defaults().
    *
-   * @return the observed result described above
+   * @return a new builder initialized to the default client options
    */
   public static ClientOptions.Builder builder() {
     return new Builder();
   }
 
   /**
-   * Mutable builder for explicitly bounded client options. Validation: Non-null and immutable-value
-   * rules apply. A builder owns mutable authoring state; build returns an independent immutable
-   * snapshot. Reusing a builder never mutates an earlier value. Builder instances are not
-   * thread-safe and must be confined or externally synchronized.
+   * Mutable builder for explicitly bounded client options. A builder owns mutable authoring state;
+   * build returns an independent immutable snapshot. Reusing a builder never mutates an earlier
+   * value. Builder instances are not thread-safe and must be confined or externally synchronized.
    */
   public static final class Builder {
     /**
-     * Sets maxActiveProcesses. Maximum shared process/lifecycle admission slots, including pending
-     * starts, live children, cleanup-retained work and envelope-only lifecycle calls; default 64,
-     * range 1..4096. Native-query leases use a separate count. A builder owns mutable authoring
-     * state; build returns an independent immutable snapshot. Reusing a builder never mutates an
-     * earlier value. Builder instances are not thread-safe and must be confined or externally
-     * synchronized.
+     * Sets {@code maxActiveProcesses}.
      *
      * @param maxActiveProcesses Maximum shared process/lifecycle admission slots, including pending
      *     starts, live children, cleanup-retained work and envelope-only lifecycle calls; default
      *     64, range 1..4096. Native-query leases use a separate count.
-     * @return the observed result described above
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
      */
     public ClientOptions.Builder maxActiveProcesses(int maxActiveProcesses) {
       this.maxActiveProcesses = maxActiveProcesses;
@@ -243,16 +196,11 @@ public record ClientOptions(
     }
 
     /**
-     * Sets streamBufferBytes. Per-endpoint bounded Java queue capacity; default 262144 bytes, range
-     * 4096..16777216. A builder owns mutable authoring state; build returns an independent
-     * immutable snapshot. Reusing a builder never mutates an earlier value. Builder instances are
-     * not thread-safe and must be confined or externally synchronized.
+     * Sets {@code streamBufferBytes}.
      *
      * @param streamBufferBytes Per-endpoint bounded Java queue capacity; default 262144 bytes,
      *     range 4096..16777216.
-     * @return the observed result described above
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
      */
     public ClientOptions.Builder streamBufferBytes(int streamBufferBytes) {
       this.streamBufferBytes = streamBufferBytes;
@@ -260,17 +208,12 @@ public record ClientOptions(
     }
 
     /**
-     * Sets drainTimeout. Default post-exit output drain limit; default two seconds, positive and
-     * finite. A builder owns mutable authoring state; build returns an independent immutable
-     * snapshot. Reusing a builder never mutates an earlier value. Builder instances are not
-     * thread-safe and must be confined or externally synchronized.
+     * Sets {@code drainTimeout}.
      *
      * @param drainTimeout Default post-exit output drain limit; default two seconds, positive and
      *     finite.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code drainTimeout} is {@code null}
      */
     public ClientOptions.Builder drainTimeout(Duration drainTimeout) {
       this.drainTimeout = Objects.requireNonNull(drainTimeout);
@@ -278,17 +221,12 @@ public record ClientOptions(
     }
 
     /**
-     * Sets closeTimeout. Synchronous close observation budget; default five seconds, positive and
-     * finite. A builder owns mutable authoring state; build returns an independent immutable
-     * snapshot. Reusing a builder never mutates an earlier value. Builder instances are not
-     * thread-safe and must be confined or externally synchronized.
+     * Sets {@code closeTimeout}.
      *
      * @param closeTimeout Synchronous close observation budget; default five seconds, positive and
      *     finite.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code closeTimeout} is {@code null}
      */
     public ClientOptions.Builder closeTimeout(Duration closeTimeout) {
       this.closeTimeout = Objects.requireNonNull(closeTimeout);
@@ -296,17 +234,12 @@ public record ClientOptions(
     }
 
     /**
-     * Sets runtimeDirectory. Explicit verified runtime-directory override, otherwise the packaged
-     * runtime selection policy. A builder owns mutable authoring state; build returns an
-     * independent immutable snapshot. Reusing a builder never mutates an earlier value. Builder
-     * instances are not thread-safe and must be confined or externally synchronized.
+     * Sets {@code runtimeDirectory}.
      *
      * @param runtimeDirectory Explicit verified runtime-directory override, otherwise the packaged
      *     runtime selection policy.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code runtimeDirectory} is {@code null}
      */
     public ClientOptions.Builder runtimeDirectory(Path runtimeDirectory) {
       this.runtimeDirectory = Optional.of(Objects.requireNonNull(runtimeDirectory));
@@ -314,12 +247,9 @@ public record ClientOptions(
     }
 
     /**
-     * Clears the explicit runtime directory and selects the verified packaged runtime policy. A
-     * builder owns mutable authoring state; build returns an independent immutable snapshot.
-     * Reusing a builder never mutates an earlier value. Builder instances are not thread-safe and
-     * must be confined or externally synchronized.
+     * Clears the explicit runtime directory and selects the verified packaged runtime policy.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ClientOptions.Builder packagedRuntime() {
       runtimeDirectory = Optional.empty();
@@ -327,18 +257,20 @@ public record ClientOptions(
     }
 
     /**
-     * Returns an immutable options value after validating all resource ranges. A builder owns
-     * mutable authoring state; build returns an independent immutable snapshot. Reusing a builder
-     * never mutates an earlier value. Builder instances are not thread-safe and must be confined or
-     * externally synchronized.
+     * Returns an immutable options value after validating all resource ranges.
      *
-     * @return the observed result described above
+     * @return the validated immutable client options
+     * @throws IllegalArgumentException if a resource limit or duration is outside its documented
+     *     range or the runtime directory is relative or invalid
      */
     public ClientOptions build() {
       return new ClientOptions(
           maxActiveProcesses, streamBufferBytes, drainTimeout, closeTimeout, runtimeDirectory);
     }
 
+    /**
+     * Creates a builder initialized to the documented client defaults.
+     */
     private Builder() {}
 
     private int maxActiveProcesses = 64;

@@ -6,30 +6,22 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A typed outbound rule preserving omitted selectors. Validation: Present to and ports lists must
- * be nonempty. No null elements. An entirely empty rule is preserved for native semantic
- * validation. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
- * Collections preserve order, reject null members and are unmodifiable. No native resource is
- * retained. Immutable values may be freely shared across threads.
+ * A typed outbound rule preserving omitted selectors. Present to and ports lists must be nonempty.
+ * No null elements. An entirely empty rule is preserved for native semantic validation. Instances
+ * are immutable.
  *
- * @param to Absent means no peer selector; a present list must be nonempty. Returns the immutable
- *     component without native access.
- * @param ports Absent means no port selector; a present list must be nonempty. Returns the
- *     immutable component without native access.
+ * @param to Absent means no peer selector; a present list must be nonempty.
+ * @param ports Absent means no port selector; a present list must be nonempty.
  */
 public record NetworkRule(Optional<List<NetworkPeer>> to, Optional<List<NetworkPort>> ports) {
   /**
-   * Creates an immutable value. Present to and ports lists must be nonempty. No null elements. An
-   * entirely empty rule is preserved for native semantic validation. Values own defensive immutable
-   * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null
-   * members and are unmodifiable. No native resource is retained. Immutable values may be freely
-   * shared across threads.
+   * Present to and ports lists must be nonempty. No null elements. An entirely empty rule is
+   * preserved for native semantic validation.
    *
    * @param to Absent means no peer selector; a present list must be nonempty.
    * @param ports Absent means no port selector; a present list must be nonempty.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws IllegalArgumentException if a present selector list is empty
    */
   public NetworkRule(Optional<List<NetworkPeer>> to, Optional<List<NetworkPort>> ports) {
     to = Objects.requireNonNull(to, "to").map(List::copyOf);
@@ -41,37 +33,28 @@ public record NetworkRule(Optional<List<NetworkPeer>> to, Optional<List<NetworkP
   }
 
   /**
-   * Absent means no peer selector; a present list must be nonempty. Returns the immutable component
-   * without native access. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Absent means no peer selector; a present list must be nonempty.
    *
-   * @return the observed result described above
+   * @return the ordered peer selectors, or an empty optional if there is no selector
    */
   public Optional<List<NetworkPeer>> to() {
     return to;
   }
 
   /**
-   * Absent means no port selector; a present list must be nonempty. Returns the immutable component
-   * without native access. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Absent means no port selector; a present list must be nonempty.
    *
-   * @return the observed result described above
+   * @return the ordered port selectors, or an empty optional if there is no selector
    */
   public Optional<List<NetworkPort>> ports() {
     return ports;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof NetworkRule that
@@ -80,24 +63,18 @@ public record NetworkRule(Optional<List<NetworkPeer>> to, Optional<List<NetworkP
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(to, ports);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "NetworkRule[redacted]";
