@@ -186,6 +186,22 @@ private fun runtimeExpectations(
     appendLine("}")
 }
 
+/** Collects the native payload and notices, honoring the same Git-file exclusion as processResources. */
+internal fun nativeImageResourcePaths(vararg roots: Path): Set<String> {
+    val files = sortedSetOf<String>()
+    for (root in roots) {
+        Files.walk(root).use { paths ->
+            paths.filter { it.fileName.toString() != ".gitattributes" && Files.isRegularFile(it) && !Files.isSymbolicLink(it) }
+                .forEach { path ->
+                    val name = root.relativize(path).joinToString("/")
+                    if (name.startsWith("META-INF/korda-mxc/") || name.startsWith("META-INF/licenses/") ||
+                        name == "META-INF/LICENSE" || name == "META-INF/NOTICE") files.add(name)
+                }
+        }
+    }
+    return files
+}
+
 /** Generates classpath and JPMS resource registrations and the verified portable FFM descriptors. */
 internal fun generateNativeImage(abiInputs: Path, pins: Path, abiOutput: Path, resources: Path, sourceResources: Path, output: Path) {
     val expected = abiDescriptors(checkedAbi(abiInputs, pins), abiInputs)
@@ -203,18 +219,9 @@ internal fun generateNativeImage(abiInputs: Path, pins: Path, abiOutput: Path, r
     val downcalls = generatorArray(generatorObject(inventory["foreign"])["downcalls"])
         .associateBy(::generatorCanonical).toSortedMap().values.toList()
     val upcalls = listOf(callback + mapOf("class" to "$MXC_MODULE.internal.diagnostics.TelemetryAdapter", "method" to "present"))
-    val files = sortedSetOf<String>()
+    val files = nativeImageResourcePaths(resources, sourceResources)
     val index = "META-INF/korda-mxc/expected-runtimes.json"
-    for (root in listOf(resources, sourceResources)) {
-        if (!Files.isDirectory(root)) continue
-        Files.walk(root).use { paths ->
-            paths.filter { Files.isRegularFile(it) && !Files.isSymbolicLink(it) }.forEach { path ->
-                val name = root.relativize(path).joinToString("/")
-                if (name.startsWith("META-INF/korda-mxc/") || name.startsWith("META-INF/licenses/") ||
-                    name == "META-INF/LICENSE" || name == "META-INF/NOTICE") files.add(name)
-            }
-        }
-    }
+    require("META-INF/LICENSE" in files && "META-INF/NOTICE" in files) { "Missing SDK license or notice" }
     require(index in files) { "Runtime trust audit resource is missing" }
     val runtimes = generatorObject(generatorJson(resources.resolve(index))["runtimes"]).keys
     require(validRuntimeSet(runtimes)) { "Incomplete or unknown native runtime cohort" }
@@ -223,7 +230,6 @@ internal fun generateNativeImage(abiInputs: Path, pins: Path, abiOutput: Path, r
         require("${prefix}runtime.json" in files &&
             "${prefix}native/${nativeLibraries.getValue(runtime)}" in files) { "Incomplete native resources for $runtime" }
     }
-    files.add("META-INF/LICENSE")
     val entries = files.flatMap { listOf(mapOf("glob" to it), mapOf("module" to MXC_MODULE, "glob" to it)) }
     generatorReset(output)
     val destination = output.resolve("META-INF/native-image/io.github.izuloom.korda/mxc")

@@ -212,10 +212,50 @@ internal fun nativeRun(
 internal fun nativeGit(directory: Path, vararg arguments: String): String =
     nativeRun(listOf("git", "-c", "core.longpaths=true") + arguments, directory).stdout
 
+/** Removes a temporary entry, retrying a Windows deletion blocked by the DOS read-only flag. */
+private fun nativeDeleteEntry(path: Path) {
+    try {
+        Files.delete(path)
+    } catch (denied: java.nio.file.AccessDeniedException) {
+        if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true) || Files.isSymbolicLink(path)) {
+            throw denied
+        }
+        val attributes = Files.getFileAttributeView(path, java.nio.file.attribute.DosFileAttributeView::class.java,
+            LinkOption.NOFOLLOW_LINKS) ?: throw denied
+        try {
+            // A fresh copy of a Git pack has the same DOS flags as the read-only original.
+            if (!attributes.readAttributes().isReadOnly) throw denied
+            attributes.setReadOnly(false)
+            Files.delete(path)
+        } catch (retryFailure: java.io.IOException) {
+            if (retryFailure !== denied) denied.addSuppressed(retryFailure)
+            throw denied
+        }
+    }
+}
+
 /** Removes a scratch tree from its leaves up without following symbolic links. */
 internal fun nativeDeleteTree(directory: Path) {
     if (directory.exists(LinkOption.NOFOLLOW_LINKS)) {
-        Files.walk(directory).use { files -> files.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+        Files.walk(directory).use { files -> files.sorted(Comparator.reverseOrder()).forEach(::nativeDeleteEntry) }
+    }
+}
+
+/** Runs cleanup on exit while retaining the task's first failure as the primary error. */
+internal inline fun <T> withNativeCleanup(cleanup: () -> Unit, action: () -> T): T {
+    var failure: Throwable? = null
+    try {
+        return action()
+    } catch (error: Throwable) {
+        failure = error
+        throw error
+    } finally {
+        try {
+            cleanup()
+        } catch (cleanupFailure: Throwable) {
+            val primary = failure ?: throw cleanupFailure
+            if (cleanupFailure !== primary) primary.addSuppressed(cleanupFailure)
+        }
     }
 }
 

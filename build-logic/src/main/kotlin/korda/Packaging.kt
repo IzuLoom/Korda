@@ -94,6 +94,7 @@ private fun checkInventory(
         require(names.none { it.endsWith(".rs") || it.endsWith(".c") || it.endsWith(".o") || it.endsWith(".log") })
         require(data("META-INF/MANIFEST.MF").decodeToString().lines().none { it.startsWith("Main-Class:", true) })
         require(data("META-INF/LICENSE").contentEquals(license.readBytes()) && data("META-INF/NOTICE").isNotEmpty())
+        verifyNativeImageInventory(names, generatorJson(data(reachabilityMetadata)))
         require(data("META-INF/maven/${artifacts.groupPath.replace('/', '.')}/${artifacts.module}/pom.xml")
             .contentEquals(artifacts.mainJar.resolveSibling("$stem.pom").toFile().readBytes()))
         for (item in licenses) require(generatorHash(data(item["resource"].toString())) == item["sha256"])

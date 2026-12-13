@@ -254,7 +254,7 @@ private fun NativeSettings.reproduceRuntime(toolchain: NativeToolchain, epoch: L
     val expected = nativeInventory(reference)
     val scratch = Files.createTempDirectory(nativeRoot, "r-")
     val rounds = mutableListOf<NativeJson>()
-    try {
+    withNativeCleanup({ nativeDeleteTree(scratch) }) {
         for (n in 1..2) {
             val fresh = scratch.resolve(n.toString()).createDirectory()
             val snapshot = fresh.resolve("src")
@@ -284,8 +284,6 @@ private fun NativeSettings.reproduceRuntime(toolchain: NativeToolchain, epoch: L
             }
             rounds.add(mapOf("inventory" to observed, "physicalPathsAbsent" to true))
         }
-    } finally {
-        nativeDeleteTree(scratch)
     }
     return mapOf("status" to "passed", "runtimeId" to runtime.id, "upstreamCommit" to pins.upstreamCommit,
         "sourceDateEpoch" to epoch, "comparedFiles" to expected.size, "referenceInventory" to expected, "rounds" to rounds)
@@ -341,7 +339,7 @@ private fun NativeSettings.checkNativeRejections(
         }
         passed.add(name)
     }
-    try {
+    withNativeCleanup({ nativeDeleteTree(work) }) {
         val abi = abiLock().first
         val reference = inspectNativeBinary(library, runtime, abi)
         val bytes = library.readBytes()
@@ -455,8 +453,6 @@ private fun NativeSettings.checkNativeRejections(
         })
         rejected("missing BOM component") { require(missingComponent == expected) }
         rejected("missing BOM dependency edge") { require(lostEdge == expected) }
-    } finally {
-        nativeDeleteTree(work)
     }
     return passed
 }

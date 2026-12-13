@@ -9,6 +9,7 @@ import java.util.zip.ZipOutputStream
 import org.gradle.api.Project
 
 private const val reachability = "META-INF/native-image/io.github.izuloom.korda/mxc/"
+internal const val reachabilityMetadata = "${reachability}reachability-metadata.json"
 private const val aotModule = "korda.mxc.aot.probe"
 private const val aotProbe = "acceptance.aot.AotProbe"
 
@@ -74,6 +75,26 @@ fun Project.verifyConsumerAot(candidate: ConsumerCandidate): List<String> {
     return successful
 }
 
+/** Checks the actual JAR against both resource registration modes before any images are built. */
+internal fun verifyNativeImageInventory(names: Collection<String>, metadata: Map<*, *>): List<String> {
+    val resources = names.filter {
+        it.startsWith("META-INF/korda-mxc/") || it.startsWith("META-INF/licenses/") ||
+            it == "META-INF/LICENSE" || it == "META-INF/NOTICE"
+    }.sorted()
+    val rows = metadata["resources"] as List<*>
+    val actual = rows.map { row ->
+        check(row is Map<*, *> && row["glob"] is String) { "Invalid Native Image resource registration: $row" }
+        row["module"] to row["glob"]
+    }
+    val expected = resources.flatMap { listOf(null to it, consumerModule to it) }.toSet()
+    val observed = actual.toSet()
+    check(observed == expected && actual.size == expected.size) {
+        val duplicates = actual.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        "Native Image resource mismatch. Missing ${expected - observed}, extra ${observed - expected}, duplicate $duplicates"
+    }
+    return resources
+}
+
 /** Bind exact named and unnamed metadata to every packaged native and license resource. */
 private fun prepareResourceChecks(
     jar: File, hashes: File, negativeJar: File, negativeHashes: File, abi: Map<String, Any?>
@@ -82,18 +103,10 @@ private fun prepareResourceChecks(
         val entries = source.entries().asSequence().filterNot { it.isDirectory }.toList()
         val names = entries.map { it.name }
         check(names.toSet().size == names.size) { "Duplicate SDK archive resource" }
-        val resources = names.filter {
-            it.startsWith("META-INF/korda-mxc/") || it.startsWith("META-INF/licenses/") ||
-                it == "META-INF/LICENSE" || it == "META-INF/NOTICE"
-        }.sorted()
-        val metadataName = reachability + "reachability-metadata.json"
+        val metadataName = reachabilityMetadata
         val metadata = source.getInputStream(source.getEntry(metadataName)).use { JsonSlurper().parse(it) as Map<*, *> }
+        val resources = verifyNativeImageInventory(names, metadata)
         val rows = (metadata["resources"] as List<*>).map { it as Map<*, *> }
-        val inventory = rows.map { it["module"] to it["glob"] }
-        val expected = resources.flatMap { listOf(null to it, consumerModule to it) }.toSet()
-        check(inventory.toSet() == expected && inventory.size == expected.size) {
-            "Every native and license resource needs one classpath and one JPMS registration"
-        }
         val properties = source.getInputStream(source.getEntry(reachability + "native-image.properties")).use {
             it.bufferedReader().readText()
         }

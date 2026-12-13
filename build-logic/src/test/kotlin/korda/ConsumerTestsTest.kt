@@ -20,6 +20,35 @@ private val payload = "controlled fixture bytes".toByteArray()
 
 /** Verify candidate identity tests independently from the installed native toolchains. */
 class ConsumerTestsTest {
+    /** A Git policy file next to a license must never become a runtime resource registration. */
+    @Test
+    fun aotInventoryMatchesOnlyPackagedFiles(@TempDir root: File) {
+        val included = listOf(
+            "META-INF/LICENSE", "META-INF/NOTICE", "META-INF/licenses/vendor/LICENSE",
+            "META-INF/korda-mxc/$runtime/runtime.json", "META-INF/korda-mxc/$runtime/$relative"
+        )
+        val gitFile = "META-INF/licenses/.gitattributes"
+        for (name in included + gitFile) {
+            val file = root.resolve(name)
+            file.parentFile.mkdirs()
+            file.writeText("fixture")
+        }
+        val paths = nativeImageResourcePaths(root.toPath())
+        assertEquals(included.toSet(), paths)
+        val rows = paths.flatMap { listOf(mapOf("glob" to it), mapOf("glob" to it, "module" to consumerModule)) }
+        assertEquals(included.sorted(), verifyNativeImageInventory(included, mapOf("resources" to rows)))
+        val extras = rows + mapOf("glob" to gitFile)
+        val failure = assertThrows(IllegalStateException::class.java) {
+            verifyNativeImageInventory(included, mapOf("resources" to extras))
+        }
+        assertTrue(failure.message.orEmpty().contains(gitFile))
+        for (invalid in listOf(rows.drop(1), rows.dropLast(1), rows + rows.first())) {
+            assertThrows(IllegalStateException::class.java) {
+                verifyNativeImageInventory(included, mapOf("resources" to invalid))
+            }
+        }
+    }
+
     @TempDir
     lateinit var scratch: File
 
