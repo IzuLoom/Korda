@@ -13,8 +13,12 @@ import java.util.concurrent.TimeoutException;
 
 /** One aggregate observation budget, independent of physical native release. */
 public final class CloseSupport {
+    /** Prevents construction of the synchronous cleanup observer. */
     private CloseSupport() {}
 
+    /**
+     * Waits for cleanup within the caller's budget and reports incomplete cleanup or recorded failures.
+     */
     public static void await(CompletionStage<CleanupReport> cleanup, Duration timeout) {
         try {
             CleanupReport report = cleanup.toCompletableFuture().get(timeout.toNanos(), TimeUnit.NANOSECONDS);

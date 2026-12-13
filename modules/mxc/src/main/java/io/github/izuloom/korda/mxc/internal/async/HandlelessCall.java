@@ -24,11 +24,14 @@ public final class HandlelessCall<T> {
     private volatile Object retainedRelease;
     private volatile Arena retainedArena;
 
+    /** Admits a lifecycle call and arranges cancellation when the client closes. */
     public HandlelessCall(ClientLifetime client, Function<Arena, T> body) {
         this.body = java.util.Objects.requireNonNull(body);
         admission = client.admit(this::requestClose);
     }
+    /** Returns the operation that observes the native call and its separate cleanup. */
     public Operation<T> operation() { return operation; }
+    /** Starts the lifecycle owner once and releases the admission if starting its thread fails. */
     public void start() {
         synchronized (lock) {
             if (started) throw new IllegalStateException("Lifecycle invocation is already scheduled");
@@ -37,6 +40,9 @@ public final class HandlelessCall<T> {
         try { Thread.ofPlatform().daemon(true).name("mxc-lifecycle").start(this::run); }
         catch (Throwable failure) { operation.fail(failure); completeCleanup(); throw failure; }
     }
+    /**
+     * Calls the body in a thread confined arena. Retains the arena if native release cannot be confirmed.
+     */
     private void run() {
         ResourceCounters.controlOwnerStarted();
         Arena arena = null;
@@ -61,11 +67,13 @@ public final class HandlelessCall<T> {
             } finally { ResourceCounters.controlOwnerFinished(); completeCleanup(); }
         }
     }
+    /** Cancels observation on client close while keeping any unreleased native state reachable. */
     private void requestClose() {
         operation.cancel();
         java.lang.ref.Reference.reachabilityFence(retainedRelease);
         java.lang.ref.Reference.reachabilityFence(retainedArena);
     }
+    /** Publishes cleanup and releases the admission after confirming native resources were released. */
     private void completeCleanup() {
         if (retainedRelease != null) return;
         CleanupReport report = new CleanupReport(true, List.of());

@@ -4,25 +4,16 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Spawn-only IO configuration. Validation: Non-null and immutable-value rules apply. Values own
- * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve order,
- * reject null members and are unmodifiable. No native resource is retained. Immutable values may be
- * freely shared across threads.
+ * Spawn-only IO configuration. Instances are immutable.
  *
- * @param stdio PIPE by default, or explicit INHERIT. Returns the immutable component without native
- *     access.
+ * @param stdio PIPE by default, or explicit INHERIT.
  */
 public record SpawnOptions(StdioMode stdio) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Selects how the child process receives its standard streams.
    *
    * @param stdio PIPE by default, or explicit INHERIT.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if {@code stdio} is {@code null}
    */
   public SpawnOptions(StdioMode stdio) {
     Objects.requireNonNull(stdio, "stdio");
@@ -31,72 +22,53 @@ public record SpawnOptions(StdioMode stdio) {
   }
 
   /**
-   * PIPE by default, or explicit INHERIT. Returns the immutable component without native access.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return PIPE by default, or explicit INHERIT}
    */
   public StdioMode stdio() {
     return stdio;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof SpawnOptions that && Objects.equals(this.stdio, that.stdio);
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(stdio);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "SpawnOptions[redacted]";
   }
 
   /**
-   * Returns PIPE stdio. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Returns PIPE stdio.
    *
-   * @return the observed result described above
+   * @return options with piped standard streams
    */
   public static SpawnOptions defaults() {
     return new SpawnOptions(StdioMode.PIPE);
   }
 
   /**
-   * Returns explicit INHERIT stdio; this does not bypass backend validation. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Returns explicit INHERIT stdio; this does not bypass backend validation.
    *
-   * @return the observed result described above
+   * @return options with inherited standard streams
    */
   public static SpawnOptions inherited() {
     return new SpawnOptions(StdioMode.INHERIT);

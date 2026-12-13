@@ -16,12 +16,16 @@ import java.util.regex.Pattern;
 
 /** Strict parsing follows, and never establishes, the compiled manifest trust check. */
 final class RuntimeManifest {
+    /** Maximum size of the native runtime manifest accepted by the loader. */
     static final int MAX_BYTES = 65536;
+    /** Portable character and prefix rules for an individual bundle path component. */
     private static final Pattern SEGMENT = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
+    /** Linux runtime prerequisite identifiers accepted by the manifest parser. */
     private static final Set<String> PROBES = Set.of("runtime.glibc", "runtime.openssl", "runtime.elf",
             "bubblewrap.executable", "bubblewrap.userns", "bubblewrap.netns", "bubblewrap.seccomp",
             "bubblewrap.network_helpers", "lxc.executable", "lxc.unprivileged", "lxc.privileged");
 
+    /** Describes a manifest member's relative path, role, expected digest and execute permission. */
     record Entry(String path, String role, String sha256, boolean executable) {}
 
     private final RuntimeTarget target;
@@ -30,6 +34,10 @@ final class RuntimeManifest {
     private final byte[] bytes;
     private final List<Entry> files;
 
+    /**
+     * Retains an immutable snapshot of validated manifest metadata, including a defensive copy of the raw
+     * bytes.
+     */
     private RuntimeManifest(RuntimeTarget target, String digest, String minimumVersion, byte[] bytes,
             List<Entry> files) {
         this.target = target;
@@ -39,6 +47,9 @@ final class RuntimeManifest {
         this.files = List.copyOf(files);
     }
 
+    /**
+     * Authenticates and decodes the runtime manifest for the selected target and compiled release cohort.
+     */
     static RuntimeManifest parse(byte[] bytes, RuntimeTarget target) {
         LoadFailure.require(bytes.length <= MAX_BYTES, "Runtime manifest exceeds 64 KiB");
         String expected = RuntimeExpectations.MANIFEST_SHA256.get(target.id);
@@ -134,44 +145,56 @@ final class RuntimeManifest {
         }
     }
 
+    /** Reads a manifest object or reports a runtime mismatch for any other JSON type. */
     private static Map<String, JsonValue> object(JsonValue value) {
         if (value instanceof JsonValue.ObjectValue object) return object.values();
         throw LoadFailure.fail(ErrorCode.RUNTIME_MISMATCH, "Expected a manifest object");
     }
 
+    /** Reads a manifest array or reports a runtime mismatch for any other JSON type. */
     private static List<JsonValue> array(JsonValue value) {
         if (value instanceof JsonValue.ArrayValue array) return array.values();
         throw LoadFailure.fail(ErrorCode.RUNTIME_MISMATCH, "Expected a manifest array");
     }
 
+    /** Requires the manifest object to contain exactly the named properties. */
     private static void keys(Map<String, JsonValue> object, String expected) {
         LoadFailure.require(object.keySet().equals(Set.of(expected.split(" "))), "Unexpected runtime manifest fields");
     }
 
+    /** Reads a nonempty bounded manifest string without NUL characters. */
     private static String string(Map<String, JsonValue> object, String name, int maximum) {
         if (object.get(name) instanceof JsonValue.StringValue string && !string.value().isEmpty()
                 && string.value().length() <= maximum && string.value().indexOf('\0') < 0) return string.value();
         throw LoadFailure.fail(ErrorCode.RUNTIME_MISMATCH, "Invalid runtime manifest string: " + name);
     }
 
+    /** Requires a runtime cohort string to match the compiled expectation. */
     private static void equal(Map<String, JsonValue> object, String name, String expected) {
         LoadFailure.require(string(object, name, 256).equals(expected), "Runtime cohort mismatch: " + name);
     }
 
+    /** Accepts a single portable path component and rejects traversal segments. */
     static String safeSegment(String segment) {
         LoadFailure.require(SEGMENT.matcher(segment).matches() && !segment.equals(".") && !segment.equals(".."),
                 "Unsafe runtime path component");
         return segment;
     }
 
+    /** Validates each component of a bundle relative path. */
     static String relative(String value) {
         for (String segment : value.split("/", -1)) safeSegment(segment);
         return value;
     }
 
+    /** Returns the runtime target authenticated by this manifest. */
     RuntimeTarget target() { return target; }
+    /** Returns the lowercase SHA-256 digest of the authenticated manifest bytes. */
     String digest() { return digest; }
+    /** Returns the minimum host version required by this runtime. */
     String minimumVersion() { return minimumVersion; }
+    /** Returns a defensive copy of the authenticated manifest bytes. */
     byte[] bytes() { return bytes.clone(); }
+    /** Returns the immutable inventory of files named in the manifest. */
     List<Entry> files() { return files; }
 }

@@ -9,23 +9,17 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Immutable stable 1.0.0 Linux request authoring value with complete common fields. Validation:
- * Nonempty commandLine; reject NUL/malformed UTF-16 in command, environment and ABI-bound
- * path/text. Timeout is an integer 0..4294967295 milliseconds; 0 requests no deadline. Do not
- * normalize commandLine into a new shell invocation. Values own defensive immutable copies;
- * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and are
- * unmodifiable. No native resource is retained. Immutable values may be freely shared across
- * threads.
+ * Immutable stable 1.0.0 Linux request authoring value with complete common fields. Nonempty
+ * commandLine; reject NUL/malformed UTF-16 in command, environment and ABI-bound path/text. Timeout
+ * is an integer 0..4294967295 milliseconds; 0 requests no deadline. Do not normalize commandLine
+ * into a new shell invocation.
  */
 public final class ContainerRequest {
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof ContainerRequest value
@@ -47,12 +41,9 @@ public final class ContainerRequest {
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(
@@ -74,36 +65,25 @@ public final class ContainerRequest {
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "ContainerRequest[redacted]";
   }
 
   /**
-   * Exact upstream commandLine; Java does not add an extra shell or tokenize/requote it. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
+   * Exact upstream commandLine; Java does not add an extra shell or tokenize/requote it.
    *
-   * @return the value described above
+   * @return exact upstream commandLine
    */
   public String commandLine() {
     return commandLine;
   }
 
   /**
-   * Default Process, which resolves to Bubblewrap on Linux. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
-   *
-   * @return the observed result described above
+   * {@return default Process, which resolves to Bubblewrap on Linux}
    */
   public Containment containment() {
     return containment;
@@ -111,83 +91,56 @@ public final class ContainerRequest {
 
   /**
    * Optional caller-selected container identifier; native validates syntax and backend meaning.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
    *
-   * @return the observed result described above
+   * @return optional caller-selected container identifier
    */
   public Optional<String> containerId() {
     return containerId;
   }
 
   /**
-   * Optional exact working directory; no automatic canonicalization. Values own defensive immutable
-   * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null
-   * members and are unmodifiable. No native resource is retained. Immutable values may be freely
-   * shared across threads.
+   * Optional exact working directory; no automatic canonicalization.
    *
-   * @return the observed result described above
+   * @return optional exact working directory
    */
   public Optional<Path> workingDirectory() {
     return workingDirectory;
   }
 
   /**
-   * Default backend environment; replacement and overlay preserve ordered entries. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
+   * Default backend environment; replacement and overlay preserve ordered entries.
    *
-   * @return the observed result described above
+   * @return default backend environment
    */
   public Environment environment() {
     return environment;
   }
 
   /**
-   * Omitted uses the backend contract default; 0 means unlimited; maximum 4294967295. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
+   * Omitted uses the backend contract default; 0 means unlimited; maximum 4294967295.
    *
-   * @return the observed result described above
+   * @return the execution timeout in milliseconds, or an empty optional for the backend default
    */
   public Optional<Long> timeoutMillis() {
     return timeoutMillis;
   }
 
   /**
-   * Optional typed common filesystem policy. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
-   *
-   * @return the observed result described above
+   * {@return optional typed common filesystem policy}
    */
   public Optional<FilesystemPolicy> filesystem() {
     return filesystem;
   }
 
   /**
-   * Optional typed directional network policy. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
-   *
-   * @return the observed result described above
+   * {@return optional typed directional network policy}
    */
   public Optional<NetworkPolicy> network() {
     return network;
   }
 
   /**
-   * Optional runtime proxy object, separate from network restrictions. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return optional runtime proxy object, separate from network restrictions}
    */
   public Optional<NetworkRuntimeConfig> runtimeConfig() {
     return runtimeConfig;
@@ -195,82 +148,53 @@ public final class ContainerRequest {
 
   /**
    * Structurally retained UI intent. Every present object is rejected by Java Linux execution
-   * preflight; upstream itself accepts and ignores it. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * preflight; upstream itself accepts and ignores it.
    *
-   * @return the observed result described above
+   * @return structurally retained UI intent
    */
   public Optional<UiPolicy> ui() {
     return ui;
   }
 
   /**
-   * Optional one-shot lifecycle choices. Values own defensive immutable copies; byte-array inputs
-   * and outputs are cloned. Collections preserve order, reject null members and are unmodifiable.
-   * No native resource is retained. Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return optional one-shot lifecycle choices}
    */
   public Optional<LifecyclePolicy> lifecycle() {
     return lifecycle;
   }
 
   /**
-   * Optional instrumentation preference. Values own defensive immutable copies; byte-array inputs
-   * and outputs are cloned. Collections preserve order, reject null members and are unmodifiable.
-   * No native resource is retained. Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return optional instrumentation preference}
    */
   public Optional<TelemetryOptions> telemetry() {
     return telemetry;
   }
 
   /**
-   * Optional legacy compatibility value with no runtime policy effect. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return optional legacy compatibility value with no runtime policy effect}
    */
   public Optional<LegacyFallback> fallback() {
     return fallback;
   }
 
   /**
-   * Optional editor $schema annotation; it cannot alter the accepted version. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Optional editor $schema annotation; it cannot alter the accepted version.
    *
-   * @return the observed result described above
+   * @return optional editor $schema annotation
    */
   public Optional<URI> schema() {
     return schema;
   }
 
   /**
-   * Optional arbitrary JSON annotation, including explicit JsonValue.NullValue. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return optional arbitrary JSON annotation, including explicit JsonValue.NullValue}
    */
   public Optional<JsonValue> comment() {
     return comment;
   }
 
   /**
-   * Returns the fixed stable exact contract version 1.0.0. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
-   *
-   * @return the value described above
+   * {@return the fixed stable exact contract version 1.0.0}
    */
   public String contractVersion() {
     return "1.0.0";
@@ -280,12 +204,9 @@ public final class ContainerRequest {
    * Serializes the complete exact 1.0.0 document deterministically with omitted fields absent and
    * ordered environment/list values retained. Enforces the complete 1048576-byte UTF-8 request
    * limit and common depth/string/number budgets; excess throws IllegalArgumentException rather
-   * than truncation. It does not load native code. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * than truncation. It does not load native code.
    *
-   * @return the value described above
+   * @return the complete JSON document in the fixed stable contract
    */
   public String toJson() {
     return io.github.izuloom.korda.mxc.internal.json.RequestWriter.write(
@@ -294,27 +215,20 @@ public final class ContainerRequest {
 
   /**
    * Creates a builder with Process containment, backend-default environment and every optional
-   * field omitted. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * field omitted.
    *
    * @param commandLine Required exact commandLine.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @return a new builder for the supplied command line with other fields at their defaults
+   * @throws NullPointerException if {@code commandLine} is {@code null}
    */
   public static ContainerRequest.Builder builder(String commandLine) {
     return new Builder(commandLine);
   }
 
   /**
-   * Returns an independent mutable copy of this request; no native resources are retained. Values
-   * own defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
+   * Returns an independent mutable copy of this request; no native resources are retained.
    *
-   * @return the observed result described above
+   * @return an independent builder initialized to this request's values
    */
   public ContainerRequest.Builder toBuilder() {
     return new Builder(this);
@@ -336,6 +250,13 @@ public final class ContainerRequest {
   private final Optional<URI> schema;
   private final Optional<JsonValue> comment;
 
+  /**
+   * Copies a builder's fields and validates the request's scalar constraints.
+   *
+   * @param builder the builder whose fields to copy
+   * @throws IllegalArgumentException if the command, identifier, path, schema URI or timeout is
+   *     invalid
+   */
   private ContainerRequest(Builder builder) {
     this.commandLine = builder.commandLine;
     this.containment = builder.containment;
@@ -361,24 +282,19 @@ public final class ContainerRequest {
   }
 
   /**
-   * Mutable stable request builder with explicit omission methods. Validation: Non-null and
-   * immutable-value rules apply. A builder owns mutable authoring state; build returns an
-   * independent immutable snapshot. Reusing a builder never mutates an earlier value. Builder
-   * instances are not thread-safe and must be confined or externally synchronized.
+   * Mutable stable request builder with explicit omission methods. A builder owns mutable authoring
+   * state; build returns an independent immutable snapshot. Reusing a builder never mutates an
+   * earlier value. Builder instances are not thread-safe and must be confined or externally
+   * synchronized.
    */
   public static final class Builder {
     /**
-     * Sets commandLine. Exact upstream commandLine; Java does not add an extra shell or
-     * tokenize/requote it. A builder owns mutable authoring state; build returns an independent
-     * immutable snapshot. Reusing a builder never mutates an earlier value. Builder instances are
-     * not thread-safe and must be confined or externally synchronized.
+     * Sets {@code commandLine}.
      *
      * @param commandLine Exact upstream commandLine; Java does not add an extra shell or
      *     tokenize/requote it.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code commandLine} is {@code null}
      */
     public ContainerRequest.Builder commandLine(String commandLine) {
       this.commandLine = Objects.requireNonNull(commandLine);
@@ -386,16 +302,11 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets containment. Default Process, which resolves to Bubblewrap on Linux. A builder owns
-     * mutable authoring state; build returns an independent immutable snapshot. Reusing a builder
-     * never mutates an earlier value. Builder instances are not thread-safe and must be confined or
-     * externally synchronized.
+     * Sets {@code containment}.
      *
      * @param containment Default Process, which resolves to Bubblewrap on Linux.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code containment} is {@code null}
      */
     public ContainerRequest.Builder containment(Containment containment) {
       this.containment = Objects.requireNonNull(containment);
@@ -403,17 +314,12 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets containerId. Optional caller-selected container identifier; native validates syntax and
-     * backend meaning. A builder owns mutable authoring state; build returns an independent
-     * immutable snapshot. Reusing a builder never mutates an earlier value. Builder instances are
-     * not thread-safe and must be confined or externally synchronized.
+     * Sets {@code containerId}.
      *
      * @param containerId Optional caller-selected container identifier; native validates syntax and
      *     backend meaning.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code containerId} is {@code null}
      */
     public ContainerRequest.Builder containerId(String containerId) {
       this.containerId = Optional.of(Objects.requireNonNull(containerId));
@@ -421,12 +327,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets containerId to omission, without changing other fields. A builder owns mutable
-     * authoring state; build returns an independent immutable snapshot. Reusing a builder never
-     * mutates an earlier value. Builder instances are not thread-safe and must be confined or
-     * externally synchronized.
+     * Omits {@code containerId}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitContainerId() {
       containerId = Optional.empty();
@@ -434,16 +337,11 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets workingDirectory. Optional exact working directory; no automatic canonicalization. A
-     * builder owns mutable authoring state; build returns an independent immutable snapshot.
-     * Reusing a builder never mutates an earlier value. Builder instances are not thread-safe and
-     * must be confined or externally synchronized.
+     * Sets {@code workingDirectory}.
      *
      * @param workingDirectory Optional exact working directory; no automatic canonicalization.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code workingDirectory} is {@code null}
      */
     public ContainerRequest.Builder workingDirectory(Path workingDirectory) {
       this.workingDirectory = Optional.of(Objects.requireNonNull(workingDirectory));
@@ -451,12 +349,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets workingDirectory to omission, without changing other fields. A builder owns mutable
-     * authoring state; build returns an independent immutable snapshot. Reusing a builder never
-     * mutates an earlier value. Builder instances are not thread-safe and must be confined or
-     * externally synchronized.
+     * Omits {@code workingDirectory}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitWorkingDirectory() {
       workingDirectory = Optional.empty();
@@ -464,17 +359,12 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets environment. Default backend environment; replacement and overlay preserve ordered
-     * entries. A builder owns mutable authoring state; build returns an independent immutable
-     * snapshot. Reusing a builder never mutates an earlier value. Builder instances are not
-     * thread-safe and must be confined or externally synchronized.
+     * Sets {@code environment}.
      *
      * @param environment Default backend environment; replacement and overlay preserve ordered
      *     entries.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code environment} is {@code null}
      */
     public ContainerRequest.Builder environment(Environment environment) {
       this.environment = Objects.requireNonNull(environment);
@@ -482,16 +372,11 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets timeoutMillis. Omitted uses the backend contract default; 0 means unlimited; maximum
-     * 4294967295. A builder owns mutable authoring state; build returns an independent immutable
-     * snapshot. Reusing a builder never mutates an earlier value. Builder instances are not
-     * thread-safe and must be confined or externally synchronized.
+     * Sets {@code timeoutMillis}.
      *
      * @param timeoutMillis Omitted uses the backend contract default; 0 means unlimited; maximum
      *     4294967295.
-     * @return the observed result described above
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
      */
     public ContainerRequest.Builder timeoutMillis(long timeoutMillis) {
       this.timeoutMillis = Optional.of(timeoutMillis);
@@ -499,12 +384,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets timeoutMillis to omission, without changing other fields. A builder owns mutable
-     * authoring state; build returns an independent immutable snapshot. Reusing a builder never
-     * mutates an earlier value. Builder instances are not thread-safe and must be confined or
-     * externally synchronized.
+     * Omits {@code timeoutMillis}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitTimeoutMillis() {
       timeoutMillis = Optional.empty();
@@ -512,16 +394,11 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets filesystem. Optional typed common filesystem policy. A builder owns mutable authoring
-     * state; build returns an independent immutable snapshot. Reusing a builder never mutates an
-     * earlier value. Builder instances are not thread-safe and must be confined or externally
-     * synchronized.
+     * Sets {@code filesystem}.
      *
      * @param filesystem Optional typed common filesystem policy.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code filesystem} is {@code null}
      */
     public ContainerRequest.Builder filesystem(FilesystemPolicy filesystem) {
       this.filesystem = Optional.of(Objects.requireNonNull(filesystem));
@@ -529,12 +406,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets filesystem to omission, without changing other fields. A builder owns mutable
-     * authoring state; build returns an independent immutable snapshot. Reusing a builder never
-     * mutates an earlier value. Builder instances are not thread-safe and must be confined or
-     * externally synchronized.
+     * Omits {@code filesystem}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitFilesystem() {
       filesystem = Optional.empty();
@@ -542,16 +416,11 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets network. Optional typed directional network policy. A builder owns mutable authoring
-     * state; build returns an independent immutable snapshot. Reusing a builder never mutates an
-     * earlier value. Builder instances are not thread-safe and must be confined or externally
-     * synchronized.
+     * Sets {@code network}.
      *
      * @param network Optional typed directional network policy.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code network} is {@code null}
      */
     public ContainerRequest.Builder network(NetworkPolicy network) {
       this.network = Optional.of(Objects.requireNonNull(network));
@@ -559,12 +428,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets network to omission, without changing other fields. A builder owns mutable authoring
-     * state; build returns an independent immutable snapshot. Reusing a builder never mutates an
-     * earlier value. Builder instances are not thread-safe and must be confined or externally
-     * synchronized.
+     * Omits {@code network}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitNetwork() {
       network = Optional.empty();
@@ -572,16 +438,11 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets runtimeConfig. Optional runtime proxy object, separate from network restrictions. A
-     * builder owns mutable authoring state; build returns an independent immutable snapshot.
-     * Reusing a builder never mutates an earlier value. Builder instances are not thread-safe and
-     * must be confined or externally synchronized.
+     * Sets {@code runtimeConfig}.
      *
      * @param runtimeConfig Optional runtime proxy object, separate from network restrictions.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code runtimeConfig} is {@code null}
      */
     public ContainerRequest.Builder runtimeConfig(NetworkRuntimeConfig runtimeConfig) {
       this.runtimeConfig = Optional.of(Objects.requireNonNull(runtimeConfig));
@@ -589,12 +450,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets runtimeConfig to omission, without changing other fields. A builder owns mutable
-     * authoring state; build returns an independent immutable snapshot. Reusing a builder never
-     * mutates an earlier value. Builder instances are not thread-safe and must be confined or
-     * externally synchronized.
+     * Omits {@code runtimeConfig}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitRuntimeConfig() {
       runtimeConfig = Optional.empty();
@@ -602,18 +460,12 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets ui. Structurally retained UI intent. Every present object is rejected by Java Linux
-     * execution preflight; upstream itself accepts and ignores it. A builder owns mutable authoring
-     * state; build returns an independent immutable snapshot. Reusing a builder never mutates an
-     * earlier value. Builder instances are not thread-safe and must be confined or externally
-     * synchronized.
+     * Sets {@code ui}.
      *
      * @param ui Structurally retained UI intent. Every present object is rejected by Java Linux
      *     execution preflight; upstream itself accepts and ignores it.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code ui} is {@code null}
      */
     public ContainerRequest.Builder ui(UiPolicy ui) {
       this.ui = Optional.of(Objects.requireNonNull(ui));
@@ -621,11 +473,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets ui to omission, without changing other fields. A builder owns mutable authoring state;
-     * build returns an independent immutable snapshot. Reusing a builder never mutates an earlier
-     * value. Builder instances are not thread-safe and must be confined or externally synchronized.
+     * Omits {@code ui}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitUi() {
       ui = Optional.empty();
@@ -633,15 +483,11 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets lifecycle. Optional one-shot lifecycle choices. A builder owns mutable authoring state;
-     * build returns an independent immutable snapshot. Reusing a builder never mutates an earlier
-     * value. Builder instances are not thread-safe and must be confined or externally synchronized.
+     * Sets {@code lifecycle}.
      *
      * @param lifecycle Optional one-shot lifecycle choices.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code lifecycle} is {@code null}
      */
     public ContainerRequest.Builder lifecycle(LifecyclePolicy lifecycle) {
       this.lifecycle = Optional.of(Objects.requireNonNull(lifecycle));
@@ -649,12 +495,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets lifecycle to omission, without changing other fields. A builder owns mutable authoring
-     * state; build returns an independent immutable snapshot. Reusing a builder never mutates an
-     * earlier value. Builder instances are not thread-safe and must be confined or externally
-     * synchronized.
+     * Omits {@code lifecycle}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitLifecycle() {
       lifecycle = Optional.empty();
@@ -662,15 +505,11 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets telemetry. Optional instrumentation preference. A builder owns mutable authoring state;
-     * build returns an independent immutable snapshot. Reusing a builder never mutates an earlier
-     * value. Builder instances are not thread-safe and must be confined or externally synchronized.
+     * Sets {@code telemetry}.
      *
      * @param telemetry Optional instrumentation preference.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code telemetry} is {@code null}
      */
     public ContainerRequest.Builder telemetry(TelemetryOptions telemetry) {
       this.telemetry = Optional.of(Objects.requireNonNull(telemetry));
@@ -678,12 +517,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets telemetry to omission, without changing other fields. A builder owns mutable authoring
-     * state; build returns an independent immutable snapshot. Reusing a builder never mutates an
-     * earlier value. Builder instances are not thread-safe and must be confined or externally
-     * synchronized.
+     * Omits {@code telemetry}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitTelemetry() {
       telemetry = Optional.empty();
@@ -691,16 +527,11 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets fallback. Optional legacy compatibility value with no runtime policy effect. A builder
-     * owns mutable authoring state; build returns an independent immutable snapshot. Reusing a
-     * builder never mutates an earlier value. Builder instances are not thread-safe and must be
-     * confined or externally synchronized.
+     * Sets {@code fallback}.
      *
      * @param fallback Optional legacy compatibility value with no runtime policy effect.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code fallback} is {@code null}
      */
     public ContainerRequest.Builder fallback(LegacyFallback fallback) {
       this.fallback = Optional.of(Objects.requireNonNull(fallback));
@@ -708,12 +539,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets fallback to omission, without changing other fields. A builder owns mutable authoring
-     * state; build returns an independent immutable snapshot. Reusing a builder never mutates an
-     * earlier value. Builder instances are not thread-safe and must be confined or externally
-     * synchronized.
+     * Omits {@code fallback}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitFallback() {
       fallback = Optional.empty();
@@ -721,16 +549,11 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets schema. Optional editor $schema annotation; it cannot alter the accepted version. A
-     * builder owns mutable authoring state; build returns an independent immutable snapshot.
-     * Reusing a builder never mutates an earlier value. Builder instances are not thread-safe and
-     * must be confined or externally synchronized.
+     * Sets {@code schema}.
      *
      * @param schema Optional editor $schema annotation; it cannot alter the accepted version.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code schema} is {@code null}
      */
     public ContainerRequest.Builder schema(URI schema) {
       this.schema = Optional.of(Objects.requireNonNull(schema));
@@ -738,12 +561,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets schema to omission, without changing other fields. A builder owns mutable authoring
-     * state; build returns an independent immutable snapshot. Reusing a builder never mutates an
-     * earlier value. Builder instances are not thread-safe and must be confined or externally
-     * synchronized.
+     * Omits {@code schema}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitSchema() {
       schema = Optional.empty();
@@ -751,16 +571,11 @@ public final class ContainerRequest {
     }
 
     /**
-     * Sets comment. Optional arbitrary JSON annotation, including explicit JsonValue.NullValue. A
-     * builder owns mutable authoring state; build returns an independent immutable snapshot.
-     * Reusing a builder never mutates an earlier value. Builder instances are not thread-safe and
-     * must be confined or externally synchronized.
+     * Sets {@code comment}.
      *
      * @param comment Optional arbitrary JSON annotation, including explicit JsonValue.NullValue.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code comment} is {@code null}
      */
     public ContainerRequest.Builder comment(JsonValue comment) {
       this.comment = Optional.of(Objects.requireNonNull(comment));
@@ -768,12 +583,9 @@ public final class ContainerRequest {
     }
 
     /**
-     * Resets comment to omission, without changing other fields. A builder owns mutable authoring
-     * state; build returns an independent immutable snapshot. Reusing a builder never mutates an
-     * earlier value. Builder instances are not thread-safe and must be confined or externally
-     * synchronized.
+     * Omits {@code comment}.
      *
-     * @return the observed result described above
+     * @return this builder
      */
     public ContainerRequest.Builder omitComment() {
       comment = Optional.empty();
@@ -783,15 +595,13 @@ public final class ContainerRequest {
     /**
      * Sets the native execution timeout after exact range and precision validation; rejects
      * submillisecond fractions rather than rounding. Zero disables the native deadline; use
-     * omitTimeoutMillis() to preserve omission. A builder owns mutable authoring state; build
-     * returns an independent immutable snapshot. Reusing a builder never mutates an earlier value.
-     * Builder instances are not thread-safe and must be confined or externally synchronized.
+     * omitTimeoutMillis() to preserve omission.
      *
      * @param timeout Nonnegative exact whole-millisecond duration in 0..4294967295 ms.
-     * @return the observed result described above
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @return this builder
+     * @throws NullPointerException if {@code timeout} is {@code null}
+     * @throws IllegalArgumentException if the duration is negative, is fractional in milliseconds
+     *     or cannot be represented in milliseconds
      */
     public ContainerRequest.Builder timeout(Duration timeout) {
       Objects.requireNonNull(timeout);
@@ -806,11 +616,11 @@ public final class ContainerRequest {
 
     /**
      * Validates scalar/structural invariants and returns an independent immutable stable request.
-     * It does not claim the host can enforce the policy. A builder owns mutable authoring state;
-     * build returns an independent immutable snapshot. Reusing a builder never mutates an earlier
-     * value. Builder instances are not thread-safe and must be confined or externally synchronized.
+     * It does not claim the host can enforce the policy.
      *
-     * @return the observed result described above
+     * @return the validated immutable request
+     * @throws IllegalArgumentException if the request cannot be encoded under the stable schema or
+     *     a scalar field is invalid
      */
     public ContainerRequest build() {
       ContainerRequest result = new ContainerRequest(this);
@@ -834,10 +644,20 @@ public final class ContainerRequest {
     private Optional<URI> schema = Optional.empty();
     private Optional<JsonValue> comment = Optional.empty();
 
+    /**
+     * Creates a builder with the supplied exact command line.
+     *
+     * @param commandLine the command line passed to the native backend
+     */
     private Builder(String commandLine) {
       this.commandLine = Objects.requireNonNull(commandLine);
     }
 
+    /**
+     * Copies the request's current fields into independent builder state.
+     *
+     * @param value the immutable request to edit
+     */
     private Builder(ContainerRequest value) {
       this.commandLine = value.commandLine;
       this.containment = value.containment;

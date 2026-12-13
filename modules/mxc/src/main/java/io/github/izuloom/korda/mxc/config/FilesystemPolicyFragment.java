@@ -7,28 +7,19 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A composable discovery result which grants no access by itself. Validation: Non-null and
- * immutable-value rules apply. Values own defensive immutable copies; byte-array inputs and outputs
- * are cloned. Collections preserve order, reject null members and are unmodifiable. No native
- * resource is retained. Immutable values may be freely shared across threads.
+ * A composable discovery result which grants no access by itself. Instances are immutable.
  *
- * @param readonlyPaths Ordered discovered read-only paths. Returns the immutable component without
- *     native access.
- * @param readwritePaths Ordered discovered read-write paths. Returns the immutable component
- *     without native access.
+ * @param readonlyPaths Ordered discovered read-only paths.
+ * @param readwritePaths Ordered discovered read-write paths.
  */
 public record FilesystemPolicyFragment(List<Path> readonlyPaths, List<Path> readwritePaths) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Snapshots the read-only and read-write paths.
    *
    * @param readonlyPaths Ordered discovered read-only paths.
    * @param readwritePaths Ordered discovered read-write paths.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws IllegalArgumentException if any path contains invalid or oversized text
    */
   public FilesystemPolicyFragment(List<Path> readonlyPaths, List<Path> readwritePaths) {
     readonlyPaths = List.copyOf(readonlyPaths);
@@ -40,37 +31,24 @@ public record FilesystemPolicyFragment(List<Path> readonlyPaths, List<Path> read
   }
 
   /**
-   * Ordered discovered read-only paths. Returns the immutable component without native access.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return ordered discovered read-only paths}
    */
   public List<Path> readonlyPaths() {
     return readonlyPaths;
   }
 
   /**
-   * Ordered discovered read-write paths. Returns the immutable component without native access.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return ordered discovered read-write paths}
    */
   public List<Path> readwritePaths() {
     return readwritePaths;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof FilesystemPolicyFragment that
@@ -79,24 +57,18 @@ public record FilesystemPolicyFragment(List<Path> readonlyPaths, List<Path> read
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(readonlyPaths, readwritePaths);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "FilesystemPolicyFragment[redacted]";

@@ -7,25 +7,20 @@ import java.util.concurrent.CompletionStage;
 
 /**
  * Synchronous cleanup timeout/failure with continued access to actual asynchronous cleanup
- * completion. Validation: Non-null and immutable-value rules apply. Native diagnostic text is
- * copied before release. Exception values never retain pointers, arenas or borrowed native strings.
- * A cleanup exception may retain an observer-only cleanup stage. Stored SDK fields are immutable;
- * inherited Throwable mutation methods retain their JDK contracts.
+ * completion. Native diagnostic text is copied before release. Exception values never retain
+ * pointers, arenas or borrowed native strings. A cleanup exception may retain an observer-only
+ * cleanup stage. Stored SDK fields are immutable; inherited Throwable mutation methods retain their
+ * JDK contracts.
  */
 @SuppressWarnings("serial")
 public final class MxcCleanupException extends MxcException {
   /**
-   * Constructs a CLEANUP_TIMEOUT exception without freeing still-live resources. Native diagnostic
-   * text is copied before release. Exception values never retain pointers, arenas or borrowed
-   * native strings. A cleanup exception may retain an observer-only cleanup stage. Stored SDK
-   * fields are immutable; inherited Throwable mutation methods retain their JDK contracts.
+   * Constructs a CLEANUP_TIMEOUT exception without freeing still-live resources.
    *
    * @param message Sanitized cleanup explanation.
    * @param cleanup Observer-only cleanup stage which remains live after this exception.
    * @param nativeDetail Detached native detail if present.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
    */
   public MxcCleanupException(
       String message,
@@ -36,10 +31,7 @@ public final class MxcCleanupException extends MxcException {
 
   /**
    * Constructs a typed cleanup-observation failure without changing native resource lifetime. The
-   * supplied cleanup stage remains observable independently. Native diagnostic text is copied
-   * before release. Exception values never retain pointers, arenas or borrowed native strings. A
-   * cleanup exception may retain an observer-only cleanup stage. Stored SDK fields are immutable;
-   * inherited Throwable mutation methods retain their JDK contracts.
+   * supplied cleanup stage remains observable independently.
    *
    * @param code CANCELLED for an interrupted close observer, CLEANUP_TIMEOUT for budget expiry, or
    *     the first completed cleanup failure category.
@@ -48,9 +40,7 @@ public final class MxcCleanupException extends MxcException {
    * @param nativeDetail Detached native detail if present.
    * @param cause Optional cause, including InterruptedException after restoring the current thread
    *     interrupt flag.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
    */
   public MxcCleanupException(
       ErrorCode code,
@@ -70,12 +60,9 @@ public final class MxcCleanupException extends MxcException {
 
   /**
    * Returns the observer-only stage for the same actual cleanup; cancelling a derived future never
-   * cancels cleanup. Native diagnostic text is copied before release. Exception values never retain
-   * pointers, arenas or borrowed native strings. A cleanup exception may retain an observer-only
-   * cleanup stage. Stored SDK fields are immutable; inherited Throwable mutation methods retain
-   * their JDK contracts.
+   * cancels cleanup.
    *
-   * @return the observed result described above
+   * @return the observer-only stage for the same actual cleanup
    */
   public CompletionStage<CleanupReport> cleanup() {
     return cleanup;

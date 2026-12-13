@@ -1,5 +1,5 @@
 <!-- Start your title with one or more scopes, e.g. [mxc][mxc-tests] Fix process handling.
-     See CONTRIBUTING.md. Only the title selects CI tasks. -->
+     See .github/ci/scopes.json for the available scopes. -->
 
 ## Changes
 

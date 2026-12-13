@@ -27,8 +27,19 @@ import java.util.function.Consumer;
 
 /** The one platform IO owner for all transferred process descriptors. */
 public final class IoEngine {
+    /** Selects the descriptor carrier and transfer implementation for the host. */
     private static final boolean WINDOWS = RuntimeTarget.isWindows();
-    private enum Claim { UNCLAIMED, DIRECT, CAPTURE, DISCARD }
+    /** Tracks the consumer entitled to service each native stdio direction. */
+    private enum Claim {
+        /** Endpoint has not been assigned to a consumer. */
+        UNCLAIMED,
+        /** Endpoint is reserved for its borrowed Java stream. */
+        DIRECT,
+        /** Endpoint is reserved for bounded capture. */
+        CAPTURE,
+        /** Endpoint is serviced without retaining its output. */
+        DISCARD
+    }
     private final Object lock = new Object();
     private final long[] descriptors;
     private final StreamEndpoint[] endpoints = new StreamEndpoint[3];
@@ -66,6 +77,10 @@ public final class IoEngine {
     private volatile boolean unconfirmedRelease;
     private volatile Object retainedRelease;
 
+    /**
+     * Takes ownership of three stdio slots and records transferred descriptors before starting the IO
+     * owner.
+     */
     public IoEngine(long[] descriptors, ClientOptions options, boolean inherited, Consumer<ErrorCode> failureSignal) {
         if (descriptors.length != 3) throw new IllegalArgumentException("Three stdio endpoints are required");
         this.descriptors = descriptors.clone();
@@ -85,12 +100,15 @@ public final class IoEngine {
         return engine;
     }
 
+    /** Returns the platform carrier value used for an absent endpoint. */
     public static long absentDescriptor() { return WINDOWS ? 0 : -1; }
 
+    /** Checks whether a value represents a valid Windows handle or POSIX descriptor. */
     private static boolean validDescriptor(long descriptor) {
         return WINDOWS ? descriptor != 0 && descriptor != -1 : descriptor >= 0 && descriptor <= Integer.MAX_VALUE;
     }
 
+    /** Transfers pending stdio descriptors to the IO owner and releases its startup barrier. */
     public void acceptDescriptors(long[] values) {
         synchronized (lock) {
             if (!transferPending || values.length != 3) throw new IllegalStateException("Native stdio transfer is not pending");
@@ -101,6 +119,10 @@ public final class IoEngine {
         }
     }
 
+    /**
+     * Accounts for every transferred descriptor once even when the native result accidentally aliases
+     * endpoints.
+     */
     private void registerDescriptors() {
         for (int i = 0; i < 3; i++) {
             if (!validDescriptor(descriptors[i])) continue;
@@ -112,6 +134,7 @@ public final class IoEngine {
         }
     }
 
+    /** Wakes the IO owner without a transfer if startup cannot provide its native descriptors. */
     public void abandonTransfer() {
         synchronized (lock) {
             if (transferPending) {
@@ -122,6 +145,7 @@ public final class IoEngine {
         }
     }
 
+    /** Starts the dedicated IO thread once and releases resources if thread creation fails. */
     public void start() {
         synchronized (lock) {
             if (started) throw new IllegalStateException("IO owner already started");
@@ -131,12 +155,17 @@ public final class IoEngine {
         catch (OutOfMemoryError failure) { startFailed(failure); throw failure; }
         catch (Throwable failure) { startFailed(failure); throw failure; }
     }
+    /**
+     * Records startup failure and completes the owner after attempting release of all transferred
+     * descriptors.
+     */
     private void startFailed(Throwable failure) {
         // No production descriptor transfer occurs before this start succeeds.
         initializationFailure = ownerError(failure);
         try { releaseAll(); }
         finally { completeOwner(false); }
     }
+    /** Waits for endpoint initialization and reports the owner's startup failure. */
     public void awaitReady() {
         ready.join();
         if (initializationFailure != null) {
@@ -144,16 +173,25 @@ public final class IoEngine {
                     Optional.empty(), Optional.empty(), Optional.of(initializationFailure));
         }
     }
+    /** Returns the future signaled when the IO owner has completed. */
     public CompletableFuture<Void> finished() { return finished; }
+    /**
+     * Reports confirmed release after the owner finishes, keeping any unconfirmed native state reachable.
+     */
     public boolean nativeResourcesReleased() {
         java.lang.ref.Reference.reachabilityFence(retainedRelease);
         return finished.isDone() && !unconfirmedRelease;
     }
+    /** Reports whether the IO owner has reached the drain barrier. */
     public boolean drainBarrier() { return barrier; }
+    /** Claims the optional stdin endpoint for direct writes. */
     public Optional<OutputStream> stdin() { return claim(0).map(StreamEndpoint::writer); }
+    /** Claims the optional stdout endpoint for direct reads. */
     public Optional<InputStream> stdout() { return claim(1).map(StreamEndpoint::reader); }
+    /** Claims the optional stderr endpoint for direct reads. */
     public Optional<InputStream> stderr() { return claim(2).map(StreamEndpoint::reader); }
 
+    /** Assigns an available endpoint to direct IO unless it is closing or belongs to another consumer. */
     private Optional<StreamEndpoint> claim(int index) {
         synchronized (lock) {
             if (endpoints[index] == null) return Optional.empty();
@@ -165,6 +203,7 @@ public final class IoEngine {
         }
     }
 
+    /** Switches unclaimed outputs to discard and requests closure of unclaimed input before a wait. */
     public void observeTerminal() {
         synchronized (lock) {
             for (int index = 0; index < 3; index++) {
@@ -177,6 +216,10 @@ public final class IoEngine {
         }
     }
 
+    /**
+     * Atomically reserves all endpoints for bounded capture before any competing stream accessor claims
+     * them.
+     */
     public void capture(CaptureOptions requested) {
         Objects.requireNonNull(requested);
         synchronized (lock) {
@@ -192,12 +235,16 @@ public final class IoEngine {
         }
     }
 
+    /** Starts the post-terminal drain timer at the first terminal observation. */
     public void terminalObserved() {
         synchronized (lock) {
             if (!terminal) { terminalNanos = System.nanoTime(); terminal = true; }
         }
     }
 
+    /**
+     * Requests forced endpoint closure and records cancellation when a capture has not finished draining.
+     */
     public void forceClose() {
         closing = true;
         synchronized (lock) {
@@ -209,7 +256,9 @@ public final class IoEngine {
         }
     }
 
+    /** Snapshots the retained endpoint failures under the IO lock. */
     public List<IOException> failures() { synchronized (lock) { return List.of(Arrays.copyOf(failures, failureCount)); } }
+    /** Returns a stable cleanup report for incomplete IO without exposing raw failures. */
     public List<CleanupFailure> cleanupFailures() {
         synchronized (lock) {
             CleanupFailure[] report = new CleanupFailure[failureCount];
@@ -219,11 +268,17 @@ public final class IoEngine {
             return List.of(report);
         }
     }
+    /** Returns the first capture or IO failure category, if any. */
     public Optional<ErrorCode> failureCode() { synchronized (lock) { return Optional.ofNullable(failureCode); } }
+    /** Copies retained standard output or returns an empty byte array when capture is absent. */
     public byte[] capturedStdout() { synchronized (lock) { return capture == null ? new byte[0] : capture.stdout.toByteArray(); } }
+    /** Copies retained standard error or returns an empty byte array when capture is absent. */
     public byte[] capturedStderr() { synchronized (lock) { return capture == null ? new byte[0] : capture.stderr.toByteArray(); } }
+    /** Reports whether bounded capture omitted any standard output bytes. */
     public boolean stdoutTruncated() { synchronized (lock) { return capture != null && capture.stdoutTruncated; } }
+    /** Reports whether bounded capture omitted any standard error bytes. */
     public boolean stderrTruncated() { synchronized (lock) { return capture != null && capture.stderrTruncated; } }
+    /** Releases accounting for retained capture bytes after the result has taken its copies. */
     public void releaseCapture() {
         synchronized (lock) {
             if (capture != null) {
@@ -233,6 +288,10 @@ public final class IoEngine {
         }
     }
 
+    /**
+     * Initializes and services transferred endpoints on the sole IO thread, then closes them and publishes
+     * completion.
+     */
     private void run() {
         boolean counted = false;
         try {
@@ -267,6 +326,7 @@ public final class IoEngine {
         }
     }
 
+    /** Configures the endpoints and pumps input and output until every slot is released. */
     private void pump(PipeIo pipe) throws IOException {
         for (int i = 0; i < 3; i++) {
             long descriptor = descriptors[i];
@@ -336,6 +396,7 @@ public final class IoEngine {
         }
     }
 
+    /** Publishes an owner failure to initialized endpoints and notifies native control. */
     private void failOwner(Throwable failure) {
         IOException error = ownerError(failure);
         if (!ready.isDone()) initializationFailure = error;
@@ -346,6 +407,10 @@ public final class IoEngine {
         catch (Throwable ignored) { /* Physical release must still continue. */ }
     }
 
+    /**
+     * Normalizes a failure to a safe IO exception without discarding native state whose release is
+     * uncertain.
+     */
     private IOException ownerError(Throwable failure) {
         // A raw unconfirmed cleanup carrier stays private on its owner. An OOME
         // can be retained as value data without allocating a second exception.
@@ -362,6 +427,7 @@ public final class IoEngine {
         return ownerError;
     }
 
+    /** Attempts release of each remaining valid descriptor even after a destructor fails. */
     private void releaseAll() {
         for (int i = 0; i < 3; i++) if (!released[i] && validDescriptor(descriptors[i])) {
             try { release(i, released); }
@@ -370,10 +436,12 @@ public final class IoEngine {
         }
     }
 
+    /** Records a preallocated descriptor release diagnostic when cleanup may be unable to allocate. */
     private void recordReleaseFailure(int index) {
         synchronized (lock) { record(ErrorCode.IO_ERROR, releaseErrors[index]); }
     }
 
+    /** Completes startup and finish observations and unwinds the live IO owner count. */
     private void completeOwner(boolean counted) {
         barrier = true;
         try { if (counted) ResourceCounters.ioOwnerFinished(); }
@@ -387,6 +455,7 @@ public final class IoEngine {
         }
     }
 
+    /** Sends queued stdin bytes and records native progress without consuming unacknowledged bytes. */
     private boolean write(PipeIo pipe, StreamEndpoint endpoint, byte[] scratch, boolean[] released) throws IOException {
         int length = endpoint.peek(scratch, scratch.length);
         if (length == 0) return false;
@@ -399,6 +468,10 @@ public final class IoEngine {
         return written > 0;
     }
 
+    /**
+     * Reads output within the active consumer's capacity and services its capture, discard or direct
+     * stream claim.
+     */
     private boolean read(PipeIo pipe, int index, StreamEndpoint endpoint, byte[] scratch, boolean[] released,
                       boolean readable) throws IOException {
         int maximum;
@@ -431,6 +504,7 @@ public final class IoEngine {
         return count >= 0;
     }
 
+    /** Pumps remaining capture input and consumes buffered output under the IO lock. */
     private void serviceCapture(byte[] scratch) {
         synchronized (lock) {
             if (capture == null) return;
@@ -450,6 +524,10 @@ public final class IoEngine {
         }
     }
 
+    /**
+     * Retains only the configured prefix of captured output, marking truncation and any capture limit
+     * failure.
+     */
     private void retain(int index, byte[] bytes, int count) {
         ByteArrayOutputStream target = index == 1 ? capture.stdout : capture.stderr;
         int limit = index == 1 ? capture.options.maxStdoutBytes() : capture.options.maxStderrBytes();
@@ -464,6 +542,7 @@ public final class IoEngine {
         }
     }
 
+    /** Applies the post-terminal drain budget and closes output endpoints that have not reached EOF. */
     private void applyDeadline() {
         if (!terminal) return;
         synchronized (lock) {
@@ -477,12 +556,16 @@ public final class IoEngine {
         }
     }
 
+    /**
+     * Records an endpoint failure, releases its descriptor and reports failed output to the process owner.
+     */
     private void failEndpoint(int index, IOException failure, boolean[] released) {
         endpoints[index].failed(failure);
         synchronized (lock) { record(ErrorCode.IO_ERROR, failure); }
         release(index, released);
         if (index != 0) failureSignal.accept(ErrorCode.IO_ERROR);
     }
+    /** Retains distinct IO failures up to the preallocated diagnostic budget. */
     private void record(ErrorCode code, IOException failure) {
         if (failureCode == null) failureCode = code;
         for (int i = 0; i < failureCount; i++) if (failures[i] == failure) return;
@@ -494,6 +577,9 @@ public final class IoEngine {
             failures[failures.length - 1] = overflowError;
         }
     }
+    /**
+     * Attempts descriptor release once and records unconfirmed destruction without decrementing ownership.
+     */
     private void release(int index, boolean[] released) {
         if (released[index]) return;
         // An unconfirmed close cannot be retried because the OS may reuse the descriptor.
@@ -507,20 +593,28 @@ public final class IoEngine {
         catch (Throwable failure) { unconfirmedRelease = true; retainedRelease = failure; throw failure; }
         finally { if (endpoints[index] != null) endpoints[index].releasedByOwner(); }
     }
+    /** Reports whether all three descriptor slots have reached their release state. */
     private static boolean allReleased(boolean[] released) { return released[0] && released[1] && released[2]; }
+    /** Reports whether both output endpoints are absent or have been released. */
     private boolean allOutputReleased() {
         return (endpoints[1] == null || endpoints[1].released()) && (endpoints[2] == null || endpoints[2].released());
     }
 
+    /** Preallocated IO failure that can retain its diagnostic cause without allocating a stack trace. */
     private static final class EmergencyFailure extends IOException {
         private static final long serialVersionUID = 1L;
         private volatile Throwable safeCause;
+        /** Creates a reusable failure message for an owner cleanup path. */
         EmergencyFailure(String message) { super(message); }
+        /** Retains the first available cause for this emergency diagnostic. */
         void safeCause(Throwable failure) { if (safeCause == null) safeCause = failure; }
+        /** Returns the diagnostic cause retained during the failure. */
         @Override public Throwable getCause() { return safeCause; }
+        /** Skips stack trace allocation for the preallocated diagnostic. */
         @Override public Throwable fillInStackTrace() { return this; }
     }
 
+    /** Holds pending stdin and bounded stdout and stderr storage for one capture. */
     private static final class CaptureState {
         final CaptureOptions options;
         final byte[] input;
@@ -529,6 +623,7 @@ public final class IoEngine {
         int inputOffset;
         boolean stdoutTruncated;
         boolean stderrTruncated;
+        /** Retains the capture budgets and snapshots the supplied input. */
         CaptureState(CaptureOptions options) { this.options = options; input = options.input(); }
     }
 }

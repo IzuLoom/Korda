@@ -14,7 +14,7 @@ on:
       languages:
         description: Languages to scan without building a product
         type: string
-        default: '["actions","java-kotlin","python"]'
+        default: '["actions","java-kotlin"]'
       analyze:
         description: Run code scanning for changes that affect builds or tooling
         required: true
@@ -22,6 +22,8 @@ on:
 
 permissions:
   contents: read
+
+cache-mode: none
 
 jobs:
   dependencies:
@@ -35,10 +37,29 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
+      - id: refs
+        name: Read revisions for dependency review
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MERGED: ${{ github.event.pull_request.merged }}
+        run: |
+          if [[ "$MERGED" == true ]]; then
+            commit=$(git rev-parse HEAD)
+            if [[ -z "$BASE" || "$BASE" == "$commit" ]] || ! git merge-base --is-ancestor "$BASE" "$commit"; then
+              BASE=$(git rev-parse HEAD^)
+            fi
+          else
+            commit="$PR_HEAD"
+          fi
+          printf 'base=%s\nhead=%s\n' "$BASE" "$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
+          base-ref: ${{ steps.refs.outputs.base }}
+          head-ref: ${{ steps.refs.outputs.head }}
           fail-on-severity: high
           comment-summary-in-pr: never
 
@@ -55,15 +76,21 @@ jobs:
       - name: Scan the changed commits with Gitleaks
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          MERGED: ${{ github.event.pull_request.merged }}
           HEAD_COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           archive="$RUNNER_TEMP/gitleaks.tar.gz"
           curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$archive"
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          if [[ "$MERGED" == true ]]; then
+            if [[ -z "$BASE" || "$BASE" == "$HEAD_COMMIT" ]] || ! git merge-base --is-ancestor "$BASE" "$HEAD_COMMIT"; then
+              BASE=$(git rev-parse HEAD^)
+            fi
+          fi
           commits="$HEAD_COMMIT"
           if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then commits="$BASE..$HEAD_COMMIT"; fi
-          "$RUNNER_TEMP/gitleaks" git . --redact --no-banner --log-opts="$commits"
+          "$RUNNER_TEMP/gitleaks" git . --redact --no-banner --log-opts="$commits --diff-merges=first-parent"
 
   codeql:
     name: CodeQL (${{ matrix.language }})
@@ -88,7 +115,7 @@ jobs:
           build-mode: none
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          # CodeQL requires a paired ref/SHA. PRs analyze the actual head checkout.
-          ref: ${{ inputs.tag_ref || (github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref) }}
+          # Match the checkout to the corresponding PR merge, branch or tag ref.
+          ref: ${{ inputs.tag_ref || github.ref }}
           sha: ${{ inputs.commit || github.sha }}
           category: korda/${{ matrix.language }}

@@ -20,7 +20,9 @@ import java.util.UUID;
 /** Internal process-lifetime native lookup; this package is not exported. */
 @SuppressWarnings("restricted")
 public final class NativeLibrary {
+    /** System properties key that identifies the process wide SDK loader claim. */
     private static final String CLAIM = "io.github.izuloom.korda.mxc.loader.claim.v1";
+    /** Random identifier used to distinguish this SDK definition from other loads in the same JVM. */
     private static final String OWNER = UUID.randomUUID().toString();
     private static SymbolLookup symbols;
     private static RuntimeInfo info;
@@ -28,6 +30,7 @@ public final class NativeLibrary {
     private static Properties claimedProperties;
     private static String claimedValue;
 
+    /** Prevents construction of the process wide native library registry. */
     private NativeLibrary() {}
 
     /** Return the immutable generated cohort without a native lookup or extraction.
@@ -123,6 +126,9 @@ public final class NativeLibrary {
         return info;
     }
 
+    /**
+     * Validates an explicit runtime directory against the compiled resource expectation before loading it.
+     */
     private static void verifyOverride(Path root, RuntimeTarget target) {
         try {
             RuntimeFileTrust trust = fileTrust(target);
@@ -136,10 +142,12 @@ public final class NativeLibrary {
         }
     }
 
+    /** Selects NTFS ACL validation on Windows and effective user based checks on Unix. */
     private static RuntimeFileTrust fileTrust(RuntimeTarget target) throws IOException {
         return target == RuntimeTarget.WINDOWS_X86 ? new WindowsFileSecurity() : new RuntimeFileTrust.Posix(effectiveUid());
     }
 
+    /** Requires native access for this SDK module before performing foreign calls. */
     private static void checkAccess() {
         Module module = NativeLibrary.class.getModule();
         if (!module.isNativeAccessEnabled()) {
@@ -148,6 +156,7 @@ public final class NativeLibrary {
         }
     }
 
+    /** Queries the effective Unix user identifier as an unsigned value. */
     private static long effectiveUid() {
         try {
             Linker linker = Linker.nativeLinker();
@@ -159,6 +168,10 @@ public final class NativeLibrary {
         }
     }
 
+    /**
+     * Requires the current Windows or macOS version, or GNU libc version, to meet the runtime manifest
+     * minimum.
+     */
     private static void checkMinimumVersion(RuntimeTarget target, String minimum) {
         try {
             String actual;
@@ -190,6 +203,7 @@ public final class NativeLibrary {
         }
     }
 
+    /** Records the SDK instance and native cohort in the process wide loader claim. */
     private static void claim(String runtimeId, String manifestDigest) {
         Properties properties = System.getProperties();
         String wanted = "v1:" + OWNER + ":" + runtimeId + ":" + manifestDigest;
@@ -203,6 +217,7 @@ public final class NativeLibrary {
         }
     }
 
+    /** Detects replacement of the system properties or a lost process wide loader claim. */
     private static void checkClaim() {
         Properties properties = System.getProperties();
         synchronized (properties) {

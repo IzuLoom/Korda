@@ -8,33 +8,19 @@ package io.github.izuloom.korda.mxc;
  * drain failure before native wait/free can stop the bridge. Closing input requests canonical VEOF;
  * raw-mode completion remains application-defined. Upstream bridge reader/sink failures may close
  * the pipe without ABI diagnostics, so a complete-looking stream cannot certify every terminal byte
- * was delivered. Validation: Non-null and immutable-value rules apply. The caller owns the returned
- * process. Its stdio wrappers are borrowed children closed by process close. A stream accessor
- * claims the direction for manual consumption; capture atomically claims untouched stdio and
- * refuses competing access. Process control is thread-safe and serialized privately. Each returned
- * InputStream/OutputStream serializes concurrent calls on the same wrapper; separate directions
- * progress independently. Multiple readers share one logical byte sequence, not cloned independent
- * streams. No direct concurrent Rust handle access is permitted.
+ * was delivered.
  */
 public interface MxcPtyProcess extends MxcProcess {
   /**
    * Waits for serialized native resize completion without a hidden hard deadline. Interruption
    * applies resize cancellation: remove a queued command in O(1), or detach observation after
    * dispatch without killing the process. Cached size updates only after actual native success.
-   * Closing rejects queued commands with CLOSED. The caller owns the returned process. Its stdio
-   * wrappers are borrowed children closed by process close. A stream accessor claims the direction
-   * for manual consumption; capture atomically claims untouched stdio and refuses competing access.
-   * Process control is thread-safe and serialized privately. Each returned InputStream/OutputStream
-   * serializes concurrent calls on the same wrapper; separate directions progress independently.
-   * Multiple readers share one logical byte sequence, not cloned independent streams. No direct
-   * concurrent Rust handle access is permitted.
+   * Closing rejects queued commands with CLOSED.
    *
    * @param size Validated columns/rows in 1..32767; the native carrier is u16.
-   * @throws InterruptedException if this waiting observer is interrupted; the operation-specific
-   *     cancellation rule still applies
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @throws InterruptedException if the calling thread is interrupted while waiting
+   * @throws NullPointerException if {@code size} is {@code null}
+   * @throws MxcException if the process cannot accept the resize or the native resize fails
    */
   public void resize(PtySize size) throws InterruptedException;
 
@@ -44,33 +30,20 @@ public interface MxcPtyProcess extends MxcProcess {
    * removes it in O(1) without native execution; after dispatch it cancels observation only, leaves
    * the process running and keeps cleanup pending until the call ends. Cached size follows the
    * actual native result even after observation cancellation. Use await(Duration) for an observer
-   * budget; closing rejects queued commands with CLOSED. The caller owns the returned process. Its
-   * stdio wrappers are borrowed children closed by process close. A stream accessor claims the
-   * direction for manual consumption; capture atomically claims untouched stdio and refuses
-   * competing access. Process control is thread-safe and serialized privately. Each returned
-   * InputStream/OutputStream serializes concurrent calls on the same wrapper; separate directions
-   * progress independently. Multiple readers share one logical byte sequence, not cloned
-   * independent streams. No direct concurrent Rust handle access is permitted.
+   * budget; closing rejects queued commands with CLOSED.
    *
    * @param size Validated columns/rows in 1..32767; the native carrier is u16.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws MxcException if the native/runtime/capability contract fails; workload nonzero exit
-   *     alone is not such a failure
+   * @return the operation that publishes the applied terminal size
+   * @throws NullPointerException if {@code size} is {@code null}
+   * @throws MxcException if the process cannot accept the resize or the queue is full
    */
   public MxcOperation<PtySize> resizeAsync(PtySize size);
 
   /**
-   * Returns the last successful cached size, starting with the explicit spawn size; this does not
-   * query the terminal concurrently. The caller owns the returned process. Its stdio wrappers are
-   * borrowed children closed by process close. A stream accessor claims the direction for manual
-   * consumption; capture atomically claims untouched stdio and refuses competing access. Process
-   * control is thread-safe and serialized privately. Each returned InputStream/OutputStream
-   * serializes concurrent calls on the same wrapper; separate directions progress independently.
-   * Multiple readers share one logical byte sequence, not cloned independent streams. No direct
-   * concurrent Rust handle access is permitted.
+   * Reads the terminal dimensions last acknowledged by the local process owner without querying the
+   * native terminal.
    *
-   * @return the observed result described above
+   * @return the last successfully applied size, initially the requested spawn size
    */
   public PtySize size();
 }

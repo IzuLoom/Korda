@@ -6,25 +6,18 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Complete canonical native consent resource, copied before callback lifetime ends. Validation:
- * resourceVersion must be 0..4294967295. URI and messages are immutable non-null values; no UI or
- * browser action occurs. Values own defensive immutable copies; byte-array inputs and outputs are
- * cloned. Collections preserve order, reject null members and are unmodifiable. No native resource
- * is retained. Immutable values may be freely shared across threads.
+ * Complete canonical native consent resource, copied before callback lifetime ends. resourceVersion
+ * must be 0..4294967295. URI and messages are immutable non-null values; no UI or browser action
+ * occurs.
  *
- * @param resourceVersion Unsigned 32-bit canonical resource version. Returns the immutable
- *     component without native access.
- * @param locale Native canonical locale identifier. Returns the immutable component without native
- *     access.
- * @param title Canonical title message. Returns the immutable component without native access.
- * @param body Canonical body message. Returns the immutable component without native access.
- * @param affirmativeLabel Canonical yes label. Returns the immutable component without native
- *     access.
- * @param negativeLabel Canonical no label. Returns the immutable component without native access.
- * @param learnMoreLabel Canonical information link label. Returns the immutable component without
- *     native access.
- * @param learnMoreUrl Canonical information URL; the SDK never opens it automatically. Returns the
- *     immutable component without native access.
+ * @param resourceVersion Unsigned 32-bit canonical resource version.
+ * @param locale Native canonical locale identifier.
+ * @param title Canonical title message.
+ * @param body Canonical body message.
+ * @param affirmativeLabel Canonical yes label.
+ * @param negativeLabel Canonical no label.
+ * @param learnMoreLabel Canonical information link label.
+ * @param learnMoreUrl Canonical information URL; the SDK never opens it automatically.
  */
 public record ConsentPrompt(
     long resourceVersion,
@@ -36,11 +29,8 @@ public record ConsentPrompt(
     ConsentMessage learnMoreLabel,
     URI learnMoreUrl) {
   /**
-   * Creates an immutable value. resourceVersion must be 0..4294967295. URI and messages are
-   * immutable non-null values; no UI or browser action occurs. Values own defensive immutable
-   * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null
-   * members and are unmodifiable. No native resource is retained. Immutable values may be freely
-   * shared across threads.
+   * resourceVersion must be 0..4294967295. URI and messages are immutable non-null values; no UI or
+   * browser action occurs.
    *
    * @param resourceVersion Unsigned 32-bit canonical resource version.
    * @param locale Native canonical locale identifier.
@@ -50,9 +40,9 @@ public record ConsentPrompt(
    * @param negativeLabel Canonical no label.
    * @param learnMoreLabel Canonical information link label.
    * @param learnMoreUrl Canonical information URL; the SDK never opens it automatically.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws IllegalArgumentException if the resource version does not fit an unsigned 32-bit value
+   *     or the locale or learn-more URI has invalid text
    */
   public ConsentPrompt(
       long resourceVersion,
@@ -85,109 +75,68 @@ public record ConsentPrompt(
   }
 
   /**
-   * Unsigned 32-bit canonical resource version. Returns the immutable component without native
-   * access. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return unsigned 32-bit canonical resource version}
    */
   public long resourceVersion() {
     return resourceVersion;
   }
 
   /**
-   * Native canonical locale identifier. Returns the immutable component without native access.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
-   *
-   * @return the value described above
+   * {@return native canonical locale identifier}
    */
   public String locale() {
     return locale;
   }
 
   /**
-   * Canonical title message. Returns the immutable component without native access. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return canonical title message}
    */
   public ConsentMessage title() {
     return title;
   }
 
   /**
-   * Canonical body message. Returns the immutable component without native access. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return canonical body message}
    */
   public ConsentMessage body() {
     return body;
   }
 
   /**
-   * Canonical yes label. Returns the immutable component without native access. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return canonical yes label}
    */
   public ConsentMessage affirmativeLabel() {
     return affirmativeLabel;
   }
 
   /**
-   * Canonical no label. Returns the immutable component without native access. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return canonical no label}
    */
   public ConsentMessage negativeLabel() {
     return negativeLabel;
   }
 
   /**
-   * Canonical information link label. Returns the immutable component without native access. Values
-   * own defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return canonical information link label}
    */
   public ConsentMessage learnMoreLabel() {
     return learnMoreLabel;
   }
 
   /**
-   * Canonical information URL; the SDK never opens it automatically. Returns the immutable
-   * component without native access. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Canonical information URL; the SDK never opens it automatically.
    *
-   * @return the observed result described above
+   * @return canonical information URL
    */
   public URI learnMoreUrl() {
     return learnMoreUrl;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof ConsentPrompt that
@@ -202,12 +151,9 @@ public record ConsentPrompt(
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(
@@ -222,12 +168,9 @@ public record ConsentPrompt(
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "ConsentPrompt[redacted]";

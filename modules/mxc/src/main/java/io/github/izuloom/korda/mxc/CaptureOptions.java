@@ -8,21 +8,14 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Owned bounded capture configuration. byte[] accessors return fresh copies; equality/hash use byte
- * content and toString never prints input. Validation: Output limits are 0..2147483639; input
- * length &lt;=16777216; drainTimeout is positive and fits signed nanoseconds. Reject null. Zero
- * output capacity is meaningful: FAIL on any byte or explicit TRUNCATE/discard. Values own
- * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve order,
- * reject null members and are unmodifiable. No native resource is retained. Immutable values may be
- * freely shared across threads.
+ * content and toString never prints input. Output limits are 0..2147483639; input length
+ * &lt;=16777216; drainTimeout is positive and fits signed nanoseconds. Reject null. Zero output
+ * capacity is meaningful: FAIL on any byte or explicit TRUNCATE/discard. Instances are immutable.
  *
- * @param maxStdoutBytes Retained stdout-byte limit in 0..2147483639; default 16777216. Returns the
- *     immutable component without native access.
- * @param maxStderrBytes Retained stderr-byte limit in 0..2147483639; default 16777216. Returns the
- *     immutable component without native access.
- * @param overflow Default FAIL; TRUNCATE is explicit. Returns the immutable component without
- *     native access.
- * @param drainTimeout Positive post-exit drain deadline; default PT2S. Returns the immutable
- *     component without native access.
+ * @param maxStdoutBytes Retained stdout-byte limit in 0..2147483639; default 16777216.
+ * @param maxStderrBytes Retained stderr-byte limit in 0..2147483639; default 16777216.
+ * @param overflow Default FAIL; TRUNCATE is explicit.
+ * @param drainTimeout Positive post-exit drain deadline; default PT2S.
  * @param input Defensively copied finite stdin payload, at most 16777216 bytes; default empty
  *     closes stdin immediately. Returns a fresh defensive array copy.
  */
@@ -33,12 +26,9 @@ public record CaptureOptions(
     Duration drainTimeout,
     byte[] input) {
   /**
-   * Creates an immutable value. Output limits are 0..2147483639; input length &lt;=16777216;
-   * drainTimeout is positive and fits signed nanoseconds. Reject null. Zero output capacity is
-   * meaningful: FAIL on any byte or explicit TRUNCATE/discard. Values own defensive immutable
-   * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null
-   * members and are unmodifiable. No native resource is retained. Immutable values may be freely
-   * shared across threads.
+   * Output limits are 0..2147483639; input length &lt;=16777216; drainTimeout is positive and fits
+   * signed nanoseconds. Reject null. Zero output capacity is meaningful: FAIL on any byte or
+   * explicit TRUNCATE/discard.
    *
    * @param maxStdoutBytes Retained stdout-byte limit in 0..2147483639; default 16777216.
    * @param maxStderrBytes Retained stderr-byte limit in 0..2147483639; default 16777216.
@@ -46,9 +36,9 @@ public record CaptureOptions(
    * @param drainTimeout Positive post-exit drain deadline; default PT2S.
    * @param input Defensively copied finite stdin payload, at most 16777216 bytes; default empty
    *     closes stdin immediately.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
+   * @throws IllegalArgumentException if an output limit is outside its range, input exceeds 16 MiB
+   *     or the drain timeout is nonpositive or too large
    */
   public CaptureOptions(
       int maxStdoutBytes,
@@ -71,48 +61,36 @@ public record CaptureOptions(
   }
 
   /**
-   * Retained stdout-byte limit in 0..2147483639; default 16777216. Returns the immutable component
-   * without native access. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Retained stdout-byte limit in 0..2147483639; default 16777216.
    *
-   * @return the observed result described above
+   * @return retained stdout-byte limit in 0..2147483639
    */
   public int maxStdoutBytes() {
     return maxStdoutBytes;
   }
 
   /**
-   * Retained stderr-byte limit in 0..2147483639; default 16777216. Returns the immutable component
-   * without native access. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Retained stderr-byte limit in 0..2147483639; default 16777216.
    *
-   * @return the observed result described above
+   * @return retained stderr-byte limit in 0..2147483639
    */
   public int maxStderrBytes() {
     return maxStderrBytes;
   }
 
   /**
-   * Default FAIL; TRUNCATE is explicit. Returns the immutable component without native access.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Default FAIL; TRUNCATE is explicit.
    *
-   * @return the observed result described above
+   * @return the behavior when an output retention limit is reached
    */
   public CaptureOverflow overflow() {
     return overflow;
   }
 
   /**
-   * Positive post-exit drain deadline; default PT2S. Returns the immutable component without native
-   * access. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * Positive post-exit drain deadline; default PT2S.
    *
-   * @return the observed result described above
+   * @return the output drain deadline after the process exits
    */
   public Duration drainTimeout() {
     return drainTimeout;
@@ -120,25 +98,19 @@ public record CaptureOptions(
 
   /**
    * Defensively copied finite stdin payload, at most 16777216 bytes; default empty closes stdin
-   * immediately. Returns a fresh defensive array copy. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * immediately. Returns a fresh defensive array copy.
    *
-   * @return the observed result described above
+   * @return a new copy of the finite stdin payload
    */
   public byte[] input() {
     return input.clone();
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality. Array components compare by content.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof CaptureOptions that
@@ -150,12 +122,9 @@ public record CaptureOptions(
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(
@@ -163,12 +132,9 @@ public record CaptureOptions(
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "CaptureOptions[redacted]";
@@ -176,12 +142,9 @@ public record CaptureOptions(
 
   /**
    * Returns the documented capture budget with empty input. Mxc.run(request) uses client
-   * drainTimeout when constructing its effective default options. Values own defensive immutable
-   * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null
-   * members and are unmodifiable. No native resource is retained. Immutable values may be freely
-   * shared across threads.
+   * drainTimeout when constructing its effective default options.
    *
-   * @return the observed result described above
+   * @return the default limits and drain budget with empty stdin
    */
   public static CaptureOptions defaults() {
     return new CaptureOptions(
@@ -190,14 +153,13 @@ public record CaptureOptions(
 
   /**
    * Replaces the copied stdin payload; the caller may mutate its original array afterward. Returns
-   * a new immutable value. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * a new immutable value.
    *
    * @param input Replaces the copied stdin payload; the caller may mutate its original array
    *     afterward.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
+   * @return a new options value with the copied stdin payload
+   * @throws NullPointerException if {@code input} is {@code null}
+   * @throws IllegalArgumentException if the input exceeds 16 MiB
    */
   public CaptureOptions withInput(byte[] input) {
     return new CaptureOptions(
@@ -205,13 +167,11 @@ public record CaptureOptions(
   }
 
   /**
-   * Replaces only the stdout retained-byte limit. Returns a new immutable value. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
+   * Replaces only the stdout retained-byte limit. Returns a new immutable value.
    *
    * @param maxStdoutBytes Replaces only the stdout retained-byte limit.
-   * @return the observed result described above
+   * @return a new options value with the specified stdout limit
+   * @throws IllegalArgumentException if the stdout retention limit is outside its supported range
    */
   public CaptureOptions withMaxStdoutBytes(int maxStdoutBytes) {
     return new CaptureOptions(
@@ -219,13 +179,11 @@ public record CaptureOptions(
   }
 
   /**
-   * Replaces only the stderr retained-byte limit. Returns a new immutable value. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
+   * Replaces only the stderr retained-byte limit. Returns a new immutable value.
    *
    * @param maxStderrBytes Replaces only the stderr retained-byte limit.
-   * @return the observed result described above
+   * @return a new options value with the specified stderr limit
+   * @throws IllegalArgumentException if the stderr retention limit is outside its supported range
    */
   public CaptureOptions withMaxStderrBytes(int maxStderrBytes) {
     return new CaptureOptions(
@@ -233,14 +191,11 @@ public record CaptureOptions(
   }
 
   /**
-   * Replaces only overflow behavior. Returns a new immutable value. Values own defensive immutable
-   * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null
-   * members and are unmodifiable. No native resource is retained. Immutable values may be freely
-   * shared across threads.
+   * Replaces only overflow behavior. Returns a new immutable value.
    *
    * @param overflow Replaces only overflow behavior.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
+   * @return a new options value with the specified overflow behavior
+   * @throws NullPointerException if {@code overflow} is {@code null}
    */
   public CaptureOptions withOverflow(CaptureOverflow overflow) {
     return new CaptureOptions(
@@ -248,14 +203,13 @@ public record CaptureOptions(
   }
 
   /**
-   * Replaces only the post-exit drain deadline. Returns a new immutable value. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Replaces only the post-exit drain deadline. Returns a new immutable value.
    *
    * @param drainTimeout Replaces only the post-exit drain deadline.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
+   * @return a new options value with the specified drain deadline
+   * @throws NullPointerException if {@code drainTimeout} is {@code null}
+   * @throws IllegalArgumentException if the drain timeout is nonpositive or exceeds the signed
+   *     nanosecond range
    */
   public CaptureOptions withDrainTimeout(Duration drainTimeout) {
     return new CaptureOptions(

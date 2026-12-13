@@ -32,20 +32,30 @@ import static java.nio.file.attribute.AclEntryPermission.*;
 /** Windows owner/DACL and non-reparse file checks for the DLL and its parent directories. */
 @SuppressWarnings("restricted")
 final class WindowsFileSecurity implements RuntimeFileTrust {
+    /** Obtains ACL metadata without following symbolic links. */
     private static final LinkOption NOFOLLOW = LinkOption.NOFOLLOW_LINKS;
+    /** Win32 file attribute flag for directories. */
     private static final int FILE_ATTRIBUTE_DIRECTORY = 0x10;
+    /** Win32 file attribute flag that identifies paths the loader must reject. */
     private static final int FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
+    /** Windows identity format requested for account lookup. */
     private static final int NAME_SAM_COMPATIBLE = 2;
+    /** Maximum UTF-16 code units reserved for a resolved Windows identity. */
     private static final int NAME_CAPACITY = 1024;
+    /** Ancestor permissions through which a principal could substitute a trusted runtime directory. */
     private static final Set<AclEntryPermission> REPLACE = EnumSet.of(
             DELETE, DELETE_CHILD, WRITE_ACL, WRITE_OWNER, WRITE_ATTRIBUTES, WRITE_NAMED_ATTRS);
+    /** Permissions through which a principal could change an external native entry. */
     private static final Set<AclEntryPermission> MUTATE = EnumSet.of(
             DELETE, DELETE_CHILD, WRITE_ACL, WRITE_OWNER, WRITE_ATTRIBUTES, WRITE_NAMED_ATTRS, WRITE_DATA, APPEND_DATA);
+    /** Permissions granted to the private owner after the cache file is sealed. */
     private static final Set<AclEntryPermission> READ = EnumSet.of(
             READ_DATA, READ_NAMED_ATTRS, EXECUTE, READ_ATTRIBUTES, READ_ACL, SYNCHRONIZE);
 
+    /** Holds the native kernel library lookup for Windows path validation. */
     private static final class Kernel {
         // Kernel32 is a Windows Known DLL. Resolve the remaining system imports by absolute path.
+        /** Kernel32 symbol lookup kept alive for the lifetime of the loader. */
         static final SymbolLookup SYMBOLS = SymbolLookup.libraryLookup("kernel32.dll", Arena.global());
     }
 
@@ -54,6 +64,7 @@ final class WindowsFileSecurity implements RuntimeFileTrust {
     private final UserPrincipal ownerRights;
     private final MethodHandle fileAttributes;
 
+    /** Resolves Windows APIs and user and administrator principals needed to check cache ACLs. */
     WindowsFileSecurity() throws IOException {
         try (Arena arena = Arena.ofConfined()) {
             Linker linker = Linker.nativeLinker();
@@ -91,10 +102,12 @@ final class WindowsFileSecurity implements RuntimeFileTrust {
         }
     }
 
+    /** Resolves a Windows principal through the default filesystem's principal lookup. */
     private static UserPrincipal principal(String name) throws IOException {
         return FileSystems.getDefault().getUserPrincipalLookupService().lookupPrincipalByName(name);
     }
 
+    /** Resolves a well known SID through Windows APIs and maps the result to a filesystem principal. */
     private static UserPrincipal principal(Arena arena, MethodHandle lookup, int sidAuthority,
             long... subAuthorities) throws Throwable {
         // Windows SID with revision 1 and little-endian DWORD subauthorities.
@@ -118,15 +131,19 @@ final class WindowsFileSecurity implements RuntimeFileTrust {
         return principal(authority.isEmpty() ? account : authority + "\\" + account);
     }
 
+    /** Builds the ACL attribute applied when creating a private Windows runtime entry. */
     @Override
     public FileAttribute<?> attributes(int mode) {
         List<AclEntry> acl = privateAcl(mode);
         return new FileAttribute<List<AclEntry>>() {
+            /** Returns the filesystem provider's attribute name for the Windows ACL. */
             @Override public String name() { return "acl:acl"; }
+            /** Returns the ACL to apply at creation. */
             @Override public List<AclEntry> value() { return acl; }
         };
     }
 
+    /** Checks whether an ancestor can be replaced by a principal outside the trusted set. */
     @Override
     public void checkAncestor(Path path, boolean external) throws IOException {
         AclFileAttributeView view = view(path, true);
@@ -134,6 +151,7 @@ final class WindowsFileSecurity implements RuntimeFileTrust {
         checkTrust(view, REPLACE);
     }
 
+    /** Checks whether a Windows file or directory meets the external or private cache ACL policy. */
     @Override
     public void checkFile(Path path, boolean directory, boolean external, int mode) throws IOException {
         AclFileAttributeView view = view(path, directory);
@@ -145,11 +163,13 @@ final class WindowsFileSecurity implements RuntimeFileTrust {
                 "Unsafe Windows native cache ownership or ACL");
     }
 
+    /** Applies the final private ACL to a populated runtime file. */
     @Override
     public void sealFile(Path path, boolean executable) throws IOException {
         view(path, false).setAcl(privateAcl(executable ? 0500 : 0400));
     }
 
+    /** Builds an ACL granting only the current user the permissions required by the private mode. */
     private List<AclEntry> privateAcl(int mode) {
         // Windows checks FILE_EXECUTE when mapping a DLL, including a non-executable manifest entry.
         Set<AclEntryPermission> permissions = mode == 0700 || mode == 0600
@@ -158,6 +178,7 @@ final class WindowsFileSecurity implements RuntimeFileTrust {
                 .setPermissions(permissions).build());
     }
 
+    /** Requires a trusted owner and excludes disallowed grants to other principals. */
     private void checkTrust(AclFileAttributeView view, Set<AclEntryPermission> blocked) throws IOException {
         LoadFailure.require(trusted(view.getOwner()), "Unexpected Windows runtime ancestor or file owner");
         List<AclEntry> acl = view.getAcl();
@@ -171,10 +192,12 @@ final class WindowsFileSecurity implements RuntimeFileTrust {
         }
     }
 
+    /** Checks whether a principal is the current user or belongs to the trusted administrator set. */
     private boolean trusted(UserPrincipal principal) {
         return user.equals(principal) || administrators.contains(principal);
     }
 
+    /** Checks the native path type without following reparse points and obtains its ACL view. */
     private AclFileAttributeView view(Path path, boolean directory) throws IOException {
         int attributes;
         try (Arena arena = Arena.ofConfined()) {

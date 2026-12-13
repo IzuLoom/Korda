@@ -2,20 +2,32 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, closed]
   merge_group:
 
 permissions:
   contents: read
 
-# An edited scope on the same head supersedes the earlier selection.
+cache-mode: none
+
+# Ignored edits and merged runs use their own concurrency group.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ci-${{ (github.event_name == 'merge_group' ||
+      github.event.pull_request.state == 'closed' ||
+      (github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base))
+      && github.run_id || github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   title:
     name: Read PR scopes
+    if: >-
+      github.event_name == 'merge_group' ||
+      (github.event.action == 'closed' && github.event.pull_request.merged) ||
+      (github.event.pull_request.state == 'open' &&
+       github.event.action != 'closed' &&
+       (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -24,25 +36,27 @@ jobs:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+          # Open PRs use the proposed merge commit. Merged PRs use the recorded commit.
+          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.sha }}
           persist-credentials: false
       - id: read
         name: Validate the title against the scope catalog
         env:
-          # A merge queue entry has no PR title. Its constituent PRs have already run their scopes.
+          # Merge groups have no single title. Each constituent PR already ran its scopes.
           PR_TITLE: ${{ github.event_name == 'merge_group' && '[ci] Validate merge group' || github.event.pull_request.title }}
-        run: node .github/ci/title.mjs --actions
+        run: |
+          node .github/ci/title.mjs --actions
+          printf '\nTested revision: %s\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
 
   ci:
     name: Check CI
     needs: title
     if: fromJSON(needs.title.outputs.selected).ci
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - *checkout
-      - name: Test titles, registered tasks and gate decisions
+      - name: Check titles, scopes and trigger contracts
         run: node --test .github/ci/*.test.mjs
       - name: Validate workflows with pinned actionlint
         run: |
@@ -51,12 +65,26 @@ jobs:
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint"
-      - name: Test tool provisioning and release controls without building a product
+      - &java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Configure the Gradle project
         run: |
-          python3 eng/release/sync_product_choices.py --check
-          python3 -m unittest discover -s eng/build/tests -v
-          python3 -m unittest discover -s eng/release -v
-          python3 -m unittest discover -s tests/compatibility -p test_nested_check.py -v
+          ./gradlew --no-daemon --console=plain help :mxc:tasks --all > "$RUNNER_TEMP/mxc-tasks.txt"
+          node .github/ci/title.mjs --check-tasks "$RUNNER_TEMP/mxc-tasks.txt"
+
+  build:
+    name: Check shared Gradle build logic
+    needs: title
+    if: fromJSON(needs.title.outputs.selected).build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *java
+      - run: ./gradlew --no-daemon -p build-logic test
 
   doc:
     name: Check documentation
@@ -83,23 +111,27 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       product: mxc
-      version: '0.2.0'
 
   security:
     needs: title
     uses: ./.github/workflows/security.yml
     with:
-      analyze: ${{ fromJSON(needs.title.outputs.selected).mxc || fromJSON(needs.title.outputs.selected).ci || fromJSON(needs.title.outputs.selected).rehearsal }}
-      commit: ${{ github.event.pull_request.head.sha || github.sha }}
+      analyze: >-
+        ${{ fromJSON(needs.title.outputs.selected).mxc ||
+            fromJSON(needs.title.outputs.selected).ci ||
+            fromJSON(needs.title.outputs.selected).build ||
+            fromJSON(needs.title.outputs.selected).rehearsal }}
+      commit: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.sha }}
     permissions:
       contents: read
       pull-requests: read
       security-events: write
 
   verification:
-    name: CI / Verification
-    needs: [title, ci, doc, mxc, rehearsal, security]
-    if: always()
+    # Skipped jobs can report success. Keep the required check name off ignored events.
+    name: ${{ needs.title.result == 'skipped' && 'Ignored PR event' || 'CI / Verification' }}
+    needs: [title, ci, build, doc, mxc, rehearsal, security]
+    if: always() && needs.title.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -109,6 +141,7 @@ jobs:
           PASS: >-
             ${{ needs.title.result == 'success' && needs.security.result == 'success' &&
                 needs.ci.result == (fromJSON(needs.title.outputs.selected).ci && 'success' || 'skipped') &&
+                needs.build.result == (fromJSON(needs.title.outputs.selected).build && 'success' || 'skipped') &&
                 needs.doc.result == (fromJSON(needs.title.outputs.selected).doc && 'success' || 'skipped') &&
                 needs.mxc.result == (fromJSON(needs.title.outputs.selected).mxc && 'success' || 'skipped') &&
                 needs.rehearsal.result == (fromJSON(needs.title.outputs.selected).rehearsal && 'success' || 'skipped') }}

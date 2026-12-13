@@ -7,19 +7,14 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * One native host-discovery row. Discovery is advisory and distinct from final launch permission.
- * Validation: Non-null and immutable-value rules apply. Values own defensive immutable copies;
- * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and are
- * unmodifiable. No native resource is retained. Immutable values may be freely shared across
- * threads.
+ * Instances are immutable.
  *
  * @param backend Exact host-discovered backend name; Hyperlight may be discoverable but not
- *     executable through this SDK. Returns the immutable component without native access.
- * @param tier Exact native tier when present. Returns the immutable component without native
- *     access.
+ *     executable through this SDK.
+ * @param tier Exact native tier when present.
  * @param capabilities Reported optional capabilities; absence is not evidence of every failure
- *     reason. Returns the immutable component without native access.
- * @param warnings Copied native capability diagnostics. Returns the immutable component without
- *     native access.
+ *     reason.
+ * @param warnings Copied native capability diagnostics.
  */
 public record AvailableBackend(
     BackendId backend,
@@ -27,10 +22,7 @@ public record AvailableBackend(
     List<BackendCapability> capabilities,
     List<String> warnings) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Creates a backend description and snapshots its capabilities and warnings.
    *
    * @param backend Exact host-discovered backend name; Hyperlight may be discoverable but not
    *     executable through this SDK.
@@ -38,9 +30,7 @@ public record AvailableBackend(
    * @param capabilities Reported optional capabilities; absence is not evidence of every failure
    *     reason.
    * @param warnings Copied native capability diagnostics.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
    */
   public AvailableBackend(
       BackendId backend,
@@ -60,62 +50,44 @@ public record AvailableBackend(
 
   /**
    * Exact host-discovered backend name; Hyperlight may be discoverable but not executable through
-   * this SDK. Returns the immutable component without native access. Values own defensive immutable
-   * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null
-   * members and are unmodifiable. No native resource is retained. Immutable values may be freely
-   * shared across threads.
+   * this SDK.
    *
-   * @return the observed result described above
+   * @return exact host-discovered backend name
    */
   public BackendId backend() {
     return backend;
   }
 
   /**
-   * Exact native tier when present. Returns the immutable component without native access. Values
-   * own defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
+   * Exact native tier when present.
    *
-   * @return the observed result described above
+   * @return the reported tier, or an empty optional when the backend supplies none
    */
   public Optional<IsolationTier> tier() {
     return tier;
   }
 
   /**
-   * Reported optional capabilities; absence is not evidence of every failure reason. Returns the
-   * immutable component without native access. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Reported optional capabilities; absence is not evidence of every failure reason.
    *
-   * @return the observed result described above
+   * @return reported optional capabilities
    */
   public List<BackendCapability> capabilities() {
     return capabilities;
   }
 
   /**
-   * Copied native capability diagnostics. Returns the immutable component without native access.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return copied native capability diagnostics}
    */
   public List<String> warnings() {
     return warnings;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof AvailableBackend that
@@ -126,24 +98,18 @@ public record AvailableBackend(
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(backend, tier, capabilities, warnings);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "AvailableBackend[redacted]";

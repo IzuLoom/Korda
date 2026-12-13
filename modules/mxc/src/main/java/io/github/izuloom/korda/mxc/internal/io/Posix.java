@@ -14,37 +14,59 @@ import java.lang.invoke.MethodHandle;
 /** Linux and Darwin LP64 pipe adapter. tests/io/posix_probe.c verifies its target ABI. */
 @SuppressWarnings("restricted")
 final class Posix extends PipeIo {
+    /** Native poll event flags used to prepare and inspect endpoint interests. */
     static final int POLLIN = 1, POLLOUT = 4, POLLHUP = 16, POLLNVAL = 32;
+    /** Selects Darwin constants and ABI carrier types where they differ from Linux. */
     private static final boolean MACOS = RuntimeTarget.isMacOs();
+    /** Native error values used to distinguish interruption, temporary backpressure and broken pipes. */
     static final int EINTR = 4, EAGAIN = MACOS ? 35 : 11, EPIPE = 32;
+    /** The fcntl commands used to read and change descriptor flags and file status flags. */
     private static final int F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4;
+    /** Platform constants used for nonblocking IO, signal suppression and close-on-exec. */
     private static final int O_NONBLOCK = MACOS ? 4 : 2048, F_SETNOSIGPIPE = 73, FD_CLOEXEC = 1, SIGPIPE = 13;
+    /** Linux signal mask actions used when entering and leaving the owner thread. */
     private static final int SIG_BLOCK = 0, SIG_SETMASK = 2;
+    /** Foreign linker for host libc calls. */
     private static final Linker LINKER = Linker.nativeLinker();
+    /** Default native symbol lookup used to resolve host libc. */
     private static final SymbolLookup LIBC = LINKER.defaultLookup();
+    /** Downcall option that captures errno before another native call can replace it. */
     private static final Linker.Option ERRNO = Linker.Option.captureCallState("errno");
+    /** Layout of the native call state scratch segment. */
     private static final MemoryLayout CAPTURE = Linker.Option.captureStateLayout();
+    /** Byte position of errno within the captured native call state. */
     private static final long ERRNO_OFFSET = CAPTURE.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
+    /** Reads bytes from the requested POSIX descriptor. */
     private static final MethodHandle READ = bind("read", FunctionDescriptor.of(ValueLayout.JAVA_LONG,
             ValueLayout.JAVA_INT, ValueLayout.ADDRESS, LINKER.canonicalLayouts().get("size_t")), ERRNO);
+    /** Writes bytes to the requested POSIX descriptor. */
     private static final MethodHandle WRITE = bind("write", FunctionDescriptor.of(ValueLayout.JAVA_LONG,
             ValueLayout.JAVA_INT, ValueLayout.ADDRESS, LINKER.canonicalLayouts().get("size_t")), ERRNO);
+    /** Waits for readiness across the POSIX descriptor slots. */
     private static final MethodHandle POLL = bind("poll", FunctionDescriptor.of(ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS, MACOS ? ValueLayout.JAVA_INT : ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT), ERRNO);
+    /** Reads or changes descriptor and status flags through the native variadic entry point. */
     private static final MethodHandle FCNTL = bind("fcntl", FunctionDescriptor.of(ValueLayout.JAVA_INT,
             ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT), ERRNO, Linker.Option.firstVariadicArg(2));
     // Darwin suppresses SIGPIPE per descriptor. Linux requires a worker-thread signal mask.
+    /** Resolves signal operations lazily for the Linux thread local SIGPIPE handling path. */
     private static final class LinuxSignals {
+        /** Initializes an empty Linux signal set. */
         private static final MethodHandle SIGEMPTYSET = bind("sigemptyset", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS), ERRNO);
+        /** Adds a signal to the selected Linux signal set. */
         private static final MethodHandle SIGADDSET = bind("sigaddset", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS, ValueLayout.JAVA_INT), ERRNO);
+        /** Queries signals pending for the IO owner. */
         private static final MethodHandle SIGPENDING = bind("sigpending", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS), ERRNO);
+        /** Checks whether SIGPIPE is already pending. */
         private static final MethodHandle SIGISMEMBER = bind("sigismember", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS, ValueLayout.JAVA_INT), ERRNO);
+        /** Changes or restores the native owner thread's signal mask. */
         private static final MethodHandle SIGMASK = bind("pthread_sigmask", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                 ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        /** Drains a new pipe signal without waiting for future signals. */
         private static final MethodHandle SIGTIMEDWAIT = bind("sigtimedwait", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), ERRNO);
     }
@@ -56,10 +78,12 @@ final class Posix extends PipeIo {
     private final MemorySegment noWait;
     private boolean masked;
 
+    /** Allocates POSIX IO scratch state with three initially empty Java carrier slots. */
     Posix(Arena arena) throws IOException {
         this(arena, new long[3]);
     }
 
+    /** Prepares POSIX polling state and masks SIGPIPE for the owning Linux thread. */
     Posix(Arena arena, long[] descriptors) throws IOException {
         super(arena, descriptors);
         errno = arena.allocate(CAPTURE);
@@ -81,8 +105,10 @@ final class Posix extends PipeIo {
         } catch (Throwable failure) { throw io(failure); }
     }
 
+    /** Configures the endpoint's POSIX descriptor before the pump uses it. */
     @Override void configureEndpoint(int index) throws IOException { configure((int) descriptors[index]); }
 
+    /** Enables nonblocking and close-on-exec flags and suppresses SIGPIPE on macOS. */
     void configure(int fd) throws IOException {
         if (MACOS) fcntl(fd, F_SETNOSIGPIPE, 1);
         int flags = fcntl(fd, F_GETFL, 0);
@@ -90,6 +116,7 @@ final class Posix extends PipeIo {
         int descriptorFlags = fcntl(fd, F_GETFD, 0);
         fcntl(fd, F_SETFD, descriptorFlags | FD_CLOEXEC);
     }
+    /** Calls fcntl with a variadic integer argument and checks the captured errno on failure. */
     private int fcntl(int fd, int command, int value) throws IOException {
         try {
             int result = (int) FCNTL.invokeExact(errno, fd, command, value);
@@ -97,23 +124,27 @@ final class Posix extends PipeIo {
             return result;
         } catch (Throwable failure) { throw io(failure); }
     }
+    /** Registers the POSIX descriptor and its read or write interest in the poll buffer. */
     @Override void interest(int slot, int index) {
         long offset = slot * 8L;
         polls.set(ValueLayout.JAVA_INT, offset, (int) descriptors[index]);
         polls.set(ValueLayout.JAVA_SHORT, offset + 4, (short) (index == 0 ? POLLOUT : POLLIN));
         polls.set(ValueLayout.JAVA_SHORT, offset + 6, (short) 0);
     }
+    /** Polls for ready endpoints and tolerates interruption of the polling syscall. */
     @Override boolean await(int count) throws IOException {
         int ready = poll(count);
         if (ready < 0 && error() != EINTR) throw new IOException("poll failed with " + errorDetail());
         return ready > 0;
     }
+    /** Maps POSIX poll flags to the IO owner's readiness bits. */
     @Override int events(int slot) {
         int events = Short.toUnsignedInt(polls.get(ValueLayout.JAVA_SHORT, slot * 8L + 6));
         if (events == 0) return 0;
         if ((events & POLLNVAL) != 0) return INVALID;
         return READY | ((events & POLLIN) == 0 ? 0 : READABLE);
     }
+    /** Polls the active descriptor slots for 20 milliseconds using the host's count type. */
     int poll(int count) throws IOException {
         try {
             if (MACOS) return (int) POLL.invokeExact(errno, polls, count, 20);
@@ -121,15 +152,19 @@ final class Posix extends PipeIo {
         }
         catch (Throwable failure) { throw io(failure); }
     }
+    /** Reads from the requested output descriptor into the transfer buffer. */
     @Override long readEndpoint(int index, int maximum) throws IOException {
         return read((int) descriptors[index], maximum);
     }
+    /** Reads up to the supplied byte count and returns the native result with errno captured. */
     long read(int fd, int maximum) throws IOException {
         try { return (long) READ.invokeExact(errno, fd, buffer, (long) maximum); }
         catch (Throwable failure) { throw io(failure); }
     }
+    /** Writes bytes from the transfer buffer to the process stdin descriptor. */
     @Override long writeInput(int length) throws IOException { return write((int) descriptors[0], length); }
 
+    /** Writes input while preserving a previously pending SIGPIPE on the Linux owner thread. */
     long write(int fd, int length) throws IOException {
         try {
             if (MACOS) return (long) WRITE.invokeExact(errno, fd, buffer, (long) length);
@@ -148,13 +183,19 @@ final class Posix extends PipeIo {
             return result;
         } catch (Throwable failure) { throw io(failure); }
     }
+    /** Reads the errno captured from the most recent POSIX call. */
     int error() { return errno.get(ValueLayout.JAVA_INT, ERRNO_OFFSET); }
+    /** Treats interrupted and temporarily blocked transfers as retryable. */
     @Override boolean retry(boolean writing) { return error() == EAGAIN || error() == EINTR; }
+    /** Formats the captured POSIX error number. */
     @Override String errorDetail() { return "errno " + error(); }
+    /** Returns the diagnostic for a poll slot containing an invalid descriptor. */
     @Override String readinessFailure() { return "poll reported an invalid endpoint"; }
+    /** Rejects a negative POSIX result and includes the captured errno. */
     private void check(int result, String operation) throws IOException {
         if (result < 0) throw new IOException(operation + " failed with errno " + error());
     }
+    /** Restores the Linux owner's previous thread signal mask when needed. */
     @Override public void close() throws IOException {
         if (!masked) return;
         masked = false;
@@ -163,9 +204,11 @@ final class Posix extends PipeIo {
             if (error != 0) throw new IOException("Signal mask restoration failed with code " + error);
         } catch (Throwable failure) { throw io(failure); }
     }
+    /** Binds a libc symbol to its exact ABI descriptor and capture options. */
     private static MethodHandle bind(String name, FunctionDescriptor descriptor, Linker.Option... options) {
         return LINKER.downcallHandle(LIBC.find(name).orElseThrow(), descriptor, options);
     }
+    /** Preserves an IO exception or wraps a failed foreign call. */
     private static IOException io(Throwable failure) {
         return failure instanceof IOException value ? value : new IOException("POSIX operation failed", failure);
     }

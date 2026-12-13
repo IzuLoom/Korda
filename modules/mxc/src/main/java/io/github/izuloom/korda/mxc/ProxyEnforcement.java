@@ -2,37 +2,33 @@ package io.github.izuloom.korda.mxc;
 
 /**
  * Native Bubblewrap proxy capability result; unknown values reject an incompatible runtime rather
- * than implying support. Validation: Non-null and immutable-value rules apply. Values own defensive
- * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
- * null members and are unmodifiable. No native resource is retained. Immutable values may be freely
- * shared across threads.
+ * than implying support. Instances are immutable.
  */
 public enum ProxyEnforcement {
   /**
-   * Exact wire value: supported. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: supported.
    */
   SUPPORTED("supported"),
   /**
-   * Exact wire value: unsupported. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: unsupported.
    */
   UNSUPPORTED("unsupported");
   private final String wireName;
 
+  /**
+   * Associates the constant with the protocol spelling.
+   *
+   * @param wireName the exact spelling used in the native protocol
+   */
   private ProxyEnforcement(String wireName) {
     this.wireName = wireName;
   }
 
   /**
    * Returns this constant's exact, case-sensitive wire spelling. This value is never inferred from
-   * enum.name(). Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * enum.name().
    *
-   * @return the value described above
+   * @return the exact case-sensitive wire identifier
    */
   public String wireName() {
     return wireName;

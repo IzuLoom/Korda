@@ -6,35 +6,25 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A resource cleanup observation. A pending cleanup stage is never completed merely because close
- * timed out. Validation: Non-null and immutable-value rules apply. Values own defensive immutable
- * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null members
- * and are unmodifiable. No native resource is retained. Immutable values may be freely shared
- * across threads.
+ * timed out. Instances are immutable.
  *
  * @param nativeResourcesReleased True only when the operations owned by this report have no active
  *     native calls, sandbox/stream handles, transferred descriptors or borrowed native storage,
  *     including query leases. The deliberately process-wide verified library and loader-cohort
- *     caches are excluded. This does not promise removal of every backend host artifact. Returns
- *     the immutable component without native access.
+ *     caches are excluded. This does not promise removal of every backend host artifact.
  * @param failures Immutable ordered cleanup failures or warnings requiring attention; this may be
- *     nonempty even when nativeResourcesReleased is true. Returns the immutable component without
- *     native access.
+ *     nonempty even when nativeResourcesReleased is true.
  */
 public record CleanupReport(boolean nativeResourcesReleased, List<CleanupFailure> failures) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Records the resource release outcome and snapshots the reported failures.
    *
    * @param nativeResourcesReleased True only when no in-flight native access remains and all
    *     SDK-owned native handles, descriptors and borrowed access have been safely released; this
    *     does not promise removal of every backend host artifact.
    * @param failures Immutable ordered cleanup failures or warnings requiring attention; this may be
    *     nonempty even when nativeResourcesReleased is true.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
    */
   public CleanupReport(boolean nativeResourcesReleased, List<CleanupFailure> failures) {
     failures = List.copyOf(failures);
@@ -47,12 +37,9 @@ public record CleanupReport(boolean nativeResourcesReleased, List<CleanupFailure
    * True only when the operations owned by this report have no active native calls, sandbox/stream
    * handles, transferred descriptors or borrowed native storage, including query leases. The
    * deliberately process-wide verified library and loader-cohort caches are excluded. This does not
-   * promise removal of every backend host artifact. Returns the immutable component without native
-   * access. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * promise removal of every backend host artifact.
    *
-   * @return the value described above
+   * @return {@code true} when the report owns no outstanding native resources
    */
   public boolean nativeResourcesReleased() {
     return nativeResourcesReleased;
@@ -60,25 +47,19 @@ public record CleanupReport(boolean nativeResourcesReleased, List<CleanupFailure
 
   /**
    * Immutable ordered cleanup failures or warnings requiring attention; this may be nonempty even
-   * when nativeResourcesReleased is true. Returns the immutable component without native access.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * when nativeResourcesReleased is true.
    *
-   * @return the observed result described above
+   * @return the immutable failures and warnings in cleanup order
    */
   public List<CleanupFailure> failures() {
     return failures;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof CleanupReport that
@@ -87,36 +68,27 @@ public record CleanupReport(boolean nativeResourcesReleased, List<CleanupFailure
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(nativeResourcesReleased, failures);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "CleanupReport[redacted]";
   }
 
   /**
-   * Returns true exactly when nativeResourcesReleased is true and failures is empty. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
+   * Returns true exactly when nativeResourcesReleased is true and failures is empty.
    *
-   * @return the value described above
+   * @return {@code true} exactly when nativeResourcesReleased is true and failures is empty
    */
   public boolean succeeded() {
     return nativeResourcesReleased && failures.isEmpty();

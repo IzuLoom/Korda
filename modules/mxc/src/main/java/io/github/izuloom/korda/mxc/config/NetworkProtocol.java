@@ -1,49 +1,41 @@
 package io.github.izuloom.korda.mxc.config;
 
 /**
- * Transport selector with exact lower-case wire names. Validation: Non-null and immutable-value
- * rules apply. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
- * Collections preserve order, reject null members and are unmodifiable. No native resource is
- * retained. Immutable values may be freely shared across threads.
+ * Transport selector with exact lower-case wire names. Instances are immutable.
  */
 public enum NetworkProtocol {
   /**
-   * Exact wire value: tcp. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: tcp.
    */
   TCP("tcp"),
   /**
-   * Exact wire value: udp. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: udp.
    */
   UDP("udp"),
   /**
-   * Exact wire value: icmp. Values own defensive immutable copies; byte-array inputs and outputs
-   * are cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: icmp.
    */
   ICMP("icmp"),
   /**
-   * Exact wire value: any. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: any.
    */
   ANY("any");
   private final String wireName;
 
+  /**
+   * Associates the constant with the protocol spelling.
+   *
+   * @param wireName the exact spelling used in the native protocol
+   */
   private NetworkProtocol(String wireName) {
     this.wireName = wireName;
   }
 
   /**
    * Returns this constant's exact, case-sensitive wire spelling. This value is never inferred from
-   * enum.name(). Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * enum.name().
    *
-   * @return the value described above
+   * @return the exact case-sensitive wire identifier
    */
   public String wireName() {
     return wireName;

@@ -6,26 +6,18 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Exact Dev lifecycle success envelope. No supported local Bubblewrap/LXC lifecycle is implied by
- * the existence of this type. Validation: Non-null and immutable-value rules apply. Values own
- * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve order,
- * reject null members and are unmodifiable. No native resource is retained. Immutable values may be
- * freely shared across threads.
+ * the existence of this type. Instances are immutable.
  *
  * @param body Complete native success-envelope object, preserving all fields with typed JSON
- *     values. Returns the immutable component without native access.
+ *     values.
  */
 public record LifecycleResponse(JsonValue.ObjectValue body) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Wraps the complete native lifecycle response envelope.
    *
    * @param body Complete native success-envelope object, preserving all fields with typed JSON
    *     values.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if {@code body} is {@code null}
    */
   public LifecycleResponse(JsonValue.ObjectValue body) {
     Objects.requireNonNull(body, "body");
@@ -34,50 +26,37 @@ public record LifecycleResponse(JsonValue.ObjectValue body) {
   }
 
   /**
-   * Complete native success-envelope object, preserving all fields with typed JSON values. Returns
-   * the immutable component without native access. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Complete native success-envelope object, preserving all fields with typed JSON values.
    *
-   * @return the observed result described above
+   * @return the native success envelope, including any unfamiliar fields
    */
   public JsonValue.ObjectValue body() {
     return body;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof LifecycleResponse that && Objects.equals(this.body, that.body);
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(body);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "LifecycleResponse[redacted]";

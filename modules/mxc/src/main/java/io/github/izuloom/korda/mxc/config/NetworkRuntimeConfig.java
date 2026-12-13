@@ -8,28 +8,22 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Runtime proxy input, separate from network policy. Native Linux locality, routing and enforcement
- * validation remains authoritative. Validation: Non-null Optional wrappers and immutable-value
- * rules apply; native semantic validation remains authoritative. Values own defensive immutable
- * copies; byte-array inputs and outputs are cloned. Collections preserve order, reject null members
- * and are unmodifiable. No native resource is retained. Immutable values may be freely shared
- * across threads.
+ * validation remains authoritative. Non-null Optional wrappers and immutable-value rules apply;
+ * native semantic validation remains authoritative.
  *
  * @param networkProxy Explicit cooperative proxy URI or omission; serialize its supplied textual
- *     spelling. Returns the immutable component without native access.
+ *     spelling.
  */
 public record NetworkRuntimeConfig(Optional<URI> networkProxy) {
   /**
-   * Creates an immutable value. Non-null Optional wrappers and immutable-value rules apply; native
-   * semantic validation remains authoritative. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Non-null Optional wrappers and immutable-value rules apply; native semantic validation remains
+   * authoritative.
    *
    * @param networkProxy Explicit cooperative proxy URI or omission; serialize its supplied textual
    *     spelling.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if {@code networkProxy} is {@code null}
+   * @throws IllegalArgumentException if the proxy URI text contains NUL, is malformed Unicode or
+   *     exceeds the UTF-8 budget
    */
   public NetworkRuntimeConfig(Optional<URI> networkProxy) {
     Objects.requireNonNull(networkProxy, "networkProxy");
@@ -38,26 +32,19 @@ public record NetworkRuntimeConfig(Optional<URI> networkProxy) {
   }
 
   /**
-   * Explicit cooperative proxy URI or omission; serialize its supplied textual spelling. Returns
-   * the immutable component without native access. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Explicit cooperative proxy URI or omission; serialize its supplied textual spelling.
    *
-   * @return the observed result described above
+   * @return the requested cooperative proxy URI, or an empty optional
    */
   public Optional<URI> networkProxy() {
     return networkProxy;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof NetworkRuntimeConfig that
@@ -65,24 +52,18 @@ public record NetworkRuntimeConfig(Optional<URI> networkProxy) {
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(networkProxy);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "NetworkRuntimeConfig[redacted]";
@@ -90,11 +71,9 @@ public record NetworkRuntimeConfig(Optional<URI> networkProxy) {
 
   /**
    * Returns a value whose optional fields are all omitted; it does not rewrite omission to
-   * permissive values. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * permissive values.
    *
-   * @return the observed result described above
+   * @return a value with every optional field omitted
    */
   public static NetworkRuntimeConfig defaults() {
     return new NetworkRuntimeConfig(Optional.empty());

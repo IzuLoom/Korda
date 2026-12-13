@@ -6,29 +6,20 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * One-shot teardown choices; they do not enable generic lifecycle phases on Bubblewrap or LXC.
- * Validation: Non-null Optional wrappers and immutable-value rules apply; native semantic
- * validation remains authoritative. Values own defensive immutable copies; byte-array inputs and
- * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
- * native resource is retained. Immutable values may be freely shared across threads.
+ * Non-null Optional wrappers and immutable-value rules apply; native semantic validation remains
+ * authoritative.
  *
- * @param destroyOnExit Optional one-shot destroyOnExit value. Returns the immutable component
- *     without native access.
- * @param preservePolicy Optional one-shot preservePolicy value. Returns the immutable component
- *     without native access.
+ * @param destroyOnExit Optional one-shot destroyOnExit value.
+ * @param preservePolicy Optional one-shot preservePolicy value.
  */
 public record LifecyclePolicy(Optional<Boolean> destroyOnExit, Optional<Boolean> preservePolicy) {
   /**
-   * Creates an immutable value. Non-null Optional wrappers and immutable-value rules apply; native
-   * semantic validation remains authoritative. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Non-null Optional wrappers and immutable-value rules apply; native semantic validation remains
+   * authoritative.
    *
    * @param destroyOnExit Optional one-shot destroyOnExit value.
    * @param preservePolicy Optional one-shot preservePolicy value.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if a required argument or collection entry is {@code null}
    */
   public LifecyclePolicy(Optional<Boolean> destroyOnExit, Optional<Boolean> preservePolicy) {
     Objects.requireNonNull(destroyOnExit, "destroyOnExit");
@@ -39,37 +30,24 @@ public record LifecyclePolicy(Optional<Boolean> destroyOnExit, Optional<Boolean>
   }
 
   /**
-   * Optional one-shot destroyOnExit value. Returns the immutable component without native access.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return optional one-shot destroyOnExit value}
    */
   public Optional<Boolean> destroyOnExit() {
     return destroyOnExit;
   }
 
   /**
-   * Optional one-shot preservePolicy value. Returns the immutable component without native access.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return optional one-shot preservePolicy value}
    */
   public Optional<Boolean> preservePolicy() {
     return preservePolicy;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof LifecyclePolicy that
@@ -78,24 +56,18 @@ public record LifecyclePolicy(Optional<Boolean> destroyOnExit, Optional<Boolean>
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(destroyOnExit, preservePolicy);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "LifecyclePolicy[redacted]";
@@ -103,11 +75,9 @@ public record LifecyclePolicy(Optional<Boolean> destroyOnExit, Optional<Boolean>
 
   /**
    * Returns a value whose optional fields are all omitted; it does not rewrite omission to
-   * permissive values. Values own defensive immutable copies; byte-array inputs and outputs are
-   * cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * permissive values.
    *
-   * @return the observed result described above
+   * @return a value with every optional field omitted
    */
   public static LifecyclePolicy defaults() {
     return new LifecyclePolicy(Optional.empty(), Optional.empty());

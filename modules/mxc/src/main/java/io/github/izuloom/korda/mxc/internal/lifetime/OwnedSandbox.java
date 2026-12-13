@@ -16,9 +16,11 @@ public final class OwnedSandbox implements AutoCloseable {
     private boolean released;
     private int calls;
 
+    /** Takes ownership of a native sandbox using the SDK destructor. */
     public OwnedSandbox(MemorySegment handle) {
         this(handle, NativeGateway::mxc_sandbox_free);
     }
+    /** Takes ownership of a non-null native sandbox and records its destructor and owning thread. */
     OwnedSandbox(MemorySegment handle, Consumer<MemorySegment> destructor) {
         this.handle = Objects.requireNonNull(handle);
         this.destructor = Objects.requireNonNull(destructor);
@@ -26,6 +28,7 @@ public final class OwnedSandbox implements AutoCloseable {
         ResourceCounters.handleAcquired();
     }
 
+    /** Calls an action with the borrowed handle on the owning thread before release has been requested. */
     public <T> T call(Function<MemorySegment, T> action) {
         requireOwner();
         if (releaseAttempted) throw new IllegalStateException("Native sandbox release has been requested");
@@ -40,10 +43,12 @@ public final class OwnedSandbox implements AutoCloseable {
         }
     }
 
+    /** Rejects access by any thread other than the sandbox owner. */
     private void requireOwner() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Native sandbox accessed by a competing owner");
     }
 
+    /** Releases the handle once on its owning thread after active calls have finished. */
     @Override public void close() {
         requireOwner();
         if (releaseAttempted) return;
@@ -53,5 +58,6 @@ public final class OwnedSandbox implements AutoCloseable {
         released = true;
         ResourceCounters.handleReleased();
     }
+    /** Reports whether destruction completed successfully. */
     public boolean nativeResourcesReleased() { return released; }
 }

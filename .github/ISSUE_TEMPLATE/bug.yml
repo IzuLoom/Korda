@@ -5,7 +5,7 @@ body:
     id: module
     attributes:
       label: Maven coordinates or Git commit
-      placeholder: io.github.izuloom.korda:mxc:0.1.0
+      placeholder: group:artifact:version or a commit SHA
     validations:
       required: true
   - type: input

@@ -1,0 +1,78 @@
+name: Set up MXC runner tools
+description: Supply the matching host compiler environment and the JDK from the repository version catalog
+inputs:
+  native-image:
+    description: Install the pinned GraalVM distribution
+    default: 'false'
+  linux-backends:
+    description: Install the Linux backend executables
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - id: versions
+      name: Read the JDK versions declared by Gradle
+      shell: pwsh
+      run: |
+        $catalog = Get-Content -LiteralPath gradle/libs.versions.toml -Raw
+        foreach ($key in 'java', 'graalvm') {
+          $match = [regex]::Match($catalog, "(?m)^$key\s*=\s*""([0-9]+(?:[.][0-9]+)*)""\s*$")
+          if (!$match.Success) { throw "Missing $key in gradle/libs.versions.toml" }
+          "$key=$($match.Groups[1].Value)" >> $env:GITHUB_OUTPUT
+        }
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      if: inputs.native-image != 'true'
+      with:
+        distribution: temurin
+        java-version: ${{ steps.versions.outputs.java }}
+    - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
+      if: inputs.native-image == 'true'
+      with:
+        distribution: graalvm-community
+        version: ${{ steps.versions.outputs.graalvm }}
+        java-version: ${{ steps.versions.outputs.java }}
+        check-for-updates: false
+        github-token: ${{ github.token }}
+    - name: Install signed Ubuntu toolchain packages
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        MXC_LINUX_BACKENDS: ${{ inputs.linux-backends }}
+      run: |
+        packages=(build-essential binutils pkg-config libssl-dev zlib1g-dev ca-certificates)
+        if [[ "$MXC_LINUX_BACKENDS" == true ]]; then
+          packages+=(bubblewrap slirp4netns socat wget lxc lxc-templates uidmap acl iproute2 iptables dnsmasq-base)
+        fi
+        installed=$(dpkg-query -W -f='${Package}\t${db:Status-Status}\n')
+        missing=()
+        for package in "${packages[@]}"; do
+          if ! grep -Fxq "$package"$'\t'installed <<< "$installed"; then
+            missing+=("$package")
+          fi
+        done
+        if ((${#missing[@]})); then
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ ! -r "$sources" ]]; then sources=/etc/apt/sources.list; fi
+          apt_options=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo -n apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update
+          sudo -n env DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" \
+            --no-install-recommends --no-remove -y install "${missing[@]}"
+        fi
+    - name: Set the Visual C++ x64 compiler environment
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($LASTEXITCODE -ne 0 -or !$installation) { throw 'Visual Studio x64 Build Tools are required.' }
+        $originalPaths = $env:PATH.Split(';')
+        & (Join-Path $installation 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+        Get-Command cl.exe, link.exe, dumpbin.exe | Out-Null
+        # Propagate SDK variables to subsequent steps. Use GITHUB_PATH for PATH.
+        foreach ($key in 'INCLUDE', 'LIB', 'LIBPATH', 'VCINSTALLDIR', 'VCToolsInstallDir', 'VCToolsVersion', 'WindowsSdkDir', 'WindowsSDKVersion', 'UniversalCRTSdkDir', 'UCRTVersion', 'VSCMD_ARG_TGT_ARCH') {
+          $value = [Environment]::GetEnvironmentVariable($key)
+          if ($value) { "$key=$value" >> $env:GITHUB_ENV }
+        }
+        $paths = @($env:PATH.Split(';') | Where-Object { $_ -and $_ -notin $originalPaths })
+        [array]::Reverse($paths)
+        $paths >> $env:GITHUB_PATH

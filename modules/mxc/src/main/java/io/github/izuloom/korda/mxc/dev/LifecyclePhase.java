@@ -2,67 +2,53 @@ package io.github.izuloom.korda.mxc.dev;
 
 /**
  * Exact phase selector used to validate a Dev lifecycle call; phase availability remains
- * version/backend specific. Validation: Non-null and immutable-value rules apply. Values own
- * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve order,
- * reject null members and are unmodifiable. No native resource is retained. Immutable values may be
- * freely shared across threads.
+ * version/backend specific. Instances are immutable.
  */
 public enum LifecyclePhase {
   /**
-   * Exact wire value: provision. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: provision.
    */
   PROVISION("provision"),
   /**
-   * Exact wire value: start. Values own defensive immutable copies; byte-array inputs and outputs
-   * are cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: start.
    */
   START("start"),
   /**
-   * Exact wire value: stop. Values own defensive immutable copies; byte-array inputs and outputs
-   * are cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: stop.
    */
   STOP("stop"),
   /**
-   * Exact wire value: deprovision. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: deprovision.
    */
   DEPROVISION("deprovision"),
   /**
-   * Exact wire value: exec. Values own defensive immutable copies; byte-array inputs and outputs
-   * are cloned. Collections preserve order, reject null members and are unmodifiable. No native
-   * resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: exec.
    */
   EXEC("exec"),
   /**
-   * Exact wire value: provision-session. Values own defensive immutable copies; byte-array inputs
-   * and outputs are cloned. Collections preserve order, reject null members and are unmodifiable.
-   * No native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: provision-session.
    */
   PROVISION_SESSION("provision-session"),
   /**
-   * Exact wire value: deprovision-session. Values own defensive immutable copies; byte-array inputs
-   * and outputs are cloned. Collections preserve order, reject null members and are unmodifiable.
-   * No native resource is retained. Immutable values may be freely shared across threads.
+   * Exact wire value: deprovision-session.
    */
   DEPROVISION_SESSION("deprovision-session");
   private final String wireName;
 
+  /**
+   * Associates the constant with the protocol spelling.
+   *
+   * @param wireName the exact spelling used in the native protocol
+   */
   private LifecyclePhase(String wireName) {
     this.wireName = wireName;
   }
 
   /**
    * Returns this constant's exact, case-sensitive wire spelling. This value is never inferred from
-   * enum.name(). Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-   * Collections preserve order, reject null members and are unmodifiable. No native resource is
-   * retained. Immutable values may be freely shared across threads.
+   * enum.name().
    *
-   * @return the value described above
+   * @return the exact case-sensitive wire identifier
    */
   public String wireName() {
     return wireName;

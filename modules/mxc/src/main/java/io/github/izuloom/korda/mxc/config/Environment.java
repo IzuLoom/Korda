@@ -6,53 +6,36 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Exact authoring distinction between backend defaults, replacement and ordered overlay. No
- * implicit host environment merge occurs. Validation: Non-null and immutable-value rules apply.
- * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
- * preserve order, reject null members and are unmodifiable. No native resource is retained.
- * Immutable values may be freely shared across threads.
+ * implicit host environment merge occurs.
  */
 public sealed interface Environment
     permits Environment.BackendDefault, Environment.Replace, Environment.Overlay {
   /**
-   * Returns the omission/default choice. Values own defensive immutable copies; byte-array inputs
-   * and outputs are cloned. Collections preserve order, reject null members and are unmodifiable.
-   * No native resource is retained. Immutable values may be freely shared across threads.
-   *
-   * @return the observed result described above
+   * {@return the omission/default choice}
    */
   public static Environment.BackendDefault backendDefault() {
     return new BackendDefault();
   }
 
   /**
-   * Returns replacement semantics; an empty list requests an empty environment. Values own
-   * defensive immutable copies; byte-array inputs and outputs are cloned. Collections preserve
-   * order, reject null members and are unmodifiable. No native resource is retained. Immutable
-   * values may be freely shared across threads.
+   * Returns replacement semantics; an empty list requests an empty environment.
    *
    * @param entries Ordered immutable entries; duplicates are retained and later entries win under
    *     native normalization.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @return a replacement environment containing a defensive copy of the entries
+   * @throws NullPointerException if {@code entries} or an entry is {@code null}
    */
   public static Environment.Replace replace(List<EnvironmentEntry> entries) {
     return new Replace(entries);
   }
 
   /**
-   * Returns explicit backend-default overlay semantics. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Returns explicit backend-default overlay semantics.
    *
    * @param entries Ordered immutable entries; duplicates are retained and later entries win under
    *     native normalization.
-   * @return the observed result described above
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @return an overlay containing a defensive copy of the entries
+   * @throws NullPointerException if {@code entries} or an entry is {@code null}
    */
   public static Environment.Overlay overlay(List<EnvironmentEntry> entries) {
     return new Overlay(entries);
@@ -60,22 +43,28 @@ public sealed interface Environment
 
   /**
    * Omits process.env and process.inheritDefaultEnv; the pinned backend selects its own default
-   * environment. Validation: Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * environment. Instances are immutable.
    */
   public record BackendDefault() implements Environment {
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public boolean equals(@Nullable Object other) {
       return other instanceof BackendDefault;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public int hashCode() {
       return 0;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     @Override
     public String toString() {
       return "BackendDefault[]";
@@ -83,27 +72,19 @@ public sealed interface Environment
   }
 
   /**
-   * Emits process.env, including an explicitly empty list, with inheritDefaultEnv false.
-   * Validation: Non-null and immutable-value rules apply. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
+   * Emits process.env, including an explicitly empty list, with inheritDefaultEnv false. Instances
+   * are immutable.
    *
    * @param entries Ordered immutable entries; duplicates are retained and later entries win under
-   *     native normalization. Returns the immutable component without native access.
+   *     native normalization.
    */
   public record Replace(List<EnvironmentEntry> entries) implements Environment {
     /**
-     * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-     * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order,
-     * reject null members and are unmodifiable. No native resource is retained. Immutable values
-     * may be freely shared across threads.
+     * Snapshots the supplied entries for complete environment replacement.
      *
      * @param entries Ordered immutable entries; duplicates are retained and later entries win under
      *     native normalization.
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @throws NullPointerException if {@code entries} or an entry is {@code null}
      */
     public Replace(List<EnvironmentEntry> entries) {
       entries = List.copyOf(entries);
@@ -113,49 +94,37 @@ public sealed interface Environment
 
     /**
      * Ordered immutable entries; duplicates are retained and later entries win under native
-     * normalization. Returns the immutable component without native access. Values own defensive
-     * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order,
-     * reject null members and are unmodifiable. No native resource is retained. Immutable values
-     * may be freely shared across threads.
+     * normalization.
      *
-     * @return the observed result described above
+     * @return ordered immutable entries
      */
     public List<EnvironmentEntry> entries() {
       return entries;
     }
 
     /**
-     * Uses structural value equality; arrays compare by content. Null and another type compare
-     * false. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-     * Collections preserve order, reject null members and are unmodifiable. No native resource is
-     * retained. Immutable values may be freely shared across threads.
+     * Compares this value to another for structural equality.
      *
-     * @param other Compared object, including null.
-     * @return the value described above
+     * @param other the object to compare, which may be {@code null}
+     * @return {@code true} when the other object has the same value
      */
     public boolean equals(@Nullable Object other) {
       return other instanceof Replace that && Objects.equals(this.entries, that.entries);
     }
 
     /**
-     * Returns the structural hash corresponding to equals, using array content where applicable.
-     * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-     * preserve order, reject null members and are unmodifiable. No native resource is retained.
-     * Immutable values may be freely shared across threads.
+     * Computes the hash code from the components used by {@link #equals(Object)}.
      *
-     * @return the observed result described above
+     * @return the structural hash code
      */
     public int hashCode() {
       return Objects.hash(entries);
     }
 
     /**
-     * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-     * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-     * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-     * native resource is retained. Immutable values may be freely shared across threads.
+     * Returns a diagnostic label with the value's contents redacted.
      *
-     * @return the value described above
+     * @return a diagnostic label with redacted contents
      */
     public String toString() {
       return "Replace[redacted]";
@@ -164,26 +133,18 @@ public sealed interface Environment
 
   /**
    * Emits ordered entries with inheritDefaultEnv true, layering over the backend default without
-   * reading the Java process environment. Validation: Non-null and immutable-value rules apply.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * reading the Java process environment. Instances are immutable.
    *
    * @param entries Ordered immutable entries; duplicates are retained and later entries win under
-   *     native normalization. Returns the immutable component without native access.
+   *     native normalization.
    */
   public record Overlay(List<EnvironmentEntry> entries) implements Environment {
     /**
-     * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-     * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order,
-     * reject null members and are unmodifiable. No native resource is retained. Immutable values
-     * may be freely shared across threads.
+     * Snapshots the supplied entries for a backend-default overlay.
      *
      * @param entries Ordered immutable entries; duplicates are retained and later entries win under
      *     native normalization.
-     * @throws NullPointerException if a non-null argument or collection element is null
-     * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-     *     violated
+     * @throws NullPointerException if {@code entries} or an entry is {@code null}
      */
     public Overlay(List<EnvironmentEntry> entries) {
       entries = List.copyOf(entries);
@@ -193,49 +154,37 @@ public sealed interface Environment
 
     /**
      * Ordered immutable entries; duplicates are retained and later entries win under native
-     * normalization. Returns the immutable component without native access. Values own defensive
-     * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order,
-     * reject null members and are unmodifiable. No native resource is retained. Immutable values
-     * may be freely shared across threads.
+     * normalization.
      *
-     * @return the observed result described above
+     * @return ordered immutable entries
      */
     public List<EnvironmentEntry> entries() {
       return entries;
     }
 
     /**
-     * Uses structural value equality; arrays compare by content. Null and another type compare
-     * false. Values own defensive immutable copies; byte-array inputs and outputs are cloned.
-     * Collections preserve order, reject null members and are unmodifiable. No native resource is
-     * retained. Immutable values may be freely shared across threads.
+     * Compares this value to another for structural equality.
      *
-     * @param other Compared object, including null.
-     * @return the value described above
+     * @param other the object to compare, which may be {@code null}
+     * @return {@code true} when the other object has the same value
      */
     public boolean equals(@Nullable Object other) {
       return other instanceof Overlay that && Objects.equals(this.entries, that.entries);
     }
 
     /**
-     * Returns the structural hash corresponding to equals, using array content where applicable.
-     * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-     * preserve order, reject null members and are unmodifiable. No native resource is retained.
-     * Immutable values may be freely shared across threads.
+     * Computes the hash code from the components used by {@link #equals(Object)}.
      *
-     * @return the observed result described above
+     * @return the structural hash code
      */
     public int hashCode() {
       return Objects.hash(entries);
     }
 
     /**
-     * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-     * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-     * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-     * native resource is retained. Immutable values may be freely shared across threads.
+     * Returns a diagnostic label with the value's contents redacted.
      *
-     * @return the value described above
+     * @return a diagnostic label with redacted contents
      */
     public String toString() {
       return "Overlay[redacted]";

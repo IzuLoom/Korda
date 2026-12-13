@@ -6,26 +6,19 @@ import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Complete typed Linux-common Dev TestFeature; it is not a new sandbox mechanism. Validation:
- * Non-null and immutable-value rules apply. Values own defensive immutable copies; byte-array
- * inputs and outputs are cloned. Collections preserve order, reject null members and are
- * unmodifiable. No native resource is retained. Immutable values may be freely shared across
- * threads.
+ * Complete typed Linux-common Dev TestFeature; it is not a new sandbox mechanism. Instances are
+ * immutable.
  *
- * @param message Optional development placeholder message, preserving empty versus omitted. Returns
- *     the immutable component without native access.
+ * @param message Optional development placeholder message, preserving empty versus omitted.
  */
 public record TestFeature(Optional<String> message) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Creates the optional Dev placeholder while preserving an omitted or empty message.
    *
    * @param message Optional development placeholder message, preserving empty versus omitted.
-   * @throws NullPointerException if a non-null argument or collection element is null
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
+   * @throws NullPointerException if {@code message} is {@code null}
+   * @throws IllegalArgumentException if the message contains NUL, is malformed Unicode or exceeds
+   *     the UTF-8 budget
    */
   public TestFeature(Optional<String> message) {
     Objects.requireNonNull(message, "message");
@@ -34,50 +27,35 @@ public record TestFeature(Optional<String> message) {
   }
 
   /**
-   * Optional development placeholder message, preserving empty versus omitted. Returns the
-   * immutable component without native access. Values own defensive immutable copies; byte-array
-   * inputs and outputs are cloned. Collections preserve order, reject null members and are
-   * unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
-   *
-   * @return the observed result described above
+   * {@return optional development placeholder message, preserving empty versus omitted}
    */
   public Optional<String> message() {
     return message;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof TestFeature that && Objects.equals(this.message, that.message);
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(message);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "TestFeature[redacted]";

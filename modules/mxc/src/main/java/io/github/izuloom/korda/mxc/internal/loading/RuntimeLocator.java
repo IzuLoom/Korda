@@ -30,12 +30,19 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Verifies a packaged or external native runtime and materializes the packaged runtime in a private cache.
+ */
 final class RuntimeLocator {
+    /** Opens and inspects runtime files without dereferencing symbolic links. */
     private static final LinkOption NOFOLLOW = LinkOption.NOFOLLOW_LINKS;
+    /** Classpath resource directory containing the packaged runtime bundles. */
     private static final String PREFIX = "META-INF/korda-mxc/";
 
+    /** Prevents construction of the runtime resource utility. */
     private RuntimeLocator() {}
 
+    /** Reads the matching packaged manifest and rejects conflicting copies from the defining loader. */
     static RuntimeManifest embedded(RuntimeTarget target) throws IOException {
         String path = PREFIX + target.id + "/runtime.json";
         byte[] own;
@@ -64,6 +71,7 @@ final class RuntimeLocator {
         return manifest;
     }
 
+    /** Reads a trusted external manifest after validating its normalized absolute path and ancestors. */
     static RuntimeManifest externalManifest(Path root, RuntimeTarget target, RuntimeFileTrust trust) throws IOException {
         LoadFailure.require(root.isAbsolute() && root.equals(root.normalize()), "External runtime directory must be absolute and normalized");
         checkAncestors(root, trust);
@@ -74,6 +82,10 @@ final class RuntimeLocator {
         }
     }
 
+    /**
+     * Populates or reuses the digest keyed private cache and verifies the resulting bundle before
+     * returning it.
+     */
     static Path cache(RuntimeManifest manifest, RuntimeFileTrust trust) throws IOException {
         Path base = cacheBase(manifest.target());
         createBase(base, trust);
@@ -88,7 +100,7 @@ final class RuntimeLocator {
                 Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE, NOFOLLOW),
                 trust.attributes(0600))) {
             trust.checkFile(lockPath, false, false, 0600);
-            try (var lock = lockEntry(channel, manifest.target())) {
+            try (var _ = lockEntry(channel, manifest.target())) {
                 if (Files.exists(target, NOFOLLOW)) {
                     verify(target, manifest, trust, false);
                     return target;
@@ -135,6 +147,9 @@ final class RuntimeLocator {
         }
     }
 
+    /**
+     * Acquires the cache entry lock, waiting interruptibly for contenders on the same or another process.
+     */
     private static FileLock lockEntry(FileChannel channel, RuntimeTarget target) throws IOException {
         for (;;) {
             if (Thread.currentThread().isInterrupted()) throw new FileLockInterruptionException();
@@ -156,6 +171,7 @@ final class RuntimeLocator {
         }
     }
 
+    /** Verifies bundle file names, file types, permissions and digests against the selected manifest. */
     static void verify(Path root, RuntimeManifest manifest, RuntimeFileTrust trust, boolean external) throws IOException {
         if (external) checkAncestors(root, trust);
         Set<String> expected = new HashSet<>();
@@ -163,12 +179,14 @@ final class RuntimeLocator {
         for (RuntimeManifest.Entry entry : manifest.files()) expected.add(entry.path());
         Set<String> actual = new HashSet<>();
         Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
+            /** Checks trust before descending into the next native bundle directory. */
             @Override
             public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
                 trust.checkFile(directory, true, external, 0700);
                 return FileVisitResult.CONTINUE;
             }
 
+            /** Requires a regular file and records its portable bundle relative path. */
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
                 LoadFailure.require(!attributes.isSymbolicLink(), "Symlink in runtime bundle");
@@ -193,6 +211,7 @@ final class RuntimeLocator {
         }
     }
 
+    /** Requires every visible copy of a runtime resource to match the expected digest. */
     private static void verifyResourceDuplicates(String path, String expected) throws IOException {
         ClassLoader definition = NativeLibrary.class.getClassLoader();
         if (definition == null) return;
@@ -204,6 +223,7 @@ final class RuntimeLocator {
         }
     }
 
+    /** Checks the native library format and machine against the selected target. */
     private static void verifyLibrary(Path library, RuntimeTarget target) throws IOException {
         byte[] head;
         try (InputStream input = Files.newInputStream(library, NOFOLLOW)) {
@@ -227,6 +247,7 @@ final class RuntimeLocator {
                 "Native library is not the expected little-endian ELF64 shared object");
     }
 
+    /** Validates the header offset, signature and target machine of the Windows DLL. */
     private static void verifyPe(byte[] dosHeader, InputStream input) throws IOException {
         LoadFailure.require(dosHeader.length == 64 && dosHeader[0] == 'M' && dosHeader[1] == 'Z',
                 "Native library does not have a PE DOS header");
@@ -240,6 +261,7 @@ final class RuntimeLocator {
                 "Native library is not an x64 PE32+ DLL");
     }
 
+    /** Chooses an absolute native cache base from the environment or user home. */
     private static Path cacheBase(RuntimeTarget target) {
         String configured = System.getenv("XDG_CACHE_HOME");
         if (configured != null && !configured.isEmpty()) {
@@ -258,6 +280,7 @@ final class RuntimeLocator {
         return Path.of(home).normalize().resolve(windows ? "AppData/Local" : ".cache");
     }
 
+    /** Creates missing cache ancestors and validates each directory before proceeding. */
     private static void createBase(Path path, RuntimeFileTrust trust) throws IOException {
         Path current = path.getRoot();
         if (trust instanceof WindowsFileSecurity) trust.checkAncestor(current, false);
@@ -271,12 +294,14 @@ final class RuntimeLocator {
         }
     }
 
+    /** Creates a private directory if missing and validates its trust attributes. */
     private static void privateDirectory(Path path, RuntimeFileTrust trust) throws IOException {
         try { Files.createDirectory(path, trust.attributes(0700)); }
         catch (FileAlreadyExistsException ignored) { /* Existing directories are verified, never silently chmodded. */ }
         trust.checkFile(path, true, false, 0700);
     }
 
+    /** Checks all ancestors from the filesystem root to a normalized external runtime path. */
     private static void checkAncestors(Path path, RuntimeFileTrust trust) throws IOException {
         Path current = path.getRoot();
         trust.checkAncestor(current, true);
@@ -286,6 +311,7 @@ final class RuntimeLocator {
         }
     }
 
+    /** Writes a new private file, flushes its bytes and seals it against writes. */
     private static void writeNew(Path path, byte[] data, RuntimeFileTrust trust) throws IOException {
         try (FileChannel file = FileChannel.open(path, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW),
                 trust.attributes(0600))) {
@@ -297,12 +323,14 @@ final class RuntimeLocator {
         trust.checkFile(path, false, false, 0400);
     }
 
+    /** Deletes a staging tree from its leaves up. */
     private static void removeStaging(Path staging) throws IOException {
         try (var paths = Files.walk(staging)) {
             for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
         }
     }
 
+    /** Opens a resource from the SDK's defining module, native image or local code source. */
     private static InputStream resource(String path) throws IOException {
         Class<?> definition = NativeLibrary.class;
         URL location = definition.getResource("/" + path);
@@ -334,6 +362,7 @@ final class RuntimeLocator {
         throw LoadFailure.fail(ErrorCode.RUNTIME_NOT_FOUND, "Missing embedded MXC runtime resource in the defining SDK: " + path);
     }
 
+    /** Opens a local file, resource or locally backed JAR entry and rejects remote URLs. */
     private static InputStream openLocalResource(URL url) throws IOException {
         if (url.getProtocol().equals("file") || url.getProtocol().equals("resource")) return url.openStream();
         if (url.getProtocol().equals("jar") && url.openConnection() instanceof JarURLConnection jar
@@ -341,14 +370,17 @@ final class RuntimeLocator {
         throw LoadFailure.fail(ErrorCode.RUNTIME_MISMATCH, "The MXC runtime must be a local SDK resource");
     }
 
+    /** Reads the whole resource while enforcing its maximum byte length. */
     private static byte[] limited(InputStream input, int limit) throws IOException {
         byte[] bytes = input.readNBytes(limit + 1);
         LoadFailure.require(bytes.length <= limit, "Runtime resource exceeds its size limit");
         return bytes;
     }
 
+    /** Returns the lowercase SHA-256 digest of the supplied bytes. */
     static String digest(byte[] bytes) { return HexFormat.of().formatHex(newDigest().digest(bytes)); }
 
+    /** Streams an input through SHA-256 without taking ownership of the stream. */
     private static String digest(InputStream input) throws IOException {
         MessageDigest hash = newDigest();
         byte[] buffer = new byte[65536];
@@ -357,6 +389,7 @@ final class RuntimeLocator {
         return HexFormat.of().formatHex(hash.digest());
     }
 
+    /** Creates a SHA-256 digest instance for resource verification. */
     private static MessageDigest newDigest() {
         try { return MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }

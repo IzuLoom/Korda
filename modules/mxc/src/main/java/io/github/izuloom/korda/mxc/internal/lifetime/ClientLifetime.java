@@ -25,19 +25,23 @@ public final class ClientLifetime {
     private boolean published;
     private boolean signalsComplete;
 
+    /** Initializes the admission limit, which must fall between one and 4096. */
     public ClientLifetime(int capacity) {
         if (capacity < 1 || capacity > 4096) throw new IllegalArgumentException("Invalid admission limit");
         this.capacity = capacity;
     }
 
+    /** Checks whether the client can accept operations under the lifetime lock. */
     public void checkOpen() {
         synchronized (lock) { ensureOpen(); }
     }
 
+    /** Rejects new work once close begins. The caller holds the lifetime lock. */
     private void ensureOpen() {
         if (closing) throw failure(ErrorCode.CLOSED, "The MXC client is closing");
     }
 
+    /** Registers a child close callback while the client is open and within its admission limit. */
     public Admission admit(Runnable closeRequest) {
         Objects.requireNonNull(closeRequest);
         synchronized (lock) {
@@ -49,6 +53,7 @@ public final class ClientLifetime {
         }
     }
 
+    /** Acquires a query lease that keeps client cleanup pending while native data is in use. */
     public QueryLease query() {
         synchronized (lock) {
             ensureOpen();
@@ -60,6 +65,7 @@ public final class ClientLifetime {
         }
     }
 
+    /** Stops admissions, signals children outside the lock and returns the shared cleanup observation. */
     public CompletionStage<CleanupReport> closeAsync() {
         List<Admission> snapshot;
         synchronized (lock) {
@@ -79,6 +85,9 @@ public final class ClientLifetime {
         return cleanupView;
     }
 
+    /**
+     * Publishes the aggregated cleanup report after all close signals, children and query leases finish.
+     */
     private void publishIfQuiescent() {
         if (signalsComplete && !published && children.isEmpty() && queryOwners.isEmpty()) {
             Notifications.succeed(cleanup, new CleanupReport(true, List.copyOf(failures)));
@@ -86,15 +95,21 @@ public final class ClientLifetime {
         }
     }
 
+    /** Counts the child admissions that still hold a lifetime slot. */
     public int activeAdmissions() { synchronized (lock) { return children.size(); } }
+    /** Counts query leases that have not been released. */
     public int activeQueries() { synchronized (lock) { return queryOwners.size(); } }
+    /** Reports whether close has blocked new admissions. */
     public boolean isClosing() { synchronized (lock) { return closing; } }
 
+    /** Lifetime slot for a child that must confirm native cleanup before release. */
     public final class Admission {
         private final Runnable closeRequest;
         private boolean released;
+        /** Stores the child owner's close callback for use during client shutdown. */
         private Admission(Runnable closeRequest) { this.closeRequest = closeRequest; }
 
+        /** Requests child close and records a failure if its callback rejects the signal. */
         private void requestClose() {
             // This callback only sets internal owner flags. It never calls native code.
             try { closeRequest.run(); }
@@ -106,6 +121,10 @@ public final class ClientLifetime {
             }
         }
 
+        /**
+         * Releases the registered child after its native cleanup is confirmed, merging its reported
+         * failures.
+         */
         public void release(CleanupReport report) {
             Objects.requireNonNull(report);
             if (!report.nativeResourcesReleased()) throw new IllegalStateException("Admission cannot release live native resources");
@@ -119,16 +138,20 @@ public final class ClientLifetime {
         }
     }
 
+    /** Tracks a native query that must finish before client cleanup can complete. */
     public final class QueryLease implements AutoCloseable {
         private boolean released;
         private Object retained;
+        /** Creates the token for a query that is registered by its caller. */
         private QueryLease() {}
+        /** Retains native query state whose release could not be confirmed, keeping this lease active. */
         public void retainUnreleased(Object resource) {
             synchronized (lock) {
                 if (released) throw new IllegalStateException("Query lease is already released");
                 retained = Objects.requireNonNull(resource);
             }
         }
+        /** Releases the query slot once unless it still retains unreleased native state. */
         @Override public void close() {
             synchronized (lock) {
                 if (released || retained != null) return;
@@ -140,6 +163,7 @@ public final class ClientLifetime {
         }
     }
 
+    /** Constructs a client lifetime error without native detail or a partial result. */
     private static MxcException failure(ErrorCode code, String message) {
         return new MxcException(code, message, Optional.empty(), Optional.empty(), Optional.empty());
     }

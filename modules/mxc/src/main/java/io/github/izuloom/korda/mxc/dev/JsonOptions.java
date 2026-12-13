@@ -4,25 +4,17 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Dev invocation permission, independent of stable policy and telemetry. Validation: Non-null and
- * immutable-value rules apply. Values own defensive immutable copies; byte-array inputs and outputs
- * are cloned. Collections preserve order, reject null members and are unmodifiable. No native
- * resource is retained. Immutable values may be freely shared across threads.
+ * Dev invocation permission, independent of stable policy and telemetry. Instances are immutable.
  *
  * @param experimental Explicit independent invocation authorization; never inferred from JSON
- *     version or payload. Returns the immutable component without native access.
+ *     version or payload.
  */
 public record JsonOptions(boolean experimental) {
   /**
-   * Creates an immutable value. Non-null and immutable-value rules apply. Values own defensive
-   * immutable copies; byte-array inputs and outputs are cloned. Collections preserve order, reject
-   * null members and are unmodifiable. No native resource is retained. Immutable values may be
-   * freely shared across threads.
+   * Controls whether the native invocation may use experimental behavior.
    *
    * @param experimental Explicit independent invocation authorization; never inferred from JSON
    *     version or payload.
-   * @throws IllegalArgumentException if a documented scalar, range or structural invariant is
-   *     violated
    */
   public JsonOptions(boolean experimental) {
 
@@ -31,60 +23,45 @@ public record JsonOptions(boolean experimental) {
 
   /**
    * Explicit independent invocation authorization; never inferred from JSON version or payload.
-   * Returns the immutable component without native access. Values own defensive immutable copies;
-   * byte-array inputs and outputs are cloned. Collections preserve order, reject null members and
-   * are unmodifiable. No native resource is retained. Immutable values may be freely shared across
-   * threads.
    *
-   * @return the value described above
+   * @return {@code true} when experimental invocation is explicitly authorized
    */
   public boolean experimental() {
     return experimental;
   }
 
   /**
-   * Uses structural value equality; arrays compare by content. Null and another type compare false.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Compares this value to another for structural equality.
    *
-   * @param other Compared object, including null.
-   * @return the value described above
+   * @param other the object to compare, which may be {@code null}
+   * @return {@code true} when the other object has the same value
    */
   public boolean equals(@Nullable Object other) {
     return other instanceof JsonOptions that && this.experimental == that.experimental;
   }
 
   /**
-   * Returns the structural hash corresponding to equals, using array content where applicable.
-   * Values own defensive immutable copies; byte-array inputs and outputs are cloned. Collections
-   * preserve order, reject null members and are unmodifiable. No native resource is retained.
-   * Immutable values may be freely shared across threads.
+   * Computes the hash code from the components used by {@link #equals(Object)}.
    *
-   * @return the observed result described above
+   * @return the structural hash code
    */
   public int hashCode() {
     return Objects.hash(experimental);
   }
 
   /**
-   * Returns a diagnostic type/shape summary without environment values, input/output bytes, JSON
-   * contents or raw native messages. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns a diagnostic label with the value's contents redacted.
    *
-   * @return the value described above
+   * @return a diagnostic label with redacted contents
    */
   public String toString() {
     return "JsonOptions[redacted]";
   }
 
   /**
-   * Returns experimental false. Values own defensive immutable copies; byte-array inputs and
-   * outputs are cloned. Collections preserve order, reject null members and are unmodifiable. No
-   * native resource is retained. Immutable values may be freely shared across threads.
+   * Returns experimental false.
    *
-   * @return the observed result described above
+   * @return options with experimental invocation disabled
    */
   public static JsonOptions defaults() {
     return new JsonOptions(false);

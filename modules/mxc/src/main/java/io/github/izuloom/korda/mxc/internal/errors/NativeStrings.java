@@ -15,9 +15,12 @@ import java.util.Optional;
 /** Strict bounded C-string conversion. Ownership stays at the call site. */
 @SuppressWarnings("restricted")
 public final class NativeStrings {
+    /** Maximum UTF-8 payload copied from a native result string. */
     public static final int MAX_RESULT_BYTES = 4 * 1024 * 1024;
+    /** Prevents construction of the native string utility. */
     private NativeStrings() {}
 
+    /** Encodes a valid string as NUL terminated UTF-8 owned by the supplied arena. */
     public static MemorySegment input(Arena arena, String text) {
         requireText(text);
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
@@ -27,6 +30,7 @@ public final class NativeStrings {
         return result;
     }
 
+    /** Rejects NUL and unpaired surrogates before passing text to native code. */
     public static void requireText(String text) {
         java.util.Objects.requireNonNull(text);
         for (int i = 0; i < text.length(); i++) {
@@ -41,10 +45,12 @@ public final class NativeStrings {
         }
     }
 
+    /** Copies a bounded native string, or returns empty for a null pointer. */
     public static Optional<String> optional(MemorySegment pointer) {
         return pointer.address() == 0 ? Optional.empty() : Optional.of(copy(pointer, MAX_RESULT_BYTES));
     }
 
+    /** Copies a borrowed native UTF-8 string within the supplied byte budget and checks its terminator. */
     public static String copy(MemorySegment pointer, int maximumBytes) {
         if (pointer.address() == 0) throw protocol("Native returned an absent required string");
         if (maximumBytes < 0 || maximumBytes > MAX_RESULT_BYTES) throw new IllegalArgumentException("Invalid native text budget");
@@ -61,12 +67,14 @@ public final class NativeStrings {
         }
     }
 
+    /** Copies then frees a transferred native string, including when decoding fails. */
     public static String take(MemorySegment pointer) {
         return NativeCleanup.withRelease(pointer, () -> copy(pointer, MAX_RESULT_BYTES), value -> {
             if (value.address() != 0) NativeGateway.mxc_string_free(value);
         });
     }
 
+    /** Creates an internal error describing a native protocol violation without including raw input. */
     public static MxcException protocol(String safeMessage) {
         return new MxcException(ErrorCode.INTERNAL_ERROR, safeMessage,
                 Optional.empty(), Optional.empty(), Optional.empty());
