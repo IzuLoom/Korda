@@ -1,0 +1,11 @@
+Korda MXC Java SDK
+
+Copyright (c) IzuLoom contributors. Distributed under the MIT License.
+
+The main product contains Microsoft MXC 1.1.0 native runtimes.
+Their exact production dependency notices are retained under
+META-INF/korda-mxc/<runtimeId>/licenses/ and bound by runtime.json.
+
+Jackson Core 3.3.0 and JSpecify 1.0.0 are ordinary Maven dependencies.
+Their retained notices under META-INF/licenses/ cover application redistribution,
+including standalone Native Image executables. No dependency classes are shaded.

@@ -1,0 +1,17 @@
+name: Run MXC product tasks
+description: Execute explicit MXC tasks on their matching host with one frozen Maven candidate
+inputs:
+  tasks:
+    description: Space-separated MXC product task IDs
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Prepare and run MXC tasks
+      shell: pwsh
+      env:
+        MXC_TASKS: ${{ inputs.tasks }}
+        PYTHONUTF8: '1'
+      run: |
+        & "$env:GITHUB_ACTION_PATH/run.ps1" -Tasks $env:MXC_TASKS
+        exit $LASTEXITCODE

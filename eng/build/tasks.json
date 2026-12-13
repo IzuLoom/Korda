@@ -1,0 +1,43 @@
+{
+  "machines": {
+    "macos-aarch64": {"system": "Darwin", "cpu": "aarch64"},
+    "linux": {"system": "Linux"},
+    "linux-x86_64": {"system": "Linux", "cpu": "x86_64", "libc": "glibc", "openssl_major": 3},
+    "windows-x86_64": {"system": "Windows", "cpu": "x86_64"}
+  },
+  "backends": {
+    "bubblewrap": {"commands": ["bwrap"], "privilege": "usable user/network namespaces and policy helpers"},
+    "lxc-unprivileged": {"commands": ["lxc-start", "lxc-stop", "lxc-info", "lxc-create", "lxc-attach", "lxc-destroy", "lxc-ls"], "privilege": "explicit configured unprivileged no-network LXC profile"},
+    "lxc-privileged": {"commands": ["lxc-start", "lxc-stop", "lxc-info", "lxc-create", "lxc-attach", "lxc-destroy", "lxc-ls"], "privilege": "explicit authorized privileged LXC network profile"}
+  },
+  "tasks": {
+    "mxc-foundation": {"driver": "eng/build/check.py", "machines": ["linux", "macos-aarch64", "windows-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-abi-generator": {"driver": "tests/abi/check.py", "machines": ["linux-x86_64", "macos-aarch64", "windows-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-native-build": {"driver": "eng/native/check.py", "machines": ["linux-x86_64", "macos-aarch64", "windows-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-loader": {"driver": "tests/loader/check.py", "machines": ["linux-x86_64", "macos-aarch64", "windows-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-schema": {"driver": "tests/schema/check.py", "machines": ["linux", "macos-aarch64", "windows-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-api": {"driver": "tests/api/check.py", "machines": ["linux", "macos-aarch64", "windows-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-errors": {"driver": "tests/errors/check.py", "machines": ["linux-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-ownership": {"driver": "tests/lifetime/check.py", "machines": ["linux-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-platform": {"driver": "tests/platform/check.py", "machines": ["linux-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-container": {"driver": "tests/container/check.py", "machines": ["linux-x86_64"], "backends": ["lxc-unprivileged", "lxc-privileged"], "same_main_jar": false},
+    "mxc-process": {"driver": "tests/process/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap", "lxc-unprivileged", "lxc-privileged"], "same_main_jar": false},
+    "mxc-streams": {"driver": "tests/io/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap", "lxc-unprivileged", "lxc-privileged"], "same_main_jar": false},
+    "mxc-async": {"driver": "tests/async/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap", "lxc-unprivileged", "lxc-privileged"], "same_main_jar": false},
+    "mxc-pty": {"driver": "tests/pty/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap", "lxc-unprivileged", "lxc-privileged"], "same_main_jar": false},
+    "mxc-policy": {"driver": "tests/policy/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap", "lxc-unprivileged", "lxc-privileged"], "same_main_jar": false},
+    "mxc-telemetry": {"driver": "tests/diagnostics/check.py", "machines": ["linux-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-dev": {"driver": "tests/dev/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap", "lxc-unprivileged", "lxc-privileged"], "same_main_jar": false},
+    "mxc-aot": {"driver": "tests/native-image/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap", "lxc-unprivileged", "lxc-privileged"], "same_main_jar": true},
+    "mxc-consumers": {"driver": "tests/consumer/check.py", "machines": ["linux", "macos-aarch64", "windows-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-jvm-tests": {"driver": "tests/integration/jvm/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap", "lxc-unprivileged", "lxc-privileged"], "same_main_jar": true},
+    "mxc-linux-tests": {"driver": "tests/integration/linux/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap", "lxc-unprivileged", "lxc-privileged"], "same_main_jar": true},
+    "mxc-security-tests": {"driver": "tests/security/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap", "lxc-unprivileged", "lxc-privileged"], "same_main_jar": true},
+    "mxc-performance": {"driver": "tests/performance/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap", "lxc-unprivileged", "lxc-privileged"], "same_main_jar": true},
+    "mxc-packaging": {"driver": "eng/package/check.py", "machines": ["linux", "macos-aarch64", "windows-x86_64"], "backends": [], "same_main_jar": false},
+    "mxc-compatibility": {"driver": "tests/compatibility/check.py", "machines": ["linux"], "backends": [], "same_main_jar": false},
+    "mxc-consumer-docs": {"driver": "tests/consumer/documentation/check.py", "machines": ["linux-x86_64"], "backends": ["bubblewrap"], "same_main_jar": false},
+    "mxc-review": {"driver": "eng/release/check-review.py", "machines": ["linux"], "backends": [], "same_main_jar": false},
+    "mxc-release-acceptance": {"driver": "eng/release/check.py", "machines": ["linux"], "backends": [], "same_main_jar": true}
+  }
+}

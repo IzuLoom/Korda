@@ -1,6 +1,8 @@
 version: 2
 updates:
   - package-ecosystem: maven
+    commit-message:
+      prefix: "[build] "
     directory: /
     target-branch: mxc
     schedule:
@@ -8,6 +10,8 @@ updates:
     open-pull-requests-limit: 5
 
   - package-ecosystem: github-actions
+    commit-message:
+      prefix: "[ci] "
     directory: /
     target-branch: mxc
     schedule:

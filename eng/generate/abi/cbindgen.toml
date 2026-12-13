@@ -1,0 +1,13 @@
+language = "C"
+include_guard = "KORDA_MXC_FFI_H"
+pragma_once = true
+usize_is_size_t = true
+
+[parse]
+parse_deps = false
+
+[defines]
+"target_os = windows" = "MXC_WINDOWS"
+"target_os = linux" = "__linux__"
+"feature = test-support" = "MXC_TEST_SUPPORT"
+"test" = "MXC_TEST"

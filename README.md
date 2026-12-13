@@ -8,4 +8,6 @@ Korda targets the JVM and GraalVM Native Image. Java defines the public APIs, wi
 
 [Microsoft eXecution Container (MXC)](https://github.com/microsoft/mxc) is a Rust engine that runs commands in a sandbox with configurable filesystem and network access.
 
-Korda MXC is its Java binding.
+Korda MXC is its Java binding for GNU/Linux x86_64, Apple Silicon macOS and
+Windows x64. See the [consumer guides](docs/consumers/README.md) for the Maven
+dependency and Java 25 and Native Image setup.

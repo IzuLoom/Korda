@@ -1,3 +1,6 @@
+<!-- Start your title with one or more scopes, e.g. [mxc][mxc-tests] Fix process handling.
+     See CONTRIBUTING.md. Only the title selects CI tasks. -->
+
 ## Changes
 
 <!-- Describe the affected modules and the behavior visible to users. -->

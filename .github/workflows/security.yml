@@ -4,13 +4,17 @@ on:
   workflow_call:
     inputs:
       commit:
-        description: Tagged commit to scan during a release
+        description: Exact product commit selected by the triggering event
         type: string
         default: ''
       tag_ref:
         description: Full product tag reference for attributing the CodeQL analysis
         type: string
         default: ''
+      languages:
+        description: Languages to scan without building a product
+        type: string
+        default: '["actions","java-kotlin","python"]'
       analyze:
         description: Run code scanning for changes that affect builds or tooling
         required: true
@@ -72,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [java-kotlin, python, actions]
+        language: ${{ fromJSON(inputs.languages) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,6 +88,7 @@ jobs:
           build-mode: none
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          ref: ${{ inputs.tag_ref }}
-          sha: ${{ inputs.commit }}
+          # CodeQL requires a paired ref/SHA. PRs analyze the actual head checkout.
+          ref: ${{ inputs.tag_ref || (github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref) }}
+          sha: ${{ inputs.commit || github.sha }}
           category: korda/${{ matrix.language }}

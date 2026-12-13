@@ -3,100 +3,113 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
-  push:
-    branches: ['*']
   merge_group:
-  workflow_dispatch:
-  schedule:
-    - cron: '13 4 * * 1'
 
 permissions:
   contents: read
 
+# An edited scope on the same head supersedes the earlier selection.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  plan:
-    name: Plan module checks
+  title:
+    name: Read PR scopes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      plan: ${{ steps.plan.outputs.plan }}
+      selected: ${{ steps.read.outputs.selected }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Check the release product dropdown against the catalog
-        run: python3 scripts/ci/sync_product_choices.py --check
-      - name: Test CI planning and release controls
-        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
-      - name: Select affected modules
-        id: plan
+      - id: read
+        name: Validate the title against the scope catalog
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          # A merge queue entry has no PR title. Its constituent PRs have already run their scopes.
+          PR_TITLE: ${{ github.event_name == 'merge_group' && '[ci] Validate merge group' || github.event.pull_request.title }}
+        run: node .github/ci/title.mjs --actions
+
+  ci:
+    name: Check CI
+    needs: title
+    if: fromJSON(needs.title.outputs.selected).ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - *checkout
+      - name: Test titles, registered tasks and gate decisions
+        run: node --test .github/ci/*.test.mjs
+      - name: Validate workflows with pinned actionlint
         run: |
-          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
-            python3 scripts/ci/plan.py --full
-          else
-            git diff --check "$BASE" "$GITHUB_SHA"
-            python3 scripts/ci/plan.py "$BASE" "$GITHUB_SHA"
-          fi
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --retry 3 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$archive"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+      - name: Test tool provisioning and release controls without building a product
+        run: |
+          python3 eng/release/sync_product_choices.py --check
+          python3 -m unittest discover -s eng/build/tests -v
+          python3 -m unittest discover -s eng/release -v
+          python3 -m unittest discover -s tests/compatibility -p test_nested_check.py -v
 
-  build:
-    name: Build ${{ matrix.module }}
-    needs: plan
-    if: fromJSON(needs.plan.outputs.plan).modules[0] != null
-    strategy:
-      fail-fast: false
-      matrix:
-        module: ${{ fromJSON(needs.plan.outputs.plan).modules }}
+  doc:
+    name: Check documentation
+    needs: title
+    if: fromJSON(needs.title.outputs.selected).doc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - run: node .github/ci/docs.mjs
+
+  mxc:
+    name: MXC
+    needs: title
+    if: fromJSON(needs.title.outputs.selected).mxc
+    uses: ./.github/workflows/mxc.yml
+    with:
+      selected: ${{ needs.title.outputs.selected }}
+
+  rehearsal:
+    name: Release rehearsal
+    needs: title
+    if: fromJSON(needs.title.outputs.selected).rehearsal
     uses: ./.github/workflows/build.yml
     with:
-      module: ${{ matrix.module }}
-      version: ${{ fromJSON(needs.plan.outputs.plan).versions[matrix.module] }}
-      smoke: ${{ toJSON(fromJSON(needs.plan.outputs.plan).smoke) }}
-
-  rehearse:
-    name: Rehearse ${{ matrix.product }} release
-    needs: plan
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON(needs.plan.outputs.plan).products[0] != null
-    strategy:
-      fail-fast: false
-      matrix:
-        product: ${{ fromJSON(needs.plan.outputs.plan).products }}
-    uses: ./.github/workflows/build.yml
-    with:
-      product: ${{ matrix.product }}
-      # This preview version exists only in the rehearsal checkout and CI artifacts.
-      version: ${{ format('0.0.{0}', github.run_number) }}
+      product: mxc
+      version: '0.2.0'
 
   security:
-    needs: plan
+    needs: title
     uses: ./.github/workflows/security.yml
     with:
-      analyze: ${{ fromJSON(needs.plan.outputs.plan).modules[0] != null }}
+      analyze: ${{ fromJSON(needs.title.outputs.selected).mxc || fromJSON(needs.title.outputs.selected).ci || fromJSON(needs.title.outputs.selected).rehearsal }}
+      commit: ${{ github.event.pull_request.head.sha || github.sha }}
     permissions:
       contents: read
       pull-requests: read
       security-events: write
 
   verification:
-    # Rulesets match the job name. A push on a PR head must have its own context.
-    name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'CI / Verification' || 'Branch verification' }}
-    needs: [plan, build, rehearse, security]
+    name: CI / Verification
+    needs: [title, ci, doc, mxc, rehearsal, security]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      actions: read
-      checks: read
-      contents: read
+    permissions: {}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci
-      - name: Verify every planned check for this run
+      - name: Require every selected workflow to succeed
         env:
-          GH_TOKEN: ${{ github.token }}
-          NEEDS: ${{ toJSON(needs) }}
-        run: python3 scripts/ci/verification.py
+          PASS: >-
+            ${{ needs.title.result == 'success' && needs.security.result == 'success' &&
+                needs.ci.result == (fromJSON(needs.title.outputs.selected).ci && 'success' || 'skipped') &&
+                needs.doc.result == (fromJSON(needs.title.outputs.selected).doc && 'success' || 'skipped') &&
+                needs.mxc.result == (fromJSON(needs.title.outputs.selected).mxc && 'success' || 'skipped') &&
+                needs.rehearsal.result == (fromJSON(needs.title.outputs.selected).rehearsal && 'success' || 'skipped') }}
+        run: test "$PASS" = true

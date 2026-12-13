@@ -1,0 +1,51 @@
+[
+  {
+    "component": "jackson-core-3.3.0",
+    "dependencyJarSha256": "1496eda4c353276416bd4f672fb3f98be95fb4c86707e8ffcebe04425d63aa63",
+    "jarEntry": "META-INF/LICENSE",
+    "resource": "META-INF/licenses/jackson-core-3.3.0/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  {
+    "component": "jackson-core-3.3.0",
+    "dependencyJarSha256": "1496eda4c353276416bd4f672fb3f98be95fb4c86707e8ffcebe04425d63aa63",
+    "jarEntry": "META-INF/NOTICE",
+    "resource": "META-INF/licenses/jackson-core-3.3.0/NOTICE",
+    "sha256": "96c0763228bb6ce86d55be586e1cf60b947b1d2efd84f953201ab809fee35a57"
+  },
+  {
+    "component": "jackson-core-3.3.0",
+    "dependencyJarSha256": "1496eda4c353276416bd4f672fb3f98be95fb4c86707e8ffcebe04425d63aa63",
+    "jarEntry": "META-INF/FastDoubleParser-LICENSE",
+    "resource": "META-INF/licenses/jackson-core-3.3.0/FastDoubleParser-LICENSE",
+    "sha256": "59067508e44346bf93dc9c5e4d673a67ecd77988c2020bb5e0f8667eb199f396"
+  },
+  {
+    "component": "jackson-core-3.3.0",
+    "dependencyJarSha256": "1496eda4c353276416bd4f672fb3f98be95fb4c86707e8ffcebe04425d63aa63",
+    "jarEntry": "META-INF/FastDoubleParser-ThirdParty-LICENSE",
+    "resource": "META-INF/licenses/jackson-core-3.3.0/FastDoubleParser-ThirdParty-LICENSE",
+    "sha256": "dbc36f9422a40d58d1a214080583667cfd37d61c2fae1657d981edda2a60727f"
+  },
+  {
+    "component": "jackson-core-3.3.0",
+    "dependencyJarSha256": "1496eda4c353276416bd4f672fb3f98be95fb4c86707e8ffcebe04425d63aa63",
+    "jarEntry": "META-INF/jsoniter-scala-LICENSE",
+    "resource": "META-INF/licenses/jackson-core-3.3.0/jsoniter-scala-LICENSE",
+    "sha256": "1d827e11e21a5f51f0b13ba37268515cbb312f2e39476744327a76726ca16084"
+  },
+  {
+    "component": "jackson-core-3.3.0",
+    "dependencyJarSha256": "1496eda4c353276416bd4f672fb3f98be95fb4c86707e8ffcebe04425d63aa63",
+    "jarEntry": "META-INF/xjb-LICENSE",
+    "resource": "META-INF/licenses/jackson-core-3.3.0/xjb-LICENSE",
+    "sha256": "5655de88c9d5a29e358f67884af12a1ffbd46449e53a331c449c55beaee29784"
+  },
+  {
+    "component": "jspecify-1.0.0",
+    "resource": "META-INF/licenses/jspecify-1.0.0/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "sourceGitBlob": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+    "sourceUrl": "https://github.com/jspecify/jspecify/blob/v1.0.0/LICENSE"
+  }
+]

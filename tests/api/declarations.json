@@ -1,0 +1,4588 @@
+{
+  "design_commit": "810366750845a5e3d43cb3369f6d53475ff4552a",
+  "api_version": "0.2.0-design",
+  "counts": {
+    "types": 86,
+    "symbols": 763
+  },
+  "symbols": [
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment",
+      "kind": "type",
+      "signature": "public sealed interface Containment permits Containment.Process, Containment.Bubblewrap, Containment.Lxc",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment",
+      "kind": "method",
+      "signature": "public static Containment.Process process()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment",
+      "kind": "method",
+      "signature": "public static Containment.Bubblewrap bubblewrap()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment",
+      "kind": "method",
+      "signature": "public static Containment.Lxc lxc(String distribution, String release)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Process",
+      "kind": "type",
+      "signature": "public record Process() implements Containment",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Process",
+      "kind": "constructor",
+      "signature": "public Process()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Process",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Process",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Process",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Bubblewrap",
+      "kind": "type",
+      "signature": "public record Bubblewrap() implements Containment",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Bubblewrap",
+      "kind": "constructor",
+      "signature": "public Bubblewrap()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Bubblewrap",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Bubblewrap",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Bubblewrap",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Lxc",
+      "kind": "type",
+      "signature": "public record Lxc(String distribution, String release) implements Containment",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Lxc",
+      "kind": "constructor",
+      "signature": "public Lxc(String distribution, String release)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Lxc",
+      "kind": "method",
+      "signature": "public String distribution()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Lxc",
+      "kind": "method",
+      "signature": "public String release()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Lxc",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Lxc",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Containment.Lxc",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment",
+      "kind": "type",
+      "signature": "public sealed interface Environment permits Environment.BackendDefault, Environment.Replace, Environment.Overlay",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment",
+      "kind": "method",
+      "signature": "public static Environment.BackendDefault backendDefault()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment",
+      "kind": "method",
+      "signature": "public static Environment.Replace replace(List<EnvironmentEntry> entries)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment",
+      "kind": "method",
+      "signature": "public static Environment.Overlay overlay(List<EnvironmentEntry> entries)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.BackendDefault",
+      "kind": "type",
+      "signature": "public record BackendDefault() implements Environment",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.BackendDefault",
+      "kind": "constructor",
+      "signature": "public BackendDefault()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.BackendDefault",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.BackendDefault",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.BackendDefault",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Replace",
+      "kind": "type",
+      "signature": "public record Replace(List<EnvironmentEntry> entries) implements Environment",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Replace",
+      "kind": "constructor",
+      "signature": "public Replace(List<EnvironmentEntry> entries)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Replace",
+      "kind": "method",
+      "signature": "public List<EnvironmentEntry> entries()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Replace",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Replace",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Replace",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Overlay",
+      "kind": "type",
+      "signature": "public record Overlay(List<EnvironmentEntry> entries) implements Environment",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Overlay",
+      "kind": "constructor",
+      "signature": "public Overlay(List<EnvironmentEntry> entries)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Overlay",
+      "kind": "method",
+      "signature": "public List<EnvironmentEntry> entries()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Overlay",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Overlay",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.Environment.Overlay",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.EnvironmentEntry",
+      "kind": "type",
+      "signature": "public record EnvironmentEntry(String name, String value)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.EnvironmentEntry",
+      "kind": "constructor",
+      "signature": "public EnvironmentEntry(String name, String value)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.EnvironmentEntry",
+      "kind": "method",
+      "signature": "public String name()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.EnvironmentEntry",
+      "kind": "method",
+      "signature": "public String value()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.EnvironmentEntry",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.EnvironmentEntry",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.EnvironmentEntry",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue",
+      "kind": "type",
+      "signature": "public sealed interface JsonValue permits JsonValue.NullValue, JsonValue.BooleanValue, JsonValue.NumberValue, JsonValue.StringValue, JsonValue.ArrayValue, JsonValue.ObjectValue",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue",
+      "kind": "method",
+      "signature": "public static JsonValue parse(String json)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue",
+      "kind": "method",
+      "signature": "public String toJson()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.NullValue",
+      "kind": "type",
+      "signature": "public enum NullValue implements JsonValue",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.NullValue",
+      "kind": "enum_constant",
+      "signature": "public static final JsonValue.NullValue INSTANCE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.NullValue",
+      "kind": "method",
+      "signature": "public static JsonValue.NullValue[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.NullValue",
+      "kind": "method",
+      "signature": "public static JsonValue.NullValue valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.BooleanValue",
+      "kind": "type",
+      "signature": "public record BooleanValue(boolean value) implements JsonValue",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.BooleanValue",
+      "kind": "constructor",
+      "signature": "public BooleanValue(boolean value)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.BooleanValue",
+      "kind": "method",
+      "signature": "public boolean value()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.BooleanValue",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.BooleanValue",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.BooleanValue",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.NumberValue",
+      "kind": "type",
+      "signature": "public record NumberValue(BigDecimal value) implements JsonValue",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.NumberValue",
+      "kind": "constructor",
+      "signature": "public NumberValue(BigDecimal value)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.NumberValue",
+      "kind": "method",
+      "signature": "public BigDecimal value()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.NumberValue",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.NumberValue",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.NumberValue",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.StringValue",
+      "kind": "type",
+      "signature": "public record StringValue(String value) implements JsonValue",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.StringValue",
+      "kind": "constructor",
+      "signature": "public StringValue(String value)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.StringValue",
+      "kind": "method",
+      "signature": "public String value()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.StringValue",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.StringValue",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.StringValue",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ArrayValue",
+      "kind": "type",
+      "signature": "public record ArrayValue(List<JsonValue> values) implements JsonValue",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ArrayValue",
+      "kind": "constructor",
+      "signature": "public ArrayValue(List<JsonValue> values)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ArrayValue",
+      "kind": "method",
+      "signature": "public List<JsonValue> values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ArrayValue",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ArrayValue",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ArrayValue",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ObjectValue",
+      "kind": "type",
+      "signature": "public record ObjectValue(Map<String, JsonValue> values) implements JsonValue",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ObjectValue",
+      "kind": "constructor",
+      "signature": "public ObjectValue(Map<String, JsonValue> values)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ObjectValue",
+      "kind": "method",
+      "signature": "public Map<String, JsonValue> values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ObjectValue",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ObjectValue",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.JsonValue.ObjectValue",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkAction",
+      "kind": "type",
+      "signature": "public enum NetworkAction",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkAction",
+      "kind": "enum_constant",
+      "signature": "public static final NetworkAction ALLOW",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkAction",
+      "kind": "enum_constant",
+      "signature": "public static final NetworkAction DENY",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkAction",
+      "kind": "method",
+      "signature": "public static NetworkAction[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkAction",
+      "kind": "method",
+      "signature": "public static NetworkAction valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkAction",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkProtocol",
+      "kind": "type",
+      "signature": "public enum NetworkProtocol",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkProtocol",
+      "kind": "enum_constant",
+      "signature": "public static final NetworkProtocol TCP",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkProtocol",
+      "kind": "enum_constant",
+      "signature": "public static final NetworkProtocol UDP",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkProtocol",
+      "kind": "enum_constant",
+      "signature": "public static final NetworkProtocol ICMP",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkProtocol",
+      "kind": "enum_constant",
+      "signature": "public static final NetworkProtocol ANY",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkProtocol",
+      "kind": "method",
+      "signature": "public static NetworkProtocol[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkProtocol",
+      "kind": "method",
+      "signature": "public static NetworkProtocol valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkProtocol",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ClipboardPolicy",
+      "kind": "type",
+      "signature": "public enum ClipboardPolicy",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ClipboardPolicy",
+      "kind": "enum_constant",
+      "signature": "public static final ClipboardPolicy NONE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ClipboardPolicy",
+      "kind": "enum_constant",
+      "signature": "public static final ClipboardPolicy READ",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ClipboardPolicy",
+      "kind": "enum_constant",
+      "signature": "public static final ClipboardPolicy WRITE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ClipboardPolicy",
+      "kind": "enum_constant",
+      "signature": "public static final ClipboardPolicy ALL",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ClipboardPolicy",
+      "kind": "method",
+      "signature": "public static ClipboardPolicy[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ClipboardPolicy",
+      "kind": "method",
+      "signature": "public static ClipboardPolicy valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ClipboardPolicy",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPeer",
+      "kind": "type",
+      "signature": "public record NetworkPeer(String cidr, Optional<List<String>> except)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPeer",
+      "kind": "constructor",
+      "signature": "public NetworkPeer(String cidr, Optional<List<String>> except)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPeer",
+      "kind": "method",
+      "signature": "public String cidr()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPeer",
+      "kind": "method",
+      "signature": "public Optional<List<String>> except()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPeer",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPeer",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPeer",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPeer",
+      "kind": "method",
+      "signature": "public static NetworkPeer of(String cidr)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPort",
+      "kind": "type",
+      "signature": "public record NetworkPort(Optional<NetworkProtocol> protocol, Optional<Integer> port, Optional<Integer> endPort)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPort",
+      "kind": "constructor",
+      "signature": "public NetworkPort(Optional<NetworkProtocol> protocol, Optional<Integer> port, Optional<Integer> endPort)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPort",
+      "kind": "method",
+      "signature": "public Optional<NetworkProtocol> protocol()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPort",
+      "kind": "method",
+      "signature": "public Optional<Integer> port()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPort",
+      "kind": "method",
+      "signature": "public Optional<Integer> endPort()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPort",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPort",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPort",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRule",
+      "kind": "type",
+      "signature": "public record NetworkRule(Optional<List<NetworkPeer>> to, Optional<List<NetworkPort>> ports)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRule",
+      "kind": "constructor",
+      "signature": "public NetworkRule(Optional<List<NetworkPeer>> to, Optional<List<NetworkPort>> ports)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRule",
+      "kind": "method",
+      "signature": "public Optional<List<NetworkPeer>> to()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRule",
+      "kind": "method",
+      "signature": "public Optional<List<NetworkPort>> ports()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRule",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRule",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRule",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkEgress",
+      "kind": "type",
+      "signature": "public record NetworkEgress(Optional<NetworkAction> defaultAction, Optional<List<NetworkRule>> allow, Optional<List<NetworkRule>> deny)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkEgress",
+      "kind": "constructor",
+      "signature": "public NetworkEgress(Optional<NetworkAction> defaultAction, Optional<List<NetworkRule>> allow, Optional<List<NetworkRule>> deny)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkEgress",
+      "kind": "method",
+      "signature": "public Optional<NetworkAction> defaultAction()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkEgress",
+      "kind": "method",
+      "signature": "public Optional<List<NetworkRule>> allow()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkEgress",
+      "kind": "method",
+      "signature": "public Optional<List<NetworkRule>> deny()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkEgress",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkEgress",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkEgress",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkIngress",
+      "kind": "type",
+      "signature": "public record NetworkIngress(Optional<NetworkAction> defaultAction, Optional<NetworkAction> hostLoopback)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkIngress",
+      "kind": "constructor",
+      "signature": "public NetworkIngress(Optional<NetworkAction> defaultAction, Optional<NetworkAction> hostLoopback)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkIngress",
+      "kind": "method",
+      "signature": "public Optional<NetworkAction> defaultAction()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkIngress",
+      "kind": "method",
+      "signature": "public Optional<NetworkAction> hostLoopback()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkIngress",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkIngress",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkIngress",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPolicy",
+      "kind": "type",
+      "signature": "public record NetworkPolicy(Optional<NetworkEgress> egress, Optional<NetworkIngress> ingress)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPolicy",
+      "kind": "constructor",
+      "signature": "public NetworkPolicy(Optional<NetworkEgress> egress, Optional<NetworkIngress> ingress)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPolicy",
+      "kind": "method",
+      "signature": "public Optional<NetworkEgress> egress()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPolicy",
+      "kind": "method",
+      "signature": "public Optional<NetworkIngress> ingress()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPolicy",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPolicy",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPolicy",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkPolicy",
+      "kind": "method",
+      "signature": "public static NetworkPolicy defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRuntimeConfig",
+      "kind": "type",
+      "signature": "public record NetworkRuntimeConfig(Optional<URI> networkProxy)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRuntimeConfig",
+      "kind": "constructor",
+      "signature": "public NetworkRuntimeConfig(Optional<URI> networkProxy)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRuntimeConfig",
+      "kind": "method",
+      "signature": "public Optional<URI> networkProxy()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRuntimeConfig",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRuntimeConfig",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRuntimeConfig",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.NetworkRuntimeConfig",
+      "kind": "method",
+      "signature": "public static NetworkRuntimeConfig defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LifecyclePolicy",
+      "kind": "type",
+      "signature": "public record LifecyclePolicy(Optional<Boolean> destroyOnExit, Optional<Boolean> preservePolicy)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LifecyclePolicy",
+      "kind": "constructor",
+      "signature": "public LifecyclePolicy(Optional<Boolean> destroyOnExit, Optional<Boolean> preservePolicy)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LifecyclePolicy",
+      "kind": "method",
+      "signature": "public Optional<Boolean> destroyOnExit()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LifecyclePolicy",
+      "kind": "method",
+      "signature": "public Optional<Boolean> preservePolicy()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LifecyclePolicy",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LifecyclePolicy",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LifecyclePolicy",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LifecyclePolicy",
+      "kind": "method",
+      "signature": "public static LifecyclePolicy defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.TelemetryOptions",
+      "kind": "type",
+      "signature": "public record TelemetryOptions(Optional<Boolean> enabled)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.TelemetryOptions",
+      "kind": "constructor",
+      "signature": "public TelemetryOptions(Optional<Boolean> enabled)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.TelemetryOptions",
+      "kind": "method",
+      "signature": "public Optional<Boolean> enabled()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.TelemetryOptions",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.TelemetryOptions",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.TelemetryOptions",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.TelemetryOptions",
+      "kind": "method",
+      "signature": "public static TelemetryOptions defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LegacyFallback",
+      "kind": "type",
+      "signature": "public record LegacyFallback(Optional<Boolean> allowDaclMutation)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LegacyFallback",
+      "kind": "constructor",
+      "signature": "public LegacyFallback(Optional<Boolean> allowDaclMutation)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LegacyFallback",
+      "kind": "method",
+      "signature": "public Optional<Boolean> allowDaclMutation()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LegacyFallback",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LegacyFallback",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LegacyFallback",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.LegacyFallback",
+      "kind": "method",
+      "signature": "public static LegacyFallback defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.UiPolicy",
+      "kind": "type",
+      "signature": "public record UiPolicy(Optional<Boolean> disable, Optional<ClipboardPolicy> clipboard, Optional<Boolean> injection)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.UiPolicy",
+      "kind": "constructor",
+      "signature": "public UiPolicy(Optional<Boolean> disable, Optional<ClipboardPolicy> clipboard, Optional<Boolean> injection)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.UiPolicy",
+      "kind": "method",
+      "signature": "public Optional<Boolean> disable()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.UiPolicy",
+      "kind": "method",
+      "signature": "public Optional<ClipboardPolicy> clipboard()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.UiPolicy",
+      "kind": "method",
+      "signature": "public Optional<Boolean> injection()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.UiPolicy",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.UiPolicy",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.UiPolicy",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.UiPolicy",
+      "kind": "method",
+      "signature": "public static UiPolicy defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy",
+      "kind": "type",
+      "signature": "public record FilesystemPolicy(Optional<List<Path>> readonlyPaths, Optional<List<Path>> readwritePaths, Optional<List<Path>> deniedPaths)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy",
+      "kind": "constructor",
+      "signature": "public FilesystemPolicy(Optional<List<Path>> readonlyPaths, Optional<List<Path>> readwritePaths, Optional<List<Path>> deniedPaths)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy",
+      "kind": "method",
+      "signature": "public Optional<List<Path>> readonlyPaths()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy",
+      "kind": "method",
+      "signature": "public Optional<List<Path>> readwritePaths()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy",
+      "kind": "method",
+      "signature": "public Optional<List<Path>> deniedPaths()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy",
+      "kind": "method",
+      "signature": "public static FilesystemPolicy defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy",
+      "kind": "method",
+      "signature": "public static FilesystemPolicy.Builder builder()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy.Builder",
+      "kind": "type",
+      "signature": "public final class Builder",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy.Builder",
+      "kind": "method",
+      "signature": "public FilesystemPolicy.Builder readonlyPaths(List<Path> paths)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy.Builder",
+      "kind": "method",
+      "signature": "public FilesystemPolicy.Builder omitReadonlyPaths()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy.Builder",
+      "kind": "method",
+      "signature": "public FilesystemPolicy.Builder readwritePaths(List<Path> paths)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy.Builder",
+      "kind": "method",
+      "signature": "public FilesystemPolicy.Builder omitReadwritePaths()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy.Builder",
+      "kind": "method",
+      "signature": "public FilesystemPolicy.Builder deniedPaths(List<Path> paths)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy.Builder",
+      "kind": "method",
+      "signature": "public FilesystemPolicy.Builder omitDeniedPaths()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicy.Builder",
+      "kind": "method",
+      "signature": "public FilesystemPolicy build()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicyFragment",
+      "kind": "type",
+      "signature": "public record FilesystemPolicyFragment(List<Path> readonlyPaths, List<Path> readwritePaths)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicyFragment",
+      "kind": "constructor",
+      "signature": "public FilesystemPolicyFragment(List<Path> readonlyPaths, List<Path> readwritePaths)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicyFragment",
+      "kind": "method",
+      "signature": "public List<Path> readonlyPaths()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicyFragment",
+      "kind": "method",
+      "signature": "public List<Path> readwritePaths()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicyFragment",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicyFragment",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicyFragment",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicies",
+      "kind": "type",
+      "signature": "public final class FilesystemPolicies",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicies",
+      "kind": "method",
+      "signature": "public static FilesystemPolicyFragment availableTools()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicies",
+      "kind": "method",
+      "signature": "public static FilesystemPolicyFragment availableTools(List<EnvironmentEntry> environment)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicies",
+      "kind": "method",
+      "signature": "public static FilesystemPolicyFragment userProfile()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicies",
+      "kind": "method",
+      "signature": "public static FilesystemPolicyFragment userProfile(List<EnvironmentEntry> environment)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicies",
+      "kind": "method",
+      "signature": "public static FilesystemPolicyFragment temporaryFiles()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.FilesystemPolicies",
+      "kind": "method",
+      "signature": "public static FilesystemPolicyFragment temporaryFiles(List<EnvironmentEntry> environment)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "type",
+      "signature": "public final class ContainerRequest",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public String commandLine()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Containment containment()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<String> containerId()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<Path> workingDirectory()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Environment environment()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<Long> timeoutMillis()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<FilesystemPolicy> filesystem()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<NetworkPolicy> network()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<NetworkRuntimeConfig> runtimeConfig()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<UiPolicy> ui()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<LifecyclePolicy> lifecycle()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<TelemetryOptions> telemetry()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<LegacyFallback> fallback()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<URI> schema()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<JsonValue> comment()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public String contractVersion()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public String toJson()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public static ContainerRequest.Builder builder(String commandLine)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder toBuilder()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "type",
+      "signature": "public final class Builder",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder commandLine(String commandLine)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder containment(Containment containment)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder containerId(String containerId)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitContainerId()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder workingDirectory(Path workingDirectory)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitWorkingDirectory()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder environment(Environment environment)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder timeoutMillis(long timeoutMillis)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitTimeoutMillis()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder filesystem(FilesystemPolicy filesystem)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitFilesystem()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder network(NetworkPolicy network)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitNetwork()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder runtimeConfig(NetworkRuntimeConfig runtimeConfig)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitRuntimeConfig()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder ui(UiPolicy ui)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitUi()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder lifecycle(LifecyclePolicy lifecycle)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitLifecycle()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder telemetry(TelemetryOptions telemetry)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitTelemetry()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder fallback(LegacyFallback fallback)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitFallback()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder schema(URI schema)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitSchema()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder comment(JsonValue comment)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder omitComment()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest.Builder timeout(Duration timeout)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.config.ContainerRequest.Builder",
+      "kind": "method",
+      "signature": "public ContainerRequest build()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "type",
+      "signature": "public record ClientOptions(int maxActiveProcesses, int streamBufferBytes, Duration drainTimeout, Duration closeTimeout, Optional<Path> runtimeDirectory)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "constructor",
+      "signature": "public ClientOptions(int maxActiveProcesses, int streamBufferBytes, Duration drainTimeout, Duration closeTimeout, Optional<Path> runtimeDirectory)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "method",
+      "signature": "public int maxActiveProcesses()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "method",
+      "signature": "public int streamBufferBytes()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "method",
+      "signature": "public Duration drainTimeout()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "method",
+      "signature": "public Duration closeTimeout()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "method",
+      "signature": "public Optional<Path> runtimeDirectory()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "method",
+      "signature": "public static ClientOptions defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions",
+      "kind": "method",
+      "signature": "public static ClientOptions.Builder builder()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions.Builder",
+      "kind": "type",
+      "signature": "public final class Builder",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions.Builder",
+      "kind": "method",
+      "signature": "public ClientOptions.Builder maxActiveProcesses(int maxActiveProcesses)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions.Builder",
+      "kind": "method",
+      "signature": "public ClientOptions.Builder streamBufferBytes(int streamBufferBytes)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions.Builder",
+      "kind": "method",
+      "signature": "public ClientOptions.Builder drainTimeout(Duration drainTimeout)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions.Builder",
+      "kind": "method",
+      "signature": "public ClientOptions.Builder closeTimeout(Duration closeTimeout)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions.Builder",
+      "kind": "method",
+      "signature": "public ClientOptions.Builder runtimeDirectory(Path runtimeDirectory)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions.Builder",
+      "kind": "method",
+      "signature": "public ClientOptions.Builder packagedRuntime()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ClientOptions.Builder",
+      "kind": "method",
+      "signature": "public ClientOptions build()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOverflow",
+      "kind": "type",
+      "signature": "public enum CaptureOverflow",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOverflow",
+      "kind": "enum_constant",
+      "signature": "public static final CaptureOverflow FAIL",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOverflow",
+      "kind": "enum_constant",
+      "signature": "public static final CaptureOverflow TRUNCATE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOverflow",
+      "kind": "method",
+      "signature": "public static CaptureOverflow[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOverflow",
+      "kind": "method",
+      "signature": "public static CaptureOverflow valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "type",
+      "signature": "public record CaptureOptions(int maxStdoutBytes, int maxStderrBytes, CaptureOverflow overflow, Duration drainTimeout, byte[] input)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "constructor",
+      "signature": "public CaptureOptions(int maxStdoutBytes, int maxStderrBytes, CaptureOverflow overflow, Duration drainTimeout, byte[] input)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public int maxStdoutBytes()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public int maxStderrBytes()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public CaptureOverflow overflow()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public Duration drainTimeout()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public byte[] input()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public static CaptureOptions defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public CaptureOptions withInput(byte[] input)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public CaptureOptions withMaxStdoutBytes(int maxStdoutBytes)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public CaptureOptions withMaxStderrBytes(int maxStderrBytes)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public CaptureOptions withOverflow(CaptureOverflow overflow)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureOptions",
+      "kind": "method",
+      "signature": "public CaptureOptions withDrainTimeout(Duration drainTimeout)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.StdioMode",
+      "kind": "type",
+      "signature": "public enum StdioMode",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.StdioMode",
+      "kind": "enum_constant",
+      "signature": "public static final StdioMode PIPE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.StdioMode",
+      "kind": "enum_constant",
+      "signature": "public static final StdioMode INHERIT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.StdioMode",
+      "kind": "method",
+      "signature": "public static StdioMode[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.StdioMode",
+      "kind": "method",
+      "signature": "public static StdioMode valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.SpawnOptions",
+      "kind": "type",
+      "signature": "public record SpawnOptions(StdioMode stdio)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.SpawnOptions",
+      "kind": "constructor",
+      "signature": "public SpawnOptions(StdioMode stdio)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.SpawnOptions",
+      "kind": "method",
+      "signature": "public StdioMode stdio()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.SpawnOptions",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.SpawnOptions",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.SpawnOptions",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.SpawnOptions",
+      "kind": "method",
+      "signature": "public static SpawnOptions defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.SpawnOptions",
+      "kind": "method",
+      "signature": "public static SpawnOptions inherited()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PtySize",
+      "kind": "type",
+      "signature": "public record PtySize(int columns, int rows)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PtySize",
+      "kind": "constructor",
+      "signature": "public PtySize(int columns, int rows)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PtySize",
+      "kind": "method",
+      "signature": "public int columns()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PtySize",
+      "kind": "method",
+      "signature": "public int rows()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PtySize",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PtySize",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PtySize",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PtySize",
+      "kind": "method",
+      "signature": "public static PtySize defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CancellationDisposition",
+      "kind": "type",
+      "signature": "public enum CancellationDisposition",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CancellationDisposition",
+      "kind": "enum_constant",
+      "signature": "public static final CancellationDisposition ACCEPTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CancellationDisposition",
+      "kind": "enum_constant",
+      "signature": "public static final CancellationDisposition ALREADY_REQUESTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CancellationDisposition",
+      "kind": "enum_constant",
+      "signature": "public static final CancellationDisposition ALREADY_COMPLETED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CancellationDisposition",
+      "kind": "method",
+      "signature": "public static CancellationDisposition[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CancellationDisposition",
+      "kind": "method",
+      "signature": "public static CancellationDisposition valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TerminationReason",
+      "kind": "type",
+      "signature": "public enum TerminationReason",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TerminationReason",
+      "kind": "enum_constant",
+      "signature": "public static final TerminationReason EXITED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TerminationReason",
+      "kind": "enum_constant",
+      "signature": "public static final TerminationReason EXECUTION_TIMEOUT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TerminationReason",
+      "kind": "enum_constant",
+      "signature": "public static final TerminationReason CANCELLED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TerminationReason",
+      "kind": "enum_constant",
+      "signature": "public static final TerminationReason TERMINATED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TerminationReason",
+      "kind": "enum_constant",
+      "signature": "public static final TerminationReason CLIENT_CLOSED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TerminationReason",
+      "kind": "enum_constant",
+      "signature": "public static final TerminationReason CAPTURE_LIMIT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TerminationReason",
+      "kind": "method",
+      "signature": "public static TerminationReason[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TerminationReason",
+      "kind": "method",
+      "signature": "public static TerminationReason valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.WaitResult",
+      "kind": "type",
+      "signature": "public record WaitResult(int exitCode, boolean timedOut, TerminationReason reason)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.WaitResult",
+      "kind": "constructor",
+      "signature": "public WaitResult(int exitCode, boolean timedOut, TerminationReason reason)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.WaitResult",
+      "kind": "method",
+      "signature": "public int exitCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.WaitResult",
+      "kind": "method",
+      "signature": "public boolean timedOut()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.WaitResult",
+      "kind": "method",
+      "signature": "public TerminationReason reason()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.WaitResult",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.WaitResult",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.WaitResult",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.WaitResult",
+      "kind": "method",
+      "signature": "public boolean succeeded()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "type",
+      "signature": "public enum ErrorCode",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode MALFORMED_REQUEST",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode UNSUPPORTED_CONTAINMENT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode UNSUPPORTED_PHASE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode BACKEND_UNAVAILABLE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode MALFORMED_ID",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode STALE_ID",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode NOT_PROVISIONED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode NOT_STARTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode ALREADY_STARTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode ALREADY_STOPPED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode POLICY_VALIDATION",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode BACKEND_ERROR",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode NATIVE_NULL_ARGUMENT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode NATIVE_INVALID_UTF8",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode NATIVE_PANIC",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode CONSENT_PERSISTENCE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode UNSUPPORTED_PLATFORM",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode NATIVE_ACCESS_DENIED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode RUNTIME_NOT_FOUND",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode RUNTIME_MISMATCH",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode RESOURCE_LIMIT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode CLOSED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode CANCELLED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode CAPTURE_LIMIT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode DRAIN_TIMEOUT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode CLEANUP_TIMEOUT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode IO_ERROR",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "enum_constant",
+      "signature": "public static final ErrorCode INTERNAL_ERROR",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "method",
+      "signature": "public static ErrorCode[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ErrorCode",
+      "kind": "method",
+      "signature": "public static ErrorCode valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.NativeErrorDetail",
+      "kind": "type",
+      "signature": "public record NativeErrorDetail(int status, Optional<String> message, Optional<String> operation, Optional<String> nativeCode, Optional<String> remediation)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.NativeErrorDetail",
+      "kind": "constructor",
+      "signature": "public NativeErrorDetail(int status, Optional<String> message, Optional<String> operation, Optional<String> nativeCode, Optional<String> remediation)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.NativeErrorDetail",
+      "kind": "method",
+      "signature": "public int status()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.NativeErrorDetail",
+      "kind": "method",
+      "signature": "public Optional<String> message()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.NativeErrorDetail",
+      "kind": "method",
+      "signature": "public Optional<String> operation()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.NativeErrorDetail",
+      "kind": "method",
+      "signature": "public Optional<String> nativeCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.NativeErrorDetail",
+      "kind": "method",
+      "signature": "public Optional<String> remediation()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.NativeErrorDetail",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.NativeErrorDetail",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.NativeErrorDetail",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupFailure",
+      "kind": "type",
+      "signature": "public record CleanupFailure(ErrorCode code, String message, Optional<NativeErrorDetail> nativeDetail)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupFailure",
+      "kind": "constructor",
+      "signature": "public CleanupFailure(ErrorCode code, String message, Optional<NativeErrorDetail> nativeDetail)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupFailure",
+      "kind": "method",
+      "signature": "public ErrorCode code()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupFailure",
+      "kind": "method",
+      "signature": "public String message()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupFailure",
+      "kind": "method",
+      "signature": "public Optional<NativeErrorDetail> nativeDetail()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupFailure",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupFailure",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupFailure",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupReport",
+      "kind": "type",
+      "signature": "public record CleanupReport(boolean nativeResourcesReleased, List<CleanupFailure> failures)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupReport",
+      "kind": "constructor",
+      "signature": "public CleanupReport(boolean nativeResourcesReleased, List<CleanupFailure> failures)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupReport",
+      "kind": "method",
+      "signature": "public boolean nativeResourcesReleased()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupReport",
+      "kind": "method",
+      "signature": "public List<CleanupFailure> failures()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupReport",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupReport",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupReport",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CleanupReport",
+      "kind": "method",
+      "signature": "public boolean succeeded()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionMetadata",
+      "kind": "type",
+      "signature": "public record ExecutionMetadata(Optional<CaptureDenialsResult> captureDenials, Optional<CaptureDenialsError> captureDenialsError, Map<String, JsonValue> extensions)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionMetadata",
+      "kind": "constructor",
+      "signature": "public ExecutionMetadata(Optional<CaptureDenialsResult> captureDenials, Optional<CaptureDenialsError> captureDenialsError, Map<String, JsonValue> extensions)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionMetadata",
+      "kind": "method",
+      "signature": "public Optional<CaptureDenialsResult> captureDenials()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionMetadata",
+      "kind": "method",
+      "signature": "public Optional<CaptureDenialsError> captureDenialsError()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionMetadata",
+      "kind": "method",
+      "signature": "public Map<String, JsonValue> extensions()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionMetadata",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionMetadata",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionMetadata",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "type",
+      "signature": "public record CaptureDenialsResult(Path outputPath, int exitCode, BigInteger totalDenials, boolean deniedResourcesTruncated, Optional<Path> etlPath)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "constructor",
+      "signature": "public CaptureDenialsResult(Path outputPath, int exitCode, BigInteger totalDenials, boolean deniedResourcesTruncated, Optional<Path> etlPath)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "method",
+      "signature": "public Path outputPath()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "method",
+      "signature": "public int exitCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "method",
+      "signature": "public BigInteger totalDenials()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "method",
+      "signature": "public boolean deniedResourcesTruncated()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "method",
+      "signature": "public Optional<Path> etlPath()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "constant",
+      "signature": "public static final String TYPE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsResult",
+      "kind": "method",
+      "signature": "public String type()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsError",
+      "kind": "type",
+      "signature": "public record CaptureDenialsError(String message, Path etlPath)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsError",
+      "kind": "constructor",
+      "signature": "public CaptureDenialsError(String message, Path etlPath)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsError",
+      "kind": "method",
+      "signature": "public String message()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsError",
+      "kind": "method",
+      "signature": "public Path etlPath()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsError",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsError",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.CaptureDenialsError",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "type",
+      "signature": "public final class ExecutionResult",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "constructor",
+      "signature": "public ExecutionResult(WaitResult outcome, byte[] stdout, byte[] stderr, List<String> warnings, Optional<ExecutionMetadata> outputMetadata, boolean stdoutTruncated, boolean stderrTruncated)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public WaitResult outcome()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public byte[] stdout()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public byte[] stderr()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public List<String> warnings()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public Optional<ExecutionMetadata> outputMetadata()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public boolean stdoutTruncated()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public boolean stderrTruncated()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public String stdoutText(Charset charset) throws CharacterCodingException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public String stderrText(Charset charset) throws CharacterCodingException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public String stdoutUtf8() throws CharacterCodingException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ExecutionResult",
+      "kind": "method",
+      "signature": "public String stderrUtf8() throws CharacterCodingException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcException",
+      "kind": "type",
+      "signature": "public class MxcException extends RuntimeException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcException",
+      "kind": "constructor",
+      "signature": "public MxcException(ErrorCode code, String message, Optional<NativeErrorDetail> nativeDetail, Optional<ExecutionResult> partialResult, Optional<Throwable> cause)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcException",
+      "kind": "method",
+      "signature": "public ErrorCode code()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcException",
+      "kind": "method",
+      "signature": "public Optional<NativeErrorDetail> nativeDetail()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcException",
+      "kind": "method",
+      "signature": "public Optional<ExecutionResult> partialResult()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcCleanupException",
+      "kind": "type",
+      "signature": "public final class MxcCleanupException extends MxcException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcCleanupException",
+      "kind": "constructor",
+      "signature": "public MxcCleanupException(String message, CompletionStage<CleanupReport> cleanup, Optional<NativeErrorDetail> nativeDetail)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcCleanupException",
+      "kind": "constructor",
+      "signature": "public MxcCleanupException(ErrorCode code, String message, CompletionStage<CleanupReport> cleanup, Optional<NativeErrorDetail> nativeDetail, Optional<Throwable> cause)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcCleanupException",
+      "kind": "method",
+      "signature": "public CompletionStage<CleanupReport> cleanup()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "type",
+      "signature": "public record BackendId(String wireName)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constructor",
+      "signature": "public BackendId(String wireName)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constant",
+      "signature": "public static final BackendId BUBBLEWRAP",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constant",
+      "signature": "public static final BackendId LXC",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constant",
+      "signature": "public static final BackendId HYPERLIGHT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constant",
+      "signature": "public static final BackendId PROCESS_CONTAINER",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constant",
+      "signature": "public static final BackendId SEATBELT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constant",
+      "signature": "public static final BackendId WSLC",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constant",
+      "signature": "public static final BackendId ISOLATION_SESSION",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constant",
+      "signature": "public static final BackendId WINDOWS_SANDBOX",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constant",
+      "signature": "public static final BackendId MICRO_VM",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constant",
+      "signature": "public static final BackendId W365_AGENTS",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendId",
+      "kind": "constant",
+      "signature": "public static final BackendId VM",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "type",
+      "signature": "public record BackendCapability(String wireName)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "constructor",
+      "signature": "public BackendCapability(String wireName)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "constant",
+      "signature": "public static final BackendCapability CAPTURE_DENIALS",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "constant",
+      "signature": "public static final BackendCapability FILESYSTEM_DENIED_PATHS",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "constant",
+      "signature": "public static final BackendCapability FILESYSTEM_ENUMERATE_PATHS",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "constant",
+      "signature": "public static final BackendCapability INGRESS_HOST_LOOPBACK_ALLOW",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "constant",
+      "signature": "public static final BackendCapability PROXY_ENFORCEMENT",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BackendCapability",
+      "kind": "constant",
+      "signature": "public static final BackendCapability IDENTITYLESS_LOOPBACK_PROXY",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.IsolationTier",
+      "kind": "type",
+      "signature": "public record IsolationTier(String wireName)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.IsolationTier",
+      "kind": "constructor",
+      "signature": "public IsolationTier(String wireName)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.IsolationTier",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.IsolationTier",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.IsolationTier",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.IsolationTier",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.IsolationTier",
+      "kind": "constant",
+      "signature": "public static final IsolationTier BASE_CONTAINER",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.IsolationTier",
+      "kind": "constant",
+      "signature": "public static final IsolationTier APPCONTAINER_BFS",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.IsolationTier",
+      "kind": "constant",
+      "signature": "public static final IsolationTier APPCONTAINER_DACL",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.AvailableBackend",
+      "kind": "type",
+      "signature": "public record AvailableBackend(BackendId backend, Optional<IsolationTier> tier, List<BackendCapability> capabilities, List<String> warnings)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.AvailableBackend",
+      "kind": "constructor",
+      "signature": "public AvailableBackend(BackendId backend, Optional<IsolationTier> tier, List<BackendCapability> capabilities, List<String> warnings)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.AvailableBackend",
+      "kind": "method",
+      "signature": "public BackendId backend()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.AvailableBackend",
+      "kind": "method",
+      "signature": "public Optional<IsolationTier> tier()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.AvailableBackend",
+      "kind": "method",
+      "signature": "public List<BackendCapability> capabilities()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.AvailableBackend",
+      "kind": "method",
+      "signature": "public List<String> warnings()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.AvailableBackend",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.AvailableBackend",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.AvailableBackend",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ProxyEnforcement",
+      "kind": "type",
+      "signature": "public enum ProxyEnforcement",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ProxyEnforcement",
+      "kind": "enum_constant",
+      "signature": "public static final ProxyEnforcement SUPPORTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ProxyEnforcement",
+      "kind": "enum_constant",
+      "signature": "public static final ProxyEnforcement UNSUPPORTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ProxyEnforcement",
+      "kind": "method",
+      "signature": "public static ProxyEnforcement[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ProxyEnforcement",
+      "kind": "method",
+      "signature": "public static ProxyEnforcement valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ProxyEnforcement",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BubblewrapNetworkSupport",
+      "kind": "type",
+      "signature": "public record BubblewrapNetworkSupport(ProxyEnforcement proxyEnforcement, List<String> warnings)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BubblewrapNetworkSupport",
+      "kind": "constructor",
+      "signature": "public BubblewrapNetworkSupport(ProxyEnforcement proxyEnforcement, List<String> warnings)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BubblewrapNetworkSupport",
+      "kind": "method",
+      "signature": "public ProxyEnforcement proxyEnforcement()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BubblewrapNetworkSupport",
+      "kind": "method",
+      "signature": "public List<String> warnings()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BubblewrapNetworkSupport",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BubblewrapNetworkSupport",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.BubblewrapNetworkSupport",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PlatformSupport",
+      "kind": "type",
+      "signature": "public record PlatformSupport(boolean supported, Optional<String> reason, List<BackendId> availableMethods, Optional<BubblewrapNetworkSupport> bubblewrapNetwork)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PlatformSupport",
+      "kind": "constructor",
+      "signature": "public PlatformSupport(boolean supported, Optional<String> reason, List<BackendId> availableMethods, Optional<BubblewrapNetworkSupport> bubblewrapNetwork)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PlatformSupport",
+      "kind": "method",
+      "signature": "public boolean supported()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PlatformSupport",
+      "kind": "method",
+      "signature": "public Optional<String> reason()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PlatformSupport",
+      "kind": "method",
+      "signature": "public List<BackendId> availableMethods()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PlatformSupport",
+      "kind": "method",
+      "signature": "public Optional<BubblewrapNetworkSupport> bubblewrapNetwork()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PlatformSupport",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PlatformSupport",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.PlatformSupport",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "type",
+      "signature": "public record RuntimeInfo(String sdkVersion, String nativeVersion, String upstreamCommit, String abiFingerprint, String runtimeId, String targetTriple, Path libraryPath, boolean nativeImage)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "constructor",
+      "signature": "public RuntimeInfo(String sdkVersion, String nativeVersion, String upstreamCommit, String abiFingerprint, String runtimeId, String targetTriple, Path libraryPath, boolean nativeImage)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "method",
+      "signature": "public String sdkVersion()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "method",
+      "signature": "public String nativeVersion()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "method",
+      "signature": "public String upstreamCommit()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "method",
+      "signature": "public String abiFingerprint()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "method",
+      "signature": "public String runtimeId()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "method",
+      "signature": "public String targetTriple()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "method",
+      "signature": "public Path libraryPath()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "method",
+      "signature": "public boolean nativeImage()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.RuntimeInfo",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcOperation",
+      "kind": "type",
+      "signature": "public interface MxcOperation<T>",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcOperation",
+      "kind": "method",
+      "signature": "public CompletionStage<T> completion()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcOperation",
+      "kind": "method",
+      "signature": "public CancellationDisposition cancel()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcOperation",
+      "kind": "method",
+      "signature": "public T await() throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcOperation",
+      "kind": "method",
+      "signature": "public T await(Duration timeout) throws InterruptedException, TimeoutException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcOperation",
+      "kind": "method",
+      "signature": "public CompletionStage<CleanupReport> cleanup()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "type",
+      "signature": "public interface MxcProcess extends AutoCloseable",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public long pid()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public Optional<WaitResult> poll()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public Optional<OutputStream> stdin()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public Optional<InputStream> stdout()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public Optional<InputStream> stderr()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public WaitResult waitFor() throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public WaitResult waitFor(Duration timeout) throws InterruptedException, TimeoutException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public MxcOperation<WaitResult> waitForAsync()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public CompletionStage<WaitResult> terminate()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public MxcOperation<ExecutionResult> capture(CaptureOptions options)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public List<String> warnings()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public Optional<ExecutionMetadata> outputMetadata()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public CompletionStage<CleanupReport> closeAsync()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcProcess",
+      "kind": "method",
+      "signature": "public void close()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcPtyProcess",
+      "kind": "type",
+      "signature": "public interface MxcPtyProcess extends MxcProcess",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcPtyProcess",
+      "kind": "method",
+      "signature": "public void resize(PtySize size) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcPtyProcess",
+      "kind": "method",
+      "signature": "public MxcOperation<PtySize> resizeAsync(PtySize size)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.MxcPtyProcess",
+      "kind": "method",
+      "signature": "public PtySize size()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "type",
+      "signature": "public final class Mxc implements AutoCloseable",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public static Mxc create()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public static Mxc create(ClientOptions options)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public RuntimeInfo runtimeInfo()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public PlatformSupport platformSupport()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public List<AvailableBackend> availableBackends()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public Telemetry telemetry()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public ExecutionResult run(ContainerRequest request) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public MxcOperation<ExecutionResult> runAsync(ContainerRequest request)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public ExecutionResult run(ContainerRequest request, CaptureOptions options) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public MxcOperation<ExecutionResult> runAsync(ContainerRequest request, CaptureOptions options)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public MxcProcess spawn(ContainerRequest request) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public MxcOperation<MxcProcess> spawnAsync(ContainerRequest request)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public MxcProcess spawn(ContainerRequest request, SpawnOptions options) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public MxcOperation<MxcProcess> spawnAsync(ContainerRequest request, SpawnOptions options)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public MxcPtyProcess spawnPty(ContainerRequest request, PtySize size) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public MxcOperation<MxcPtyProcess> spawnPtyAsync(ContainerRequest request, PtySize size)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public CompletionStage<CleanupReport> closeAsync()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Mxc",
+      "kind": "method",
+      "signature": "public void close()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentState",
+      "kind": "type",
+      "signature": "public enum ConsentState",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentState",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentState GRANTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentState",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentState DENIED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentState",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentState UNDETERMINED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentState",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentState NOT_APPLICABLE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentState",
+      "kind": "method",
+      "signature": "public static ConsentState[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentState",
+      "kind": "method",
+      "signature": "public static ConsentState valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentState",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentState",
+      "kind": "method",
+      "signature": "public boolean allowsCollection()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentState",
+      "kind": "method",
+      "signature": "public boolean needsPrompt()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatusReason",
+      "kind": "type",
+      "signature": "public enum ConsentStatusReason",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatusReason",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentStatusReason NO_RECORD",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatusReason",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentStatusReason STORE_UNREADABLE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatusReason",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentStatusReason STORE_MALFORMED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatusReason",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentStatusReason CONSENT_SCHEMA_UNSUPPORTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatusReason",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentStatusReason PROMPT_VERSION_MISSING",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatusReason",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentStatusReason PROMPT_VERSION_UNSUPPORTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatusReason",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentStatusReason NOT_APPLICABLE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatusReason",
+      "kind": "method",
+      "signature": "public static ConsentStatusReason[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatusReason",
+      "kind": "method",
+      "signature": "public static ConsentStatusReason valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatusReason",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentDecision",
+      "kind": "type",
+      "signature": "public enum ConsentDecision",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentDecision",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentDecision YES",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentDecision",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentDecision NO",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentDecision",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentDecision DISMISSED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentDecision",
+      "kind": "method",
+      "signature": "public static ConsentDecision[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentDecision",
+      "kind": "method",
+      "signature": "public static ConsentDecision valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentDecision",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionResult",
+      "kind": "type",
+      "signature": "public enum ConsentActionResult",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionResult",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentActionResult GRANTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionResult",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentActionResult DENIED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionResult",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentActionResult DISMISSED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionResult",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentActionResult WITHDRAWN",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionResult",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentActionResult ALREADY_GRANTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionResult",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentActionResult POLICY_BLOCKED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionResult",
+      "kind": "enum_constant",
+      "signature": "public static final ConsentActionResult NOT_APPLICABLE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionResult",
+      "kind": "method",
+      "signature": "public static ConsentActionResult[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionResult",
+      "kind": "method",
+      "signature": "public static ConsentActionResult valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionResult",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TelemetryPolicy",
+      "kind": "type",
+      "signature": "public enum TelemetryPolicy",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TelemetryPolicy",
+      "kind": "enum_constant",
+      "signature": "public static final TelemetryPolicy UNRESTRICTED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TelemetryPolicy",
+      "kind": "enum_constant",
+      "signature": "public static final TelemetryPolicy ALLOWED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TelemetryPolicy",
+      "kind": "enum_constant",
+      "signature": "public static final TelemetryPolicy BLOCKED",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TelemetryPolicy",
+      "kind": "enum_constant",
+      "signature": "public static final TelemetryPolicy NOT_APPLICABLE",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TelemetryPolicy",
+      "kind": "method",
+      "signature": "public static TelemetryPolicy[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TelemetryPolicy",
+      "kind": "method",
+      "signature": "public static TelemetryPolicy valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TelemetryPolicy",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.TelemetryPolicy",
+      "kind": "method",
+      "signature": "public boolean allowsCollection()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentMessage",
+      "kind": "type",
+      "signature": "public record ConsentMessage(String id, String text)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentMessage",
+      "kind": "constructor",
+      "signature": "public ConsentMessage(String id, String text)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentMessage",
+      "kind": "method",
+      "signature": "public String id()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentMessage",
+      "kind": "method",
+      "signature": "public String text()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentMessage",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentMessage",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentMessage",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "type",
+      "signature": "public record ConsentPrompt(long resourceVersion, String locale, ConsentMessage title, ConsentMessage body, ConsentMessage affirmativeLabel, ConsentMessage negativeLabel, ConsentMessage learnMoreLabel, URI learnMoreUrl)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "constructor",
+      "signature": "public ConsentPrompt(long resourceVersion, String locale, ConsentMessage title, ConsentMessage body, ConsentMessage affirmativeLabel, ConsentMessage negativeLabel, ConsentMessage learnMoreLabel, URI learnMoreUrl)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "method",
+      "signature": "public long resourceVersion()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "method",
+      "signature": "public String locale()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "method",
+      "signature": "public ConsentMessage title()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "method",
+      "signature": "public ConsentMessage body()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "method",
+      "signature": "public ConsentMessage affirmativeLabel()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "method",
+      "signature": "public ConsentMessage negativeLabel()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "method",
+      "signature": "public ConsentMessage learnMoreLabel()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "method",
+      "signature": "public URI learnMoreUrl()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPrompt",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatus",
+      "kind": "type",
+      "signature": "public record ConsentStatus(ConsentState storedState, ConsentState effectiveState, Optional<ConsentStatusReason> reason, TelemetryPolicy policy)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatus",
+      "kind": "constructor",
+      "signature": "public ConsentStatus(ConsentState storedState, ConsentState effectiveState, Optional<ConsentStatusReason> reason, TelemetryPolicy policy)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatus",
+      "kind": "method",
+      "signature": "public ConsentState storedState()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatus",
+      "kind": "method",
+      "signature": "public ConsentState effectiveState()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatus",
+      "kind": "method",
+      "signature": "public Optional<ConsentStatusReason> reason()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatus",
+      "kind": "method",
+      "signature": "public TelemetryPolicy policy()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatus",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatus",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentStatus",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionOutcome",
+      "kind": "type",
+      "signature": "public record ConsentActionOutcome(ConsentActionResult result, ConsentStatus status)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionOutcome",
+      "kind": "constructor",
+      "signature": "public ConsentActionOutcome(ConsentActionResult result, ConsentStatus status)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionOutcome",
+      "kind": "method",
+      "signature": "public ConsentActionResult result()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionOutcome",
+      "kind": "method",
+      "signature": "public ConsentStatus status()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionOutcome",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionOutcome",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionOutcome",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentActionOutcome",
+      "kind": "method",
+      "signature": "public TelemetryPolicy policy()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPresenter",
+      "kind": "type",
+      "signature": "public interface ConsentPresenter",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.ConsentPresenter",
+      "kind": "method",
+      "signature": "public ConsentDecision present(ConsentPrompt prompt) throws Exception",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Telemetry",
+      "kind": "type",
+      "signature": "public final class Telemetry",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Telemetry",
+      "kind": "method",
+      "signature": "public ConsentState consent()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Telemetry",
+      "kind": "method",
+      "signature": "public ConsentStatus consentStatus()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Telemetry",
+      "kind": "method",
+      "signature": "public boolean needsConsentPrompt()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Telemetry",
+      "kind": "method",
+      "signature": "public TelemetryPolicy policy()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Telemetry",
+      "kind": "method",
+      "signature": "public ConsentActionOutcome withdrawConsent()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Telemetry",
+      "kind": "method",
+      "signature": "public boolean isBlockedByPolicy()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Telemetry",
+      "kind": "method",
+      "signature": "public ConsentActionOutcome requestConsent()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Telemetry",
+      "kind": "method",
+      "signature": "public ConsentActionOutcome requestConsent(ConsentPresenter presenter)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.Telemetry",
+      "kind": "method",
+      "signature": "public ConsentActionOutcome requestConsent(ConsentPresenter presenter, Optional<String> locale)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.JsonOptions",
+      "kind": "type",
+      "signature": "public record JsonOptions(boolean experimental)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.JsonOptions",
+      "kind": "constructor",
+      "signature": "public JsonOptions(boolean experimental)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.JsonOptions",
+      "kind": "method",
+      "signature": "public boolean experimental()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.JsonOptions",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.JsonOptions",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.JsonOptions",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.JsonOptions",
+      "kind": "method",
+      "signature": "public static JsonOptions defaults()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.TestFeature",
+      "kind": "type",
+      "signature": "public record TestFeature(Optional<String> message)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.TestFeature",
+      "kind": "constructor",
+      "signature": "public TestFeature(Optional<String> message)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.TestFeature",
+      "kind": "method",
+      "signature": "public Optional<String> message()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.TestFeature",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.TestFeature",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.TestFeature",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.DevContainerRequest",
+      "kind": "type",
+      "signature": "public record DevContainerRequest(ContainerRequest common, Optional<TestFeature> test)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.DevContainerRequest",
+      "kind": "constructor",
+      "signature": "public DevContainerRequest(ContainerRequest common, Optional<TestFeature> test)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.DevContainerRequest",
+      "kind": "method",
+      "signature": "public ContainerRequest common()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.DevContainerRequest",
+      "kind": "method",
+      "signature": "public Optional<TestFeature> test()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.DevContainerRequest",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.DevContainerRequest",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.DevContainerRequest",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.DevContainerRequest",
+      "kind": "method",
+      "signature": "public static DevContainerRequest of(ContainerRequest common)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.DevContainerRequest",
+      "kind": "method",
+      "signature": "public DevContainerRequest withTest(TestFeature test)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.DevContainerRequest",
+      "kind": "method",
+      "signature": "public String contractVersion()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.DevContainerRequest",
+      "kind": "method",
+      "signature": "public ExactRequest toExactRequest()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.ExactRequest",
+      "kind": "type",
+      "signature": "public final class ExactRequest",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.ExactRequest",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.ExactRequest",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.ExactRequest",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.ExactRequest",
+      "kind": "method",
+      "signature": "public static ExactRequest of(String json)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.ExactRequest",
+      "kind": "method",
+      "signature": "public static ExactRequest from(ContainerRequest request)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.ExactRequest",
+      "kind": "method",
+      "signature": "public static ExactRequest from(DevContainerRequest request)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.ExactRequest",
+      "kind": "method",
+      "signature": "public String json()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.ExactRequest",
+      "kind": "method",
+      "signature": "public String version()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+      "kind": "type",
+      "signature": "public enum LifecyclePhase",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+      "kind": "enum_constant",
+      "signature": "public static final LifecyclePhase PROVISION",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+      "kind": "enum_constant",
+      "signature": "public static final LifecyclePhase START",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+      "kind": "enum_constant",
+      "signature": "public static final LifecyclePhase STOP",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+      "kind": "enum_constant",
+      "signature": "public static final LifecyclePhase DEPROVISION",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+      "kind": "enum_constant",
+      "signature": "public static final LifecyclePhase EXEC",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+      "kind": "enum_constant",
+      "signature": "public static final LifecyclePhase PROVISION_SESSION",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+      "kind": "enum_constant",
+      "signature": "public static final LifecyclePhase DEPROVISION_SESSION",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+      "kind": "method",
+      "signature": "public static LifecyclePhase[] values()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+      "kind": "method",
+      "signature": "public static LifecyclePhase valueOf(String name)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecyclePhase",
+      "kind": "method",
+      "signature": "public String wireName()",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecycleResponse",
+      "kind": "type",
+      "signature": "public record LifecycleResponse(JsonValue.ObjectValue body)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecycleResponse",
+      "kind": "constructor",
+      "signature": "public LifecycleResponse(JsonValue.ObjectValue body)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecycleResponse",
+      "kind": "method",
+      "signature": "public JsonValue.ObjectValue body()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecycleResponse",
+      "kind": "method",
+      "signature": "public boolean equals(@Nullable Object other)",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecycleResponse",
+      "kind": "method",
+      "signature": "public int hashCode()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.LifecycleResponse",
+      "kind": "method",
+      "signature": "public String toString()",
+      "compiler_generated": true
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "type",
+      "signature": "public final class MxcDev",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public static MxcDev attach(Mxc client)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public ExecutionResult run(ExactRequest request, JsonOptions options, CaptureOptions capture) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcOperation<ExecutionResult> runAsync(ExactRequest request, JsonOptions options, CaptureOptions capture)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcProcess spawn(ExactRequest request, JsonOptions options, SpawnOptions spawn) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcOperation<MxcProcess> spawnAsync(ExactRequest request, JsonOptions options, SpawnOptions spawn)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcPtyProcess spawnPty(ExactRequest request, JsonOptions options, PtySize size) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcOperation<MxcPtyProcess> spawnPtyAsync(ExactRequest request, JsonOptions options, PtySize size)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public LifecycleResponse lifecycleJson(ExactRequest request, LifecyclePhase expectedPhase, boolean dryRun, JsonOptions options) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcOperation<LifecycleResponse> lifecycleJsonAsync(ExactRequest request, LifecyclePhase expectedPhase, boolean dryRun, JsonOptions options)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public ExecutionResult runInContainer(ExactRequest request, JsonOptions options, CaptureOptions capture) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcOperation<ExecutionResult> runInContainerAsync(ExactRequest request, JsonOptions options, CaptureOptions capture)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcProcess spawnInContainer(ExactRequest request, JsonOptions options) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcOperation<MxcProcess> spawnInContainerAsync(ExactRequest request, JsonOptions options)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcPtyProcess spawnPtyInContainer(ExactRequest request, JsonOptions options, PtySize size) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcOperation<MxcPtyProcess> spawnPtyInContainerAsync(ExactRequest request, JsonOptions options, PtySize size)",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public ExecutionResult run(DevContainerRequest request) throws InterruptedException",
+      "compiler_generated": false
+    },
+    {
+      "owner": "io.github.izuloom.korda.mxc.dev.MxcDev",
+      "kind": "method",
+      "signature": "public MxcOperation<ExecutionResult> runAsync(DevContainerRequest request)",
+      "compiler_generated": false
+    }
+  ]
+}

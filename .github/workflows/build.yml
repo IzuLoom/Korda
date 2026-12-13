@@ -3,140 +3,228 @@ name: Verify Maven packages
 on:
   workflow_call:
     inputs:
-      release_tag_oid:
-        description: Verified annotation object for a live release request
-        type: string
-        default: ''
-      module:
-        description: Package selected by the diff planner
-        type: string
-        default: ''
       product:
-        description: Product selected for a release or PR rehearsal
         type: string
-        default: ''
-      smoke:
-        description: Executable package outputs from the diff planner
-        type: string
-        default: '{}'
+        required: true
       version:
         type: string
         required: true
+      release_tag_oid:
+        type: string
+        default: ''
+    outputs:
+      candidate_digest:
+        description: Digest of the four verified Maven files
+        value: ${{ jobs.verify.outputs.candidate_digest }}
 
 permissions:
   contents: read
 
+# The release pipeline exchanges run-scoped artifacts only.
+cache-mode: none
+
+env:
+  PRODUCT: ${{ inputs.product }}
+  VERSION: ${{ inputs.version }}
+  PYTHONUTF8: '1'
+
 jobs:
-  build:
+  stamp:
+    name: Stamp release version
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      MODULE: ${{ inputs.module }}
-      PRODUCT: ${{ inputs.product }}
-      VERSION: ${{ inputs.version }}
-      CONTROLS: ${{ github.workspace }}/scripts/ci
+    timeout-minutes: 5
+    outputs:
+      pom_sha256: ${{ steps.version.outputs.pom_sha256 }}
+      source_commit: ${{ steps.version.outputs.source_commit }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
-          fetch-depth: ${{ inputs.release_tag_oid && '0' || '1' }}
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the live release tag from the triggering main revision
-        id: tag
+      - name: Resolve the live annotation on the triggering main revision
         if: inputs.release_tag_oid != ''
+        id: tag
         env:
           EXPECTED_TAG_OID: ${{ inputs.release_tag_oid }}
-        run: python3 scripts/ci/release_tag.py check
-      - name: Build the verified product at its tagged main commit
-        if: inputs.release_tag_oid != ''
+        run: python3 eng/release/release_tag.py check
+      - name: Stamp the selected source once before any native build
+        id: version
         env:
+          RELEASE_TAG_OID: ${{ inputs.release_tag_oid }}
           TAGGED_COMMIT: ${{ steps.tag.outputs.commit }}
           TAGGED_PRODUCT: ${{ steps.tag.outputs.product }}
           TAGGED_VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          test "$PRODUCT" = "$TAGGED_PRODUCT"
-          test "$VERSION" = "$TAGGED_VERSION"
-          git worktree add --detach "$RUNNER_TEMP/release-control" "$GITHUB_SHA"
-          echo "CONTROLS=$RUNNER_TEMP/release-control/scripts/ci" >> "$GITHUB_ENV"
-          git switch --detach "$TAGGED_COMMIT"
-      - id: jdk
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+          test "$PRODUCT" = mxc
+          SOURCE_COMMIT=$(git rev-parse HEAD)
+          if [ -n "$RELEASE_TAG_OID" ]; then
+            [[ "$TAGGED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+            test "$PRODUCT" = "$TAGGED_PRODUCT"
+            test "$VERSION" = "$TAGGED_VERSION"
+            git merge-base --is-ancestor "$TAGGED_COMMIT" HEAD
+            SOURCE_COMMIT="$TAGGED_COMMIT"
+          fi
+          echo "source_commit=$SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
+          git worktree add --detach "$RUNNER_TEMP/release-control" HEAD
+          git switch --detach "$SOURCE_COMMIT"
+          python3 "$RUNNER_TEMP/release-control/eng/release/check_release_pom.py" "$PRODUCT" "$VERSION"
+          echo "pom_sha256=$(sha256sum modules/mxc/pom.xml | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mxc-stamp
+          path: modules/mxc/pom.xml
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  native:
+    name: Native (${{ matrix.runtime }})
+    needs: stamp
+    env: &source
+      SOURCE_COMMIT: ${{ needs.stamp.outputs.source_commit }}
+      EXPECTED_TAG_OID: ${{ inputs.release_tag_oid }}
+    strategy:
+      fail-fast: false
+      matrix: &platforms
+        include:
+          - { runtime: linux-x86_64, runner: ubuntu-24.04 }
+          - { runtime: macos-aarch64, runner: macos-15 }
+          - { runtime: windows-x86_64, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - *checkout
+      - uses: ./.github/actions/mxc-release
+        with:
+          stage: native
+          runtime: ${{ matrix.runtime }}
+          pom_sha256: ${{ needs.stamp.outputs.pom_sha256 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mxc-native-${{ matrix.runtime }}
+          path: ${{ runner.temp }}/mxc/native/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  assemble:
+    name: Assemble Maven package
+    needs: [stamp, native]
+    env: *source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mxc-native-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/mxc/native
+      - uses: ./.github/actions/mxc-release
+        with:
+          stage: assemble
+          runtime: linux-x86_64
+          pom_sha256: ${{ needs.stamp.outputs.pom_sha256 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mxc-assembly
+          path: ${{ runner.temp }}/mxc/release/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  consume:
+    name: Consume (${{ matrix.runtime }})
+    needs: [stamp, assemble]
+    env: *source
+    strategy:
+      fail-fast: false
+      matrix: *platforms
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - *checkout
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mxc-assembly
+          path: ${{ runner.temp }}/mxc/release
+      - uses: ./.github/actions/mxc-release
+        with:
+          stage: consume
+          runtime: ${{ matrix.runtime }}
+          pom_sha256: ${{ needs.stamp.outputs.pom_sha256 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mxc-receipt-${{ matrix.runtime }}
+          path: ${{ runner.temp }}/mxc/consumers/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  verify:
+    name: Verify release
+    needs: [stamp, consume]
+    env: *source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      candidate_digest: ${{ steps.check.outputs.candidate_digest }}
+    steps:
+      - *checkout
+      - name: Keep the triggering revision's verification and signing controls
+        run: |
+          if [ -n "$EXPECTED_TAG_OID" ]; then
+            python3 eng/release/release_tag.py check-source
+          else
+            test "$SOURCE_COMMIT" = "$(git rev-parse HEAD)"
+          fi
+          git worktree add --detach "$RUNNER_TEMP/release-control" HEAD
+          git switch --detach "$SOURCE_COMMIT"
+      - *download
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mxc-receipt-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/mxc/release/consumers
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
-          check-latest: true
-          cache: ${{ inputs.release_tag_oid == '' && 'maven' || '' }}
-          cache-dependency-path: |
-            .mvn/wrapper/maven-wrapper.properties
-            pom.xml
-            modules/*/pom.xml
-      - name: Select Maven projects and executable checks
-        id: selection
-        env:
-          SMOKE: ${{ inputs.smoke }}
-        shell: bash
+      - name: Bind all host receipts to the stamped Maven artifacts
+        id: check
         run: |
-          selection="$RUNNER_TEMP/package-selection.json"
-          if [[ -n "$PRODUCT" ]]; then
-            python3 "$CONTROLS/products.py" "$PRODUCT" > "$selection"
-            python3 "$CONTROLS/check_release_pom.py" "$PRODUCT" "$VERSION"
-          else
-            jq -cn --arg package "$MODULE" --argjson smoke "$SMOKE" \
-              '{packages: [$package], smoke: ($smoke | with_entries(select(.key == $package)))}' > "$selection"
-          fi
-          jq -er '"projects=" + (.packages | map("modules/" + .) | join(",")), "smoke=" + (.smoke | length | tostring)' \
-            "$selection" >> "$GITHUB_OUTPUT"
-      - name: Test and package the selected Maven projects
+          python3 -m venv "$RUNNER_TEMP/validator"
+          "$RUNNER_TEMP/validator/bin/pip" install -r "$RUNNER_TEMP/release-control/eng/native/requirements.txt"
+          "$RUNNER_TEMP/validator/bin/python" -m unittest discover -s "$RUNNER_TEMP/release-control/eng/release" -p test_verify.py -v
+          "$RUNNER_TEMP/validator/bin/python" "$RUNNER_TEMP/release-control/eng/release/verify.py" \
+            --input "$RUNNER_TEMP/mxc/release" --version "$VERSION" --commit "$SOURCE_COMMIT"
+      - name: Rehearse signing and independent readback with a disposable key
         env:
-          PROJECTS: ${{ steps.selection.outputs.projects }}
+          DIGEST: ${{ steps.check.outputs.candidate_digest }}
         run: |
-          java --version
-          flags=()
-          if [[ -n "$MODULE" ]]; then flags+=(-am); fi
-          ./mvnw -B -ntp -pl "$PROJECTS" "${flags[@]}" verify
-      - name: Set up GraalVM for executable checks
-        if: steps.selection.outputs.smoke != '0'
-        uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
+          python3 "$RUNNER_TEMP/release-control/eng/release/product_release.py" rehearse mxc "$VERSION" \
+            "$RUNNER_TEMP/mxc/release/candidate" --candidate-sha256 "$DIGEST" --check-consumer \
+            --bundle-output "$RUNNER_TEMP/rehearsal.zip"
+      - name: Keep the test-signed bundle for inspection
+        if: inputs.release_tag_oid == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          distribution: graalvm
-          version: '25.0' # Use Oracle's GDS catalog for the latest GraalVM 25 LTS patch.
-          github-token: ${{ github.token }}
-      - name: Run the registered examples on the JVM and as native executables
-        if: steps.selection.outputs.smoke != '0'
-        env:
-          TEMURIN: ${{ steps.jdk.outputs.path }}
-        shell: bash
-        run: |
-          checks="$RUNNER_TEMP/package-selection.json"
-          while IFS= read -r package; do
-            expected=$(jq -er --arg package "$package" '.smoke[$package]' "$checks")
-            jar="modules/$package/target/$package-$VERSION.jar"
-            output=$("$TEMURIN/bin/java" -jar "$jar")
-            test "$output" = "$expected"
-            native-image --no-fallback -jar "$jar" -o "$RUNNER_TEMP/$package"
-            output=$("$RUNNER_TEMP/$package")
-            test "$output" = "$expected"
-          done < <(jq -r '.smoke | keys[]' "$checks")
-      - name: Collect the verified product in Maven repository layout
-        if: inputs.product != ''
-        run: python3 "$CONTROLS/product_release.py" collect "$PRODUCT" "$VERSION" "$RUNNER_TEMP/candidate"
+          name: mxc-rehearsal
+          path: ${{ runner.temp }}/rehearsal.zip
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - name: Retain the verified product
-        if: inputs.product != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: product-${{ inputs.product }}
-          path: ${{ runner.temp }}/candidate/
+          name: product-mxc
+          path: ${{ runner.temp }}/mxc/release/
           if-no-files-found: error
-          retention-days: 14
           overwrite: true
-      - name: Retain the verified development package
-        if: inputs.module != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package-${{ inputs.module }}
-          path: |
-            modules/${{ inputs.module }}/pom.xml
-            modules/${{ inputs.module }}/target/*.jar
-          if-no-files-found: error
           retention-days: 14
-          overwrite: true

@@ -1,8 +1,5 @@
 {
   "mxc": {
-    "packages": ["mxc"],
-    "smoke": {
-      "mxc": "Hello, World!"
-    }
+    "packages": ["mxc"]
   }
 }
