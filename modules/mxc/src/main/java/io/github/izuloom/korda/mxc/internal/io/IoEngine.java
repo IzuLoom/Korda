@@ -41,6 +41,7 @@ public final class IoEngine {
         DISCARD
     }
     private final Object lock = new Object();
+    private final WindowsPipeWait pipeWait = WINDOWS ? new WindowsPipeWait() : null;
     private final long[] descriptors;
     private final StreamEndpoint[] endpoints = new StreamEndpoint[3];
     private final Claim[] claims = {Claim.UNCLAIMED, Claim.UNCLAIMED, Claim.UNCLAIMED};
@@ -211,6 +212,7 @@ public final class IoEngine {
                     claims[index] = Claim.DISCARD;
                     if (index == 0) endpoints[index].requestClose(false);
                     else endpoints[index].discard();
+                    if (pipeWait != null) pipeWait.signal();
                 }
             }
         }
@@ -232,13 +234,18 @@ public final class IoEngine {
             // A child may have reached EOF before the caller claims capture.
             // Its bounded queues still belong to the process and must be retained.
             if (finished.isDone()) serviceCapture(new byte[PipeIo.BUFFER_SIZE]);
+            if (pipeWait != null) pipeWait.signal();
         }
     }
 
     /** Starts the post-terminal drain timer at the first terminal observation. */
     public void terminalObserved() {
         synchronized (lock) {
-            if (!terminal) { terminalNanos = System.nanoTime(); terminal = true; }
+            if (!terminal) {
+                terminalNanos = System.nanoTime();
+                terminal = true;
+                if (pipeWait != null) pipeWait.signal();
+            }
         }
     }
 
@@ -302,7 +309,7 @@ public final class IoEngine {
                 throw new IOException("Native stdio transfer aliases two endpoints to the same descriptor");
             for (int index = 0; index < 3; index++) {
                 if (validDescriptor(descriptors[index]))
-                    endpoints[index] = new StreamEndpoint(index == 0, options.streamBufferBytes(), options.closeTimeout());
+                    endpoints[index] = new StreamEndpoint(index == 0, options.streamBufferBytes(), options.closeTimeout(), pipeWait);
             }
             try (Arena arena = Arena.ofConfined();
                  PipeIo pipe = WINDOWS ? new WindowsPipes(arena, descriptors) : new Posix(arena, descriptors)) {
@@ -392,7 +399,7 @@ public final class IoEngine {
                     }
                 }
             }
-            if (!progress) pipe.idle();
+            if (pipeWait != null) pipeWait.afterScan(progress);
         }
     }
 

@@ -8,7 +8,6 @@ import java.lang.foreign.MemoryLayout;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
-import java.util.concurrent.locks.LockSupport;
 import static java.lang.foreign.MemorySegment.NULL;
 import static java.lang.foreign.ValueLayout.ADDRESS;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
@@ -129,8 +128,6 @@ final class WindowsPipes extends PipeIo {
     @Override String errorDetail() { return "Win32 error " + error(); }
     /** Describes a failed readiness probe with its captured Win32 error. */
     @Override String readinessFailure() { return "PeekNamedPipe failed with " + errorDetail(); }
-    /** Pauses the owner briefly when scanning Windows endpoints made no progress. */
-    @Override void idle() { LockSupport.parkNanos(20_000_000); }
 
     /** Checks whether the pipe peer has disconnected based on the captured Win32 error. */
     private boolean disconnected() {
