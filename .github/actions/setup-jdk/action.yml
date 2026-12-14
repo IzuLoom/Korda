@@ -1,30 +1,37 @@
 name: Set up a JDK with download retries
 description: Install the selected JDK, waiting two minutes between failed setup attempts
 inputs:
-  java-version:
-    description: Java version to install
-    required: true
-  graalvm-version:
-    description: GraalVM version to install when GraalVM is needed
-    default: ''
+  native-image:
+    description: Install the pinned GraalVM distribution instead of Temurin
+    default: 'false'
 runs:
   using: composite
   steps:
+    - id: versions
+      name: Read the JDK versions declared by Gradle
+      shell: pwsh
+      run: |
+        $catalog = Get-Content -LiteralPath gradle/libs.versions.toml -Raw
+        foreach ($key in 'java', 'graalvm') {
+          $match = [regex]::Match($catalog, "(?m)^$key\s*=\s*""([0-9]+(?:[.][0-9]+)*)""\s*$")
+          if (!$match.Success) { throw "Missing $key in gradle/libs.versions.toml" }
+          "$key=$($match.Groups[1].Value)" >> $env:GITHUB_OUTPUT
+        }
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       id: temurin
-      if: inputs.graalvm-version == ''
+      if: inputs.native-image != 'true'
       continue-on-error: true
       with:
         distribution: temurin
-        java-version: ${{ inputs.java-version }}
+        java-version: ${{ steps.versions.outputs.java }}
     - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
       id: graalvm
-      if: inputs.graalvm-version != ''
+      if: inputs.native-image == 'true'
       continue-on-error: true
       with:
         distribution: graalvm-community
-        version: ${{ inputs.graalvm-version }}
-        java-version: ${{ inputs.java-version }}
+        version: ${{ steps.versions.outputs.graalvm }}
+        java-version: ${{ steps.versions.outputs.java }}
         check-for-updates: false
         github-token: ${{ github.token }}
     - name: Wait before retrying JDK setup
@@ -37,15 +44,15 @@ runs:
       continue-on-error: true
       with:
         distribution: temurin
-        java-version: ${{ inputs.java-version }}
+        java-version: ${{ steps.versions.outputs.java }}
     - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
       id: graalvm_retry
       if: steps.graalvm.outcome == 'failure'
       continue-on-error: true
       with:
         distribution: graalvm-community
-        version: ${{ inputs.graalvm-version }}
-        java-version: ${{ inputs.java-version }}
+        version: ${{ steps.versions.outputs.graalvm }}
+        java-version: ${{ steps.versions.outputs.java }}
         check-for-updates: false
         github-token: ${{ github.token }}
     - name: Wait before the final JDK setup attempt
@@ -56,12 +63,12 @@ runs:
       if: steps.temurin_retry.outcome == 'failure'
       with:
         distribution: temurin
-        java-version: ${{ inputs.java-version }}
+        java-version: ${{ steps.versions.outputs.java }}
     - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
       if: steps.graalvm_retry.outcome == 'failure'
       with:
         distribution: graalvm-community
-        version: ${{ inputs.graalvm-version }}
-        java-version: ${{ inputs.java-version }}
+        version: ${{ steps.versions.outputs.graalvm }}
+        java-version: ${{ steps.versions.outputs.java }}
         check-for-updates: false
         github-token: ${{ github.token }}

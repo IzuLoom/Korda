@@ -67,8 +67,6 @@ jobs:
           "$RUNNER_TEMP/actionlint"
       - &java
         uses: ./.github/actions/setup-jdk
-        with:
-          java-version: '21'
       - name: Configure the Gradle project
         run: |
           node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --console=plain help :mxc:tasks --all > "$RUNNER_TEMP/mxc-tasks.txt"

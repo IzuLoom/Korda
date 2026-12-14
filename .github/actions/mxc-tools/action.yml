@@ -10,20 +10,9 @@ inputs:
 runs:
   using: composite
   steps:
-    - id: versions
-      name: Read the JDK versions declared by Gradle
-      shell: pwsh
-      run: |
-        $catalog = Get-Content -LiteralPath gradle/libs.versions.toml -Raw
-        foreach ($key in 'java', 'graalvm') {
-          $match = [regex]::Match($catalog, "(?m)^$key\s*=\s*""([0-9]+(?:[.][0-9]+)*)""\s*$")
-          if (!$match.Success) { throw "Missing $key in gradle/libs.versions.toml" }
-          "$key=$($match.Groups[1].Value)" >> $env:GITHUB_OUTPUT
-        }
     - uses: ./.github/actions/setup-jdk
       with:
-        java-version: ${{ steps.versions.outputs.java }}
-        graalvm-version: ${{ inputs.native-image == 'true' && steps.versions.outputs.graalvm || '' }}
+        native-image: ${{ inputs.native-image }}
     - name: Install signed Ubuntu toolchain packages
       if: runner.os == 'Linux'
       shell: bash

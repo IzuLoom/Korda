@@ -79,6 +79,18 @@ test('workflows share download handling and submit the signed release exactly on
   }
 });
 
+test('CI checks, product builds and retries take their JDK from the Gradle catalog', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const setup = read('../actions/setup-jdk/action.yml');
+  for (const caller of [read('../workflows/ci.yml'), read('../actions/mxc-tools/action.yml')]) {
+    assert.ok(caller.includes('uses: ./.github/actions/setup-jdk'));
+    assert.doesNotMatch(caller, /java-version:|graalvm-version:/);
+  }
+  assert.ok(setup.includes('gradle/libs.versions.toml'));
+  const versions = Array.from(setup.matchAll(/^ +java-version: (.+)$/gm), match => match[1]);
+  assert.deepEqual(versions, Array(6).fill('${{ steps.versions.outputs.java }}'));
+});
+
 test('uses the caller checkout, forwards arguments, and preserves stdout and stderr', () => {
   const checkout = mkdtempSync(join(tmpdir(), 'gradle worktree '));
   const windows = process.platform === 'win32';
