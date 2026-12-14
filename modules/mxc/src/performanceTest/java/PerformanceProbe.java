@@ -8,6 +8,7 @@ import io.github.izuloom.korda.mxc.*;
 import io.github.izuloom.korda.mxc.config.ContainerRequest;
 import io.github.izuloom.korda.mxc.internal.lifetime.ResourceCounters;
 import io.github.izuloom.korda.mxc.internal.ffi.generated.NativeGateway;
+import io.github.izuloom.korda.mxc.tests.NativeLifetimeFixture;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.management.ManagementFactory;
@@ -31,6 +32,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** Timed public-SDK workload. Each recorded interval includes confirmed native release. */
 public final class PerformanceProbe {
+    private static final boolean MACOS = System.getProperty("os.name").equals("Mac OS X");
+    private static final Object MACOS_PTY_ADMISSION = new Object();
     private static final Duration DEADLINE = Duration.ofSeconds(60);
     private static final byte[] BLOCK = Observations.sequence(65536);
 
@@ -199,8 +202,8 @@ public final class PerformanceProbe {
         }
     }
 
-    /** Samples real descriptor, thread, native owner and PTY bridge counts from the current process. */
-    public static Map<String, Long> snapshot() throws Exception {
+    /** Samples Linux process resources and identifies live owner and bridge threads by kernel name. */
+    private static void linuxSnapshot(Map<String, Long> counts) throws Exception {
         long descriptors, threads, owners = 0, bridges = 0;
         try (var children = Files.list(Path.of("/proc/self/fd"))) { descriptors = children.count(); }
         try (var tasks = Files.list(Path.of("/proc/self/task"))) {
@@ -214,22 +217,28 @@ public final class PerformanceProbe {
                 if (name.startsWith("mxc-pty-output-") || name.startsWith("mxc-pty-input-b")) bridges++;
             }
         }
-        long gc = ManagementFactory.getGarbageCollectorMXBeans().stream()
-                .mapToLong(bean -> Math.max(0, bean.getCollectionCount())).sum();
-        var counts = new LinkedHashMap<String, Long>(sdkCounters());
         counts.put("fds", descriptors);
         counts.put("osThreads", threads);
         counts.put("owners", owners);
         counts.put("ptyBridges", bridges);
+        for (String line : Files.readAllLines(Path.of("/proc/self/status"))) {
+            if (line.startsWith("VmRSS:")) counts.put("rssBytes", Long.parseLong(line.split("\\s+")[1]) * 1024);
+        }
+    }
+
+    /** Samples real descriptor, thread, native owner and PTY bridge counts from the current process. */
+    public static Map<String, Long> snapshot() throws Exception {
+        var counts = new LinkedHashMap<String, Long>(sdkCounters());
+        if (MACOS) counts.putAll(NativeLifetimeFixture.macSnapshot());
+        else linuxSnapshot(counts);
+        long gc = ManagementFactory.getGarbageCollectorMXBeans().stream()
+                .mapToLong(bean -> Math.max(0, bean.getCollectionCount())).sum();
         counts.put("heapBytes", Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory());
         counts.put("gcCollections", gc);
         if (ManagementFactory.getThreadMXBean() instanceof com.sun.management.ThreadMXBean bean
                 && bean.isThreadAllocatedMemorySupported() && bean.isThreadAllocatedMemoryEnabled()) {
             long allocated = bean.getTotalThreadAllocatedBytes();
             if (allocated >= 0) counts.put("totalThreadAllocatedBytes", allocated);
-        }
-        for (String line : Files.readAllLines(Path.of("/proc/self/status"))) {
-            if (line.startsWith("VmRSS:")) counts.put("rssBytes", Long.parseLong(line.split("\\s+")[1]) * 1024);
         }
         return counts;
     }
@@ -267,6 +276,16 @@ public final class PerformanceProbe {
 
     /** Carries measured spawn, transfer, wait and cleanup timings for a verified workload. */
     record Timing(long total, long spawn, long streams, long waiting, long cleanup) {}
+
+    /** Avoids stalled concurrent Seatbelt PTY launches while retaining all children for the transfer barrier. */
+    private static MxcProcess spawn(Mxc client, ContainerRequest request, Work work) throws InterruptedException {
+        if (!work.pty()) return client.spawn(request);
+        if (!MACOS) return client.spawnPty(request, PtySize.defaults());
+        synchronized (MACOS_PTY_ADMISSION) {
+            return client.spawnPty(request, PtySize.defaults());
+        }
+    }
+
     /**
      * Runs one matched backend workload and checks IO completion and output correctness before recording
      * its timings.
@@ -275,7 +294,7 @@ public final class PerformanceProbe {
                               int wireOutBytes, String expectedOut, String expectedErr, boolean verifyFairness, String kind) throws Exception {
         long start = System.nanoTime();
         long spawned, streamEnded, waited, cleaned, transferStart;
-        try (MxcProcess process = work.pty() ? client.spawnPty(request, PtySize.defaults()) : client.spawn(request)) {
+        try (MxcProcess process = spawn(client, request, work)) {
             spawned = System.nanoTime();
             var io = Executors.newVirtualThreadPerTaskExecutor();
             Throwable failure = null;
@@ -294,9 +313,15 @@ public final class PerformanceProbe {
                     require(progress.await(echo).equals(expectedOut), "Wrong interactive checksum");
                 } else {
                     var out = io.submit(() -> drain(process.stdout().orElseThrow(), wireOutBytes, work.delayMillis(), fairness, readerReady, progress));
-                    var writer = io.submit(() -> { feed(process.stdin().orElseThrow(), work.input(), progress); return true; });
-                    progress.await(writer);
+                    // Closing a Darwin PTY before the child selects raw mode echoes VEOF as ^D and
+                    // two backspaces. These output-only cases keep stdin open through the last read.
+                    boolean deferEof = MACOS && work.pty();
+                    if (!deferEof) {
+                        var writer = io.submit(() -> { feed(process.stdin().orElseThrow(), work.input(), progress); return true; });
+                        progress.await(writer);
+                    }
                     require(progress.await(out).equals(expectedOut), "Wrong stdout checksum");
+                    if (deferEof) process.stdin().orElseThrow().close();
                 }
                 if (err != null) require(progress.await(err).equals(expectedErr), "Wrong stderr checksum");
                 streamEnded = System.nanoTime();

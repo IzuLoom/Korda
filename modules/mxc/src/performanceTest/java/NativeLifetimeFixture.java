@@ -8,11 +8,12 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Objects;
 
 /** Actual C downcall retains a borrowed pointer until the test releases its native condition. */
 @SuppressWarnings("restricted")
-final class NativeLifetimeFixture implements AutoCloseable {
+public final class NativeLifetimeFixture implements AutoCloseable {
     private static final Linker LINKER = Linker.nativeLinker();
     private static final SymbolLookup LOOKUP = SymbolLookup.libraryLookup(
             Path.of(Objects.requireNonNull(System.getenv("MXC_TEST_LIFETIME_FIXTURE"))), Arena.global());
@@ -22,8 +23,26 @@ final class NativeLifetimeFixture implements AutoCloseable {
     private static final MethodHandle RELEASE = bind("release", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
     private static final MethodHandle OBSERVED = bind("observed", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
     private static final MethodHandle DESTROY = bind("destroy", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+    private static final MethodHandle MAC_SNAPSHOT = System.getProperty("os.name").equals("Mac OS X")
+            ? bind("snapshot", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS)) : null;
     private final MemorySegment fixture;
     private volatile boolean callReturned;
+
+    /** Reads this process's Darwin counters through the same int(void*) ABI as the fixture queries. */
+    public static Map<String, Long> macSnapshot() {
+        try (var arena = Arena.ofConfined()) {
+            var counts = arena.allocate(ValueLayout.JAVA_LONG, 5);
+            int status = (int) MAC_SNAPSHOT.invokeExact(counts);
+            if (status != 0) throw new AssertionError("Darwin process snapshot failed: " + status);
+            return Map.of("fds", counts.getAtIndex(ValueLayout.JAVA_LONG, 0),
+                    "osThreads", counts.getAtIndex(ValueLayout.JAVA_LONG, 1),
+                    "owners", counts.getAtIndex(ValueLayout.JAVA_LONG, 2),
+                    "ptyBridges", counts.getAtIndex(ValueLayout.JAVA_LONG, 3),
+                    "rssBytes", counts.getAtIndex(ValueLayout.JAVA_LONG, 4));
+        } catch (Throwable failure) {
+            throw new AssertionError("Could not measure macOS process resources", failure);
+        }
+    }
 
     /** Allocates the controlled native lifetime fixture and rejects a failed allocation. */
     NativeLifetimeFixture() {

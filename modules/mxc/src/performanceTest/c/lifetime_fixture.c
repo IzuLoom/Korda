@@ -1,6 +1,15 @@
 #include <pthread.h>
 #include <stdlib.h>
 
+#ifdef __APPLE__
+#include "macos_metrics.h"
+
+/** Exposes the five process measurements to the JVM and Native Image through the test-only library. */
+int mxc_test_lifetime_snapshot(uint64_t *counts) {
+    return macos_snapshot(counts);
+}
+#endif
+
 /* Controlled blocking downcall; this is not an MXC backend implementation. */
 struct lifetime_fixture {
     pthread_mutex_t lock;

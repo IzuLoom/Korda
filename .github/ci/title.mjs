@@ -13,6 +13,9 @@ const linuxBackendTasks = new Set([
 ]);
 const jdkOnlyTasks = new Set(['checkNative', 'checkAbi']);
 
+/** Independent performance jobs use the same Gradle task on each selected host. */
+const runsPerformance = plan => plan.performanceLinux || plan.performanceMacOS || plan.performanceWindows;
+
 export function select(title) {
   const match = /^((?:\[[a-z][a-z0-9-]*\])+)[ ]+([^\s\[].*)$/u.exec(title);
   if (!match || /[\r\n]/u.test(title)) {
@@ -20,7 +23,8 @@ export function select(title) {
   }
   const keys = match[1].slice(1, -1).split('][');
   const result = {
-    ci: false, doc: false, build: false, rehearsal: false, performanceLinux: false, performanceWindows: false,
+    ci: false, doc: false, build: false, rehearsal: false,
+    performanceLinux: false, performanceMacOS: false, performanceWindows: false,
   };
   const entries = keys.flatMap(key => {
     if (!Object.hasOwn(scopes, key)) throw new Error('Unknown PR scope [' + key + ']. See .github/ci/scopes.json.');
@@ -47,7 +51,7 @@ export function select(title) {
   });
   result.linux = matrix.find(host => host.runner === 'ubuntu-26.04') ?? { tasks: '' };
   result.other = matrix.filter(host => host.runner !== 'ubuntu-26.04');
-  result.mxc = matrix.length !== 0 || result.performanceLinux || result.performanceWindows;
+  result.mxc = matrix.length !== 0 || runsPerformance(result);
   return result;
 }
 
@@ -57,7 +61,7 @@ if (process.argv[2] === '--check-tasks') {
   for (const scope of Object.keys(scopes)) {
     const selected = select('[' + scope + '] Validate the catalog');
     const tasks = [selected.linux, ...selected.other].flatMap(host => host.tasks.split(' ').filter(Boolean));
-    if (selected.performanceLinux || selected.performanceWindows) tasks.push(':mxc:performanceTest');
+    if (runsPerformance(selected)) tasks.push(':mxc:performanceTest');
     if (selected.performanceLinux) tasks.push(':mxc:stageMaven');
     for (const task of tasks) {
       if (!listed.has(task.split(':').at(-1))) {

@@ -25,11 +25,12 @@
   },
   "mxc-doc":          { "linux": ["javadoc", "checkExamples"] },
   "mxc-perf-linux":   { "performanceLinux": true },
+  "mxc-perf-macos":   { "performanceMacOS": true },
   "mxc-perf-windows": { "performanceWindows": true },
-  "mxc-perf":         ["mxc-perf-linux", "mxc-perf-windows"],
+  "mxc-perf":         ["mxc-perf-linux", "mxc-perf-macos", "mxc-perf-windows"],
 
   "mxc-ci":      ["ci"],
   "mxc-release": ["release"],
-  "mxc-all":     { "ci": true, "build": true, "rehearsal": true, "performanceLinux": true, "performanceWindows": true, "allHosts": ["checkHost"] },
+  "mxc-all":     { "ci": true, "build": true, "rehearsal": true, "performanceLinux": true, "performanceMacOS": true, "performanceWindows": true, "allHosts": ["checkHost"] },
   "all":         ["mxc-all", "doc"]
 }
