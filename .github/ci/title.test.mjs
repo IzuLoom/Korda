@@ -10,7 +10,7 @@ const hosts = selection => [selection.linux, ...selection.other].filter(host => 
 
 test('the title selects work and the summary remains inert', () => {
   const control = {
-    ci: true, doc: false, build: false, rehearsal: false, performance: false,
+    ci: true, doc: false, build: false, rehearsal: false, performanceLinux: false, performanceWindows: false,
     linux: { tasks: '' }, other: [], mxc: false,
   };
   assert.deepEqual(run('ci'), control);
@@ -32,7 +32,7 @@ test('reject malformed and unknown scopes before starting any selected work', ()
 });
 
 test('each scope selects work and the catalog stores only module Gradle task names', () => {
-  const flags = ['ci', 'doc', 'build', 'rehearsal', 'performance'];
+  const flags = ['ci', 'doc', 'build', 'rehearsal', 'performanceLinux', 'performanceWindows'];
   const groups = ['allHosts', 'linux', 'macWindows'];
   for (const [name, scope] of Object.entries(scopes)) {
     assert.match(name, /^[a-z][a-z0-9-]*$/);
@@ -69,19 +69,37 @@ test('the selected suites run once and in catalog order regardless of title orde
   assert.deepEqual(run('mxc-all'), select('[mxc-native][mxc-all][mxc-perf] Full SDK'));
 });
 
-test('full qualification includes all three hosts and Linux performance is selectable on its own', () => {
+test('full qualification includes all three product hosts and both performance jobs', () => {
   const full = run('mxc-all');
   assert.ok(full.ci && full.build && full.rehearsal && full.mxc);
   assert.deepEqual(hosts(full).map(host => [host.runner, host.tasks]), [
     ['ubuntu-26.04', ':mxc:checkHost'], ['macos-15', ':mxc:checkHost'], ['windows-2025', ':mxc:checkHost'],
   ]);
-  assert.ok(full.performance);
-  assert.deepEqual(hosts(run('mxc-perf')), []);
-  assert.ok(run('mxc-perf').performance);
+  assert.ok(full.performanceLinux && full.performanceWindows);
   assert.ok(hosts(run('mxc-native')).every(host => !host.nativeImage));
   assert.deepEqual(hosts(run('mxc-aot')).map(host => host.tasks), [
     ':mxc:checkAot', ':mxc:checkPackage', ':mxc:checkPackage',
   ]);
+});
+
+test('performance scopes select only the requested operating systems', () => {
+  const onlyPerformance = {
+    ci: false, doc: false, build: false, rehearsal: false,
+    linux: { tasks: '' }, other: [], mxc: true,
+  };
+  assert.deepEqual(run('mxc-perf-linux'), {
+    ...onlyPerformance, performanceLinux: true, performanceWindows: false,
+  });
+  assert.deepEqual(run('mxc-perf-windows'), {
+    ...onlyPerformance, performanceLinux: false, performanceWindows: true,
+  });
+  assert.deepEqual(run('mxc-perf'), {
+    ...onlyPerformance, performanceLinux: true, performanceWindows: true,
+  });
+  assert.deepEqual(select('[ci][mxc-perf-windows] Check Windows performance'), {
+    ...run('mxc-perf-windows'), ci: true,
+  });
+  assert.deepEqual(run('mxc-perf'), select('[mxc-perf-windows][mxc-perf-linux] Measure both hosts'));
 });
 
 test('review and merge runs share scope selection and use their event commits', () => {
@@ -98,12 +116,26 @@ test('review and merge runs share scope selection and use their event commits', 
 });
 
 test('performance can reuse the Linux candidate without depending on other hosts', () => {
-  const performance = product.split('\n  performance:\n')[1];
+  const performance = product.split('\n  performance-linux:\n')[1].split('\n  performance-windows:\n')[0];
+  assert.match(performance, /fromJSON\(inputs.selected\).performanceLinux/);
   assert.match(performance, /needs: linux/);
   assert.match(performance, /needs.linux.result == 'success' \|\| needs.linux.result == 'skipped'/);
   assert.match(performance, /name: mxc-performance-candidate/);
   assert.match(performance, /:mxc:performanceTest /);
   assert.match(performance, /-PcandidateRepo=/);
+});
+
+test('Windows performance runs independently with Native Image and retains its report', () => {
+  const performance = product.split('\n  performance-windows:\n')[1];
+  assert.match(performance, /if: fromJSON\(inputs.selected\).performanceWindows/);
+  assert.match(performance, /runs-on: windows-2025/);
+  assert.match(performance, /- \*checkout/);
+  assert.match(performance, /native-image: 'true'/);
+  assert.match(performance, /gradle\.mjs --no-daemon :mxc:windowsPerformanceTest/);
+  assert.match(performance, /backend-unavailable/);
+  assert.match(performance, /GITHUB_STEP_SUMMARY/);
+  assert.match(performance, /path: modules\/mxc\/build\/reports\/performance\/windows-x86_64\//);
+  assert.doesNotMatch(performance, /needs:|performanceLinux|download-artifact/);
 });
 
 test('the required check uses current job results and ignores metadata-only events', () => {

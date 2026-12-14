@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { isTransientDownloadFailure, runGradle } from './gradle.mjs';
+
+const mavenFailure = [
+  'FAILURE: Build failed with an exception.',
+  '',
+  '* What went wrong:',
+  "> A problem occurred configuring project ':build-logic'.",
+  '   > Could not resolve org.jetbrains.kotlin:kotlin-gradle-plugin-api:2.4.10.',
+  "     > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin-api/2.4.10/kotlin-gradle-plugin-api-2.4.10.pom'.",
+  '        > Received status code 429 from server: Too Many Requests',
+  '',
+  '* Try:',
+  '> Run with --stacktrace option to get the stack trace.',
+].join('\n');
+
+test('detects the original Maven 429 and temporary dependency and wrapper download failures', () => {
+  assert.ok(isTransientDownloadFailure(mavenFailure));
+  assert.ok(isTransientDownloadFailure(mavenFailure.replace('429 from server: Too Many Requests', '503 from server: Service Unavailable')));
+  assert.ok(isTransientDownloadFailure(mavenFailure.replace('Received status code 429 from server: Too Many Requests', 'Read timed out')));
+  assert.ok(isTransientDownloadFailure([
+    'Downloading https://services.gradle.org/distributions/gradle-bin.zip',
+    'Exception in thread "main" java.io.IOException: Downloading from https://services.gradle.org/distributions/gradle-bin.zip failed: timeout (60000ms)',
+    '    at org.gradle.wrapper.Install.fetchDistribution(SourceFile:3)',
+  ].join('\n')));
+});
+
+test('ignores permanent downloads, ordinary failures, and downloads already retried by a build task', () => {
+  assert.equal(isTransientDownloadFailure(mavenFailure.replace('429 from server: Too Many Requests', '404 from server: Not Found')), false);
+  assert.equal(isTransientDownloadFailure('Read timed out'), false);
+  assert.equal(isTransientDownloadFailure('* What went wrong:\n> Execution failed for task :test.\n  > Some tests failed.'), false);
+  assert.equal(isTransientDownloadFailure(mavenFailure.replace('Could not resolve org.jetbrains.kotlin', 'Download retries exhausted for org.jetbrains.kotlin')), false);
+});
+
+test('waits for two minutes before each retry and succeeds without an extra attempt', async () => {
+  const args = ['--no-daemon', ':mxc:verifyConsumer', '-PcandidateRepo=files with spaces'];
+  const events = [];
+  let attempts = 0;
+  const code = await runGradle(args, actualArgs => {
+    assert.deepEqual(actualArgs, args);
+    attempts++;
+    events.push('run');
+    return { code: attempts === 3 ? 0 : 1, output: attempts === 3 ? '' : mavenFailure };
+  }, ms => events.push(ms));
+  assert.equal(code, 0);
+  assert.deepEqual(events, ['run', 120_000, 'run', 120_000, 'run']);
+});
+
+test('keeps the final nonzero status and never retries publication or test failures', async () => {
+  let attempts = 0;
+  const failedDownload = () => ({ code: ++attempts, output: mavenFailure });
+  assert.equal(await runGradle(['help'], failedDownload, () => {}), 3);
+  assert.equal(attempts, 3);
+  assert.equal(await runGradle([':mxc:publishRelease'], failedDownload, assert.fail), 4);
+  const tagFailure = mavenFailure.replace(/A problem occurred configuring project ':build-logic'/,
+    "Execution failed for task ':mxc:prepareReleaseTag'");
+  assert.equal(await runGradle([':mxc:prepareReleaseTag'], () => ({ code: 1, output: tagFailure }), assert.fail), 1);
+  assert.equal(await runGradle(['test'], () => ({ code: 7, output: 'There were failing tests.' }), assert.fail), 7);
+});
+
+test('workflows share download handling and submit the signed release exactly once', () => {
+  const workflow = name => readFileSync(new URL('../workflows/' + name + '.yml', import.meta.url), 'utf8');
+  const builds = ['ci', 'build', 'mxc', 'release'].map(workflow);
+  for (const source of builds) {
+    assert.match(source, /node .*gradle\.mjs.* --no-daemon/);
+    assert.doesNotMatch(source, /uses: actions\/(?:download-artifact|setup-java)@/);
+  }
+  const commands = builds.join('\n').split('\n').filter(line => /gradlew|:publishRelease\b/.test(line));
+  assert.equal(commands.length, 1);
+  assert.match(commands[0], /\.\/gradlew --no-daemon :mxc:publishRelease\b/);
+  for (const name of ['ci', 'release', 'release-tag', 'security']) {
+    assert.match(workflow(name), /curl .*--retry 2 --retry-delay 120/);
+  }
+});
+
+test('uses the caller checkout, forwards arguments, and preserves stdout and stderr', () => {
+  const checkout = mkdtempSync(join(tmpdir(), 'gradle worktree '));
+  const windows = process.platform === 'win32';
+  const argument = '-PcandidateRepo=windows path & echo SHOULD_NOT_RUN!';
+  const batch = '@echo off\r\necho "%~1"\r\n>&2 echo wrapper-error\r\nexit /b 17\r\n';
+  const shell = '#!/bin/sh\nprintf \'\"%s\"\\n\' "$1"\nprintf \'wrapper-error\\n\' >&2\nexit 17\n';
+  try {
+    writeFileSync(join(checkout, windows ? 'gradlew.bat' : 'gradlew'), windows ? batch : shell, { mode: 0o755 });
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./gradle.mjs', import.meta.url)), argument], {
+      cwd: checkout,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 17, result.stderr);
+    assert.equal(result.stdout.trim(), '"' + argument + '"');
+    assert.equal(result.stderr.trim(), 'wrapper-error');
+  } finally {
+    rmSync(checkout, { recursive: true });
+  }
+});

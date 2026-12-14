@@ -12,7 +12,7 @@ jobs:
       github.repository == 'IzuLoom/Korda' && github.event.created &&
       !github.event.forced && !github.event.deleted && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -22,8 +22,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")
-          tag_oid=$(jq -er 'select(.object.type == "tag") | .object.sha' <<< "$object")
+          ref=$(jq -rn --arg ref "$GITHUB_REF_NAME" '$ref | split("/") | map(@uri) | join("/")')
+          curl -fsS --retry 2 --retry-delay 120 --retry-connrefused --max-time 60 \
+            -o "$RUNNER_TEMP/tag.json" -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/ref/tags/$ref"
+          tag_oid=$(jq -er 'select(.object.type == "tag") | .object.sha' "$RUNNER_TEMP/tag.json")
           jq --arg sha "$GITHUB_SHA" --arg tag_oid "$tag_oid" \
             '{event_type:"product-tag-pushed", client_payload:{push:({ref, before, after, created, deleted, forced} + {$sha, $tag_oid})}}' \
             "$GITHUB_EVENT_PATH" | gh api "repos/$GITHUB_REPOSITORY/dispatches" --method POST --input -

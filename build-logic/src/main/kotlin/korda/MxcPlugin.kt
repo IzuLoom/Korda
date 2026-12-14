@@ -20,6 +20,7 @@ class MxcPlugin : Plugin<Project> {
             configureLinuxTests()
             configureSchemaTests()
             configurePerformanceTests()
+            configureWindowsPerformance()
             configureRelease()
             val linux = System.getProperty("os.name") == "Linux"
             tasks.register("integrationTest") {
@@ -37,9 +38,10 @@ class MxcPlugin : Plugin<Project> {
             }
             tasks.register("checkAll") {
                 group = "verification"
-                description = "Run every qualification suite for this host, including performance on Linux."
+                description = "Run every qualification suite for this host, including available performance tests."
                 dependsOn("checkHost")
                 if (linux) dependsOn("performanceTest")
+                if (consumerWindows) dependsOn("windowsPerformanceTest")
             }
             tasks.register("printRehearsalVersion") {
                 val versionForRehearsal = providers.gradleProperty("rehearsalVersion")

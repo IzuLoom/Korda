@@ -149,12 +149,15 @@ private fun consumerImageOptions(named: Boolean, classpath: String, module: Stri
     else listOf("--enable-native-access=ALL-UNNAMED", "-cp", classpath, main)
 
 /** Builds the consumer executable and checks that SDK extraction waits until runtime. */
-private fun buildConsumerImage(candidate: ConsumerCandidate, arguments: List<String>, output: File): File {
+internal fun buildConsumerImage(
+    candidate: ConsumerCandidate, arguments: List<String>, output: File,
+    environment: Map<String, String> = emptyMap(),
+): File {
     val native = consumerTool(candidate.javaHome, "native-image")
     check(File(native).isFile) { "GraalVM Java 25 Native Image is required for this task: $native" }
     withConsumerPrivateCache { cache ->
         consumerProcess(candidate.work, listOf(native, "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g",
-            "-o", output.path) + arguments, mapOf("XDG_CACHE_HOME" to cache.path), timeout = 600)
+            "-o", output.path) + arguments, environment + ("XDG_CACHE_HOME" to cache.path), timeout = 600)
         check(!cache.resolve("izuloom").exists()) { "SDK native extraction ran during image construction" }
     }
     val executable = File(output.path + if (consumerWindows) ".exe" else "")

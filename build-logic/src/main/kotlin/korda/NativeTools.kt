@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import org.gradle.api.Project
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -17,6 +18,7 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.Locale
+import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
 import kotlin.io.path.*
 
@@ -448,26 +450,35 @@ internal fun nativeDownload(url: String, expected: String, destination: Path, of
     if (destination.isRegularFile() && nativeDigest(destination) == expected) return destination
     require(!offline) { "Offline build is missing the pinned file $destination" }
     destination.parent.createDirectories()
-    var failure: Exception? = null
-    repeat(3) { attempt ->
+    return retryDownload(destination.fileName.toString()) {
         val temporary = Files.createTempFile(destination.parent, "download-", ".partial")
-        try {
-            val connection = URI.create(url).toURL().openConnection().apply {
-                connectTimeout = 60000
-                readTimeout = 120000
-            }
-            connection.getInputStream().use { input -> temporary.outputStream().use { input.copyTo(it) } }
+        withNativeCleanup({ temporary.deleteIfExists() }) {
+            downloadPinnedFile(url, temporary)
             check(nativeDigest(temporary) == expected) { "Incorrect SHA-256 for $url" }
             Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING)
-            return destination
-        } catch (error: java.io.IOException) {
-            failure = error
-            if (attempt < 2) Thread.sleep((attempt + 1) * 1000L)
-        } finally {
-            temporary.deleteIfExists()
         }
     }
-    throw IllegalStateException("Could not download pinned file $url", failure)
+}
+
+/** Reads an HTTPS response into a private scratch file and reports temporary network failures. */
+private fun downloadPinnedFile(url: String, temporary: Path) {
+    val connection = (URI.create(url).toURL().openConnection() as HttpsURLConnection).apply {
+        connectTimeout = 60000
+        readTimeout = 120000
+    }
+    try {
+        val status = connection.responseCode
+        if (isTransientDownloadStatus(status)) throw TransientDownloadException("HTTP $status downloading $url")
+        check(status in 200..299) { "HTTP $status downloading $url" }
+        connection.inputStream.use { input -> temporary.outputStream().use { input.copyTo(it) } }
+    } catch (failure: IOException) {
+        if (isTransientDownloadIoFailure(failure)) {
+            throw TransientDownloadException("Connection failed downloading $url", failure)
+        }
+        throw failure
+    } finally {
+        connection.disconnect()
+    }
 }
 
 /** Installs the Rust components named by the pinned release manifest for the matching host. */

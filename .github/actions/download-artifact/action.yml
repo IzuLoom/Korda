@@ -1,0 +1,50 @@
+name: Download verified build inputs
+description: Retry a failed artifact download twice without rebuilding the producing job
+inputs:
+  name:
+    description: Exact artifact name
+    default: ''
+  pattern:
+    description: Artifact pattern when downloading multiple inputs
+    default: ''
+  path:
+    description: Destination directory for this job
+    required: true
+  merge-multiple:
+    description: Extract matching artifacts into the same directory
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      id: first
+      continue-on-error: true
+      with:
+        name: ${{ inputs.name }}
+        pattern: ${{ inputs.pattern }}
+        path: ${{ inputs.path }}
+        merge-multiple: ${{ inputs.merge-multiple }}
+    - name: Wait before retrying the artifact download
+      if: steps.first.outcome == 'failure'
+      shell: pwsh
+      run: Start-Sleep -Seconds 120
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      if: steps.first.outcome == 'failure'
+      id: second
+      continue-on-error: true
+      with:
+        name: ${{ inputs.name }}
+        pattern: ${{ inputs.pattern }}
+        path: ${{ inputs.path }}
+        merge-multiple: ${{ inputs.merge-multiple }}
+    - name: Wait before retrying the artifact download
+      if: steps.second.outcome == 'failure'
+      shell: pwsh
+      run: Start-Sleep -Seconds 120
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      if: steps.second.outcome == 'failure'
+      with:
+        name: ${{ inputs.name }}
+        pattern: ${{ inputs.pattern }}
+        path: ${{ inputs.path }}
+        merge-multiple: ${{ inputs.merge-multiple }}

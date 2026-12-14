@@ -70,18 +70,11 @@ private fun NativeSettings.fetchCargo(toolchain: NativeToolchain) {
     val command = listOf(toolchain.cargo.toString(), "fetch", "--locked", "--manifest-path",
         source.resolve("src/Cargo.toml").toString()) + if (runtime == NativeRuntime.MACOS) emptyList()
         else listOf("--target", runtime.triple)
-    var failure: IllegalStateException? = null
-    repeat(3) { index ->
-        try {
-            nativeRun(command, source, toolchain.env, streamErrors = true)
-            check(checkSource() == before) { "Cargo fetch mutated the pinned source" }
-            return
-        } catch (error: IllegalStateException) {
-            failure = error
-            if (index < 2) Thread.sleep((index + 1) * 1000L)
-        }
+    val environment = toolchain.env.toMutableMap().apply { putNativeEnv("CARGO_NET_RETRY", "0") }
+    retryDownload("the locked Cargo dependencies") {
+        nativeRun(command, source, environment, check = false).requireDownloadSuccess("Cargo fetch")
     }
-    throw IllegalStateException("Could not prefetch the pinned Cargo dependencies", failure)
+    check(checkSource() == before) { "Cargo fetch mutated the pinned source" }
 }
 
 /** Extracts target OpenSSL build evidence from Cargo's build script results. */

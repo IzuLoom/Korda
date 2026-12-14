@@ -61,18 +61,17 @@ jobs:
       - name: Validate workflows with pinned actionlint
         run: |
           archive="$RUNNER_TEMP/actionlint.tar.gz"
-          curl -fsSL --retry 3 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$archive"
+          curl -fsSL --retry 2 --retry-delay 120 --retry-connrefused --max-time 90 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$archive"
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint"
       - &java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        uses: ./.github/actions/setup-jdk
         with:
-          distribution: temurin
           java-version: '21'
       - name: Configure the Gradle project
         run: |
-          ./gradlew --no-daemon --console=plain help :mxc:tasks --all > "$RUNNER_TEMP/mxc-tasks.txt"
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --console=plain help :mxc:tasks --all > "$RUNNER_TEMP/mxc-tasks.txt"
           node .github/ci/title.mjs --check-tasks "$RUNNER_TEMP/mxc-tasks.txt"
 
   build:
@@ -84,7 +83,7 @@ jobs:
     steps:
       - *checkout
       - *java
-      - run: ./gradlew --no-daemon -p build-logic test
+      - run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -p build-logic test
 
   doc:
     name: Check documentation

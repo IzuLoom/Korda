@@ -9,3 +9,5 @@ Independent libraries for Java and Kotlin applications on the JVM and GraalVM Na
 Open the repository root in IntelliJ IDEA with the Gradle wrapper and a JDK 21 or newer. Run `build` for the current host. Gradle manages the Java 25 toolchain, Rust and binding generators. The generated Javadoc describes the public API.
 
 Native builds require Git, tar and the host C toolchain. Use Visual Studio C++ x64 Build Tools with the Windows SDK, Xcode Command Line Tools on macOS, or a Linux compiler with binutils, pkg-config, OpenSSL and zlib development headers.
+
+Run `./gradlew.bat :mxc:windowsPerformanceTest` on Windows x64 with GraalVM Native Image and ProcessContainer. PR scopes `[mxc-perf-windows]` and `[mxc-perf-linux]` select one host each. `[mxc-perf]` runs both jobs in parallel. A Windows runner without ProcessContainer verifies the native, JVM and Native Image errors and reports `backend-unavailable` with no timings.

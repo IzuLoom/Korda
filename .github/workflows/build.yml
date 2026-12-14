@@ -47,7 +47,7 @@ jobs:
       - name: Verify the tag from the main workflow
         if: inputs.release_tag_oid != ''
         id: tag
-        run: ./gradlew --no-daemon -q :mxc:validateReleaseTag
+        run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -q :mxc:validateReleaseTag
       - name: Freeze the selected version and revision
         id: plan
         env:
@@ -64,7 +64,8 @@ jobs:
           else
             version="$REQUESTED_VERSION"
             if [[ -z "$version" ]]; then
-              version=$(./gradlew --no-daemon -q :mxc:printRehearsalVersion)
+              output=$(node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -q :mxc:printRehearsalVersion)
+              version=${output##*$'\n'}
             fi
             source=$(git rev-parse HEAD)
           fi
@@ -99,8 +100,7 @@ jobs:
           if ($env:RELEASE_SOURCE_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing verified source commit' }
           $source = $env:GITHUB_WORKSPACE
           if ($env:RELEASE_TAG_OID) {
-            $wrapper = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
-            & $wrapper --no-daemon -q :mxc:validateReleaseTag
+            node "$env:GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -q :mxc:validateReleaseTag
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $source = Join-Path $env:RUNNER_TEMP 'korda-release-source'
             git worktree add --detach $source $env:RELEASE_SOURCE_SHA
@@ -113,8 +113,7 @@ jobs:
         shell: pwsh
         run: |
           Set-Location -LiteralPath $env:KORDA_RELEASE_SOURCE_DIR
-          $wrapper = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
-          & $wrapper --no-daemon :mxc:checkNative "-PreleaseVersion=$env:VERSION"
+          node "$env:GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon :mxc:checkNative "-PreleaseVersion=$env:VERSION"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -136,7 +135,7 @@ jobs:
       - *checkout
       - *tools
       - *select
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: ./.github/actions/download-artifact
         with:
           pattern: mxc-native-*
           merge-multiple: true
@@ -144,7 +143,7 @@ jobs:
       - name: Freeze the Maven candidate and provenance
         run: |
           cd "$KORDA_RELEASE_SOURCE_DIR"
-          ./gradlew --no-daemon :mxc:prepareReleaseCandidate "-PreleaseVersion=$VERSION" "-PnativeRoot=$RUNNER_TEMP/mxc-native"
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon :mxc:prepareReleaseCandidate "-PreleaseVersion=$VERSION" "-PnativeRoot=$RUNNER_TEMP/mxc-native"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mxc-assembly
@@ -169,7 +168,7 @@ jobs:
           native-image: 'true'
       - *select
       - &download
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: ./.github/actions/download-artifact
         with:
           name: mxc-assembly
           path: ${{ runner.temp }}/mxc-release
@@ -177,8 +176,7 @@ jobs:
         shell: pwsh
         run: |
           Set-Location -LiteralPath $env:KORDA_RELEASE_SOURCE_DIR
-          $wrapper = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
-          & $wrapper --no-daemon :mxc:verifyConsumer "-PreleaseVersion=$env:VERSION" "-PcandidateRepo=$env:RUNNER_TEMP/mxc-release/candidate"
+          node "$env:GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon :mxc:verifyConsumer "-PreleaseVersion=$env:VERSION" "-PcandidateRepo=$env:RUNNER_TEMP/mxc-release/candidate"
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -201,7 +199,7 @@ jobs:
       - *tools
       - *select
       - *download
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: ./.github/actions/download-artifact
         with:
           pattern: mxc-receipt-*
           merge-multiple: true
@@ -209,12 +207,12 @@ jobs:
       - name: Bind the three consumer receipts and sign with a disposable key
         id: rehearsal
         run: |
-          ./gradlew --no-daemon :mxc:rehearseRelease "-PreleaseVersion=$VERSION" \
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon :mxc:rehearseRelease "-PreleaseVersion=$VERSION" \
             "-PreleaseRoot=$RUNNER_TEMP/mxc-release" "-PconsumerReceipts=$RUNNER_TEMP/mxc-release/consumers"
       - name: Run an independent JVM consumer on signed bundle readback
         run: |
           cd "$KORDA_RELEASE_SOURCE_DIR"
-          ./gradlew --no-daemon :mxc:checkConsumers "-PreleaseVersion=$VERSION" \
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon :mxc:checkConsumers "-PreleaseVersion=$VERSION" \
             "-PcandidateRepo=$GITHUB_WORKSPACE/modules/mxc/build/rehearsal-readback"
       - name: Keep the disposable signed bundle
         if: inputs.release_tag_oid == ''

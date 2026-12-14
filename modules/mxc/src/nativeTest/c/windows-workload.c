@@ -16,8 +16,8 @@ static BOOL write_all(HANDLE stream, const void *buffer, DWORD size) {
     return TRUE;
 }
 
-/** Copies data until EOF, including bytes that text streams would translate. */
-static int copy(HANDLE input, HANDLE output) {
+/** Copies arbitrary bytes until EOF, optionally mirroring them to a second pipe. */
+static int copy(HANDLE input, HANDLE output, HANDLE mirror) {
     char buffer[4096];
     for (;;) {
         DWORD read;
@@ -27,7 +27,7 @@ static int copy(HANDLE input, HANDLE output) {
         if (read == 0) {
             return 0;
         }
-        if (!write_all(output, buffer, read)) {
+        if (!write_all(output, buffer, read) || (mirror && !write_all(mirror, buffer, read))) {
             return 9;
         }
     }
@@ -45,7 +45,10 @@ int wmain(int argc, wchar_t **argv) {
         return write_all(output, "out\r\n", 5) && write_all(error, "err\r\n", 5) ? 7 : 10;
     }
     if (wcscmp(argv[1], L"binary") == 0) {
-        return copy(input, output);
+        return copy(input, output, NULL);
+    }
+    if (wcscmp(argv[1], L"dual") == 0) {
+        return copy(input, output, error);
     }
     if (wcscmp(argv[1], L"sleep") == 0) {
         Sleep(10000);
@@ -58,7 +61,7 @@ int wmain(int argc, wchar_t **argv) {
             write_all(error, "open failed\r\n", 13);
             return code == ERROR_ACCESS_DENIED ? 5 : 11;
         }
-        int status = copy(file, output);
+        int status = copy(file, output, NULL);
         CloseHandle(file);
         return status;
     }
