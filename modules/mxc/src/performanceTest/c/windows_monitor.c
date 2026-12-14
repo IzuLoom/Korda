@@ -9,6 +9,20 @@
 
 enum { COMMAND_CAPACITY = 32767, SAMPLE_INTERVAL_MILLIS = 10, TIMEOUT_EXIT = 124 };
 
+static const unsigned retention_waves[] = {0, 200, 400, 600, 800, 1000};
+
+struct process_sample {
+    DWORD handles;
+    unsigned long long working_set;
+    unsigned long long private_bytes;
+};
+
+struct retention {
+    const wchar_t *directory;
+    struct process_sample points[_countof(retention_waves)];
+    size_t next;
+};
+
 struct samples {
     unsigned long long peak_working_set;
     DWORD peak_handles;
@@ -153,6 +167,32 @@ static HANDLE cleanup_job(void) {
     return job;
 }
 
+/** Reads the process counts of the monitor's own job, including its nested jobs. */
+static BOOL job_accounting(HANDLE job, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION *counts) {
+    if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, counts, sizeof(*counts), NULL)) {
+        report_error(L"QueryInformationJobObject", GetLastError());
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/** Checks for outstanding descendants before closing the job, which would kill them. */
+static BOOL verify_job_exit(HANDLE job, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION *counts) {
+    ULONGLONG deadline = GetTickCount64() + 250;
+    do {
+        if (!job_accounting(job, counts)) {
+            return FALSE;
+        }
+        if (counts->ActiveProcesses == 0 && counts->TotalProcesses != 0) {
+            return TRUE;
+        }
+        Sleep(SAMPLE_INTERVAL_MILLIS);
+    } while (GetTickCount64() < deadline);
+    fwprintf(stderr, L"windows_monitor: job did not empty after launcher exit (%lu active, %lu total)\n",
+             counts->ActiveProcesses, counts->TotalProcesses);
+    return FALSE;
+}
+
 /** Observes only the launcher and tolerates a failed sample if the process just exited. */
 static BOOL observe(HANDLE process, struct samples *observed) {
     PROCESS_MEMORY_COUNTERS memory = {.cb = sizeof(memory)};
@@ -175,6 +215,77 @@ static BOOL observe(HANDLE process, struct samples *observed) {
     return TRUE;
 }
 
+/** Creates a checkpoint path under the caller's isolated, pre-created handshake directory. */
+static BOOL checkpoint_path(wchar_t *path, size_t capacity, const struct retention *retention,
+                            const wchar_t *extension) {
+    if (swprintf_s(path, capacity, L"%ls\\%u.%ls", retention->directory,
+                   retention_waves[retention->next], extension) < 0) {
+        fwprintf(stderr, L"windows_monitor: retention checkpoint path is too long\n");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/** Samples the paused launcher once its job has no active workload descendants, then acknowledges the checkpoint. */
+static BOOL retention_checkpoint(HANDLE process, HANDLE job, struct retention *retention) {
+    if (retention->directory == NULL || retention->next == _countof(retention_waves)) {
+        return TRUE;
+    }
+    wchar_t path[COMMAND_CAPACITY];
+    if (!checkpoint_path(path, _countof(path), retention, L"ready")) {
+        return FALSE;
+    }
+    DWORD attributes = GetFileAttributesW(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND) {
+            return TRUE;
+        }
+        report_error(L"read retention checkpoint", error);
+        return FALSE;
+    }
+    if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        fwprintf(stderr, L"windows_monitor: expected a retention checkpoint file\n");
+        return FALSE;
+    }
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION counts;
+    if (!job_accounting(job, &counts)) {
+        return FALSE;
+    }
+    if (counts.ActiveProcesses != 1) {
+        // The launcher waits for this acknowledgement with its own bounded deadline.
+        return TRUE;
+    }
+    PROCESS_MEMORY_COUNTERS_EX memory = {.cb = sizeof(memory)};
+    DWORD handles;
+    if (!GetProcessMemoryInfo(process, (PROCESS_MEMORY_COUNTERS *) &memory, sizeof(memory)) ||
+            !GetProcessHandleCount(process, &handles)) {
+        report_error(L"sample quiescent launcher resources", GetLastError());
+        return FALSE;
+    }
+    if (handles == 0 || memory.WorkingSetSize == 0 || memory.PrivateUsage == 0) {
+        fwprintf(stderr, L"windows_monitor: incomplete resources at retention checkpoint %u\n",
+                 retention_waves[retention->next]);
+        return FALSE;
+    }
+    retention->points[retention->next] =
+        (struct process_sample) {handles, memory.WorkingSetSize, memory.PrivateUsage};
+    if (!checkpoint_path(path, _countof(path), retention, L"ack")) {
+        return FALSE;
+    }
+    HANDLE acknowledgement = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (acknowledgement == INVALID_HANDLE_VALUE) {
+        report_error(L"create retention acknowledgement", GetLastError());
+        return FALSE;
+    }
+    if (!CloseHandle(acknowledgement)) {
+        report_error(L"close retention acknowledgement", GetLastError());
+        return FALSE;
+    }
+    ++retention->next;
+    return TRUE;
+}
+
 /** Converts a relative performance counter interval to nanoseconds. */
 static unsigned long long wall_nanos(LARGE_INTEGER end, LARGE_INTEGER start, LARGE_INTEGER frequency) {
     return (unsigned long long) ((double) (end.QuadPart - start.QuadPart) * 1e9 / (double) frequency.QuadPart);
@@ -186,16 +297,33 @@ static unsigned long long cpu_nanos(FILETIME time) {
     return ticks.QuadPart * 100;
 }
 
-/** Writes one complete metrics row and preserves any file already at the requested path. */
+/**
+ * Writes wall time, CPU time, peak working set, peak handles, sample count and job counts.
+ * For retention, appends each checkpoint's handles, working set and private committed bytes.
+ * Preserves any file already at the requested path.
+ */
 static BOOL write_metrics(const wchar_t *path, unsigned long long elapsed, unsigned long long cpu,
-                          const struct samples *observed) {
-    char row[160];
-    int length = snprintf(row, sizeof(row), "%llu %llu %llu %lu %llu\n", elapsed, cpu, observed->peak_working_set,
-                          observed->peak_handles, observed->count);
+                          const struct samples *observed, const JOBOBJECT_BASIC_ACCOUNTING_INFORMATION *counts,
+                          const struct retention *retention) {
+    char row[768];
+    int length = snprintf(row, sizeof(row), "%llu %llu %llu %lu %llu %lu %lu", elapsed, cpu, observed->peak_working_set,
+                          observed->peak_handles, observed->count, counts->TotalProcesses, counts->ActiveProcesses);
     if (length <= 0 || (size_t) length >= sizeof(row)) {
         fwprintf(stderr, L"windows_monitor: metrics row exceeds its buffer\n");
         return FALSE;
     }
+    for (size_t index = 0; index < retention->next; ++index) {
+        const struct process_sample *point = &retention->points[index];
+        size_t available = sizeof(row) - (size_t) length;
+        int added = snprintf(row + length, available, " %lu %llu %llu",
+                             point->handles, point->working_set, point->private_bytes);
+        if (added <= 0 || (size_t) added >= available) {
+            fwprintf(stderr, L"windows_monitor: retention metrics exceed their buffer\n");
+            return FALSE;
+        }
+        length += added;
+    }
+    row[length++] = '\n';
     HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE) {
         report_error(L"create metrics file", GetLastError());
@@ -214,7 +342,8 @@ static BOOL write_metrics(const wchar_t *path, unsigned long long elapsed, unsig
 }
 
 /** Runs a launcher with its original arguments, enforcing its deadline and collecting process resources. */
-static int monitor(const wchar_t *launcher, wchar_t *command, const wchar_t *metrics, unsigned long seconds) {
+static int monitor(const wchar_t *launcher, wchar_t *command, const wchar_t *metrics, unsigned long seconds,
+                   const wchar_t *retention_directory) {
     LARGE_INTEGER frequency, started, current;
     if (!QueryPerformanceFrequency(&frequency)) {
         report_error(L"QueryPerformanceFrequency", GetLastError());
@@ -232,6 +361,7 @@ static int monitor(const wchar_t *launcher, wchar_t *command, const wchar_t *met
 
     int status = 1;
     struct samples observed = {0};
+    struct retention retention = {.directory = retention_directory};
     if (!observe(child.hProcess, &observed)) {
         goto cleanup;
     }
@@ -261,7 +391,7 @@ static int monitor(const wchar_t *launcher, wchar_t *command, const wchar_t *met
             status = TIMEOUT_EXIT;
             goto cleanup;
         }
-        if (!observe(child.hProcess, &observed)) {
+        if (!observe(child.hProcess, &observed) || !retention_checkpoint(child.hProcess, job, &retention)) {
             goto cleanup;
         }
     }
@@ -275,6 +405,14 @@ static int monitor(const wchar_t *launcher, wchar_t *command, const wchar_t *met
         status = (int) exit_code;
         goto cleanup;
     }
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION counts;
+    if (!verify_job_exit(job, &counts)) {
+        goto cleanup;
+    }
+    if (retention.directory != NULL && retention.next != _countof(retention_waves)) {
+        fwprintf(stderr, L"windows_monitor: incomplete launcher retention checkpoints\n");
+        goto cleanup;
+    }
     FILETIME created, exited, kernel, user;
     if (!GetProcessTimes(child.hProcess, &created, &exited, &kernel, &user)) {
         report_error(L"GetProcessTimes", GetLastError());
@@ -284,7 +422,7 @@ static int monitor(const wchar_t *launcher, wchar_t *command, const wchar_t *met
         fwprintf(stderr, L"windows_monitor: incomplete launcher observations\n");
         goto cleanup;
     }
-    if (write_metrics(metrics, elapsed, cpu_nanos(kernel) + cpu_nanos(user), &observed)) {
+    if (write_metrics(metrics, elapsed, cpu_nanos(kernel) + cpu_nanos(user), &observed, &counts, &retention)) {
         status = 0;
     }
 
@@ -324,7 +462,21 @@ int wmain(int argc, wchar_t **argv) {
         }
     }
     command[length] = L'\0';
-    int status = monitor(argv[3], command, argv[2], seconds);
+    wchar_t *retention_directory = NULL;
+    if (_wdupenv_s(&retention_directory, NULL, L"MXC_PERF_RETENTION_DIR") != 0) {
+        fwprintf(stderr, L"windows_monitor: cannot read retention directory\n");
+        free(command);
+        return 1;
+    }
+    if (retention_directory != NULL &&
+            (retention_directory[0] == L'\0' || wcslen(retention_directory) > COMMAND_CAPACITY - 16)) {
+        fwprintf(stderr, L"windows_monitor: invalid retention directory length\n");
+        free(retention_directory);
+        free(command);
+        return 1;
+    }
+    int status = monitor(argv[3], command, argv[2], seconds, retention_directory);
+    free(retention_directory);
     free(command);
     return status;
 }

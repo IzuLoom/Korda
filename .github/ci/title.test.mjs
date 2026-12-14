@@ -131,7 +131,7 @@ test('Windows performance runs independently with Native Image and retains its r
   assert.match(performance, /runs-on: windows-2025/);
   assert.match(performance, /- \*checkout/);
   assert.match(performance, /native-image: 'true'/);
-  assert.match(performance, /gradle\.mjs --no-daemon :mxc:windowsPerformanceTest/);
+  assert.match(performance, /gradle\.mjs --no-daemon :mxc:performanceTest /);
   assert.match(performance, /backend-unavailable/);
   assert.match(performance, /GITHUB_STEP_SUMMARY/);
   assert.match(performance, /path: modules\/mxc\/build\/reports\/performance\/windows-x86_64\//);

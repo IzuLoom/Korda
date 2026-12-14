@@ -57,8 +57,8 @@ if (process.argv[2] === '--check-tasks') {
   for (const scope of Object.keys(scopes)) {
     const selected = select('[' + scope + '] Validate the catalog');
     const tasks = [selected.linux, ...selected.other].flatMap(host => host.tasks.split(' ').filter(Boolean));
-    if (selected.performanceLinux) tasks.push(':mxc:performanceTest', ':mxc:stageMaven');
-    if (selected.performanceWindows) tasks.push(':mxc:windowsPerformanceTest');
+    if (selected.performanceLinux || selected.performanceWindows) tasks.push(':mxc:performanceTest');
+    if (selected.performanceLinux) tasks.push(':mxc:stageMaven');
     for (const task of tasks) {
       if (!listed.has(task.split(':').at(-1))) {
         throw new Error('Scope [' + scope + '] selects a task missing from Gradle: ' + task);

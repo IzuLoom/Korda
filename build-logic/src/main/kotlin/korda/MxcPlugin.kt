@@ -40,8 +40,7 @@ class MxcPlugin : Plugin<Project> {
                 group = "verification"
                 description = "Run every qualification suite for this host, including available performance tests."
                 dependsOn("checkHost")
-                if (linux) dependsOn("performanceTest")
-                if (consumerWindows) dependsOn("windowsPerformanceTest")
+                if (linux || consumerWindows) dependsOn("performanceTest")
             }
             tasks.register("printRehearsalVersion") {
                 val versionForRehearsal = providers.gradleProperty("rehearsalVersion")

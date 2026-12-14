@@ -25,9 +25,15 @@ private const val mainProbe = "acceptance.performance.PerformanceProbe"
 private const val MiB = 1048576
 private val modes = listOf("jvm", "native-image", "native")
 private val resourcePrefix = "META-INF/korda-mxc/"
-private val placements = listOf("blocked-input", "blocked-output", "descendant", "fixture-cancel", "fixture-lifecycle")
+internal val performancePlacements = linkedMapOf(
+    "blocked-input" to 100, "blocked-output" to 100, "descendant" to 100,
+    "fixture-cancel" to 100, "fixture-lifecycle" to 10000,
+)
+internal val coldLaunchIterations = -10 until 50
+internal const val memoryPressureBytes = 16 * MiB
+internal val memoryPressureCase = PerformanceCase("memory/incremental", "emit", 65536, "both", 8, 1, 1)
 
-/** Registers the existing Linux performance lane against a staged or provided Maven candidate. */
+/** Selects the matching host's complete performance suite against a staged or provided Maven candidate. */
 fun Project.configurePerformanceTests() {
     val source = layout.projectDirectory.dir("src/performanceTest")
     val parity = layout.projectDirectory.dir("src/nativeTest")
@@ -50,7 +56,11 @@ fun Project.configurePerformanceTests() {
     }
     tasks.register("performanceTest") {
         group = "verification"
-        description = "Measure Linux native, JVM and Native Image workload and cleanup behavior."
+        description = "Measure native, JVM and Native Image workload and cleanup behavior on this host."
+        if (consumerWindows) {
+            dependsOn("windowsPerformanceTest")
+            return@register
+        }
         if (LinuxHost.isLinuxX64()) {
             dependsOn(controls, "generateBindings")
             if (!externalParity.isPresent) dependsOn("linuxTest")
@@ -114,7 +124,7 @@ private data class PerformanceSettings(
 )
 
 /** One of the original startup, streaming, concurrency or retention workloads. */
-private data class PerformanceCase(
+internal data class PerformanceCase(
     val name: String, val kind: String, val size: Int = 0,
     val stream: String = "stdout", val width: Int = 1, val warmups: Int = 10, val iterations: Int = 30,
 ) {
@@ -131,7 +141,7 @@ private data class PerformanceCase(
 }
 
 /** Matches the old C07 workload sizes, admission widths and measurement counts. */
-private fun performanceCases(capacity: Int): List<PerformanceCase> = buildList {
+internal fun performanceCases(capacity: Int): List<PerformanceCase> = buildList {
     add(PerformanceCase("startup/empty", "empty", iterations = 50))
     add(PerformanceCase("startup/4KiB", "emit", 4096, iterations = 50))
     for (size in listOf(MiB, 64 * MiB)) for (stream in listOf("stdout", "stderr", "both"))
@@ -143,6 +153,14 @@ private fun performanceCases(capacity: Int): List<PerformanceCase> = buildList {
     for (width in listOf(1, 8, 32, 64)) for (kind in listOf("emit", "pty"))
         add(PerformanceCase("concurrent/$kind/$width", kind, MiB, width = width))
     add(PerformanceCase("retained/genuine", "retention", warmups = 10, iterations = 1000))
+}
+
+/** Registers the four downcall shapes used by both platforms' test-only native lifetime fixtures. */
+internal fun writeLifetimeMetadata(classes: Path) {
+    val ffm = listOf("void*" to emptyList(), "int" to listOf("void*", "void*"), "int" to listOf("void*"),
+        "void" to listOf("void*")).map { (result, args) -> mapOf("returnType" to result, "parameterTypes" to args) }
+    writePerformanceJson(classes / "META-INF/native-image/io.github.izuloom.korda.tests/performance/reachability-metadata.json",
+        mapOf("foreign" to mapOf("downcalls" to ffm)))
 }
 
 /** Expected transport byte count and checksum, including observed terminal translation. */
@@ -309,10 +327,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         } + listOf("PolicyCorpus.java", "Observations.java").map { settings.parity / "java/$it" }
         exec(*(listOf(settings.javac.toString(), "--release", "25", "-encoding", "UTF-8", "-Xlint:all", "-Werror",
             "-d", classes.toString(), "-classpath", dependencies) + javaSources.map(Path::toString)).toTypedArray())
-        val ffm = listOf("void*" to emptyList(), "int" to listOf("void*", "void*"), "int" to listOf("void*"),
-            "void" to listOf("void*")).map { (result, args) -> mapOf("returnType" to result, "parameterTypes" to args) }
-        writePerformanceJson(classes / "META-INF/native-image/io.github.izuloom.korda.tests/performance/reachability-metadata.json",
-            mapOf("foreign" to mapOf("downcalls" to ffm)))
+        writeLifetimeMetadata(classes)
         val cp = "$classes${File.pathSeparator}$dependencies"
         val image = scratch / "performance"
         exec(settings.image.toString(), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g",
@@ -400,7 +415,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         report["independentControls"] = modes.take(2).associateWith { mode ->
             val samples = samples(launcher(mode) + "ffm-crossing", env, 30, 180)
             val result = linkedMapOf<String, Any?>("verifiedNativeVersionCalls" to samples.rows.sumOf { (it["calls"] as Number).toLong() })
-            for ((kind, count) in listOf("fixture-cancel" to 100, "fixture-lifecycle" to 10000)) {
+            for ((kind, count) in performancePlacements.filterKeys { it.startsWith("fixture-") }) {
                 val observed = samples(launcher(mode) + listOf("retention-probe", (scratch / "controls").toString(),
                     tools.lifetime.toString(), "native-fixture-only", kind, count.toString()), env, count, 240, count + 1)
                 result[kind] = mapOf("iterations" to count, "quiescence" to observed.quiescent.last())
@@ -556,16 +571,16 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         report["policySha256"] = performanceHash(JsonOutput.toJson(requests.toSortedMap().mapValues { performanceHash(it.value) })
             .toByteArray(Charsets.UTF_8))
         report["embeddedRuntimeResources"] = embedded(env)
-        val pressure = PerformanceCase("memory/incremental", "emit", 65536, "both", width = 8, warmups = 1, iterations = 1)
+        val pressure = memoryPressureCase
         report["memoryPressure"] = modes.take(2).associateWith { mode ->
             val constrained = arguments(mode, pressure, profile, fixture, requests, onlcr).map { if (it == "-Xmx256m") "-Xmx32m" else it }
-            summarize(samples(constrained, env + mapOf("MXC_PERF_VERIFY" to "1", "MXC_PERF_STREAM_BYTES" to (16 * MiB).toString()),
+            summarize(samples(constrained, env + mapOf("MXC_PERF_VERIFY" to "1", "MXC_PERF_STREAM_BYTES" to memoryPressureBytes.toString()),
                 1, 240))
         }
-        for (mode in modes.take(2)) for (placement in placements) retention(mode, fixture, profile, placement, 1, env)
+        for (mode in modes.take(2)) for (placement in performancePlacements.keys) retention(mode, fixture, profile, placement, 1, env)
         report["verifiedWorkloads"] = verified
         report["verifiedControls"] = mapOf("pingEOFResponder" to listOf("ordinary-echo-complete", "interactive-deadline-confirmed"),
-            "shutdownPlacements" to placements)
+            "shutdownPlacements" to performancePlacements.keys.toList())
         selectedCache(Path.of(env.getValue("XDG_CACHE_HOME")))
         writePerformanceJson(reports / "correctness.json", report)
         if (settings.correctnessOnly) return
@@ -586,8 +601,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
                 if (case.name.startsWith("startup/")) cold(mode, case, profile, fixture, env, requests, onlcr, ::record)
             }
             for (mode in modes.take(2)) {
-                for (placement in placements) {
-                    val count = if (placement == "fixture-lifecycle") 10000 else 100
+                for ((placement, count) in performancePlacements) {
                     record("$mode/$placement", retention(mode, fixture, profile, placement, count, env, timed = true))
                 }
                 record("$mode/ffm-version/1024-calls", samples(launcher(mode) + "ffm-crossing", env, 30, 180))
@@ -751,7 +765,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
             val wall = mutableListOf<PerformanceJson>()
             val open = mutableListOf<PerformanceJson>()
             val usage = mutableListOf<PerformanceJson>()
-            for (i in -10 until 50) {
+            for (i in coldLaunchIterations) {
                 val cache = if (cacheState == "cold-cache") Files.createTempDirectory(scratch, "cold-") else null
                 val identity = cache?.let { Files.readAttributes(it, BasicFileAttributes::class.java) }
                 try {

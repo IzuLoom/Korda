@@ -127,11 +127,11 @@ jobs:
       - name: Run Windows performance tests
         shell: pwsh
         run: |
-          node .github/ci/gradle.mjs --no-daemon :mxc:windowsPerformanceTest -PallowUnavailableProcessContainer=true
+          node .github/ci/gradle.mjs --no-daemon :mxc:performanceTest -PallowUnavailableProcessContainer=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $report = Get-Content -Raw modules/mxc/build/reports/performance/windows-x86_64/summary.json | ConvertFrom-Json
           if ($report.status -eq 'backend-unavailable') {
-            $message = 'ProcessContainer is unavailable on this runner. C, JVM and Native Image verified the error. No performance measurements were collected.'
+            $message = 'ProcessContainer is unavailable. C, JVM and Native Image verified the error. FFM and lifetime controls ran without ProcessContainer. No container timings were collected.'
             Write-Output "::warning::$message"
             $message >> $env:GITHUB_STEP_SUMMARY
           } elseif ($report.status -eq 'measured') {
