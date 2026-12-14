@@ -106,8 +106,8 @@ test('review and merge runs share scope selection and use their event commits', 
   assert.match(workflow, /types: \[opened, synchronize, reopened, edited, closed\]/);
   assert.match(workflow, /github.event.action == 'closed' && github.event.pull_request.merged/);
   assert.match(workflow, /github.event.pull_request.state == 'open'/);
-  assert.match(workflow, /github.event.action != 'edited' \|\| github.event.changes.title \|\| github.event.changes.base/);
-  assert.match(workflow, /github.event.pull_request.state == 'closed' \|\|/);
+  assert.match(workflow, /cancel-in-progress: .*github.event.action != 'edited' \|\| github.event.changes.title != null \|\| github.event.changes.base != null/);
+  assert.match(workflow, /github.event.pull_request.state == 'closed'\)/);
   assert.match(workflow, /github.run_id \|\| github.event.pull_request.number/);
   assert.match(workflow, /PR_TITLE: .*github.event.pull_request.title/);
   const revision = /ref: \$\{\{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha \|\| github.sha \}\}/;
@@ -138,17 +138,22 @@ test('Windows performance runs independently with Native Image and retains its r
   assert.doesNotMatch(performance, /needs:|performanceLinux|download-artifact/);
 });
 
-test('the required check uses current job results and ignores metadata-only events', () => {
+test('the required check reports its exact name even on description edits', () => {
   const gate = workflow.split('\n  verification:\n')[1];
-  assert.match(gate, /needs.title.result == 'skipped' && 'Ignored PR event' \|\| 'CI \/ Verification'/);
-  assert.match(gate, /if: always\(\) && needs.title.result != 'skipped'/);
+  assert.match(gate, /^    name: CI \/ Verification$/m);
+  assert.match(gate, /if: always\(\) && .*github.event.pull_request.state == 'open'/);
+  assert.match(workflow, /if: github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base/);
+  assert.match(workflow, /name: Validate scopes for \$\{\{ github.sha \}\}/);
+  assert.match(workflow, /security:\n    needs: title\n    if: needs.title.outputs.verified == ''/);
+  assert.match(gate, /if: needs.title.result == 'success' && needs.title.outputs.verified != ''/);
+  assert.match(gate, /if: needs.title.result != 'success' \|\| needs.title.outputs.verified == ''/);
   assert.match(gate, /needs: \[title, ci, build, doc, mxc, rehearsal, security\]/);
   assert.match(gate, /needs.title.result == 'success' && needs.security.result == 'success'/);
   for (const group of ['ci', 'build', 'doc', 'mxc', 'rehearsal']) {
     const result = 'needs.' + group + ".result == (fromJSON(needs.title.outputs.selected)." + group +
       " && 'success' || 'skipped')";
     assert.ok(gate.includes(result));
-    assert.ok(workflow.includes('if: fromJSON(needs.title.outputs.selected).' + group + '\n'));
+    assert.ok(workflow.includes("if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected)." + group + '\n'));
   }
-  assert.doesNotMatch(gate, /actions\/runs|github\.token|gh api|run_attempt|python/);
+  assert.doesNotMatch(gate, /github\.token|gh api|run_attempt|python/);
 });

@@ -10,14 +10,12 @@ permissions:
 
 cache-mode: none
 
-# Ignored edits and merged runs use their own concurrency group.
+# A description edit waits for the PR checks it can reuse. A new revision or title supersedes them.
 concurrency:
   group: >-
-    ci-${{ (github.event_name == 'merge_group' ||
-      github.event.pull_request.state == 'closed' ||
-      (github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base))
+    ci-${{ (github.event_name == 'merge_group' || github.event.pull_request.state == 'closed')
       && github.run_id || github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.base != null }}
 
 jobs:
   title:
@@ -25,13 +23,15 @@ jobs:
     if: >-
       github.event_name == 'merge_group' ||
       (github.event.action == 'closed' && github.event.pull_request.merged) ||
-      (github.event.pull_request.state == 'open' &&
-       github.event.action != 'closed' &&
-       (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base))
+      github.event.pull_request.state == 'open'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       selected: ${{ steps.read.outputs.selected }}
+      verified: ${{ steps.previous.outputs.verified }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,18 +40,25 @@ jobs:
           ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.sha }}
           persist-credentials: false
       - id: read
-        name: Validate the title against the scope catalog
+        # The run API records the PR head, not the proposed merge commit tested here.
+        name: Validate scopes for ${{ github.sha }}
         env:
           # Merge groups have no single title. Each constituent PR already ran its scopes.
           PR_TITLE: ${{ github.event_name == 'merge_group' && '[ci] Validate merge group' || github.event.pull_request.title }}
         run: |
           node .github/ci/title.mjs --actions
-          printf '\nTested revision: %s\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          printf '\nRevision: %s\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      - id: previous
+        name: Check prior verification for a description edit
+        if: github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/ci/verification.mjs --previous
 
   ci:
     name: Check CI
     needs: title
-    if: fromJSON(needs.title.outputs.selected).ci
+    if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected).ci
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -75,7 +82,7 @@ jobs:
   build:
     name: Check shared Gradle build logic
     needs: title
-    if: fromJSON(needs.title.outputs.selected).build
+    if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected).build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -86,7 +93,7 @@ jobs:
   doc:
     name: Check documentation
     needs: title
-    if: fromJSON(needs.title.outputs.selected).doc
+    if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected).doc
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -96,7 +103,7 @@ jobs:
   mxc:
     name: MXC
     needs: title
-    if: fromJSON(needs.title.outputs.selected).mxc
+    if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected).mxc
     uses: ./.github/workflows/mxc.yml
     with:
       selected: ${{ needs.title.outputs.selected }}
@@ -104,13 +111,14 @@ jobs:
   rehearsal:
     name: Release rehearsal
     needs: title
-    if: fromJSON(needs.title.outputs.selected).rehearsal
+    if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected).rehearsal
     uses: ./.github/workflows/build.yml
     with:
       product: mxc
 
   security:
     needs: title
+    if: needs.title.outputs.verified == ''
     uses: ./.github/workflows/security.yml
     with:
       analyze: >-
@@ -125,15 +133,24 @@ jobs:
       security-events: write
 
   verification:
-    # Skipped jobs can report success. Keep the required check name off ignored events.
-    name: ${{ needs.title.result == 'skipped' && 'Ignored PR event' || 'CI / Verification' }}
+    # The latest check suite must always report the exact name required by branch protection.
+    name: CI / Verification
     needs: [title, ci, build, doc, mxc, rehearsal, security]
-    if: always() && needs.title.result != 'skipped'
+    if: always() && (github.event_name == 'merge_group' || github.event.pull_request.state == 'open' || github.event.pull_request.merged)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
+      - name: Report verified checks for the unchanged PR
+        if: needs.title.result == 'success' && needs.title.outputs.verified != ''
+        env:
+          VERIFIED_RUN: ${{ needs.title.outputs.verified }}
+        run: |
+          [[ "$VERIFIED_RUN" =~ ^[0-9]+$ ]]
+          printf 'Reused the successful [CI run](%s/%s/actions/runs/%s) for this revision and title.\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$VERIFIED_RUN" >> "$GITHUB_STEP_SUMMARY"
       - name: Require every selected workflow to succeed
+        if: needs.title.result != 'success' || needs.title.outputs.verified == ''
         env:
           PASS: >-
             ${{ needs.title.result == 'success' && needs.security.result == 'success' &&
