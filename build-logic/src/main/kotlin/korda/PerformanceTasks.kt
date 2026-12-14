@@ -219,7 +219,11 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
     /** Acquires private scratch space and publishes results only after cleanup. */
     fun run(requested: List<String>) {
         settings.output.createDirectories()
-        scratch = Files.createTempDirectory(settings.output, ".tools-")
+        // The loader checks every cache ancestor. Keep macOS caches off shared checkout paths.
+        scratch = if (macOS) {
+            val parent = Path.of(System.getenv("MXC_PRIVATE_TMPDIR") ?: System.getProperty("user.home")).toRealPath()
+            Files.createTempDirectory(parent, ".korda-perf-")
+        } else Files.createTempDirectory(settings.output, ".tools-")
         val acquired = Files.readAttributes(scratch, BasicFileAttributes::class.java)
         try {
             jarHash = performanceHash(settings.candidate)
@@ -234,7 +238,6 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
                 val parity = performanceJson(settings.parityReceipt.readText())
                 checkSeatbeltCandidate(parity, jarHash, performanceHash(library))
                 measureProfile(requested.single(), host, parity, capacity, null)
-                check(performanceHash(library) == parity["librarySha256"]) { "Seatbelt baseline library changed" }
             } else LinuxHost.withBackends(scratch, requested) { backends ->
                 val guest = selectPerformanceGuest(settings.guest, backends.hosted, settings.explicitBackends)
                 require(guest in listOf("ubi9-micro", "configured")) { "Unknown performance LXC guest $guest" }
@@ -371,7 +374,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
             "distribution" to capture("sw_vers"), "cpuModel" to capture("sysctl", "-n", "machdep.cpu.brand_string"),
             "logicalCpus" to capture("sysctl", "-n", "hw.logicalcpu"), "physicalMemory" to capture("sysctl", "-n", "hw.memsize"),
             "fdLimit" to capture("/bin/sh", "-c", "ulimit -Sn && ulimit -Hn"),
-            "ptyAdmission" to "serial",
+            "ptyAdmission" to "serial", "fixedFixturePath" to settings.fixturePath?.toString(),
             "loadAverage" to checkNotNull(capture("/usr/sbin/sysctl", "-n", "vm.loadavg"))
                 .removeSurrounding("{", "}").trim().split(Regex("\\s+")).map(String::toDouble).also { check(it.size == 3) },
             "tools" to mapOf("java" to capture(settings.java.toString(), "-version"),
@@ -495,6 +498,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
                             }
                         } else measure(profile, fixture, env, lanes, capacity, null, pending, baseline, repeats)
                     }
+                    if (macOS) checkSeatbeltCandidate(parity, performanceHash(settings.candidate), performanceHash(tools.library))
                     val expected = if (settings.correctnessOnly) setOf("correctness.json")
                                    else setOf("correctness.json", "summary.json", "samples.jsonl")
                     check(Files.list(pending).use { it.map { file -> file.name }.toList().toSet() } == expected) {
