@@ -40,7 +40,7 @@ static typeof(mxc_sandbox_free) *free_sandbox;
 static typeof(mxc_native_pipe_close) *close_pipe;
 static typeof(mxc_error_detail_free) *free_detail;
 #ifdef __APPLE__
-static pthread_mutex_t pty_admission = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t seatbelt_admission = PTHREAD_MUTEX_INITIALIZER;
 #endif
 
 struct spec {
@@ -256,14 +256,14 @@ static void *measure(void *argument) {
     if (!begin_hashes(hashes) || !meet(wave, &wave->started)) goto done;
     int64_t start = now();
 #ifdef __APPLE__
-    // Overlapping Seatbelt PTY spawns can stall before returning the last handle.
+    // Overlapping Seatbelt spawns can stall before returning the last handle.
     // Include admission in the timing and release the whole cohort together for transfer.
-    if (spec->pty) pthread_mutex_lock(&pty_admission);
+    if (spec->width > 1) pthread_mutex_lock(&seatbelt_admission);
 #endif
     int32_t status = spec->pty ? spawn_pty(spec->request, 0, 24, 80, &handle, &detail)
                               : spawn(spec->request, 0, &handle, &detail);
 #ifdef __APPLE__
-    if (spec->pty) pthread_mutex_unlock(&pty_admission);
+    if (spec->width > 1) pthread_mutex_unlock(&seatbelt_admission);
 #endif
     if (status || !handle) {
         if (detail.message_utf8) fprintf(stderr, "Native spawn status %d: %s\n", status, detail.message_utf8);

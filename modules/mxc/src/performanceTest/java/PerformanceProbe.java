@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Timed public-SDK workload. Each recorded interval includes confirmed native release. */
 public final class PerformanceProbe {
     private static final boolean MACOS = System.getProperty("os.name").equals("Mac OS X");
-    private static final Object MACOS_PTY_ADMISSION = new Object();
+    private static final Object SEATBELT_ADMISSION = new Object();
     private static final Duration DEADLINE = Duration.ofSeconds(60);
     private static final byte[] BLOCK = Observations.sequence(65536);
 
@@ -277,13 +277,14 @@ public final class PerformanceProbe {
     /** Carries measured spawn, transfer, wait and cleanup timings for a verified workload. */
     record Timing(long total, long spawn, long streams, long waiting, long cleanup) {}
 
-    /** Avoids stalled concurrent Seatbelt PTY launches while retaining all children for the transfer barrier. */
-    private static MxcProcess spawn(Mxc client, ContainerRequest request, Work work) throws InterruptedException {
-        if (!work.pty()) return client.spawn(request);
-        if (!MACOS) return client.spawnPty(request, PtySize.defaults());
-        synchronized (MACOS_PTY_ADMISSION) {
-            return client.spawnPty(request, PtySize.defaults());
+    /** Avoids overlapping Seatbelt launches while retaining all children for the transfer barrier. */
+    private static MxcProcess spawn(Mxc client, ContainerRequest request, Work work, int width) throws InterruptedException {
+        if (MACOS && width > 1) {
+            synchronized (SEATBELT_ADMISSION) {
+                return work.pty() ? client.spawnPty(request, PtySize.defaults()) : client.spawn(request);
+            }
         }
+        return work.pty() ? client.spawnPty(request, PtySize.defaults()) : client.spawn(request);
     }
 
     /**
@@ -294,7 +295,7 @@ public final class PerformanceProbe {
                               int wireOutBytes, String expectedOut, String expectedErr, boolean verifyFairness, String kind) throws Exception {
         long start = System.nanoTime();
         long spawned, streamEnded, waited, cleaned, transferStart;
-        try (MxcProcess process = spawn(client, request, work)) {
+        try (MxcProcess process = spawn(client, request, work, started.getParties())) {
             spawned = System.nanoTime();
             var io = Executors.newVirtualThreadPerTaskExecutor();
             Throwable failure = null;

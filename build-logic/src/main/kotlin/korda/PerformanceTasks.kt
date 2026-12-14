@@ -374,7 +374,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
             "distribution" to capture("sw_vers"), "cpuModel" to capture("sysctl", "-n", "machdep.cpu.brand_string"),
             "logicalCpus" to capture("sysctl", "-n", "hw.logicalcpu"), "physicalMemory" to capture("sysctl", "-n", "hw.memsize"),
             "fdLimit" to capture("/bin/sh", "-c", "ulimit -Sn && ulimit -Hn"),
-            "ptyAdmission" to "serial", "fixedFixturePath" to settings.fixturePath?.toString(),
+            "cohortAdmission" to "serial", "fixedFixturePath" to settings.fixturePath?.toString(),
             "loadAverage" to checkNotNull(capture("/usr/sbin/sysctl", "-n", "vm.loadavg"))
                 .removeSurrounding("{", "}").trim().split(Regex("\\s+")).map(String::toDouble).also { check(it.size == 3) },
             "tools" to mapOf("java" to capture(settings.java.toString(), "-version"),
@@ -564,7 +564,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
             report["platformParity"] = lanes
             report["librarySha256"] = lanes.getValue("librarySha256")
             report["pipeCapacityBytes"] = capacity
-            report["ptyAdmission"] = "Seatbelt PTY spawns are serialized. All handles and readers are ready before concurrent transfer."
+            report["cohortAdmission"] = "Seatbelt spawns are serialized. All handles and readers are ready before concurrent transfer."
         } else {
             report["backendParity"] = lanes
             report["lxcGuest"] = guest
