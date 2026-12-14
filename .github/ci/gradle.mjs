@@ -1,16 +1,18 @@
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const maxAttempts = 3;
 const pauseMs = 120_000;
 const tailLength = 128 * 1024;
+const mirrorScript = fileURLToPath(new URL('./central-mirror.init.gradle.kts', import.meta.url));
+const centralRateLimit = /Could not (?:GET|HEAD) 'https:\/\/repo\.maven\.apache\.org\/maven2\/[^'\r\n]+'\.?\s*> Received status code 429\b/;
 const transientStatus = /\b(?:status code:?|HTTP(?: response code:?)?) (?:408|429|50[0234])\b/i;
 const transientConnection = /\b(?:timed out|TimeoutException|SocketTimeoutException|UnknownHostException|connection reset|connection refused|temporary failure in name resolution)\b/i;
 const downloadRequest = /\b(?:Could not (?:GET|HEAD|download(?: pinned file)?)|Failed to download|Unable to download|Downloading)\b[^\r\n]*https?:\/\//i;
 
-/** Identify temporary network errors within Gradle's final download failure. */
+/** Identify retryable downloads in Gradle's final failure, including the wrapper-selected DSL plugin. */
 export function isTransientDownloadFailure(output) {
   // Gradle's wrapper fails before Gradle starts and reports its own Java exception.
   const wrapperFailure = output.match(/^Exception in thread "main"[\s\S]*?org\.gradle\.wrapper\./m)?.[0];
@@ -24,6 +26,14 @@ export function isTransientDownloadFailure(output) {
   if (failure === -1 || /\bBuild completed with \d+ failures\b/i.test(output)) return false;
   const lines = output.slice(failure).split(/\r?\n/);
   if (lines.some(line => /^\s*>\s*Download retries exhausted for\b/i.test(line))) return false;
+  // Gradle can hide the HTTP cause behind "plugin not found". Only the kotlin-dsl
+  // shorthand selects its version from the pinned Gradle distribution in this build.
+  const plugin = lines[1]?.match(/^Plugin \[id: '([^']+)', version: '([^']+)'\] was not found /);
+  if (plugin?.[1] === 'org.gradle.kotlin.kotlin-dsl') {
+    const marker = plugin[1] + ':' + plugin[1] + '.gradle.plugin:' + plugin[2];
+    if (lines.includes("- Plugin Repositories (could not resolve plugin artifact '" + marker + "')") &&
+        lines.some(line => /^\s*Gradle Central Plugin Repository(?:\(|$)/.test(line))) return true;
+  }
   for (let index = 1; index < lines.length && !lines[index].startsWith('* '); index++) {
     const request = lines[index];
     if (!downloadRequest.test(request)) continue;
@@ -40,13 +50,20 @@ export function isTransientDownloadFailure(output) {
 export async function runGradle(args, run = launchGradle, wait = delay) {
   const publishes = args.some(arg => !arg.startsWith('-') && /^publish/i.test(arg.split(':').at(-1)));
   const preparesTag = args.some(arg => arg.split(':').at(-1) === 'prepareReleaseTag');
+  let mirror = false;
   for (let attempt = 1; ; attempt++) {
-    const { code, output } = await run(args);
-    if (code === 0 || publishes || attempt === maxAttempts || !isTransientDownloadFailure(output)) return code;
+    const { code, output } = await run(mirror ? ['--init-script', mirrorScript, ...args] : args);
+    if (code === 0 || publishes || attempt === maxAttempts) return code;
+    const failure = output.slice(output.lastIndexOf('* What went wrong:'));
+    // A mirror can lag behind Central. Allow the remaining attempt on the original repository.
+    const missing = mirror && failure.includes('https://maven-central.storage-download.googleapis.com/maven2/') &&
+      /Could not find |Received status code 404\b/.test(failure);
+    if (!missing && !isTransientDownloadFailure(output)) return code;
     // Tag creation can only be retried while Gradle is still bootstrapping or configuring.
     if (preparesTag && !/configuring (?:root )?project|org\.gradle\.wrapper\./i.test(output)) return code;
-    console.error('Temporary Gradle download failure. Retrying in %s seconds (attempt %s/%s).',
-      pauseMs / 1000, attempt + 1, maxAttempts);
+    mirror = !mirror && centralRateLimit.test(failure);
+    console.error('Gradle download failed. Retrying in %s seconds (attempt %s/%s).%s',
+      pauseMs / 1000, attempt + 1, maxAttempts, mirror ? ' Using the Google-hosted Maven Central mirror.' : '');
     await wait(pauseMs);
   }
 }
