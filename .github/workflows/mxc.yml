@@ -22,7 +22,7 @@ jobs:
     env:
       MXC_TASKS: >-
         ${{ format('{0}{1}', fromJSON(inputs.selected).linux.tasks,
-            fromJSON(inputs.selected).performance && ' :mxc:stageMaven' || '') }}
+            fromJSON(inputs.selected).performanceLinux && ' :mxc:stageMaven' || '') }}
       MXC_NATIVE_IMAGE: ${{ fromJSON(inputs.selected).linux.nativeImage }}
       MXC_LINUX_BACKENDS: ${{ fromJSON(inputs.selected).linux.linuxBackends }}
     steps:
@@ -44,11 +44,10 @@ jobs:
             throw 'The CI catalog must select Gradle tasks in the MXC module.'
           }
           $tasks = $env:MXC_TASKS.Split(' ')
-          $wrapper = if ($IsWindows) { './gradlew.bat' } else { './gradlew' }
-          & $wrapper --no-daemon @tasks
+          node "$env:GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon @tasks
           exit $LASTEXITCODE
       - name: Collect the staged Maven repository and any Linux parity receipt
-        if: fromJSON(inputs.selected).performance
+        if: fromJSON(inputs.selected).performanceLinux
         run: |
           mkdir -p "$RUNNER_TEMP/mxc-performance-input"
           cp -R modules/mxc/build/repository "$RUNNER_TEMP/mxc-performance-input/"
@@ -56,7 +55,7 @@ jobs:
             cp modules/mxc/build/linux/test/evidence.json "$RUNNER_TEMP/mxc-performance-input/parity.json"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: fromJSON(inputs.selected).performance
+        if: fromJSON(inputs.selected).performanceLinux
         with:
           name: mxc-performance-candidate
           path: ${{ runner.temp }}/mxc-performance-input
@@ -82,11 +81,11 @@ jobs:
       - *tools
       - *run
 
-  performance:
+  performance-linux:
     name: Performance (ubuntu-26.04)
     needs: linux
     if: >-
-      !cancelled() && fromJSON(inputs.selected).performance &&
+      !cancelled() && fromJSON(inputs.selected).performanceLinux &&
       (needs.linux.result == 'success' || needs.linux.result == 'skipped')
     runs-on: ubuntu-26.04
     timeout-minutes: 360
@@ -96,7 +95,7 @@ jobs:
         with:
           native-image: 'true'
           linux-backends: 'true'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: ./.github/actions/download-artifact
         if: needs.linux.result == 'success'
         with:
           name: mxc-performance-candidate
@@ -113,4 +112,35 @@ jobs:
               args+=("-PperformanceParityReceipt=$input/parity.json")
             fi
           fi
-          ./gradlew --no-daemon :mxc:performanceTest "${args[@]}"
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon :mxc:performanceTest "${args[@]}"
+
+  performance-windows:
+    name: Performance (windows-2025)
+    if: fromJSON(inputs.selected).performanceWindows
+    runs-on: windows-2025
+    timeout-minutes: 360
+    steps:
+      - *checkout
+      - uses: ./.github/actions/mxc-tools
+        with:
+          native-image: 'true'
+      - name: Run Windows performance tests
+        shell: pwsh
+        run: |
+          node .github/ci/gradle.mjs --no-daemon :mxc:performanceTest -PallowUnavailableProcessContainer=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = Get-Content -Raw modules/mxc/build/reports/performance/windows-x86_64/summary.json | ConvertFrom-Json
+          if ($report.status -eq 'backend-unavailable') {
+            $message = 'ProcessContainer is unavailable. C, JVM and Native Image verified the error. FFM and lifetime controls ran without ProcessContainer. No container timings were collected.'
+            Write-Output "::warning::$message"
+            $message >> $env:GITHUB_STEP_SUMMARY
+          } elseif ($report.status -eq 'measured') {
+            'Windows ProcessContainer measured through C, JVM and Native Image.' >> $env:GITHUB_STEP_SUMMARY
+          } else { throw 'Missing Windows performance result' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mxc-performance-windows
+          path: modules/mxc/build/reports/performance/windows-x86_64/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7

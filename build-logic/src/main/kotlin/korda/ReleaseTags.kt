@@ -9,6 +9,7 @@ import kotlin.io.path.readText
 private val stableRelease = Regex("(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)")
 internal val releaseSha = Regex("[0-9a-f]{40}")
 internal val releaseDigest = Regex("[0-9a-f]{64}")
+private val releaseCredentials = setOf("CENTRAL_USERNAME", "CENTRAL_PASSWORD", "MAVEN_GPG_KEY", "MAVEN_GPG_PASSPHRASE")
 
 /** Resolve a stable release version. The historical bootstrap is immutable. */
 internal fun stableReleaseVersion(version: String): String {
@@ -28,7 +29,7 @@ internal fun releaseCommand(
     safeFailure: String? = null
 ): String {
     val command = ProcessBuilder(args).directory(dir.toFile())
-    listOf("CENTRAL_USERNAME", "CENTRAL_PASSWORD", "MAVEN_GPG_KEY", "MAVEN_GPG_PASSPHRASE").forEach {
+    releaseCredentials.forEach {
         command.environment().remove(it)
     }
     if (safeFailure == null) command.redirectError(ProcessBuilder.Redirect.INHERIT)
@@ -38,6 +39,19 @@ internal fun releaseCommand(
     val output = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
     check(process.waitFor() == 0) { safeFailure ?: "${args.first()} failed (${args.getOrNull(1).orEmpty()})" }
     return output.trim()
+}
+
+/** Retries only Git requests that read remote release refs or their pinned objects. */
+internal fun releaseGitDownload(dir: Path, vararg arguments: String): String {
+    val action = arguments.first()
+    require(action == "ls-remote" || action == "fetch")
+    val environment = System.getenv().filterKeys { key -> releaseCredentials.none { it.equals(key, ignoreCase = true) } }
+        .toMutableMap().apply { putNativeEnv("LC_ALL", "C") }
+    return retryDownload("release Git $action") {
+        val result = nativeRun(listOf("git", *arguments), dir, environment, check = false)
+        result.requireDownloadSuccess("Git $action")
+        result.stdout.trim()
+    }
 }
 
 /** Read the exact Git revision of a local checkout. */
@@ -95,7 +109,7 @@ internal fun validateLiveReleaseTag(project: Project, create: Boolean = false): 
     /** Runs Git in the release checkout to inspect or prepare the authenticated tag. */
     fun git(vararg args: String): String = releaseCommand(directory, listOf("git", *args))
     /** Reads and validates the remote identity of the annotated tag and its peeled commit. */
-    fun remoteTag(): Map<String, String> = git("ls-remote", "origin", ref, peeledRef)
+    fun remoteTag(): Map<String, String> = releaseGitDownload(directory, "ls-remote", "origin", ref, peeledRef)
         .lineSequence().filter(String::isNotBlank).associate { line ->
             val (oid, name) = line.split('\t', limit = 2)
             require(releaseSha.matches(oid) && name in setOf(ref, peeledRef)) { "Invalid remote tag record" }
@@ -103,7 +117,7 @@ internal fun validateLiveReleaseTag(project: Project, create: Boolean = false): 
         }
     var live = remoteTag()
     val commit = if (manual) trigger else live[peeledRef] ?: error("Expected an annotated release tag")
-    git("fetch", "--quiet", "--no-tags", "origin", "refs/heads/main")
+    releaseGitDownload(directory, "fetch", "--quiet", "--no-tags", "origin", "refs/heads/main")
     git("merge-base", "--is-ancestor", commit, "FETCH_HEAD")
     git("merge-base", "--is-ancestor", commit, trigger)
     git("cat-file", "-e", "$commit:modules/$module/build.gradle.kts")
@@ -130,7 +144,7 @@ internal fun validateLiveReleaseTag(project: Project, create: Boolean = false): 
     environment["RELEASE_SOURCE_SHA"]?.takeIf(String::isNotEmpty)?.let {
         require(it == commit) { "The selected release commit changed after verification" }
     }
-    git("fetch", "--quiet", "--no-tags", "origin", ref)
+    releaseGitDownload(directory, "fetch", "--quiet", "--no-tags", "origin", ref)
     require(git("cat-file", "tag", oid).replace("\r\n", "\n").startsWith("object $commit\ntype commit\ntag $tag\n")) {
         "The annotation must point directly at the release commit and name the exact product tag"
     }

@@ -23,11 +23,13 @@
     "allHosts": ["checkConsumers", "checkPackage"],
     "linux": ["checkCompatibility"]
   },
-  "mxc-doc":     { "linux": ["javadoc", "checkExamples"] },
-  "mxc-perf":    { "performance": true },
+  "mxc-doc":          { "linux": ["javadoc", "checkExamples"] },
+  "mxc-perf-linux":   { "performanceLinux": true },
+  "mxc-perf-windows": { "performanceWindows": true },
+  "mxc-perf":         ["mxc-perf-linux", "mxc-perf-windows"],
 
   "mxc-ci":      ["ci"],
   "mxc-release": ["release"],
-  "mxc-all":     { "ci": true, "build": true, "rehearsal": true, "performance": true, "allHosts": ["checkHost"] },
+  "mxc-all":     { "ci": true, "build": true, "rehearsal": true, "performanceLinux": true, "performanceWindows": true, "allHosts": ["checkHost"] },
   "all":         ["mxc-all", "doc"]
 }

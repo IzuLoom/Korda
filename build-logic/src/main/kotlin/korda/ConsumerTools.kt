@@ -138,10 +138,21 @@ internal class ConsumerMaven(private val home: File, private val sdk: File, priv
     /** Runs the requested Maven goals inside the fixture project with the isolated repository. */
     fun execute(project: File, vararg arguments: String): String {
         val boot = sdk.resolve("boot").listFiles().orEmpty().single { it.name.startsWith("plexus-classworlds") && it.extension == "jar" }
-        return consumerProcess(project, listOf(consumerTool(home, "java"), "-Dmaven.home=$sdk",
+        val command = listOf(consumerTool(home, "java"), "-Dmaven.home=$sdk",
             "-Dclassworlds.conf=${sdk.resolve("bin/m2.conf")}", "-Dmaven.multiModuleProjectDirectory=$project",
             "-cp", boot.path, "org.codehaus.plexus.classworlds.launcher.Launcher", "-B", "-ntp",
-            "-Dmaven.repo.local=$repository") + arguments, timeout = 300).output
+            "-Dmaven.repo.local=$repository")
+        return retryDownload("independent Maven dependencies") { attempt ->
+            // Force a new resolution after Maven recorded a failed transfer in the isolated repository.
+            val refresh = if (attempt > 1) listOf("-U") else emptyList()
+            val result = consumerProcess(project, command + refresh + arguments, timeout = 300, expected = null)
+            if (result.exit != 0) {
+                val message = "Maven ${arguments.joinToString(" ")} failed (${result.exit})\n${result.output.takeLast(24000)}"
+                if (isTransientMavenDownloadFailure(result.output)) throw TransientDownloadException(message)
+                error(message)
+            }
+            result.output
+        }
     }
 }
 

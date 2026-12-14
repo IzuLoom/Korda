@@ -15,6 +15,7 @@ import io.github.izuloom.korda.mxc.config.FilesystemPolicy;
 import io.github.izuloom.korda.mxc.dev.ExactRequest;
 import io.github.izuloom.korda.mxc.dev.JsonOptions;
 import io.github.izuloom.korda.mxc.dev.MxcDev;
+import io.github.izuloom.korda.mxc.internal.io.WindowsPipeTest;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -85,6 +86,7 @@ public final class ProcessContainer {
         var selectedCases = Arrays.asList(args).subList(1, args.length);
         try (var client = Mxc.create()) {
             require(client.runtimeInfo().runtimeId().equals("windows-x86_64"), "Expected packaged Windows runtime");
+            WindowsPipeTest.verify();
             System.out.println("library " + client.runtimeInfo().libraryPath());
             var support = client.platformSupport();
             System.out.printf("support %b %s%n", support.supported(), String.join(",",

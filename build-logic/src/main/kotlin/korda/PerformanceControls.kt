@@ -15,13 +15,16 @@ internal fun observedDecoderThreads(flags: String?, mode: String, count: Long): 
     return count.takeIf { it > 0 }
 }
 
+/** Confirms the timed probe delivered its first block and waited five seconds without receiving a reply. */
+internal fun firstBlockTimedOut(stderr: String): Boolean {
+    val match = Regex("(?m)^PING_REPLY_REQUIRED_BEFORE_EOF delivered=4096 replyBytes=0 afterDelivery=(\\d+)ns$")
+        .find(stderr)
+    return match != null && match.groupValues[1].toLong() >= 5_000_000_000L
+}
+
 /** Recognizes the observed first response timeout in the matching launcher. */
 internal fun firstPerformanceReplyRefused(mode: String, stderr: String): Boolean {
-    if (mode == "native") {
-        val match = Regex("(?m)^PING_REPLY_REQUIRED_BEFORE_EOF delivered=4096 replyBytes=0 afterDelivery=(\\d+)ns$")
-            .find(stderr)
-        return match != null && match.groupValues[1].toLong() >= 5_000_000_000L
-    }
+    if (mode == "native") return firstBlockTimedOut(stderr)
     return stderr.lineSequence().any {
         it == "Caused by: java.lang.AssertionError: PING_REPLY_REQUIRED_BEFORE_EOF after first 4096 bytes delivered"
     }

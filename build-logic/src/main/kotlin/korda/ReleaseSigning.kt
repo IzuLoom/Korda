@@ -1,5 +1,6 @@
 package korda
 
+import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -7,6 +8,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.util.Base64
 import java.util.UUID
@@ -154,16 +156,14 @@ internal fun readPublicRelease(
         val request = HttpRequest.newBuilder(URI.create("$centralRepository/$path")).timeout(Duration.ofSeconds(45)).GET().build()
         val local = output.resolve(path)
         local.parent.createDirectories()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
-        response.body().use { body ->
-            when (response.statusCode()) {
-                404 -> Files.deleteIfExists(local)
-                200 -> {
-                    Files.copy(body, local, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                    require(releaseHash(local) == hashes[name]) { "Public artifact differs from the approved candidate: $name" }
-                    present++
-                }
-                else -> error("Maven Central returned HTTP ${response.statusCode()} for $name")
+        val temporary = Files.createTempFile(local.parent, "central-", ".partial")
+        withNativeCleanup({ Files.deleteIfExists(temporary) }) {
+            if (downloadPublicArtifact(client, request, temporary, name)) {
+                require(releaseHash(temporary) == hashes[name]) { "Public artifact differs from the approved candidate: $name" }
+                Files.move(temporary, local, StandardCopyOption.REPLACE_EXISTING)
+                present++
+            } else {
+                Files.deleteIfExists(local)
             }
         }
     }
@@ -173,6 +173,33 @@ internal fun readPublicRelease(
         else -> PublicReleaseState.PARTIAL
     }
 }
+
+/** Downloads the public file, preserving the missing-file status used by release verification. */
+private fun downloadPublicArtifact(client: HttpClient, request: HttpRequest, target: Path, name: String): Boolean =
+    retryDownload("public Maven artifact $name") {
+        try {
+            val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+            response.body().use { body ->
+                when (val status = response.statusCode()) {
+                    404 -> false
+                    200 -> {
+                        Files.copy(body, target, StandardCopyOption.REPLACE_EXISTING)
+                        true
+                    }
+                    else -> {
+                        val message = "Maven Central returned HTTP $status for $name"
+                        if (isTransientDownloadStatus(status)) throw TransientDownloadException(message)
+                        error(message)
+                    }
+                }
+            }
+        } catch (failure: IOException) {
+            if (isTransientDownloadIoFailure(failure)) {
+                throw TransientDownloadException("Connection failed downloading $name", failure)
+            }
+            throw failure
+        }
+    }
 
 /** Upload exactly one verified signed bundle and wait for its Central deployment. */
 internal fun uploadReleaseBundle(bundle: Path, product: String, version: String) {

@@ -166,7 +166,7 @@ fun Project.configureRelease() {
         doLast {
             require(module.name == "mxc") { "The audited historical release belongs to MXC" }
             val historicalCommit = "26191a0c92f611b55055d427abee7ccc61aa5a7e"
-            val remote = releaseCommand(repo, listOf("git", "ls-remote", "origin", "refs/tags/mxc/v0.1.0^{}"))
+            val remote = releaseGitDownload(repo, "ls-remote", "origin", "refs/tags/mxc/v0.1.0^{}")
             require(remote == "$historicalCommit\trefs/tags/mxc/v0.1.0^{}") { "The historical tag differs from the audited commit" }
             val downloads = Files.createTempDirectory(temporaryDir.toPath(), "bootstrap-readback-")
             val historical = ReleaseArtifacts(downloads, module.group.toString(), module.name, "0.1.0")

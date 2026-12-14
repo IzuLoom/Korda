@@ -97,29 +97,24 @@ internal fun NativeSettings.prepareSource() {
     require(!offline) { "Offline build is missing the pinned MXC checkout at $source" }
     require(pins.upstreamRepository.startsWith("https://")) { "Native source URL must use HTTPS" }
     source.parent.createDirectories()
-    var failed: Exception? = null
-    repeat(3) { attempt ->
-        val temporary = Files.createTempDirectory(source.parent, "mxc-")
+    val temporary = Files.createTempDirectory(source.parent, "mxc-")
+    withNativeCleanup({ nativeDeleteTree(temporary) }) {
+        nativeGit(temporary, "init", "--quiet")
+        nativeGit(temporary, "config", "core.autocrlf", "false")
+        nativeGit(temporary, "remote", "add", "origin", pins.upstreamRepository)
+        val environment = System.getenv().toMutableMap().apply { putNativeEnv("LC_ALL", "C") }
+        retryDownload("the pinned MXC source") {
+            nativeRun(listOf("git", "-c", "core.longpaths=true", "fetch", "--depth=1", "origin", pins.upstreamCommit),
+                temporary, environment, check = false).requireDownloadSuccess("Git fetch")
+        }
+        nativeGit(temporary, "checkout", "--detach", pins.upstreamCommit)
+        checkSource(temporary)
         try {
-            nativeGit(temporary, "init", "--quiet")
-            nativeGit(temporary, "config", "core.autocrlf", "false")
-            nativeGit(temporary, "remote", "add", "origin", pins.upstreamRepository)
-            nativeGit(temporary, "fetch", "--depth=1", "origin", pins.upstreamCommit)
-            nativeGit(temporary, "checkout", "--detach", pins.upstreamCommit)
-            checkSource(temporary)
             Files.move(temporary, source)
-            return
-        } catch (error: java.nio.file.FileAlreadyExistsException) {
+        } catch (_: java.nio.file.FileAlreadyExistsException) {
             checkSource()
-            return
-        } catch (error: IllegalStateException) {
-            failed = error
-            if (attempt < 2) Thread.sleep((attempt + 1) * 1000L)
-        } finally {
-            nativeDeleteTree(temporary)
         }
     }
-    throw IllegalStateException("Could not fetch the pinned MXC source", failed)
 }
 
 /** Clone only tracked materialized inputs without using the network or sharing Git objects. */

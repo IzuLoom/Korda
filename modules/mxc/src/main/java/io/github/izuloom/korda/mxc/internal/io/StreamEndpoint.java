@@ -16,6 +16,7 @@ final class StreamEndpoint {
     private byte[] queue = EMPTY;
     private final int capacity;
     private final long closeNanos;
+    private final WindowsPipeWait pipeWait;
     private int head;
     private int size;
     private long accepted;
@@ -31,9 +32,14 @@ final class StreamEndpoint {
 
     /** Creates a bounded stream endpoint with a close wait budget in nanoseconds. */
     StreamEndpoint(boolean input, int capacity, Duration closeTimeout) {
+        this(input, capacity, closeTimeout, null);
+    }
+    /** Shares the Windows owner's wakeup across its queues. POSIX owners wait in poll instead. */
+    StreamEndpoint(boolean input, int capacity, Duration closeTimeout, WindowsPipeWait pipeWait) {
         this.input = input;
         this.capacity = capacity;
         closeNanos = closeTimeout.toNanos();
+        this.pipeWait = pipeWait;
     }
     /** Returns the borrowed input stream used to consume this output endpoint. */
     InputStream reader() { return reader; }
@@ -71,7 +77,10 @@ final class StreamEndpoint {
         System.arraycopy(source, offset + first, queue, 0, count - first);
         size += count;
         ResourceCounters.queuedBytes(count);
-        if (input) accepted += count;
+        if (input) {
+            accepted += count;
+            if (size == count && pipeWait != null) pipeWait.signal();
+        }
         notifyAll();
         return count;
     }
@@ -107,6 +116,7 @@ final class StreamEndpoint {
         if (count < 0 || count > size) throw new IllegalStateException("Queue progress exceeds queued bytes");
         if (count == 0) return;
         head = (head + count) % queue.length;
+        if (!input && size == capacity && pipeWait != null) pipeWait.signal();
         size -= count;
         ResourceCounters.queuedBytes(-count);
         if (input) delivered += count;
@@ -139,9 +149,11 @@ final class StreamEndpoint {
      * drain.
      */
     synchronized void requestClose(boolean force) {
+        boolean changed = !closing || (force && !forced);
         closing = true;
         forced |= force;
         if (force || !input) discard();
+        if (changed && pipeWait != null) pipeWait.signal();
         notifyAll();
     }
     /** Records natural output EOF and wakes blocked readers. */

@@ -40,8 +40,6 @@ abstract class PipeIo implements AutoCloseable {
     /** Describes the last invalid or failed endpoint readiness check. */
     abstract String readinessFailure();
 
-    /** Lets an implementation pause before another readiness check when no progress was made. */
-    void idle() {}
     /** Restores platform state held by the IO owner when required. */
     @Override public void close() throws IOException {}
 }

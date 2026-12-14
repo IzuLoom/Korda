@@ -54,8 +54,15 @@ internal fun <T> withPerformanceGuest(
     /** Downloads one input over HTTPS into the private guest workspace. */
     fun download(url: String, name: String): Path {
         val target = workDir / name
-        command("curl", "--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--proto-redir", "=https",
-            "--retry", "2", "--max-time", "90", "--output", target.toString(), url)
+        val args = listOf("curl", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
+            "--proto-redir", "=https", "--max-time", "90", "--output", target.toString(), url)
+        retryDownload("performance guest $name") {
+            val result = LinuxHost.run(args, workDir, env, Duration.ofMinutes(2))
+            if (result.status != 0 && isTransientDownloadFailure(result.stderr)) {
+                throw TransientDownloadException(result.stderr)
+            }
+            result.requireSuccess("curl")
+        }
         return target
     }
     try {
