@@ -1,6 +1,10 @@
 pluginManagement {
     includeBuild("build-logic")
-    repositories { gradlePluginPortal(); mavenCentral() }
+    repositories {
+        // Resolve the included plugin's libraries directly. Portal redirects bypass the Central mirror.
+        mavenCentral { content { excludeGroupAndSubgroups("org.gradle.toolchains") } }
+        gradlePluginPortal()
+    }
 }
 
 plugins {
