@@ -107,7 +107,9 @@ final class RuntimeLocator {
                 }
                 Path staging = Files.createTempDirectory(current, ".extract-", trust.attributes(0700));
                 try {
-                    writeNew(staging.resolve("runtime.json"), manifest.bytes(), trust);
+                    boolean darwin = manifest.target() == RuntimeTarget.MACOS_ARM;
+                    Path manifestFile = staging.resolve("runtime.json");
+                    if (!darwin) writeNew(manifestFile, manifest.bytes(), trust);
                     for (RuntimeManifest.Entry entry : manifest.files()) {
                         Path output = staging.resolve(entry.path());
                         Path directory = staging;
@@ -117,9 +119,13 @@ final class RuntimeLocator {
                             privateDirectory(directory, trust);
                         }
                         String resource = PREFIX + manifest.target().id + "/" + entry.path();
+                        // On Darwin, force(true) requests a device-wide flush. Write each notice
+                        // synchronously and issue the final full flush on the completed manifest.
+                        boolean syncNotice = darwin && entry.role().equals("notice");
                         try (InputStream input = resource(resource);
-                             FileChannel file = FileChannel.open(output,
-                                     Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW),
+                             FileChannel file = FileChannel.open(output, syncNotice
+                                     ? Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW, StandardOpenOption.SYNC)
+                                     : Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, NOFOLLOW),
                                      trust.attributes(0600))) {
                             MessageDigest hash = newDigest();
                             byte[] buffer = new byte[65536];
@@ -129,12 +135,13 @@ final class RuntimeLocator {
                                 ByteBuffer block = ByteBuffer.wrap(buffer, 0, count);
                                 while (block.hasRemaining()) file.write(block);
                             }
-                            file.force(true);
+                            if (!syncNotice) file.force(true);
                             LoadFailure.require(HexFormat.of().formatHex(hash.digest()).equals(entry.sha256()), "Bundled native file checksum mismatch");
                         }
                         trust.sealFile(output, entry.executable());
                         verifyResourceDuplicates(resource, entry.sha256());
                     }
+                    if (darwin) writeNew(manifestFile, manifest.bytes(), trust);
                     verify(staging, manifest, trust, false);
                     // No non-atomic fallback: an incomplete directory must never be published.
                     Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
