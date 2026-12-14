@@ -329,8 +329,15 @@ static void *measure(void *argument) {
             if (!bytes || (!i && amounts[0] == spec->input)) release(&pipes[i]);
         }
         if (running && try_wait(handle, &exit_code, &running, &timed_out)) goto done;
+#ifdef __APPLE__
+        // Once every endpoint is released, only the bounded Seatbelt wait can observe exit.
+        // Polling three absent descriptors would add a full timeout when EOF wins the race.
+        if (pipes[0].fd < 0 && pipes[1].fd < 0 && pipes[2].fd < 0) break;
+#endif
     }
-    if (wait_terminal(handle, &exit_code, &timed_out) || exit_code || timed_out ||
+    int wait_status = wait_terminal(handle, &exit_code, &timed_out);
+    if (!wait_status) running = 0;
+    if (wait_status || exit_code || timed_out ||
         amounts[0] != spec->input || amounts[1] != spec->wire_bytes || amounts[2] != spec->stderr_bytes ||
         !hash_matches(&hashes[0], spec->stdout_hash) || !hash_matches(&hashes[1], spec->stderr_hash)) {
         fprintf(stderr, "Native C ABI exit=%d timeout=%d input=%d output=%d error=%d\n",

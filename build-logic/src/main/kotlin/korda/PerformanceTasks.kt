@@ -208,6 +208,8 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
     private val runtime = NativeRuntime.host()
     private val runtimeId = runtime.id
     private val macOS = runtime == NativeRuntime.MACOS
+    // The local arm64 launcher needs the host's SHA-2 instructions for the timed payload checks.
+    private val imageTarget = if (macOS) "native" else "compatibility"
     private lateinit var tools: PerformanceExecutables
     private lateinit var monitor: PerformanceMonitor
     private lateinit var scratch: Path
@@ -349,7 +351,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         writeLifetimeMetadata(classes)
         val cp = "$classes${File.pathSeparator}$dependencies"
         val image = scratch / "performance"
-        exec(settings.image.toString(), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g",
+        exec(settings.image.toString(), "-O2", "-march=$imageTarget", "--parallelism=4", "-J-Xmx4g",
             "--enable-native-access=ALL-UNNAMED", "--initialize-at-run-time=io.github.izuloom.korda.mxc.tests.NativeLifetimeFixture",
             "-cp", cp, mainProbe, image.toString(), seconds = 1200)
         check(image.isExecutable()) { "Native Image did not produce the performance launcher" }
@@ -370,6 +372,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
             .flatMap { env[it].orEmpty().split(' ') }.filter { Regex("-X(?:mx|ms|ss)[0-9]+[kKmMgG]?").matches(it) }
         if (macOS) return linkedMapOf(
             "environmentHeapFlags" to heapFlags,
+            "nativeImageMarch" to imageTarget,
             "system" to "macOS", "cpu" to "aarch64", "kernel" to capture("uname", "-r"),
             "distribution" to capture("sw_vers"), "cpuModel" to capture("sysctl", "-n", "machdep.cpu.brand_string"),
             "logicalCpus" to capture("sysctl", "-n", "hw.logicalcpu"), "physicalMemory" to capture("sysctl", "-n", "hw.memsize"),
@@ -420,7 +423,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
                 "cpu" to if (macOS) "aarch64" else "x86_64"),
             "conditions" to conditions(profile, env), "sourceCommit" to git("rev-parse", "HEAD"),
             "sourceTreeClean" to git("status", "--porcelain").isEmpty(), "imageBytes" to Path.of(tools.image[0]).fileSize(),
-            "runtimeMode" to mapOf("jvm" to "Java 25 with -Xmx256m", "native-image" to "GraalVM compatibility with -Xmx256m",
+            "runtimeMode" to mapOf("jvm" to "Java 25 with -Xmx256m", "native-image" to "GraalVM $imageTarget with -Xmx256m",
                 "native" to "Direct C ABI over the shared library extracted from the same candidate"),
             "measurementLimits" to listOf("Operation times include byte verification and cleanup.",
                 "Each watchdog window ends at verified completion of IO and physical cleanup.",
