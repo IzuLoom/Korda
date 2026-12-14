@@ -16,7 +16,7 @@ final class StreamEndpoint {
     private byte[] queue = EMPTY;
     private final int capacity;
     private final long closeNanos;
-    private final WindowsPipeWait pipeWait;
+    private final PipeWakeup pipeWait;
     private int head;
     private int size;
     private long accepted;
@@ -34,8 +34,8 @@ final class StreamEndpoint {
     StreamEndpoint(boolean input, int capacity, Duration closeTimeout) {
         this(input, capacity, closeTimeout, null);
     }
-    /** Shares the Windows owner's wakeup across its queues. POSIX owners wait in poll instead. */
-    StreamEndpoint(boolean input, int capacity, Duration closeTimeout, WindowsPipeWait pipeWait) {
+    /** Shares the owner's optional wakeup across stdin, stdout and stderr. */
+    StreamEndpoint(boolean input, int capacity, Duration closeTimeout, PipeWakeup pipeWait) {
         this.input = input;
         this.capacity = capacity;
         closeNanos = closeTimeout.toNanos();

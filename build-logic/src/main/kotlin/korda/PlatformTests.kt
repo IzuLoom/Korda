@@ -79,7 +79,7 @@ fun Project.checkConsumerNativeParity(
     val jdk = platformJdk()
     val sourceNames = listOf("PlatformNative", "Observations") +
         if (windows) listOf("WindowsReference", "ProcessContainer", "WindowsDeadline", "WindowsPipeWaitTest", "WindowsPipeTest")
-        else listOf("SeatbeltReference", "Seatbelt")
+        else listOf("SeatbeltReference", "Seatbelt", "MacExitPollTest", "MacPipeWakeupTest", "MacPipeTest")
     consumerProcess(work, listOf(platformTool(jdk, "javac"), "--release", "25", "-encoding", "UTF-8",
         "-Xlint:all", "-Werror", "-cp", classpath, "-d", classes.absolutePath) +
         sourceNames.map { nativeTests.resolve("java/$it.java").absolutePath })

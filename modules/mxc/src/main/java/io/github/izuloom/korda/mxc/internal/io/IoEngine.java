@@ -41,7 +41,10 @@ public final class IoEngine {
         DISCARD
     }
     private final Object lock = new Object();
-    private final WindowsPipeWait pipeWait = WINDOWS ? new WindowsPipeWait() : null;
+    private final WindowsPipeWait windowsWait = WINDOWS ? new WindowsPipeWait() : null;
+    private final MacPipeWakeup macWakeup;
+    private final PipeWakeup pipeWait;
+    private Runnable outputDrained;
     private final long[] descriptors;
     private final StreamEndpoint[] endpoints = new StreamEndpoint[3];
     private final Claim[] claims = {Claim.UNCLAIMED, Claim.UNCLAIMED, Claim.UNCLAIMED};
@@ -87,6 +90,8 @@ public final class IoEngine {
         this.descriptors = descriptors.clone();
         this.options = Objects.requireNonNull(options);
         this.inherited = inherited;
+        macWakeup = !inherited && RuntimeTarget.isMacOs() ? new MacPipeWakeup() : null;
+        pipeWait = WINDOWS ? windowsWait : macWakeup;
         this.failureSignal = Objects.requireNonNull(failureSignal);
         // Resolve the destructor before accepting any native endpoints.
         NativeGateway.handle("mxc_native_pipe_close");
@@ -95,8 +100,15 @@ public final class IoEngine {
 
     /** Schedule the IO owner while thread-start failure still owns no native endpoints. */
     public static IoEngine pending(ClientOptions options, boolean inherited, Consumer<ErrorCode> failureSignal) {
+        return pending(options, inherited, failureSignal, null);
+    }
+
+    /** Registers an optional nonblocking control notification before the owner can observe output EOF. */
+    public static IoEngine pending(ClientOptions options, boolean inherited, Consumer<ErrorCode> failureSignal,
+                                   Runnable outputDrained) {
         long absent = absentDescriptor();
         IoEngine engine = new IoEngine(new long[] {absent, absent, absent}, options, inherited, failureSignal);
+        engine.outputDrained = outputDrained;
         engine.transferPending = true;
         return engine;
     }
@@ -311,8 +323,8 @@ public final class IoEngine {
                 if (validDescriptor(descriptors[index]))
                     endpoints[index] = new StreamEndpoint(index == 0, options.streamBufferBytes(), options.closeTimeout(), pipeWait);
             }
-            try (Arena arena = Arena.ofConfined();
-                 PipeIo pipe = WINDOWS ? new WindowsPipes(arena, descriptors) : new Posix(arena, descriptors)) {
+            try (Arena arena = macWakeup == null ? Arena.ofConfined() : Arena.ofShared();
+                 PipeIo pipe = WINDOWS ? new WindowsPipes(arena, descriptors) : new Posix(arena, descriptors, macWakeup)) {
                 try {
                     pump(pipe);
                 } catch (OutOfMemoryError allocationFailure) {
@@ -381,7 +393,7 @@ public final class IoEngine {
                     capture.inputOffset = capture.input.length;
                 }
             }
-            if (allOutputReleased()) barrier = true;
+            if (allOutputReleased()) markDrained();
             if (allReleased(released)) break;
             boolean progress = false;
             if (pipe.await(count)) {
@@ -399,12 +411,16 @@ public final class IoEngine {
                     }
                 }
             }
-            if (pipeWait != null) pipeWait.afterScan(progress);
+            if (windowsWait != null) windowsWait.afterScan(progress);
         }
     }
 
     /** Publishes an owner failure to initialized endpoints and notifies native control. */
     private void failOwner(Throwable failure) {
+        if (macWakeup != null && macWakeup.unconfirmedRelease()) {
+            unconfirmedRelease = true;
+            retainedRelease = failure;
+        }
         IOException error = ownerError(failure);
         if (!ready.isDone()) initializationFailure = error;
         synchronized (lock) { record(ErrorCode.IO_ERROR, error); }
@@ -448,9 +464,16 @@ public final class IoEngine {
         synchronized (lock) { record(ErrorCode.IO_ERROR, releaseErrors[index]); }
     }
 
+    /** Publishes the drain barrier once, even if the last endpoint closed during error cleanup. */
+    private void markDrained() {
+        if (barrier) return;
+        barrier = true;
+        if (outputDrained != null) outputDrained.run();
+    }
+
     /** Completes startup and finish observations and unwinds the live IO owner count. */
     private void completeOwner(boolean counted) {
-        barrier = true;
+        markDrained();
         try { if (counted) ResourceCounters.ioOwnerFinished(); }
         catch (OutOfMemoryError ignored) { /* Completion publication must still continue. */ }
         finally {

@@ -11,7 +11,7 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 
-/** Linux and Darwin LP64 pipe adapter. tests/io/posix_probe.c verifies its target ABI. */
+/** Linux and Darwin LP64 pipe adapter. nativeTest/c/posix-probe.c verifies its target ABI. */
 @SuppressWarnings("restricted")
 final class Posix extends PipeIo {
     /** Native poll event flags used to prepare and inspect endpoint interests. */
@@ -31,11 +31,11 @@ final class Posix extends PipeIo {
     /** Default native symbol lookup used to resolve host libc. */
     private static final SymbolLookup LIBC = LINKER.defaultLookup();
     /** Downcall option that captures errno before another native call can replace it. */
-    private static final Linker.Option ERRNO = Linker.Option.captureCallState("errno");
+    static final Linker.Option ERRNO = Linker.Option.captureCallState("errno");
     /** Layout of the native call state scratch segment. */
-    private static final MemoryLayout CAPTURE = Linker.Option.captureStateLayout();
+    static final MemoryLayout CAPTURE = Linker.Option.captureStateLayout();
     /** Byte position of errno within the captured native call state. */
-    private static final long ERRNO_OFFSET = CAPTURE.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
+    static final long ERRNO_OFFSET = CAPTURE.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
     /** Reads bytes from the requested POSIX descriptor. */
     private static final MethodHandle READ = bind("read", FunctionDescriptor.of(ValueLayout.JAVA_LONG,
             ValueLayout.JAVA_INT, ValueLayout.ADDRESS, LINKER.canonicalLayouts().get("size_t")), ERRNO);
@@ -70,6 +70,7 @@ final class Posix extends PipeIo {
         private static final MethodHandle SIGTIMEDWAIT = bind("sigtimedwait", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), ERRNO);
     }
+    private final MacPipeWakeup wakeup;
     private final MemorySegment errno;
     final MemorySegment polls;
     private final MemorySegment pipeSignals;
@@ -80,15 +81,17 @@ final class Posix extends PipeIo {
 
     /** Allocates POSIX IO scratch state with three initially empty Java carrier slots. */
     Posix(Arena arena) throws IOException {
-        this(arena, new long[3]);
+        this(arena, new long[3], null);
     }
 
-    /** Prepares POSIX polling state and masks SIGPIPE for the owning Linux thread. */
-    Posix(Arena arena, long[] descriptors) throws IOException {
+    /** Attaches the optional Darwin wakeup or masks SIGPIPE for the owning Linux thread. */
+    Posix(Arena arena, long[] descriptors, MacPipeWakeup wakeup) throws IOException {
         super(arena, descriptors);
         errno = arena.allocate(CAPTURE);
-        polls = arena.allocate(24, 4);
+        this.wakeup = wakeup;
+        polls = arena.allocate(wakeup == null ? 24 : 32, 4);
         if (MACOS) {
+            if (wakeup != null) wakeup.open(arena);
             pipeSignals = previousSignals = pendingSignals = noWait = MemorySegment.NULL;
             return;
         }
@@ -126,15 +129,25 @@ final class Posix extends PipeIo {
     }
     /** Registers the POSIX descriptor and its read or write interest in the poll buffer. */
     @Override void interest(int slot, int index) {
+        interest(slot, (int) descriptors[index], index == 0 ? POLLOUT : POLLIN);
+    }
+    /** Writes a fresh pollfd for an endpoint or the Darwin queue notification. */
+    private void interest(int slot, int fd, int flags) {
         long offset = slot * 8L;
-        polls.set(ValueLayout.JAVA_INT, offset, (int) descriptors[index]);
-        polls.set(ValueLayout.JAVA_SHORT, offset + 4, (short) (index == 0 ? POLLOUT : POLLIN));
+        polls.set(ValueLayout.JAVA_INT, offset, fd);
+        polls.set(ValueLayout.JAVA_SHORT, offset + 4, (short) flags);
         polls.set(ValueLayout.JAVA_SHORT, offset + 6, (short) 0);
     }
     /** Polls for ready endpoints and tolerates interruption of the polling syscall. */
     @Override boolean await(int count) throws IOException {
-        int ready = poll(count);
+        if (wakeup != null) interest(count, wakeup.descriptor(), POLLIN);
+        int ready = poll(wakeup == null ? count : count + 1);
         if (ready < 0 && error() != EINTR) throw new IOException("poll failed with " + errorDetail());
+        if (wakeup != null && ready > 0 && events(count) != 0) {
+            if ((events(count) & READABLE) == 0) throw new IOException("Invalid Darwin pipe wakeup");
+            wakeup.drain();
+            ready--;
+        }
         return ready > 0;
     }
     /** Maps POSIX poll flags to the IO owner's readiness bits. */
@@ -195,8 +208,9 @@ final class Posix extends PipeIo {
     private void check(int result, String operation) throws IOException {
         if (result < 0) throw new IOException(operation + " failed with errno " + error());
     }
-    /** Restores the Linux owner's previous thread signal mask when needed. */
+    /** Closes the Darwin notification descriptor or restores the Linux thread signal mask. */
     @Override public void close() throws IOException {
+        if (wakeup != null) wakeup.close();
         if (!masked) return;
         masked = false;
         try {
@@ -205,11 +219,11 @@ final class Posix extends PipeIo {
         } catch (Throwable failure) { throw io(failure); }
     }
     /** Binds a libc symbol to its exact ABI descriptor and capture options. */
-    private static MethodHandle bind(String name, FunctionDescriptor descriptor, Linker.Option... options) {
+    static MethodHandle bind(String name, FunctionDescriptor descriptor, Linker.Option... options) {
         return LINKER.downcallHandle(LIBC.find(name).orElseThrow(), descriptor, options);
     }
     /** Preserves an IO exception or wraps a failed foreign call. */
-    private static IOException io(Throwable failure) {
+    static IOException io(Throwable failure) {
         return failure instanceof IOException value ? value : new IOException("POSIX operation failed", failure);
     }
 }

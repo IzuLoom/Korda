@@ -23,9 +23,9 @@ public final class ResourceCounters {
     public static synchronized void handleAcquired() { HANDLES.change(1); handlesAcquired++; }
     /** Records a confirmed native sandbox release and updates its cumulative count. */
     public static synchronized void handleReleased() { HANDLES.change(-1); handlesReleased++; }
-    /** Records a newly owned stream endpoint and updates its cumulative count. */
+    /** Records a newly owned stream or wakeup descriptor and updates its cumulative count. */
     public static synchronized void descriptorAcquired() { DESCRIPTORS.change(1); descriptorsAcquired++; }
-    /** Records a confirmed stream endpoint release and updates its cumulative count. */
+    /** Records a confirmed stream or wakeup descriptor release and updates its cumulative count. */
     public static synchronized void descriptorReleased() { DESCRIPTORS.change(-1); descriptorsReleased++; }
     /** Accounts for a started native control owner. */
     public static synchronized void controlOwnerStarted() { CONTROL.change(1); }
