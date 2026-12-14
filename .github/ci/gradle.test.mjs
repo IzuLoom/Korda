@@ -69,18 +69,36 @@ test('retries the wrapper-selected Kotlin DSL marker when Gradle omits the HTTP 
   assert.equal(await runGradle([':mxc:prepareReleaseTag'], run, assert.fail), 1);
 });
 
-test('waits for two minutes before each retry and succeeds without an extra attempt', async () => {
+test('Central 429 switches only the next attempt to a fixed mirror without adding retries', async () => {
   const args = ['--no-daemon', ':mxc:verifyConsumer', '-PcandidateRepo=files with spaces'];
+  const script = fileURLToPath(new URL('./central-mirror.init.gradle.kts', import.meta.url));
+  const mirror = 'https://maven-central.storage-download.googleapis.com/maven2/';
+  assert.ok(readFileSync(script, 'utf8').includes(mirror));
   const events = [];
   let attempts = 0;
   const code = await runGradle(args, actualArgs => {
-    assert.deepEqual(actualArgs, args);
     attempts++;
+    assert.deepEqual(actualArgs, attempts === 2 ? ['--init-script', script, ...args] : args);
     events.push('run');
-    return { code: attempts === 3 ? 0 : 1, output: attempts === 3 ? '' : mavenFailure };
+    if (attempts === 1) return { code: 1, output: mavenFailure };
+    const missing = '* What went wrong:\nCould not find example:lib:1.0.\nSearched in the following locations:\n  - ' + mirror + 'example/lib/1.0/lib-1.0.pom';
+    return { code: attempts === 2 ? 1 : 0, output: missing };
   }, ms => events.push(ms));
   assert.equal(code, 0);
   assert.deepEqual(events, ['run', 120_000, 'run', 120_000, 'run']);
+});
+
+test('ordinary download retries leave the Gradle repositories unchanged', async () => {
+  const args = ['--no-daemon', '-p', 'build-logic', 'test'];
+  for (const output of [mavenFailure.replace('429', '503'), mavenFailure.replace('repo.maven.apache.org', 'example.org')]) {
+    let attempts = 0;
+    const run = actualArgs => {
+      assert.deepEqual(actualArgs, args);
+      return { code: ++attempts === 2 ? 0 : 1, output };
+    };
+    assert.equal(await runGradle(args, run, ms => assert.equal(ms, 120_000)), 0);
+    assert.equal(attempts, 2);
+  }
 });
 
 test('keeps the final nonzero status and never retries publication or test failures', async () => {
