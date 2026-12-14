@@ -47,6 +47,8 @@ public final class IoSuite {
      */
     public static void main(String[] arguments) throws Throwable {
         closedPipes();
+        pollWakeup();
+        quietStderrWakeup();
         incrementalQueues();
         forcedWriteCompletion();
         closeDuringOutputRead();
@@ -66,6 +68,73 @@ public final class IoSuite {
                 "SDK descriptor, IO owner, queued byte, queue allocation and retained capture counters return to zero");
         check(resources.descriptorsAcquired() == resources.descriptorsReleased(), "Transferred descriptor accounting has exact acquire/release parity");
         passed("Controlled POSIX pipe and bounded-IO mechanisms (not backend evidence)");
+    }
+
+    /** Checks queue transitions against an empty poll set without asserting scheduler timing. */
+    private static void pollWakeup() throws Throwable {
+        var wake = new LinuxPipeWakeup();
+        var input = new StreamEndpoint(true, 4096, Duration.ofSeconds(1), wake);
+        var output = new StreamEndpoint(false, 4096, Duration.ofSeconds(1), wake);
+        int fd;
+        try (Arena arena = Arena.ofConfined(); Posix posix = new Posix(arena, new long[3], wake)) {
+            wake.open(arena);
+            byte[] block = new byte[4096];
+            check(output.enqueue(block, 0, block.length) == block.length, "The output queue starts full");
+            var read = new FutureTask<Integer>(() -> output.reader().read());
+            Thread.ofPlatform().start(read);
+            check(read.get(5, TimeUnit.SECONDS) == 0 && !posix.await(0) && (posix.events(0) & PipeIo.READABLE) != 0,
+                    "Space freed before entering poll wakes the owner even without active pipe slots");
+            fd = wake.descriptor();
+            MethodHandle flags = function("fixture_has_cloexec", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+            check((int) flags.invokeExact(fd) == 1, "The private wake descriptor cannot survive exec");
+            check(!wake.drain(), "The owner drained the notification and can block again");
+            input.enqueue(block, 0, 1);
+            check(!posix.await(0) && (posix.events(0) & PipeIo.READABLE) != 0, "New stdin bytes invalidate an empty poll set");
+            input.requestClose(true);
+            output.requestClose(true);
+            check(wake.drain() && !wake.drain(), "One read consumes all pending close notifications");
+        } finally {
+            input.discard();
+            output.discard();
+            input.releasedByOwner();
+            output.releasedByOwner();
+        }
+        wake.signal();
+        check((int) FD_OPEN.invokeExact(fd) == 0, "Closing the owner disarms notifications and releases the wake descriptor");
+    }
+
+    /** A full stdout queue leaves only idle stderr in the old poll set until a reader frees space. */
+    private static void quietStderrWakeup() throws Throwable {
+        try (Fixture fixture = new Fixture(0, 0, 0)) {
+            var wake = new LinuxPipeWakeup();
+            var stdout = new StreamEndpoint(false, 4096, Duration.ofSeconds(1), wake);
+            try (Arena arena = Arena.ofConfined(); Posix posix = new Posix(arena, fixture.fds, wake)) {
+                // An unavailable counter must not consume a poll slot, even when all three pipes are active.
+                posix.interest(0, 2);
+                posix.interest(1, 1);
+                posix.interest(2, 0);
+                posix.interest(3, 0);
+                check(posix.await(3) && posix.events(2) == PipeIo.READY && posix.events(3) == 0
+                                && posix.polls.get(ValueLayout.JAVA_INT, 3 * 8L) == fixture.fds[0],
+                        "An unavailable wake descriptor leaves the original poll set unchanged");
+                wake.open(arena);
+                stdout.enqueue(new byte[4096], 0, 4096);
+                posix.interest(0, 2);
+                check(stdout.reader().read() == 0 && !posix.await(1) && posix.events(0) == 0
+                                && (posix.events(1) & PipeIo.READABLE) != 0,
+                        "A reader wakes poll without attributing activity to idle stderr");
+                posix.interest(1, 1);
+                posix.interest(2, 0);
+                wake.signal();
+                check(posix.await(3) && posix.events(2) == PipeIo.READY
+                                && (posix.events(3) & PipeIo.READABLE) != 0 && !wake.drain(),
+                        "The wake slot preserves simultaneous stdin readiness and drains once");
+            } finally {
+                stdout.discard();
+                stdout.releasedByOwner();
+                for (long fd : fixture.fds) check((int) CLOSE.invokeExact((int) fd) == 0, "Release the test pipe");
+            }
+        }
     }
 
     /** Checks closed pipe readiness and drain behavior with empty and buffered output. */

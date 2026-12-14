@@ -16,7 +16,7 @@ import static java.lang.foreign.ValueLayout.JAVA_SHORT;
  * EV_CLEAR coalesces signals until the owner consumes them and rebuilds its interests.
  * Only the owner polls. Signalling and close share a lock to prevent descriptor reuse.
  */
-final class MacPipeWakeup implements PipeWakeup {
+final class MacPipeWakeup extends PosixPipeWakeup {
     private static final int EVENT_BYTES = 48;
     private static final short EVFILT_USER = -10, EV_ADD = 1, EV_CLEAR = 0x20;
     private static final int NOTE_TRIGGER = 0x01000000, KEVENT_FLAG_IMMEDIATE = 1;
@@ -52,7 +52,7 @@ final class MacPipeWakeup implements PipeWakeup {
     }
 
     /** Returns the poll descriptor, surfacing any failure from an application thread on the IO owner. */
-    synchronized int descriptor() throws IOException {
+    @Override synchronized int descriptor() throws IOException {
         if (failure != null) throw Posix.io(failure);
         return fd;
     }
@@ -67,7 +67,7 @@ final class MacPipeWakeup implements PipeWakeup {
     }
 
     /** Clears the coalesced event without blocking and reports whether a signal was present. */
-    synchronized boolean drain() throws IOException {
+    @Override synchronized boolean drain() throws IOException {
         try {
             boolean signalled = change(MemorySegment.NULL, 0, event, 1) != 0;
             pending = false;
@@ -90,10 +90,10 @@ final class MacPipeWakeup implements PipeWakeup {
     private int error() { return state.get(JAVA_INT, Posix.ERRNO_OFFSET); }
 
     /** Identifies a failed close so the owner retains admission and the original descriptor. */
-    synchronized boolean unconfirmedRelease() { return closing >= 0; }
+    @Override synchronized boolean unconfirmedRelease() { return closing >= 0; }
 
     /** Releases ownership only after the kernel confirms destruction of the notification queue. */
-    synchronized void close() throws IOException {
+    @Override synchronized void close() throws IOException {
         if (fd < 0) return;
         closeDescriptor();
         ResourceCounters.descriptorReleased();
