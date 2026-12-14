@@ -124,6 +124,7 @@ internal class JvmLoader(private val harness: JvmHarness) {
         val manifestPath = prefix + "runtime.json"
         val libraryPath = prefix + relative
         val negative = work.resolve("negative-fixtures").createDirectory()
+        if (JvmHarness.macos) checkDarwinNotices(negative, manifest, original)
         val tamperedManifest = negative.resolve("manifest-tamper.jar")
         rewrite(tamperedManifest, mapOf(manifestPath to (original + " ".toByteArray())))
         probe(cache, mismatched, listOf(tamperedManifest) + harness.dependencies)
@@ -315,6 +316,24 @@ internal class JvmLoader(private val harness: JvmHarness) {
             }
         }
         require(Files.exists(orphan)) { "Loader removed another extraction owner's staging directory" }
+    }
+
+    /** Rejects a damaged notice before publication, then checks every sealed notice after a clean retry. */
+    private fun checkDarwinNotices(work: Path, manifest: Map<*, *>, original: ByteArray) {
+        val notices = entries(manifest).filter { it["role"] == "notice" }
+        val resource = prefix + notices.last().getValue("path")
+        val broken = work.resolve("notice-tamper.jar")
+        rewrite(broken, mapOf(resource to "changed notice".toByteArray()))
+        val cache = work.resolve("notice-cache")
+        val target = entry(cache, manifest, original)
+        probe(cache, listOf("failure", "RUNTIME_MISMATCH"), listOf(broken) + harness.dependencies)
+        require(Files.notExists(target, NOFOLLOW_LINKS)) { "A damaged runtime was published" }
+        probe(cache, listOf("load"))
+        for (notice in notices) {
+            val file = target.resolve(notice.getValue("path").toString())
+            require(jvmSha(file) == notice.getValue("sha256"))
+            require(Files.getPosixFilePermissions(file, NOFOLLOW_LINKS) == PosixFilePermissions.fromString("r--------"))
+        }
     }
 
     /** Tests modified cached bytes and POSIX write-permission rejection. */

@@ -24,6 +24,7 @@ import io.github.izuloom.korda.mxc.internal.lifetime.CloseSupport;
 import io.github.izuloom.korda.mxc.internal.lifetime.Notifications;
 import io.github.izuloom.korda.mxc.internal.lifetime.OwnedSandbox;
 import io.github.izuloom.korda.mxc.internal.lifetime.ResourceCounters;
+import io.github.izuloom.korda.mxc.internal.loading.RuntimeTarget;
 import io.github.izuloom.korda.mxc.internal.platform.JsonFields;
 import io.github.izuloom.korda.mxc.internal.platform.PlatformQueries;
 import java.io.InputStream;
@@ -45,6 +46,7 @@ import java.util.concurrent.locks.LockSupport;
 
 /** A retained process record and its sole native control owner. */
 public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
+    private static final boolean MACOS = RuntimeTarget.isMacOs();
     protected final Object lock = new Object();
     private final ClientLifetime client;
     private final ClientOptions options;
@@ -74,6 +76,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
     private volatile Object retainedRelease;
     private volatile OwnedSandbox retainedSandbox;
     private volatile Arena retainedArena;
+    private volatile Thread macControlThread;
 
     /** Prepares shared observations and retains the launch request before admitting the process. */
     public ProcessOwner(ClientLifetime client, ClientOptions options, NativeLaunch launch) {
@@ -122,6 +125,8 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         MxcException primary = null;
         Arena arena = null;
         try {
+            MacExitPoll exitPoll = MACOS ? new MacExitPoll() : null;
+            if (MACOS) macControlThread = Thread.currentThread();
             arena = Arena.ofConfined();
             synchronized (lock) {
                 if (closing || start.cancelled() || (capture != null && capture.cancelled())) {
@@ -140,7 +145,8 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             long[] descriptors = {absentDescriptor, absentDescriptor, absentDescriptor};
             MemorySegment stdio = arena.allocate(NativeGateway.layout("MxcNativeStdio")).fill((byte) absentDescriptor);
             // Start a waiting IO owner before transfer; every later partial output goes to that owner.
-            IoEngine created = IoEngine.pending(options, launch.inherited(), this::ioFailure);
+            IoEngine created = IoEngine.pending(options, launch.inherited(), this::ioFailure,
+                    MACOS ? this::wakeControl : null);
             created.start();
             synchronized (lock) {
                 io = created;
@@ -200,6 +206,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
                         pause = Math.min(pause, remaining);
                     }
                 }
+                if (exitPoll != null) pause = Math.min(pause, exitPoll.nextNanos(created.drainBarrier(), issued != null));
                 LockSupport.parkNanos(pause);
             }
         } catch (Throwable failure) {
@@ -292,6 +299,9 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
         if (pointer.address() != 0) NativeCleanup.release(pointer, NativeGateway::mxc_string_free);
     }
 
+    /** Wakes the Darwin owner without taking its lock, including when a drain precedes the park. */
+    private void wakeControl() { LockSupport.unpark(macControlThread); }
+
     /** Signals native termination on an IO failure and distinguishes capture limit failures. */
     private void ioFailure(ErrorCode code) {
         request(code == ErrorCode.CAPTURE_LIMIT ? TerminationReason.CAPTURE_LIMIT : TerminationReason.TERMINATED, false);
@@ -305,6 +315,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             if (requested == null) requested = reason;
             forceIo |= closeIo;
             if (closeIo && io != null) io.forceClose();
+            if (MACOS) wakeControl();
             lock.notifyAll();
         }
     }
@@ -357,6 +368,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
     private void finishCleanup() {
         CleanupReport report;
         synchronized (lock) {
+            if (MACOS) macControlThread = null;
             closing = true;
             lock.notifyAll();
             // A failed FFM free has ambiguous physical effects. Preserve the owner,
@@ -515,6 +527,7 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             }, done);
             slot[0] = operation;
             resizes.put(operation, new Resize(nextSize, operation, done));
+            if (MACOS) wakeControl();
             return operation;
         }
     }
@@ -525,6 +538,8 @@ public class ProcessOwner<P extends MxcProcess> implements MxcProcess {
             if (closing || resizes.isEmpty()) return;
             var iterator = resizes.entrySet().iterator();
             resize = iterator.next().getValue(); iterator.remove();
+            // Several resize requests may have shared one unpark permit.
+            if (MACOS && !resizes.isEmpty()) wakeControl();
             if (resize.operation.cancelled()) {
                 Notifications.succeed(resize.cleanup, new CleanupReport(true, List.of()));
                 return;

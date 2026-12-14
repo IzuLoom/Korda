@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <sys/event.h>
+#endif
 
 /** Checks the host C ABI constants and layouts used by the SDK's POSIX pipe transport. */
 int main(void) {
@@ -19,6 +22,11 @@ int main(void) {
     _Static_assert(POLLIN == 1 && POLLOUT == 4 && POLLERR == 8 && POLLHUP == 16 && POLLNVAL == 32, "poll constants");
     _Static_assert(EINTR == 4 && EIO == 5 && EWOULDBLOCK == EAGAIN && EPIPE == 32, "errno constants");
 #ifdef __APPLE__
+    _Static_assert(sizeof(struct kevent64_s) == 48 && _Alignof(struct kevent64_s) == 8, "Darwin kevent64 layout");
+    _Static_assert(offsetof(struct kevent64_s, filter) == 8 && offsetof(struct kevent64_s, flags) == 10
+                   && offsetof(struct kevent64_s, fflags) == 12, "Darwin kevent64 offsets");
+    _Static_assert(EVFILT_USER == -10 && EV_ADD == 1 && EV_CLEAR == 32 && NOTE_TRIGGER == 0x01000000
+                   && KEVENT_FLAG_IMMEDIATE == 1, "Darwin user event constants");
     _Static_assert(sizeof(nfds_t) == 4 && O_NONBLOCK == 4 && EAGAIN == 35, "Darwin poll and fd ABI");
     _Static_assert(F_SETNOSIGPIPE == 73, "Darwin per-fd SIGPIPE suppression");
 #else

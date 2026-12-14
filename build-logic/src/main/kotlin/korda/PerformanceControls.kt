@@ -3,6 +3,7 @@ package korda
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.*
 
 /** Selects the signed guest for the hosted default and preserves explicit local choices. */
@@ -118,8 +119,8 @@ private fun comparePerformanceControls(scratch: Path) {
 }
 
 /** Exercises watchdog progress, cleanup and exact wave counts with bounded shell fixtures. */
-private fun runWatchdogControls(scratch: Path) {
-    val monitor = PerformanceMonitor(scratch)
+internal fun runWatchdogControls(scratch: Path, macMonitor: Path? = null) {
+    val monitor = PerformanceMonitor(scratch, macMonitor)
     /** Exercises the watchdog with a shell fixture and an expected number of progress records. */
     fun run(script: String, n: Int, sample: Boolean = false) =
         monitor.run(listOf("/bin/sh", "-c", script), emptyMap(), 1, n, sample = sample)
@@ -133,6 +134,22 @@ private fun runWatchdogControls(scratch: Path) {
     requireControlFailure("More benchmark waves") { run("printf 'SAMPLE {}\\nSAMPLE {}\\n'", 1) }
     val failure = run("echo 'actual error' >&2; exit 3", 3)
     check(failure.code == 3 && "actual error" in failure.stderr)
+    if (macMonitor != null) {
+        // A launcher can finish before the first periodic sample.
+        val quick = monitor.run(listOf("/usr/bin/true"), emptyMap(), 5)
+        check(quick.code == 0 && listOf("peakRssBytes", "peakOsThreads", "peakFds", "fdSamples", "elapsedNanos")
+            .all { (quick.counters.getValue(it) as Number).toLong() > 0 }) { "Missing fast launch data: $quick" }
+        for (key in listOf("loadAverageBefore", "loadAverageAfter")) {
+            check((quick.counters.getValue(key) as List<*>).size == 3)
+        }
+        // Start a child in its own session as Seatbelt does. Killing only the wrapper group leaks it.
+        val script = "\"\$1\" - /bin/sleep 30 & echo \$! > watchdog-child; wait"
+        requireControlFailure("0/1 waves") {
+            monitor.run(listOf("/bin/sh", "-c", script, "watchdog", macMonitor.toString()), emptyMap(), 1, 1)
+        }
+        val pid = (scratch / "watchdog-child").readText().trim().toLong()
+        ProcessHandle.of(pid).ifPresent { it.onExit().get(5, TimeUnit.SECONDS) }
+    }
 }
 
 /** Demonstrates that cleanup preserves a replacement and any directory reached through its symlink. */

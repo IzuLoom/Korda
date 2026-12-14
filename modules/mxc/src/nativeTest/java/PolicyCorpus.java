@@ -33,6 +33,11 @@ public final class PolicyCorpus {
     /** Builds a bounded execution request with the selected backend and explicit filesystem policy. */
     public ContainerRequest request(String command) {
         Containment containment = switch (backend) {
+            case "seatbelt" -> {
+                if (!System.getProperty("os.name").equals("Mac OS X"))
+                    throw new IllegalArgumentException("Process containment selects Seatbelt only on macOS");
+                yield Containment.process();
+            }
             case "bubblewrap" -> Containment.bubblewrap();
             case "lxc-unprivileged", "lxc-privileged" -> Containment.lxc(
                     System.getenv().getOrDefault("MXC_TEST_LXC_DISTRIBUTION", "debian"),

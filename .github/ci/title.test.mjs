@@ -10,7 +10,8 @@ const hosts = selection => [selection.linux, ...selection.other].filter(host => 
 
 test('the title selects work and the summary remains inert', () => {
   const control = {
-    ci: true, doc: false, build: false, rehearsal: false, performanceLinux: false, performanceWindows: false,
+    ci: true, doc: false, build: false, rehearsal: false,
+    performanceLinux: false, performanceMacOS: false, performanceWindows: false,
     linux: { tasks: '' }, other: [], mxc: false,
   };
   assert.deepEqual(run('ci'), control);
@@ -32,7 +33,7 @@ test('reject malformed and unknown scopes before starting any selected work', ()
 });
 
 test('each scope selects work and the catalog stores only module Gradle task names', () => {
-  const flags = ['ci', 'doc', 'build', 'rehearsal', 'performanceLinux', 'performanceWindows'];
+  const flags = ['ci', 'doc', 'build', 'rehearsal', 'performanceLinux', 'performanceMacOS', 'performanceWindows'];
   const groups = ['allHosts', 'linux', 'macWindows'];
   for (const [name, scope] of Object.entries(scopes)) {
     assert.match(name, /^[a-z][a-z0-9-]*$/);
@@ -54,6 +55,7 @@ test('each scope selects work and the catalog stores only module Gradle task nam
     const selected = run(name);
     assert.ok([...flags, 'mxc'].some(flag => selected[flag]), name);
     assert.equal(selected.rehearsal, ['release', 'mxc-release', 'mxc-all', 'all'].includes(name));
+    assert.equal(selected.performanceMacOS, ['mxc-perf-macos', 'mxc-perf', 'mxc-all', 'all'].includes(name));
   }
 });
 
@@ -69,13 +71,13 @@ test('the selected suites run once and in catalog order regardless of title orde
   assert.deepEqual(run('mxc-all'), select('[mxc-native][mxc-all][mxc-perf] Full SDK'));
 });
 
-test('full qualification includes all three product hosts and both performance jobs', () => {
+test('full qualification includes product and performance jobs on all three hosts', () => {
   const full = run('mxc-all');
   assert.ok(full.ci && full.build && full.rehearsal && full.mxc);
   assert.deepEqual(hosts(full).map(host => [host.runner, host.tasks]), [
     ['ubuntu-26.04', ':mxc:checkHost'], ['macos-15', ':mxc:checkHost'], ['windows-2025', ':mxc:checkHost'],
   ]);
-  assert.ok(full.performanceLinux && full.performanceWindows);
+  assert.ok(full.performanceLinux && full.performanceMacOS && full.performanceWindows);
   assert.ok(hosts(run('mxc-native')).every(host => !host.nativeImage));
   assert.deepEqual(hosts(run('mxc-aot')).map(host => host.tasks), [
     ':mxc:checkAot', ':mxc:checkPackage', ':mxc:checkPackage',
@@ -85,21 +87,22 @@ test('full qualification includes all three product hosts and both performance j
 test('performance scopes select only the requested operating systems', () => {
   const onlyPerformance = {
     ci: false, doc: false, build: false, rehearsal: false,
+    performanceLinux: false, performanceMacOS: false, performanceWindows: false,
     linux: { tasks: '' }, other: [], mxc: true,
   };
-  assert.deepEqual(run('mxc-perf-linux'), {
-    ...onlyPerformance, performanceLinux: true, performanceWindows: false,
-  });
-  assert.deepEqual(run('mxc-perf-windows'), {
-    ...onlyPerformance, performanceLinux: false, performanceWindows: true,
-  });
+  assert.deepEqual(run('mxc-perf-linux'), { ...onlyPerformance, performanceLinux: true });
+  assert.deepEqual(run('mxc-perf-macos'), { ...onlyPerformance, performanceMacOS: true });
+  assert.deepEqual(run('mxc-perf-windows'), { ...onlyPerformance, performanceWindows: true });
   assert.deepEqual(run('mxc-perf'), {
-    ...onlyPerformance, performanceLinux: true, performanceWindows: true,
+    ...onlyPerformance, performanceLinux: true, performanceMacOS: true, performanceWindows: true,
+  });
+  assert.deepEqual(select('[ci][build][mxc-perf-macos] Check macOS performance'), {
+    ...run('mxc-perf-macos'), ci: true, build: true,
   });
   assert.deepEqual(select('[ci][mxc-perf-windows] Check Windows performance'), {
     ...run('mxc-perf-windows'), ci: true,
   });
-  assert.deepEqual(run('mxc-perf'), select('[mxc-perf-windows][mxc-perf-linux] Measure both hosts'));
+  assert.deepEqual(run('mxc-perf'), select('[mxc-perf-windows][mxc-perf-linux][mxc-perf-macos] Measure all hosts'));
 });
 
 test('review and merge runs share scope selection and use their event commits', () => {
@@ -116,13 +119,26 @@ test('review and merge runs share scope selection and use their event commits', 
 });
 
 test('performance can reuse the Linux candidate without depending on other hosts', () => {
-  const performance = product.split('\n  performance-linux:\n')[1].split('\n  performance-windows:\n')[0];
+  const performance = product.split('\n  performance-linux:\n')[1].split('\n  performance-macos:\n')[0];
   assert.match(performance, /fromJSON\(inputs.selected\).performanceLinux/);
   assert.match(performance, /needs: linux/);
   assert.match(performance, /needs.linux.result == 'success' \|\| needs.linux.result == 'skipped'/);
   assert.match(performance, /name: mxc-performance-candidate/);
   assert.match(performance, /:mxc:performanceTest /);
   assert.match(performance, /-PcandidateRepo=/);
+});
+
+test('macOS performance runs independently on Apple silicon and requires Seatbelt measurements', () => {
+  const performance = product.split('\n  performance-macos:\n')[1].split('\n  performance-windows:\n')[0];
+  assert.match(performance, /if: fromJSON\(inputs.selected\).performanceMacOS/);
+  assert.match(performance, /runs-on: macos-15/);
+  assert.match(performance, /- \*checkout/);
+  assert.match(performance, /native-image: 'true'/);
+  assert.match(performance, /gradle\.mjs --no-daemon :mxc:performanceTest$/m);
+  assert.match(performance, /jq -e .*\.backend == "seatbelt".*\.host\.runtimeId == "macos-aarch64".*\.status == "measured"/);
+  assert.match(performance, /GITHUB_STEP_SUMMARY/);
+  assert.match(performance, /path: modules\/mxc\/build\/reports\/performance\/seatbelt\//);
+  assert.doesNotMatch(performance, /needs:|performanceLinux|performanceWindows|download-artifact|sudo/);
 });
 
 test('Windows performance runs independently with Native Image and retains its report', () => {

@@ -6,7 +6,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <openssl/evp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -18,6 +17,15 @@
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
+
+#ifdef __APPLE__
+#include "macos_metrics.h"
+#include <CommonCrypto/CommonDigest.h>
+typedef CC_SHA256_CTX stream_hash;
+#else
+#include <openssl/evp.h>
+typedef EVP_MD_CTX *stream_hash;
+#endif
 
 enum { MAX_WIDTH = 64, BLOCK = 65536, CHUNK = 4096 };
 static const int64_t second = INT64_C(1000000000);
@@ -31,6 +39,9 @@ static typeof(mxc_sandbox_kill) *kill_sandbox;
 static typeof(mxc_sandbox_free) *free_sandbox;
 static typeof(mxc_native_pipe_close) *close_pipe;
 static typeof(mxc_error_detail_free) *free_detail;
+#ifdef __APPLE__
+static pthread_mutex_t seatbelt_admission = PTHREAD_MUTEX_INITIALIZER;
+#endif
 
 struct spec {
     const char *request;
@@ -76,6 +87,7 @@ static int64_t now(void) {
     return stamp.tv_sec * second + stamp.tv_nsec;
 }
 
+#ifndef __APPLE__
 /** Opens a fixed /proc inventory and optionally counts the MXC terminal bridges. */
 static int count(const char *path, int *bridges) {
     DIR *directory = opendir(path);
@@ -99,17 +111,81 @@ static int count(const char *path, int *bridges) {
     closedir(directory);
     return result;
 }
+#endif
+
+/** Counts descriptors before spawning workers and after all handles have been released. */
+static int descriptor_count(void) {
+#ifdef __APPLE__
+    return macos_fd_count(getpid());
+#else
+    return count("/proc/self/fd", NULL);
+#endif
+}
+
+/** Records the operating system inventory while the whole cohort owns its native handles. */
+static bool observe_admission(struct wave *wave) {
+#ifdef __APPLE__
+    uint64_t counts[5];
+    if (macos_snapshot(counts)) return false;
+    wave->fds = (int)counts[0];
+    wave->threads = (int)counts[1];
+    wave->pty_bridges = (int)counts[3];
+#else
+    wave->fds = descriptor_count();
+    wave->threads = count("/proc/self/task", &wave->pty_bridges);
+#endif
+    return wave->fds >= 0 && wave->threads >= 0;
+}
+
+/** Prepares the two independent SHA-256 contexts outside the measured interval. */
+static bool begin_hashes(stream_hash hashes[2]) {
+#ifdef __APPLE__
+    return CC_SHA256_Init(&hashes[0]) && CC_SHA256_Init(&hashes[1]);
+#else
+    hashes[0] = EVP_MD_CTX_new();
+    hashes[1] = EVP_MD_CTX_new();
+    return hashes[0] && hashes[1] && EVP_DigestInit_ex(hashes[0], EVP_sha256(), NULL) &&
+        EVP_DigestInit_ex(hashes[1], EVP_sha256(), NULL);
+#endif
+}
+
+/** Adds one bounded read to the corresponding stream digest. */
+static bool hash_block(stream_hash *ctx, const unsigned char *data, size_t bytes) {
+#ifdef __APPLE__
+    return CC_SHA256_Update(ctx, data, (CC_LONG)bytes);
+#else
+    return EVP_DigestUpdate(*ctx, data, bytes);
+#endif
+}
 
 /** Checks the expected byte stream hash after EOF. */
-static bool hash_matches(EVP_MD_CTX *ctx, const char *expected) {
+static bool hash_matches(stream_hash *ctx, const char *expected) {
     static const char hex[] = "0123456789abcdef";
+#ifdef __APPLE__
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    unsigned int length = sizeof(digest);
+    if (!CC_SHA256_Final(digest, ctx)) return false;
+#else
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned int length = 0;
-    if (!EVP_DigestFinal_ex(ctx, digest, &length) || length != 32) return false;
+    if (!EVP_DigestFinal_ex(*ctx, digest, &length) || length != 32) return false;
+#endif
     for (unsigned int i = 0; i < length; i++) {
         if (expected[2 * i] != hex[digest[i] >> 4] || expected[2 * i + 1] != hex[digest[i] & 15]) return false;
     }
     return true;
+}
+
+/** Waits until the monotonic deadline on hosts with either relative or absolute condition waits. */
+static int wait_for_wave(struct wave *wave, const struct timespec *deadline) {
+#ifdef __APPLE__
+    int64_t remaining = deadline->tv_sec * second + deadline->tv_nsec - now();
+    if (remaining <= 0) return ETIMEDOUT;
+    struct timespec interval = {remaining / second, remaining % second};
+    return pthread_cond_timedwait_relative_np(&wave->changed, &wave->lock, &interval);
+#else
+    return pthread_cond_timedwait(&wave->changed, &wave->lock, deadline);
+#endif
 }
 
 /** Waits for all cohort members through a bounded preparation phase. */
@@ -119,11 +195,7 @@ static bool meet(struct wave *wave, int *phase) {
     if (clock_gettime(CLOCK_MONOTONIC, &deadline)) abort();
     deadline.tv_sec += 60;
     if (++*phase == wave->spec->width) {
-        if (phase == &wave->handles) {
-            wave->fds = count("/proc/self/fd", NULL);
-            wave->threads = count("/proc/self/task", &wave->pty_bridges);
-            if (wave->fds < 0 || wave->threads < 0) wave->failed = true;
-        }
+        if (phase == &wave->handles && !observe_admission(wave)) wave->failed = true;
         if (phase == &wave->readers && wave->spec->gate) {
             int gate = open(wave->spec->gate, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0666);
             if (gate < 0 || close(gate)) wave->failed = true;
@@ -131,7 +203,7 @@ static bool meet(struct wave *wave, int *phase) {
         pthread_cond_broadcast(&wave->changed);
     }
     while (*phase < wave->spec->width && !wave->failed) {
-        if (pthread_cond_timedwait(&wave->changed, &wave->lock, &deadline)) {
+        if (wait_for_wave(wave, &deadline)) {
             wave->failed = true;
             pthread_cond_broadcast(&wave->changed);
         }
@@ -174,25 +246,38 @@ static void *measure(void *argument) {
     struct MxcErrorDetail detail = {0};
     struct MxcNativeStdio stdio = {-1, -1, -1};
     struct pollfd pipes[] = {{-1, POLLOUT, 0}, {-1, POLLIN, 0}, {-1, POLLIN, 0}};
-    EVP_MD_CTX *hashes[] = {EVP_MD_CTX_new(), EVP_MD_CTX_new()};
+    stream_hash hashes[2];
     unsigned char buffer[BLOCK];
     int amounts[3] = {0};
     int32_t running = 1, exit_code = -1, timed_out = 0;
     bool success = false;
     const char *failure = "Native benchmark setup failed";
 
-    if (!hashes[0] || !hashes[1] || !EVP_DigestInit_ex(hashes[0], EVP_sha256(), NULL) ||
-        !EVP_DigestInit_ex(hashes[1], EVP_sha256(), NULL) || !meet(wave, &wave->started)) goto done;
+    if (!begin_hashes(hashes) || !meet(wave, &wave->started)) goto done;
     int64_t start = now();
+#ifdef __APPLE__
+    // Overlapping Seatbelt spawns can stall before returning the last handle.
+    // Include admission in the timing and release the whole cohort together for transfer.
+    if (spec->width > 1) pthread_mutex_lock(&seatbelt_admission);
+#endif
     int32_t status = spec->pty ? spawn_pty(spec->request, 0, 24, 80, &handle, &detail)
                               : spawn(spec->request, 0, &handle, &detail);
+#ifdef __APPLE__
+    if (spec->width > 1) pthread_mutex_unlock(&seatbelt_admission);
+#endif
     if (status || !handle) {
         if (detail.message_utf8) fprintf(stderr, "Native spawn status %d: %s\n", status, detail.message_utf8);
         goto done;
     }
     status = take_stdio(handle, &stdio);
     if (!configure(stdio, pipes, spec->pty) || status || !meet(wave, &wave->handles)) goto done;
-    if (!spec->input) release(&pipes[0]);
+#ifdef __APPLE__
+    // Closing a Darwin PTY before the child enters raw mode can echo VEOF into its output.
+    bool defer_input_close = spec->pty && !spec->input;
+#else
+    bool defer_input_close = false;
+#endif
+    if (!spec->input && !defer_input_close) release(&pipes[0]);
     if (!meet(wave, &wave->readers)) goto done;
     int64_t last = now(), first_delivery = 0, ready = last + spec->delay * INT64_C(1000000);
     failure = "Native benchmark workload transfer or terminal observation failed";
@@ -210,7 +295,7 @@ static void *measure(void *argument) {
         }
         struct pollfd polled[3];
         memcpy(polled, pipes, sizeof(pipes));
-        if (spec->round_trip && amounts[0] > amounts[1] && amounts[0] % CHUNK == 0)
+        if (defer_input_close || (spec->round_trip && amounts[0] > amounts[1] && amounts[0] % CHUNK == 0))
             polled[0].fd = -1;
         if (time < ready) polled[1].fd = polled[2].fd = -1;
         int selected = poll(polled, 3, 20);
@@ -229,7 +314,7 @@ static void *measure(void *argument) {
                 bytes = write(pipes[i].fd, sequence + offset, n);
             } else {
                 bytes = read(pipes[i].fd, buffer, sizeof(buffer));
-                if (bytes > 0 && !EVP_DigestUpdate(hashes[i - 1], buffer, bytes)) goto done;
+                if (bytes > 0 && !hash_block(&hashes[i - 1], buffer, bytes)) goto done;
                 // Linux PTYs can report EIO when their last slave endpoint closes.
                 if (spec->pty && i == 1 && bytes < 0 && errno == EIO && amounts[i] == spec->wire_bytes) bytes = 0;
             }
@@ -240,13 +325,21 @@ static void *measure(void *argument) {
             last = now();
             amounts[i] += bytes;
             if (i == 0 && amounts[0] >= CHUNK && !first_delivery) first_delivery = last;
+            if (defer_input_close && i == 1 && !bytes) release(&pipes[0]);
             if (!bytes || (!i && amounts[0] == spec->input)) release(&pipes[i]);
         }
         if (running && try_wait(handle, &exit_code, &running, &timed_out)) goto done;
+#ifdef __APPLE__
+        // Once every endpoint is released, only the bounded Seatbelt wait can observe exit.
+        // Polling three absent descriptors would add a full timeout when EOF wins the race.
+        if (pipes[0].fd < 0 && pipes[1].fd < 0 && pipes[2].fd < 0) break;
+#endif
     }
-    if (wait_terminal(handle, &exit_code, &timed_out) || exit_code || timed_out ||
+    int wait_status = wait_terminal(handle, &exit_code, &timed_out);
+    if (!wait_status) running = 0;
+    if (wait_status || exit_code || timed_out ||
         amounts[0] != spec->input || amounts[1] != spec->wire_bytes || amounts[2] != spec->stderr_bytes ||
-        !hash_matches(hashes[0], spec->stdout_hash) || !hash_matches(hashes[1], spec->stderr_hash)) {
+        !hash_matches(&hashes[0], spec->stdout_hash) || !hash_matches(&hashes[1], spec->stderr_hash)) {
         fprintf(stderr, "Native C ABI exit=%d timeout=%d input=%d output=%d error=%d\n",
                 exit_code, timed_out, amounts[0], amounts[1], amounts[2]);
         goto done;
@@ -255,7 +348,9 @@ static void *measure(void *argument) {
 done:
     free_detail(&detail);
     for (int i = 0; i < 3; i++) release(&pipes[i]);
+#ifndef __APPLE__
     for (int i = 0; i < 2; i++) EVP_MD_CTX_free(hashes[i]);
+#endif
     if (handle) {
         if (!success && running) (void)kill_sandbox(handle);
         free_sandbox(handle);
@@ -316,7 +411,20 @@ static char *load_request(const char *path) {
 static int pipe_capacity(void) {
     int endpoints[2];
     if (pipe(endpoints)) return 1;
+#ifdef __APPLE__
+    // Darwin grows pipes dynamically. Measure a fresh pipe up to the first blocked write.
+    if (fcntl(endpoints[1], F_SETFL, O_NONBLOCK)) return 1;
+    int capacity = 0;
+    for (;;) {
+        ssize_t n = write(endpoints[1], sequence, sizeof(sequence));
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && errno == EAGAIN) break;
+        if (n <= 0 || n > INT_MAX - capacity) return 1;
+        capacity += (int)n;
+    }
+#else
     int capacity = fcntl(endpoints[0], F_GETPIPE_SZ);
+#endif
     close(endpoints[0]);
     close(endpoints[1]);
     if (capacity <= 0) return 1;
@@ -366,7 +474,7 @@ int main(int argc, char **argv) {
     const char *expected_version = getenv("MXC_PERF_NATIVE_VERSION");
     if (!version() || !expected_version || strcmp(version(), expected_version)) return 1;
     opened = now() - opened;
-    int baseline = count("/proc/self/fd", NULL);
+    int baseline = descriptor_count();
     if (baseline < 0) return 1;
     struct pool pool = {.lock = PTHREAD_MUTEX_INITIALIZER, .changed = PTHREAD_COND_INITIALIZER};
     struct pool_member members[MAX_WIDTH];
@@ -390,7 +498,9 @@ int main(int argc, char **argv) {
         struct wave wave = {.spec = &spec, .lock = PTHREAD_MUTEX_INITIALIZER};
         pthread_condattr_t clock;
         pthread_condattr_init(&clock);
+#ifndef __APPLE__
         pthread_condattr_setclock(&clock, CLOCK_MONOTONIC);
+#endif
         pthread_cond_init(&wave.changed, &clock);
         pthread_condattr_destroy(&clock);
         int64_t started = now();
@@ -427,7 +537,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < created; i++) pthread_join(threads[i], NULL);
     pthread_cond_destroy(&pool.changed);
     pthread_mutex_destroy(&pool.lock);
-    int after = count("/proc/self/fd", NULL);
+    int after = descriptor_count();
     printf("QUIESCENT {\"before\":{\"fds\":%d},\"after\":{\"fds\":%d}}\n", baseline, after);
     free((void *)spec.request);
     dlclose(library);

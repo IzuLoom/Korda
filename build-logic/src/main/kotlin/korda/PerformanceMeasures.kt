@@ -15,6 +15,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -92,8 +93,8 @@ internal fun <T : Any> readProcSample(read: () -> T): T? {
     }
 }
 
-/** Monitors a Linux launcher independently of metrics emitted by the benchmark. */
-internal class PerformanceMonitor(private val directory: Path) {
+/** Observes the launcher via Linux procfs or a macOS libproc helper, independently of probe output. */
+internal class PerformanceMonitor(private val directory: Path, private val macMonitor: Path? = null) {
     /** Runs a launcher with concurrent output draining, sampling, and a verified-wave watchdog. */
     fun run(
         command: List<String>,
@@ -104,9 +105,11 @@ internal class PerformanceMonitor(private val directory: Path) {
         decoder: Boolean = false,
     ): PerformanceResult {
         val timeout = Duration.ofSeconds(seconds).toNanos()
-        val before = performanceLoad()
+        val metrics = macMonitor?.takeIf { sample }?.let { directory / "metrics-${UUID.randomUUID()}.json" }
+        val prefix = macMonitor?.let { listOf(it.toString(), metrics?.toString() ?: "-") } ?: listOf("setsid")
+        val before = if (macMonitor == null) performanceLoad() else null
         val started = System.nanoTime()
-        val child = ProcessBuilder(listOf("setsid") + command)
+        val child = ProcessBuilder(prefix + command)
             .directory(directory.toFile()).also { it.environment().putAll(environment) }.start()
         val deadline = AtomicLong(started + timeout)
         val completed = AtomicInteger(0)
@@ -135,7 +138,7 @@ internal class PerformanceMonitor(private val directory: Path) {
                 }
             }
             val sampler = threads.submit {
-                if (!sample) return@submit
+                if (!sample || macMonitor != null) return@submit
                 while (child.isAlive) {
                     val counters = readProcSample { (proc / "status").readLines() } ?: break
                     for (line in counters) {
@@ -178,15 +181,26 @@ internal class PerformanceMonitor(private val directory: Path) {
                 check(waves == null || completed.get() == waves) {
                     "Successful process reported ${completed.get()}/$waves benchmark waves"
                 }
-                if (sample) check(listOf("fdSamples", "peakRssBytes", "peakOsThreads").all { stats.getValue(it) > 0 }) {
-                    "Incomplete Linux resource observations: $stats"
+                if (sample && macMonitor == null) {
+                    check(listOf("fdSamples", "peakRssBytes", "peakOsThreads").all { stats.getValue(it) > 0 }) {
+                        "Incomplete Linux resource observations: $stats"
+                    }
                 }
             }
+            val counters = when {
+                macMonitor == null -> stats + mapOf("elapsedNanos" to elapsed, "intervalMillis" to 10,
+                    "loadAverageBefore" to before, "loadAverageAfter" to performanceLoad())
+                metrics != null && code == 0 -> performanceJson(metrics.readText())
+                else -> emptyMap()
+            }
             finished = true
-            return PerformanceResult(code, output, diagnostics.readText(),
-                stats + mapOf("elapsedNanos" to elapsed, "intervalMillis" to 10,
-                    "loadAverageBefore" to before, "loadAverageAfter" to performanceLoad()))
+            return PerformanceResult(code, output, diagnostics.readText(), counters)
         } finally {
+            // Seatbelt launches sandboxed children in separate sessions. Visit them before
+            // terminating their parent group, while they are still visible as descendants.
+            if (!finished && macMonitor != null && child.isAlive) runCatching {
+                child.descendants().use { it.forEach(ProcessHandle::destroyForcibly) }
+            }
             // A terminated launcher may leave a descendant holding stdout or stderr open.
             if (!finished) runCatching {
                 ProcessBuilder("kill", "-KILL", "--", "-${child.pid()}")
@@ -201,6 +215,7 @@ internal class PerformanceMonitor(private val directory: Path) {
             child.errorStream.close()
             threads.shutdownNow()
             diagnostics.deleteIfExists()
+            metrics?.deleteIfExists()
         }
     }
 

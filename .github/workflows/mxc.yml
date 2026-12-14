@@ -114,6 +114,30 @@ jobs:
           fi
           node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon :mxc:performanceTest "${args[@]}"
 
+  performance-macos:
+    name: Performance (macos-15)
+    if: fromJSON(inputs.selected).performanceMacOS
+    runs-on: macos-15
+    timeout-minutes: 360
+    steps:
+      - *checkout
+      - uses: ./.github/actions/mxc-tools
+        with:
+          native-image: 'true'
+      - name: Run macOS performance tests
+        run: |
+          node .github/ci/gradle.mjs --no-daemon :mxc:performanceTest
+          jq -e '.backend == "seatbelt" and .host.runtimeId == "macos-aarch64" and .status == "measured"' \
+            modules/mxc/build/reports/performance/seatbelt/summary.json
+          echo 'macOS Seatbelt measured through C, JVM and Native Image.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mxc-performance-macos
+          path: modules/mxc/build/reports/performance/seatbelt/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
   performance-windows:
     name: Performance (windows-2025)
     if: fromJSON(inputs.selected).performanceWindows

@@ -20,7 +20,6 @@ import java.util.HexFormat
 import java.util.zip.ZipFile
 import kotlin.io.path.*
 
-private const val runtimeId = "linux-x86_64"
 private const val mainProbe = "acceptance.performance.PerformanceProbe"
 private const val MiB = 1048576
 private val modes = listOf("jvm", "native-image", "native")
@@ -47,7 +46,8 @@ fun Project.configurePerformanceTests() {
     val version = providers.gradleProperty("releaseVersion").orElse("0-SNAPSHOT")
     val base = layout.buildDirectory.dir("reports/performance")
     val recipe = layout.buildDirectory.file("generated/abi/mxc.h")
-    val parityReceipt = layout.buildDirectory.file("linux/test/evidence.json")
+    val macOS = NativeRuntime.host() == NativeRuntime.MACOS
+    val parityReceipt = layout.buildDirectory.file(if (macOS) "reports/platform/parity.json" else "linux/test/evidence.json")
     val rootPath = rootProject.layout.projectDirectory.asFile.toPath()
     val controls = tasks.register("checkPerformanceControls") {
         group = "verification"
@@ -61,12 +61,10 @@ fun Project.configurePerformanceTests() {
             dependsOn("windowsPerformanceTest")
             return@register
         }
-        if (LinuxHost.isLinuxX64()) {
-            dependsOn(controls, "generateBindings")
-            if (!externalParity.isPresent) dependsOn("linuxTest")
-            if (!external.isPresent) dependsOn("stageMaven")
-        }
-        onlyIf("performance qualification uses its original Linux x86-64 runtime") { LinuxHost.isLinuxX64() }
+        dependsOn(controls, "generateBindings")
+        if (macOS) dependsOn("checkPlatform")
+        else if (!externalParity.isPresent) dependsOn("linuxTest")
+        if (!external.isPresent) dependsOn("stageMaven")
         doLast {
             val sdkVersion = version.get()
             val maven = external.orNull?.let { Path.of(it).toAbsolutePath() }
@@ -84,10 +82,12 @@ fun Project.configurePerformanceTests() {
             require(repeats.isEmpty() || (baseline != null && repeats.size == 2 && repeats.map { it.toRealPath() }.distinct().size == 2)) {
                 "Regression confirmation requires a baseline and two distinct performanceRepeats"
             }
-            val selection = providers.gradleProperty("linuxBackends").orNull ?: System.getenv("MXC_PERFORMANCE_BACKEND")
+            val selection = if (macOS) null else (providers.gradleProperty("linuxBackends").orNull
+                ?: System.getenv("MXC_PERFORMANCE_BACKEND"))
+            val receipt = if (macOS) null else externalParity.orNull?.let(Path::of)
             val settings = PerformanceSettings(
                 source.asFile.toPath(), parity.asFile.toPath(), base.get().asFile.toPath(), rootPath,
-                recipe.get().asFile.toPath(), externalParity.orNull?.let(Path::of) ?: parityReceipt.get().asFile.toPath(), candidate,
+                recipe.get().asFile.toPath(), receipt ?: parityReceipt.get().asFile.toPath(), candidate,
                 distribution.get().files.map(File::toPath), launcher.get().executablePath.asFile.toPath(),
                 compiler.get().executablePath.asFile.toPath(), nativeImage, baseline,
                 repeats, providers.gradleProperty("performanceVerifyOnly").orNull == "true",
@@ -96,7 +96,7 @@ fun Project.configurePerformanceTests() {
                 providers.gradleProperty("performanceLxcGuest").orNull ?: System.getenv("MXC_PERFORMANCE_LXC_GUEST"),
                 selection != null,
             )
-            val selected = LinuxHost.requested(selection, linuxProfiles)
+            val selected = if (macOS) listOf("seatbelt") else LinuxHost.requested(selection, linuxProfiles)
             PerformanceBenchmark(settings).run(selected)
         }
     }
@@ -155,7 +155,7 @@ internal fun performanceCases(capacity: Int): List<PerformanceCase> = buildList 
     add(PerformanceCase("retained/genuine", "retention", warmups = 10, iterations = 1000))
 }
 
-/** Registers the four downcall shapes used by both platforms' test-only native lifetime fixtures. */
+/** Registers the four downcall shapes used by the test-only native lifetime fixtures. */
 internal fun writeLifetimeMetadata(classes: Path) {
     val ffm = listOf("void*" to emptyList(), "int" to listOf("void*", "void*"), "int" to listOf("void*"),
         "void" to listOf("void*")).map { (result, args) -> mapOf("returnType" to result, "parameterTypes" to args) }
@@ -203,8 +203,13 @@ private data class PerformanceSamples(
     val quiescent: List<PerformanceJson>,
 )
 
-/** Builds launchers once and measures policy-equivalent workloads on each available Linux backend. */
+/** Builds launchers once and measures policy-equivalent workloads on Linux or macOS. */
 private class PerformanceBenchmark(private val settings: PerformanceSettings) {
+    private val runtime = NativeRuntime.host()
+    private val runtimeId = runtime.id
+    private val macOS = runtime == NativeRuntime.MACOS
+    // The local arm64 launcher needs the host's SHA-2 instructions for the timed payload checks.
+    private val imageTarget = if (macOS) "native" else "compatibility"
     private lateinit var tools: PerformanceExecutables
     private lateinit var monitor: PerformanceMonitor
     private lateinit var scratch: Path
@@ -216,18 +221,26 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
     /** Acquires private scratch space and publishes results only after cleanup. */
     fun run(requested: List<String>) {
         settings.output.createDirectories()
-        scratch = Files.createTempDirectory(settings.output, ".tools-")
+        // The loader checks every cache ancestor. Keep macOS caches off shared checkout paths.
+        scratch = if (macOS) {
+            val parent = Path.of(System.getenv("MXC_PRIVATE_TMPDIR") ?: System.getProperty("user.home")).toRealPath()
+            Files.createTempDirectory(parent, ".korda-perf-")
+        } else Files.createTempDirectory(settings.output, ".tools-")
         val acquired = Files.readAttributes(scratch, BasicFileAttributes::class.java)
         try {
-            monitor = PerformanceMonitor(scratch)
             jarHash = performanceHash(settings.candidate)
-            val library = scratch / "libmxc_ffi.so"
+            val library = scratch / runtime.library
             inspectCandidate(library)
             tools = compile(library)
+            monitor = PerformanceMonitor(scratch, if (macOS) scratch / "macos-monitor" else null)
             val host = System.getenv()
             val capacity = LinuxHost.run(listOf(tools.native.toString(), "--pipe-capacity"), scratch, host)
                 .requireSuccess("Host pipe capacity").stdout.trim().toInt()
-            LinuxHost.withBackends(scratch, requested) { backends ->
+            if (macOS) {
+                val parity = performanceJson(settings.parityReceipt.readText())
+                checkSeatbeltCandidate(parity, jarHash, performanceHash(library))
+                measureProfile(requested.single(), host, parity, capacity, null)
+            } else LinuxHost.withBackends(scratch, requested) { backends ->
                 val guest = selectPerformanceGuest(settings.guest, backends.hosted, settings.explicitBackends)
                 require(guest in listOf("ubi9-micro", "configured")) { "Unknown performance LXC guest $guest" }
                 if (settings.explicitBackends) check(backends.deferred.isEmpty()) {
@@ -246,7 +259,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
                     check(selected.containsAll(backends.profiles)) { "Parity evidence omits a requested performance backend" }
                     for (profile in backends.profiles) {
                         try {
-                            measureProfile(profile, backends, parity, capacity, guest)
+                            measureProfile(profile, backends.env, parity, capacity, guest)
                             statuses[profile] = if (settings.correctnessOnly) "correctness_verified" else "measured"
                         } catch (failure: Exception) {
                             statuses[profile] = "failed"
@@ -274,7 +287,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
             check(entries.map { it.name }.distinct().size == entries.size) { "Duplicate SDK JAR entries" }
             val families = entries.map { it.name }.filter { it.startsWith(resourcePrefix) && it.endsWith("/runtime.json") }
                 .map { it.removePrefix(resourcePrefix).substringBefore('/') }
-            check(runtimeId in families && families.all { it in listOf(runtimeId, "macos-aarch64", "windows-x86_64") }) {
+            check(runtimeId in families && families.all { name -> NativeRuntime.entries.any { it.id == name } }) {
                 "Expected a matching SDK runtime and no unknown runtime families"
             }
             inventory = families.associateWith { name ->
@@ -308,17 +321,25 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         val cc = environment["CC"] ?: "cc"
         val native = scratch / "native-benchmark"
         val workload = scratch / "workload"
-        val lifetime = scratch / "lifetime_fixture.so"
+        val lifetime = scratch / if (macOS) "lifetime_fixture.dylib" else "lifetime_fixture.so"
         /** Runs a fixture compiler under the selected environment and checks its exit status. */
         fun exec(vararg command: String, seconds: Long = 180) = LinuxHost.run(
             command.toList(), scratch, environment, Duration.ofSeconds(seconds), log = true,
         ).requireSuccess(command.first())
+        if (macOS) {
+            val helper = scratch / "macos-monitor"
+            exec(cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
+                (settings.sources / "c/macos_monitor.c").toString(), "-o", helper.toString())
+            runWatchdogControls(scratch, helper)
+        }
+        val libraries = if (macOS) emptyArray() else arrayOf("-ldl", "-lcrypto")
+        val features = if (macOS) arrayOf("-D_DARWIN_C_SOURCE") else emptyArray()
         exec(cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
             "-I${settings.header.parent}", (settings.sources / "c/native_benchmark.c").toString(),
-            "-ldl", "-lcrypto", "-o", native.toString())
+            *libraries, "-o", native.toString())
         exec(cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
-            (settings.parity / "c/parity-workload.c").toString(), "-o", workload.toString())
-        exec(cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-pthread",
+            *features, (settings.parity / "c/parity-workload.c").toString(), "-o", workload.toString())
+        exec(cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC", if (macOS) "-dynamiclib" else "-shared", "-pthread",
             (settings.sources / "c/lifetime_fixture.c").toString(), "-o", lifetime.toString())
         val classes = (scratch / "classes").createDirectories()
         val dependencies = (listOf(settings.candidate) + settings.javaLibraries).joinToString(File.pathSeparator)
@@ -330,7 +351,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         writeLifetimeMetadata(classes)
         val cp = "$classes${File.pathSeparator}$dependencies"
         val image = scratch / "performance"
-        exec(settings.image.toString(), "-O2", "-march=compatibility", "--parallelism=4", "-J-Xmx4g",
+        exec(settings.image.toString(), "-O2", "-march=$imageTarget", "--parallelism=4", "-J-Xmx4g",
             "--enable-native-access=ALL-UNNAMED", "--initialize-at-run-time=io.github.izuloom.korda.mxc.tests.NativeLifetimeFixture",
             "-cp", cp, mainProbe, image.toString(), seconds = 1200)
         check(image.isExecutable()) { "Native Image did not produce the performance launcher" }
@@ -342,14 +363,29 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
 
     /** Returns the materialized host configuration used for baseline comparability. */
     private fun conditions(profile: String, env: Map<String, String>): MutableMap<String, Any?> {
-        val proc = Path.of("/proc")
-        /** Reads a host setting when the system exposes it as a readable file. */
-        fun read(path: String) = Path.of(path).takeIf { it.isReadable() }?.readText()?.trim()
         /** Records a short tool or host probe only when the command exits successfully. */
         fun capture(vararg cmd: String): String? = runCatching {
             LinuxHost.run(cmd.toList(), scratch, env, Duration.ofSeconds(15))
                 .takeIf { it.status == 0 }?.let { (it.stdout + it.stderr).trim() }
         }.getOrNull()
+        val heapFlags = listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
+            .flatMap { env[it].orEmpty().split(' ') }.filter { Regex("-X(?:mx|ms|ss)[0-9]+[kKmMgG]?").matches(it) }
+        if (macOS) return linkedMapOf(
+            "environmentHeapFlags" to heapFlags,
+            "nativeImageMarch" to imageTarget,
+            "system" to "macOS", "cpu" to "aarch64", "kernel" to capture("uname", "-r"),
+            "distribution" to capture("sw_vers"), "cpuModel" to capture("sysctl", "-n", "machdep.cpu.brand_string"),
+            "logicalCpus" to capture("sysctl", "-n", "hw.logicalcpu"), "physicalMemory" to capture("sysctl", "-n", "hw.memsize"),
+            "fdLimit" to capture("/bin/sh", "-c", "ulimit -Sn && ulimit -Hn"),
+            "cohortAdmission" to "serial", "fixedFixturePath" to settings.fixturePath?.toString(),
+            "loadAverage" to checkNotNull(capture("/usr/sbin/sysctl", "-n", "vm.loadavg"))
+                .removeSurrounding("{", "}").trim().split(Regex("\\s+")).map(String::toDouble).also { check(it.size == 3) },
+            "tools" to mapOf("java" to capture(settings.java.toString(), "-version"),
+                "native-image" to capture(settings.image.toString(), "--version"), "cc" to capture(env["CC"] ?: "cc", "--version")),
+        )
+        val proc = Path.of("/proc")
+        /** Reads a host setting when the system exposes it as a readable file. */
+        fun read(path: String) = Path.of(path).takeIf { it.isReadable() }?.readText()?.trim()
         val configs = linkedMapOf(
             "hostId" to read("/etc/machine-id")?.let { performanceHash(it.toByteArray()) },
             "system" to "Linux", "cpu" to "x86_64", "kernel" to capture("uname", "-r"),
@@ -358,8 +394,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
             "cpuAffinity" to (proc / "self/status").readLines().firstOrNull { it.startsWith("Cpus_allowed_list:") }?.substringAfter(':')?.trim(),
             "fdLimit" to (proc / "self/limits").readLines().firstOrNull { it.startsWith("Max open files") },
             "libc" to capture("getconf", "GNU_LIBC_VERSION"), "loadAverage" to performanceLoad(),
-            "environmentHeapFlags" to listOf("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")
-                .flatMap { env[it].orEmpty().split(' ') }.filter { Regex("-X(?:mx|ms|ss)[0-9]+[kKmMgG]?").matches(it) },
+            "environmentHeapFlags" to heapFlags,
             "tools" to mapOf("java" to capture(settings.java.toString(), "-version"), "native-image" to capture(settings.image.toString(), "--version"),
                 "bwrap" to capture("bwrap", "--version"), "lxc-start" to capture("lxc-start", "--version"),
                 "rustc" to capture("rustc", "--version"), "xz" to capture("xz", "--version")),
@@ -384,15 +419,17 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         val stem = settings.candidate.name.removeSuffix(".jar")
         return linkedMapOf<String, Any?>("backend" to profile, "jarSha256" to jarHash, "candidateSha256" to jarHash,
             "mainJarBytes" to settings.candidate.fileSize(), "runtimeFamilies" to inventory,
-            "host" to mapOf("runtimeId" to runtimeId, "system" to "Linux", "cpu" to "x86_64"),
+            "host" to mapOf("runtimeId" to runtimeId, "system" to if (macOS) "macOS" else "Linux",
+                "cpu" to if (macOS) "aarch64" else "x86_64"),
             "conditions" to conditions(profile, env), "sourceCommit" to git("rev-parse", "HEAD"),
             "sourceTreeClean" to git("status", "--porcelain").isEmpty(), "imageBytes" to Path.of(tools.image[0]).fileSize(),
-            "runtimeMode" to mapOf("jvm" to "Java 25 with -Xmx256m", "native-image" to "GraalVM compatibility with -Xmx256m",
+            "runtimeMode" to mapOf("jvm" to "Java 25 with -Xmx256m", "native-image" to "GraalVM $imageTarget with -Xmx256m",
                 "native" to "Direct C ABI over the shared library extracted from the same candidate"),
             "measurementLimits" to listOf("Operation times include byte verification and cleanup.",
                 "Each watchdog window ends at verified completion of IO and physical cleanup.",
                 "Process RSS includes runtime, heap, native allocations and stacks.",
-                "An absent decoder thread count means no xz process was observed.",
+                if (macOS) "Sampled RSS covers only the launcher and can miss short peaks."
+                else "An absent decoder thread count means no xz process was observed.",
                 "FFM samples each time 1024 version calls.", "Empirical distributions describe the measured host and policy."),
         ).apply {
             for (suffix in listOf("sources", "javadoc")) {
@@ -428,9 +465,9 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
     }
 
     /** Verifies both earlier parity modes and every current workload before timing. */
-    private fun measureProfile(profile: String, backends: LinuxBackends, parity: PerformanceJson, capacity: Int, guest: String) {
-        val lanes = parity.objectAt("lanes")
-        check(modes.take(2).all { mode ->
+    private fun measureProfile(profile: String, environment: Map<String, String>, parity: PerformanceJson, capacity: Int, guest: String?) {
+        val lanes = if (macOS) parity else parity.objectAt("lanes")
+        if (!macOS) check(modes.take(2).all { mode ->
             val lane = lanes.objectAt("$profile/$mode")
             lane["status"] == "passed" && lane["positiveBackendAcceptance"] == true
         }) { "Performance requires successful real backend parity for $profile and $jarHash" }
@@ -453,8 +490,8 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
                     fun earlier(path: Path) = archived[path.toAbsolutePath().normalize()] ?: path
                     val baseline = settings.baseline?.let(::earlier)
                     val repeats = settings.repeatSummaries.map(::earlier)
-                    withFixture(profile, backends.env) { fixture ->
-                        val env = LinuxHost.isolated(scratch / "runtime-$profile", profile, backends.env) +
+                    withFixture(profile, environment) { fixture ->
+                        val env = LinuxHost.isolated(scratch / "runtime-$profile", profile, environment) +
                             mapOf("MXC_TEST_LIFETIME_FIXTURE" to tools.lifetime.toString(),
                                 "MXC_TEST_PIPE_CAPACITY" to capacity.toString(),
                                 "MXC_PERF_NATIVE_VERSION" to metadata.getValue("nativeVersion").toString())
@@ -464,6 +501,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
                             }
                         } else measure(profile, fixture, env, lanes, capacity, null, pending, baseline, repeats)
                     }
+                    if (macOS) checkSeatbeltCandidate(parity, performanceHash(settings.candidate), performanceHash(tools.library))
                     val expected = if (settings.correctnessOnly) setOf("correctness.json")
                                    else setOf("correctness.json", "summary.json", "samples.jsonl")
                     check(Files.list(pending).use { it.map { file -> file.name }.toList().toSet() } == expected) {
@@ -482,7 +520,8 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
 
     /** Preserves opt-in fixed-path comparisons while using ephemeral fixtures by default. */
     private fun <T> withFixture(profile: String, env: Map<String, String>, block: (LinuxFixture) -> T): T {
-        val root = settings.fixturePath ?: return LinuxHost.withFixture(profile, tools.workload, env, block)
+        val root = settings.fixturePath ?: if (macOS) scratch.toRealPath() / "seatbelt-fixture"
+            else return LinuxHost.withFixture(profile, tools.workload, env, block)
         require(root.isAbsolute && root.normalize() == root && root.parent.toRealPath() == root.parent) {
             "The fixed fixture needs a new absolute path beneath a trusted parent"
         }
@@ -524,9 +563,16 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
     ) {
         val report = evidence(profile, env)
         val series = linkedMapOf<String, Any?>()
-        report["backendParity"] = lanes
+        if (macOS) {
+            report["platformParity"] = lanes
+            report["librarySha256"] = lanes.getValue("librarySha256")
+            report["pipeCapacityBytes"] = capacity
+            report["cohortAdmission"] = "Seatbelt spawns are serialized. All handles and readers are ready before concurrent transfer."
+        } else {
+            report["backendParity"] = lanes
+            report["lxcGuest"] = guest
+        }
         report["fixedFixturePath"] = settings.fixturePath?.toString()
-        report["lxcGuest"] = guest
         report["series"] = series
         val onlcr = observeTerminal(profile, fixture, env)
         report["terminalOutputMode"] = if (onlcr) "ONLCR" else "raw"
@@ -568,7 +614,10 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
                 (conditions.objectAt("rootfsDecoder") + ("maxObservedThreadsByMode" to decoderByMode)))
         }
         independentlyCheckInteractiveReply(profile, fixture, env, onlcr, requests)
-        report["policySha256"] = performanceHash(JsonOutput.toJson(requests.toSortedMap().mapValues { performanceHash(it.value) })
+        if (macOS) {
+            report["backendParity"] = seatbeltParity(cases, verified)
+            report["policySha256"] = seatbeltPolicyHash(requests, fixture, settings.parity / "c/parity-workload.c")
+        } else report["policySha256"] = performanceHash(JsonOutput.toJson(requests.toSortedMap().mapValues { performanceHash(it.value) })
             .toByteArray(Charsets.UTF_8))
         report["embeddedRuntimeResources"] = embedded(env)
         val pressure = memoryPressureCase
@@ -582,6 +631,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         report["verifiedControls"] = mapOf("pingEOFResponder" to listOf("ordinary-echo-complete", "interactive-deadline-confirmed"),
             "shutdownPlacements" to performancePlacements.keys.toList())
         selectedCache(Path.of(env.getValue("XDG_CACHE_HOME")))
+        if (macOS) report["status"] = "correctness_verified"
         writePerformanceJson(reports / "correctness.json", report)
         if (settings.correctnessOnly) return
         val raw = reports / "samples.jsonl"
@@ -610,6 +660,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         report["cacheBytes"] = cacheBytes(Path.of(env.getValue("XDG_CACHE_HOME")))
         report["samplesSha256"] = performanceHash(raw)
         report["regressionComparison"] = comparePerformance(report, baseline, repeats)
+        if (macOS) report["status"] = "measured"
         writePerformanceJson(reports / "summary.json", report)
     }
 
@@ -712,12 +763,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         command: List<String>, env: Map<String, String>, count: Int, seconds: Long,
         waves: Int? = null, decoder: Boolean = false,
     ): PerformanceSamples {
-        val softHard = Path.of("/proc/self/limits").readLines().single { it.startsWith("Max open files") }
-            .removePrefix("Max open files").trim().split(Regex("\\s+"))
-        val soft = softHard[0].toLongOrNull() ?: Long.MAX_VALUE
-        val hard = softHard[1].toLongOrNull() ?: Long.MAX_VALUE
-        val target = minOf(4096L, hard)
-        val budget = if (soft < target) listOf("prlimit", "--nofile=$target:", "--") + command else command
+        val budget = if (macOS) command else linuxDescriptorBudget(command)
         val result = monitor.run(budget, limits(env), seconds, waves, decoder = decoder).requireSuccess(command)
         /** Parses the JSON observations emitted with the requested output marker. */
         fun records(marker: String) = result.stdout.lineSequence().filter { it.startsWith(marker) }
@@ -725,6 +771,16 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         val rows = records("SAMPLE ")
         check(rows.size == count) { "Expected $count completed measurements, observed ${rows.size}" }
         return PerformanceSamples(rows, result.counters, records("QUIESCENT "))
+    }
+
+    /** Raises only the soft Linux descriptor limit. The macOS launcher applies its own limit. */
+    private fun linuxDescriptorBudget(command: List<String>): List<String> {
+        val softHard = Path.of("/proc/self/limits").readLines().single { it.startsWith("Max open files") }
+            .removePrefix("Max open files").trim().split(Regex("\\s+"))
+        val soft = softHard[0].toLongOrNull() ?: Long.MAX_VALUE
+        val hard = softHard[1].toLongOrNull() ?: Long.MAX_VALUE
+        val target = minOf(4096L, hard)
+        return if (soft < target) listOf("prlimit", "--nofile=$target:", "--") + command else command
     }
 
     /** Converts raw samples to the original per-series latency, throughput and resource distributions. */
@@ -809,7 +865,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
         }
     }
 
-    /** Records only the runtime selected by the Linux loader. */
+    /** Records only the runtime selected by the host loader. */
     private fun selectedCache(cache: Path) {
         val namespace = cache / "izuloom/korda-mxc/v1"
         val families = Files.list(namespace).use { versions ->

@@ -1,6 +1,8 @@
 import io.github.izuloom.korda.mxc.*;
 import io.github.izuloom.korda.mxc.config.*;
 import io.github.izuloom.korda.mxc.dev.*;
+import io.github.izuloom.korda.mxc.internal.io.MacPipeTest;
+import io.github.izuloom.korda.mxc.internal.process.MacExitPollTest;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -45,6 +47,8 @@ public final class Seatbelt {
             require(support.supported() && support.availableMethods().contains(backend)
                     && client.availableBackends().stream().anyMatch(value -> value.backend().equals(backend)),
                     "Seatbelt must be available through both public discovery methods");
+            MacExitPollTest.verify();
+            MacPipeTest.verify(client);
             var dev = MxcDev.attach(client);
             var exact = ExactRequest.of("""
                     {"version":"1.0.0","containment":"seatbelt","process":{

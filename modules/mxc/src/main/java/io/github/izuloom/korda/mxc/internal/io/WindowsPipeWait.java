@@ -3,7 +3,7 @@ package io.github.izuloom.korda.mxc.internal.io;
 import java.util.concurrent.locks.LockSupport;
 
 /** Bounded backoff for synchronous Windows pipes, which cannot signal data readiness to the owner. */
-final class WindowsPipeWait {
+final class WindowsPipeWait implements PipeWakeup {
     // The producer often refills the pipe between two PeekNamedPipe calls. A timer on the
     // first empty scan turns these brief handoffs into millisecond gaps on Windows.
     private static final int RECHECKS = 16;
@@ -13,7 +13,7 @@ final class WindowsPipeWait {
     private volatile Thread parked;
 
     /** Signals application-side work without taking the owner's lock or waiting for a timer. */
-    void signal() {
+    @Override public void signal() {
         signalled = true;
         LockSupport.unpark(parked);
     }
