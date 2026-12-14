@@ -38,6 +38,37 @@ test('ignores permanent downloads, ordinary failures, and downloads already retr
   assert.equal(isTransientDownloadFailure(mavenFailure.replace('Could not resolve org.jetbrains.kotlin', 'Download retries exhausted for org.jetbrains.kotlin')), false);
 });
 
+test('retries the wrapper-selected Kotlin DSL marker when Gradle omits the HTTP cause', async () => {
+  // The merged build failed during plugin resolution, before Gradle could start :test.
+  const failure = [
+    '* What went wrong:',
+    "Plugin [id: 'org.gradle.kotlin.kotlin-dsl', version: '6.7.6'] was not found in any of the following sources:",
+    '',
+    "- Gradle Core Plugins (plugin is not in 'org.gradle' namespace)",
+    '- Included Builds (No included builds contain this plugin)',
+    "- Plugin Repositories (could not resolve plugin artifact 'org.gradle.kotlin.kotlin-dsl:org.gradle.kotlin.kotlin-dsl.gradle.plugin:6.7.6')",
+    '  Searched in the following repositories:',
+    '    MavenRepo',
+    '    Gradle Central Plugin Repository',
+    '',
+    '* Try:',
+  ].join('\n');
+  assert.ok(isTransientDownloadFailure(failure.replaceAll('\n', '\r\n')));
+  assert.ok(isTransientDownloadFailure(failure.replace('Plugin Repository', 'Plugin Repository(http://127.0.0.1/m2/)')));
+  assert.equal(isTransientDownloadFailure(failure.replaceAll('org.gradle.kotlin.kotlin-dsl', 'unknown.plugin')), false);
+  assert.equal(isTransientDownloadFailure(failure.replace('gradle.plugin:6.7.6', 'gradle.plugin:1.2.3')), false);
+  assert.equal(isTransientDownloadFailure(failure.replace('Gradle Central Plugin Repository', 'MavenRepo')), false);
+  assert.equal(isTransientDownloadFailure(failure + '\n* What went wrong:\nExecution failed for task :test.'), false);
+
+  const delays = [];
+  let attempts = 0;
+  const run = () => ({ code: ++attempts === 2 ? 0 : 1, output: failure });
+  assert.equal(await runGradle(['--no-daemon', '-p', 'build-logic', 'test'], run, ms => delays.push(ms)), 0);
+  assert.deepEqual(delays, [120_000]);
+  assert.equal(await runGradle([':mxc:publishRelease'], run, assert.fail), 1);
+  assert.equal(await runGradle([':mxc:prepareReleaseTag'], run, assert.fail), 1);
+});
+
 test('waits for two minutes before each retry and succeeds without an extra attempt', async () => {
   const args = ['--no-daemon', ':mxc:verifyConsumer', '-PcandidateRepo=files with spaces'];
   const events = [];

@@ -1,6 +1,14 @@
 pluginManagement {
-    // The included build resolves the Kotlin DSL plugin classpath before project repositories exist.
-    repositories { mavenCentral(); gradlePluginPortal() }
+    repositories {
+        mavenCentral {
+            // Only the Plugin Portal hosts these modules. Keep Central first for Kotlin dependencies.
+            content {
+                excludeModule("org.gradle.kotlin.kotlin-dsl", "org.gradle.kotlin.kotlin-dsl.gradle.plugin")
+                excludeModule("org.gradle.kotlin", "gradle-kotlin-dsl-plugins")
+            }
+        }
+        gradlePluginPortal()
+    }
 }
 
 rootProject.name = "build-logic"

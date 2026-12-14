@@ -10,7 +10,7 @@ const transientStatus = /\b(?:status code:?|HTTP(?: response code:?)?) (?:408|42
 const transientConnection = /\b(?:timed out|TimeoutException|SocketTimeoutException|UnknownHostException|connection reset|connection refused|temporary failure in name resolution)\b/i;
 const downloadRequest = /\b(?:Could not (?:GET|HEAD|download(?: pinned file)?)|Failed to download|Unable to download|Downloading)\b[^\r\n]*https?:\/\//i;
 
-/** Identify temporary network errors within Gradle's final download failure. */
+/** Identify retryable downloads in Gradle's final failure, including the wrapper-selected DSL plugin. */
 export function isTransientDownloadFailure(output) {
   // Gradle's wrapper fails before Gradle starts and reports its own Java exception.
   const wrapperFailure = output.match(/^Exception in thread "main"[\s\S]*?org\.gradle\.wrapper\./m)?.[0];
@@ -24,6 +24,14 @@ export function isTransientDownloadFailure(output) {
   if (failure === -1 || /\bBuild completed with \d+ failures\b/i.test(output)) return false;
   const lines = output.slice(failure).split(/\r?\n/);
   if (lines.some(line => /^\s*>\s*Download retries exhausted for\b/i.test(line))) return false;
+  // Gradle can hide the HTTP cause behind "plugin not found". Only the kotlin-dsl
+  // shorthand selects its version from the pinned Gradle distribution in this build.
+  const plugin = lines[1]?.match(/^Plugin \[id: '([^']+)', version: '([^']+)'\] was not found /);
+  if (plugin?.[1] === 'org.gradle.kotlin.kotlin-dsl') {
+    const marker = plugin[1] + ':' + plugin[1] + '.gradle.plugin:' + plugin[2];
+    if (lines.includes("- Plugin Repositories (could not resolve plugin artifact '" + marker + "')") &&
+        lines.some(line => /^\s*Gradle Central Plugin Repository(?:\(|$)/.test(line))) return true;
+  }
   for (let index = 1; index < lines.length && !lines[index].startsWith('* '); index++) {
     const request = lines[index];
     if (!downloadRequest.test(request)) continue;
@@ -45,7 +53,7 @@ export async function runGradle(args, run = launchGradle, wait = delay) {
     if (code === 0 || publishes || attempt === maxAttempts || !isTransientDownloadFailure(output)) return code;
     // Tag creation can only be retried while Gradle is still bootstrapping or configuring.
     if (preparesTag && !/configuring (?:root )?project|org\.gradle\.wrapper\./i.test(output)) return code;
-    console.error('Temporary Gradle download failure. Retrying in %s seconds (attempt %s/%s).',
+    console.error('Gradle download failed. Retrying in %s seconds (attempt %s/%s).',
       pauseMs / 1000, attempt + 1, maxAttempts);
     await wait(pauseMs);
   }
