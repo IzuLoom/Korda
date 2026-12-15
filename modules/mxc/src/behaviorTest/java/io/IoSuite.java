@@ -50,6 +50,7 @@ public final class IoSuite {
         pollWakeup();
         quietStderrWakeup();
         incrementalQueues();
+        pagedQueue();
         forcedWriteCompletion();
         closeDuringOutputRead();
         fullDuplexCapture();
@@ -216,6 +217,39 @@ public final class IoSuite {
                 "Explicit consumer discard releases incrementally allocated backing bytes");
     }
 
+    /** Checks wrapped growth, a partial last page and offset reads across multiple page boundaries. */
+    private static void pagedQueue() throws IOException {
+        int page = 1024 * 1024, capacity = 3 * page + 19;
+        long initial = ResourceCounters.snapshot().endpointBufferBytes();
+        StreamEndpoint endpoint = new StreamEndpoint(false, capacity, Duration.ofSeconds(1));
+        byte[] source = new byte[capacity + 2 * page];
+        new java.util.Random(73).nextBytes(source);
+        int first = page + 47, consumed = page - 29;
+        check(endpoint.enqueue(source, 0, first) == first, "The initial ring spans two pages");
+        endpoint.remove(consumed);
+        check(endpoint.enqueue(source, first, consumed) == consumed, "The full ring wraps through its short last page");
+        int rest = capacity - first;
+        check(endpoint.enqueue(source, first + consumed, rest) == rest && endpoint.remaining() == 0,
+                "Growth preserves the wrapped prefix and fills the exact non-aligned capacity");
+        check(ResourceCounters.snapshot().endpointBufferBytes() - initial == capacity,
+                "The final page only accounts for its used capacity");
+        byte[] actual = new byte[capacity + 2];
+        check(endpoint.peek(actual, capacity) == capacity &&
+                        Arrays.equals(actual, 0, capacity, source, consumed, consumed + capacity),
+                "Peeking crosses pages in FIFO order without consuming data");
+        int refill = page + 11;
+        endpoint.remove(refill);
+        check(endpoint.enqueue(source, consumed + capacity, refill) == refill,
+                "Appending at capacity reuses the space before the wrapped head");
+        consumed += refill;
+        endpoint.releasedByOwner();
+        check(endpoint.reader().read(actual, 1, capacity) == capacity &&
+                        Arrays.equals(actual, 1, 1 + capacity, source, consumed, consumed + capacity),
+                "The reader preserves offsets when the slice crosses the ring boundary");
+        check(ResourceCounters.snapshot().endpointBufferBytes() == initial,
+                "Consuming the last retained byte releases all pages");
+    }
+
     /** Closes a borrowed reader while an output read is in flight and verifies cleanup and accounting. */
     private static void closeDuringOutputRead() throws Exception {
         StreamEndpoint output = new StreamEndpoint(false, 4096, Duration.ofSeconds(10));
@@ -364,7 +398,7 @@ public final class IoSuite {
                     "Three idle 16 MiB-capacity endpoints initialize under a constrained heap without preallocation");
             fixture.waitDone(); engine.terminalObserved(); await(engine.finished()); fixture.checkReleased();
         }
-        // Mode 5 forces a single stdout queue's 16 MiB allocation in a 14 MiB heap.
+        // Mode 5 forces a single stdout queue to grow toward 16 MiB in a 14 MiB heap.
         // Mode 1 is the separate whole-heap observation with both output queues.
         try (Fixture fixture = new Fixture(dualOutput ? 1 : 5, 32L * 1024 * 1024, 0)) {
             Path[] transferred = new Path[fixture.fds.length];

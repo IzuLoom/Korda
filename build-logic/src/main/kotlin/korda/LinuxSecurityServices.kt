@@ -104,16 +104,27 @@ private fun LinuxControlFixture.observeFirewall(
         val message = native["nativeMessage"] as? String ?: error("Missing native firewall prerequisite diagnostic")
         val refused = if (profile == "bubblewrap") {
             message.startsWith("Bubblewrap: network.egress requires 'iptables-restore', which was not found on PATH or in " +
-                firewallSearch.joinToString(", ") + ".")
+                firewallSearch.joinToString(", ") + ".") && sdk == listOf("EXACT_SETUP 12 " + message.replace('\n', ' '))
         } else {
-            Regex("Network policy error: iptables -N [\\w-]+ failed: nsenter: failed to execute iptables: No such file or directory")
-                .matches(message)
+            matchesLxcFirewallRefusal(message, sdk)
         }
-        check(refused && native["status"] == 12 && sdk == listOf("EXACT_SETUP 12 " + message.replace('\n', ' '))) {
+        check(refused && native["status"] == 12) {
             "Absent firewall tool did not produce the same prerequisite failure: $sdk / $native"
         }
     }
     return mapOf("sdk" to sdk, "native" to native, "sdkMarkerCreated" to sdkMarker, "nativeMarkerCreated" to nativeMarker)
+}
+
+/**
+ * Each launch creates its own LXC container. Match both complete diagnostics independently,
+ * allowing only the generated egress chain's three UUID digits and 80-bit base32 hash to vary.
+ */
+internal fun matchesLxcFirewallRefusal(message: String, sdk: List<String>): Boolean {
+    val diagnostic = Regex("Network policy error: iptables -N MXC-mxc-[0-9a-f]{3}-[a-z2-7]{16} " +
+        "failed: nsenter: failed to execute iptables: No such file or directory")
+    val line = sdk.singleOrNull() ?: return false
+    val prefix = "EXACT_SETUP 12 "
+    return diagnostic.matches(message) && line.startsWith(prefix) && diagnostic.matches(line.removePrefix(prefix))
 }
 
 /** Runs the provider lifetime control. */

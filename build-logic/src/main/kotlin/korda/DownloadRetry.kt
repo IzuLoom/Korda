@@ -16,7 +16,7 @@ private val remoteStatus = Regex(
 private val connectionFailure = Regex(
     "timed out|timeout was reached|could not resolve host|temporary failure in name resolution|" +
         "connection reset|connection refused|connection aborted|early EOF|remote end hung up unexpectedly|" +
-        "stream error in the HTTP/2 framing layer",
+        "stream error in the HTTP/2 framing layer|unexpected EOF while reading",
     RegexOption.IGNORE_CASE,
 )
 

@@ -233,7 +233,11 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
             inspectCandidate(library)
             tools = compile(library)
             monitor = PerformanceMonitor(scratch, if (macOS) scratch / "macos-monitor" else null)
-            val host = System.getenv()
+            val host = probeEnvironment(System.getenv())
+            for (mode in modes.take(2)) {
+                LinuxHost.run(launcher(mode) + "probe-controls", scratch, host, Duration.ofSeconds(30), log = true)
+                    .requireSuccess("$mode performance probe controls")
+            }
             val capacity = LinuxHost.run(listOf(tools.native.toString(), "--pipe-capacity"), scratch, host)
                 .requireSuccess("Host pipe capacity").stdout.trim().toInt()
             if (macOS) {
@@ -259,7 +263,7 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
                     check(selected.containsAll(backends.profiles)) { "Parity evidence omits a requested performance backend" }
                     for (profile in backends.profiles) {
                         try {
-                            measureProfile(profile, backends.env, parity, capacity, guest)
+                            measureProfile(profile, probeEnvironment(backends.env), parity, capacity, guest)
                             statuses[profile] = if (settings.correctnessOnly) "correctness_verified" else "measured"
                         } catch (failure: Exception) {
                             statuses[profile] = "failed"
@@ -734,6 +738,10 @@ private class PerformanceBenchmark(private val settings: PerformanceSettings) {
             case.stream, case.width.toString(), case.warmups.toString(), case.iterations.toString()) +
             if (case.pty) listOf(output.bytes.toString(), output.hash) else emptyList()
     }
+
+    /** Keeps Linux procfs ESRCH messages stable for both the sampler and its controls. */
+    private fun probeEnvironment(env: Map<String, String>): Map<String, String> =
+        if (macOS) env else env + ("LC_ALL" to "C.UTF-8")
 
     /** Retrieves the matching compiled launcher. */
     private fun launcher(mode: String): List<String> = if (mode == "jvm") tools.jvm else tools.image

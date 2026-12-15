@@ -11,9 +11,11 @@ import io.github.izuloom.korda.mxc.internal.lifetime.ResourceCounters;
 /** One bounded byte queue. Only the IO owner releases its native endpoint. */
 final class StreamEndpoint {
     final boolean input;
-    /** Shared backing array for endpoints with no allocated queue storage. */
-    private static final byte[] EMPTY = new byte[0];
-    private byte[] queue = EMPTY;
+    /** Bound individual allocations when a large ring doubles under heap pressure. */
+    private static final int PAGE_BYTES = 1024 * 1024;
+    private static final byte[][] EMPTY = new byte[0][];
+    private byte[][] queue = EMPTY;
+    private int allocated;
     private final int capacity;
     private final long closeNanos;
     private final PipeWakeup pipeWait;
@@ -52,8 +54,8 @@ final class StreamEndpoint {
     /** The IO owner is the sole producer on an output endpoint. */
     synchronized int writableForRead(int maximum) {
         if (closing || released || size == capacity) return 0;
-        if (size == queue.length) grow(size + 1);
-        return Math.min(maximum, queue.length - size);
+        if (size == allocated) grow(size + 1);
+        return Math.min(maximum, allocated - size);
     }
     /** Reports whether the native owner has released the endpoint. */
     synchronized boolean released() { return released; }
@@ -71,10 +73,15 @@ final class StreamEndpoint {
         int count = Math.min(length, capacity - size);
         if (count == 0) return 0;
         grow(size + count);
-        int tail = (head + size) % queue.length;
-        int first = Math.min(count, queue.length - tail);
-        System.arraycopy(source, offset, queue, tail, first);
-        System.arraycopy(source, offset + first, queue, 0, count - first);
+        int tail = (head + size) % allocated;
+        for (int copied = 0; copied < count;) {
+            byte[] page = queue[tail / PAGE_BYTES];
+            int start = tail % PAGE_BYTES;
+            int chunk = Math.min(count - copied, page.length - start);
+            System.arraycopy(source, offset + copied, page, start, chunk);
+            copied += chunk;
+            tail = tail + chunk == allocated ? 0 : tail + chunk;
+        }
         size += count;
         ResourceCounters.queuedBytes(count);
         if (input) {
@@ -84,38 +91,60 @@ final class StreamEndpoint {
         notifyAll();
         return count;
     }
-    /** Grows the ring buffer up to its configured capacity while preserving byte order and accounting. */
+    /**
+     * Reserves a complete replacement before a native read. Native Image can admit one large
+     * array beyond the heap limit and fail on the next allocation inside an FFM downcall.
+     * Build the replacement in bounded pages while retaining the original ring, so a failed
+     * reservation leaves both its readable prefix and its accounting intact.
+     */
     private void grow(int minimum) {
-        if (minimum <= queue.length) return;
-        int length = Math.min(capacity, Math.max(minimum, Math.max(4096, queue.length * 2)));
-        byte[] next = new byte[length];
-        int previousLength = queue.length;
-        ResourceCounters.endpointBufferBytes(length);
-        boolean replaced = false;
+        if (minimum <= allocated) return;
+        int length = Math.min(capacity, Math.max(minimum, Math.max(4096, allocated * 2)));
+        byte[][] next = new byte[(length + PAGE_BYTES - 1) / PAGE_BYTES][];
+        int previous = allocated;
+        int reserved = 0;
         try {
-            int first = Math.min(size, previousLength - head);
-            System.arraycopy(queue, head, next, 0, first);
-            System.arraycopy(queue, 0, next, first, size - first);
+            for (int i = 0; i < next.length; i++) {
+                int offset = i * PAGE_BYTES;
+                next[i] = new byte[Math.min(PAGE_BYTES, length - offset)];
+                ResourceCounters.endpointBufferBytes(next[i].length);
+                reserved += next[i].length;
+                if (offset < size) copyOut(offset, next[i], 0, Math.min(size - offset, next[i].length));
+            }
             queue = next;
+            allocated = length;
             head = 0;
-            replaced = true;
+        } catch (OutOfMemoryError failure) {
+            // Keep the allocation exception edge through the rollback in Native Image.
+            throw failure;
         } finally {
-            ResourceCounters.endpointBufferBytes(replaced ? -previousLength : -length);
+            ResourceCounters.endpointBufferBytes(queue == next ? -previous : -reserved);
+        }
+    }
+    /** Copies a logical slice across page boundaries and the end of the ring without consuming it. */
+    private void copyOut(int from, byte[] target, int offset, int count) {
+        if (count == 0) return;
+        int position = (head + from) % allocated;
+        for (int copied = 0; copied < count;) {
+            byte[] page = queue[position / PAGE_BYTES];
+            int start = position % PAGE_BYTES;
+            int chunk = Math.min(count - copied, page.length - start);
+            System.arraycopy(page, start, target, offset + copied, chunk);
+            copied += chunk;
+            position = position + chunk == allocated ? 0 : position + chunk;
         }
     }
     /** Copies queued bytes to the start of the target buffer without consuming them. */
     synchronized int peek(byte[] target, int maximum) {
         int count = Math.min(size, maximum);
-        int first = Math.min(count, queue.length - head);
-        System.arraycopy(queue, head, target, 0, first);
-        System.arraycopy(queue, 0, target, first, count - first);
+        copyOut(0, target, 0, count);
         return count;
     }
     /** Removes completed queue bytes and updates delivery and resource accounting. */
     synchronized void remove(int count) {
         if (count < 0 || count > size) throw new IllegalStateException("Queue progress exceeds queued bytes");
         if (count == 0) return;
-        head = (head + count) % queue.length;
+        head = (head + count) % allocated;
         if (!input && size == capacity && pipeWait != null) pipeWait.signal();
         size -= count;
         ResourceCounters.queuedBytes(-count);
@@ -170,9 +199,10 @@ final class StreamEndpoint {
     synchronized void releasedByOwner() { released = true; releaseBufferIfDone(); notifyAll(); }
     /** Frees accounting for the backing buffer once its owner and all queued bytes are released. */
     private void releaseBufferIfDone() {
-        if (released && size == 0 && queue.length != 0) {
-            ResourceCounters.endpointBufferBytes(-queue.length);
+        if (released && size == 0 && allocated != 0) {
+            ResourceCounters.endpointBufferBytes(-allocated);
             queue = EMPTY;
+            allocated = 0;
             head = 0;
         }
     }
@@ -249,9 +279,7 @@ final class StreamEndpoint {
                     catch (InterruptedException interrupted) { throw interrupted("Output read interrupted", 0); }
                 }
                 int count = Math.min(length, size);
-                int first = Math.min(count, queue.length - head);
-                System.arraycopy(queue, head, target, offset, first);
-                System.arraycopy(queue, 0, target, offset + first, count - first);
+                copyOut(0, target, offset, count);
                 remove(count);
                 return count;
             }
