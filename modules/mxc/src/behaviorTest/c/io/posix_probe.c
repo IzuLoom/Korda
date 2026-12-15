@@ -7,7 +7,11 @@
 #include <stdio.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/eventfd.h>
+#endif
 
+/** Verifies the POSIX layouts and kernel flags used by the pipe adapter on this host. */
 int main(void) {
     _Static_assert(sizeof(void*) == 8 && sizeof(size_t) == 8 && sizeof(ssize_t) == 8, "LP64");
     _Static_assert(sizeof(struct pollfd) == 8 && _Alignof(struct pollfd) == 4, "pollfd layout");
@@ -21,6 +25,8 @@ int main(void) {
     _Static_assert(sizeof(nfds_t) == 4 && O_NONBLOCK == 4 && EAGAIN == 35, "Darwin poll and fd ABI");
     _Static_assert(F_SETNOSIGPIPE == 73, "Darwin per-fd SIGPIPE suppression");
 #else
+    _Static_assert(sizeof(eventfd_t) == 8 && EFD_NONBLOCK == 2048 && EFD_CLOEXEC == 0x80000,
+                   "Linux poll wakeup ABI");
     _Static_assert(sizeof(nfds_t) == 8 && O_NONBLOCK == 2048 && EAGAIN == 11, "GNU poll and fd ABI");
     _Static_assert(sizeof(sigset_t) == 128 && _Alignof(sigset_t) == 8, "sigset_t layout");
     _Static_assert(sizeof(struct timespec) == 16 && _Alignof(struct timespec) == 8, "timespec layout");

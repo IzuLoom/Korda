@@ -9,10 +9,13 @@ import io.github.izuloom.korda.mxc.config.ContainerRequest;
 import io.github.izuloom.korda.mxc.internal.lifetime.ResourceCounters;
 import io.github.izuloom.korda.mxc.internal.ffi.generated.NativeGateway;
 import io.github.izuloom.korda.mxc.tests.NativeLifetimeFixture;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.management.ManagementFactory;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -21,9 +24,12 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -202,6 +208,38 @@ public final class PerformanceProbe {
         }
     }
 
+    /** Skips a procfs task that exited before open or read, preserving unrelated I/O failures. */
+    static <T> T readProcTask(Callable<T> read) throws Exception {
+        try {
+            return read.call();
+        } catch (IOException failure) {
+            String reason = failure instanceof FileSystemException file ? file.getReason() : failure.getMessage();
+            if (failure instanceof NoSuchFileException || "No such process".equals(reason)) return null;
+            throw failure;
+        }
+    }
+
+    /**
+     * Collects an already completed or cancelled cohort in submission order, preserving all failures
+     * and reporting an originating failure ahead of its broken-barrier or cancellation consequences.
+     */
+    static <T> List<T> collectResults(List<? extends Future<T>> results) throws Exception {
+        var values = new ArrayList<T>();
+        var failures = new ArrayList<Exception>();
+        for (var result : results) {
+            try { values.add(result.get()); }
+            catch (ExecutionException | CancellationException failure) { failures.add(failure); }
+        }
+        if (!failures.isEmpty()) {
+            Exception primary = failures.stream().filter(failure -> !(failure instanceof CancellationException)
+                    && !(failure.getCause() instanceof BrokenBarrierException)
+                    && !(failure.getCause() instanceof CancellationException)).findFirst().orElse(failures.getFirst());
+            for (var failure : failures) if (failure != primary) primary.addSuppressed(failure);
+            throw primary;
+        }
+        return values;
+    }
+
     /** Samples Linux process resources and identifies live owner and bridge threads by kernel name. */
     private static void linuxSnapshot(Map<String, Long> counts) throws Exception {
         long descriptors, threads, owners = 0, bridges = 0;
@@ -210,9 +248,8 @@ public final class PerformanceProbe {
             List<Path> ids = tasks.toList();
             threads = ids.size();
             for (Path task : ids) {
-                String name;
-                try { name = Files.readString(task.resolve("comm")).strip(); }
-                catch (java.nio.file.NoSuchFileException ended) { continue; }
+                String name = readProcTask(() -> Files.readString(task.resolve("comm")).strip());
+                if (name == null) continue;
                 if (name.equals("mxc-io") || name.equals("mxc-control")) owners++;
                 if (name.startsWith("mxc-pty-output-") || name.startsWith("mxc-pty-input-b")) bridges++;
             }
@@ -370,6 +407,10 @@ public final class PerformanceProbe {
      * @throws Exception if the probe cannot complete the requested observation
      */
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && args[0].equals("probe-controls")) {
+            PerformanceProbeControls.run();
+            return;
+        }
         if (args.length == 4 && args[0].equals("terminal-calibration")) {
             terminalCalibration(args);
             return;
@@ -458,9 +499,9 @@ public final class PerformanceProbe {
                 long start = System.nanoTime();
                 var results = pool.invokeAll(children, DEADLINE.multipliedBy(3).toMillis(), TimeUnit.MILLISECONDS);
                 long elapsed = System.nanoTime() - start;
-                var timings = new ArrayList<Timing>();
+                List<Timing> timings;
                 try {
-                    for (var result : results) timings.add(result.get());
+                    timings = collectResults(results);
                 } finally {
                     if (cohort) Files.deleteIfExists(gate);
                 }

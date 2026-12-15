@@ -22,6 +22,22 @@ import kotlin.io.path.writeText
 internal class LinuxAcceptanceTest {
     @TempDir lateinit var temporary: Path
 
+    /** Separate LXC launches vary only in the egress chain name when the firewall tool is absent. */
+    @Test
+    fun validatesBothMissingFirewallDiagnostics() {
+        val native = "Network policy error: iptables -N MXC-mxc-763-ot2die2cqu6xc6l7 " +
+            "failed: nsenter: failed to execute iptables: No such file or directory"
+        val sdk = "EXACT_SETUP 12 " + native.replace("763-ot2die2cqu6xc6l7", "1df-nop7htkmrpbtsdrj")
+        assertTrue(matchesLxcFirewallRefusal(native, listOf(sdk)))
+        assertFalse(matchesLxcFirewallRefusal(native, listOf(sdk, sdk)))
+        assertFalse(matchesLxcFirewallRefusal(native, listOf(sdk.replace("SETUP 12", "SETUP 11"))))
+        assertFalse(matchesLxcFirewallRefusal(native.replace("MXC-", "MXCI-"), listOf(sdk)))
+        assertFalse(matchesLxcFirewallRefusal(native, listOf(sdk.replace("nop7", "nop9"))))
+        assertFalse(matchesLxcFirewallRefusal(native.replace("iptables -N", "iptables -D"), listOf(sdk)))
+        assertFalse(matchesLxcFirewallRefusal(native, listOf(sdk.replace("No such file or directory", "Permission denied"))))
+        assertFalse(matchesLxcFirewallRefusal("$native unexpected", listOf(sdk)))
+    }
+
     /** Reject unknown and duplicate profiles and preserve explicit partial selections. */
     @Test
     fun acceptsOnlyRegisteredBackendSelections() {

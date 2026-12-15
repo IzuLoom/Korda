@@ -78,6 +78,6 @@ fun Project.configureLinuxTests() {
         group = "verification"
         description = "Run Native Image resource, ABI and platform behavior checks."
         dependsOn("checkAotResources")
-        if (LinuxHost.isLinuxX64()) dependsOn("checkBehaviorAot")
+        if (LinuxHost.isLinuxX64()) dependsOn("checkBehaviorAot", "checkIoPressure")
     }
 }

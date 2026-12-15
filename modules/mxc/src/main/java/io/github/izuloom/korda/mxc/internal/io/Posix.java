@@ -70,7 +70,7 @@ final class Posix extends PipeIo {
         private static final MethodHandle SIGTIMEDWAIT = bind("sigtimedwait", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), ERRNO);
     }
-    private final MacPipeWakeup wakeup;
+    private final PosixPipeWakeup wakeup;
     private final MemorySegment errno;
     final MemorySegment polls;
     private final MemorySegment pipeSignals;
@@ -84,14 +84,14 @@ final class Posix extends PipeIo {
         this(arena, new long[3], null);
     }
 
-    /** Attaches the optional Darwin wakeup or masks SIGPIPE for the owning Linux thread. */
-    Posix(Arena arena, long[] descriptors, MacPipeWakeup wakeup) throws IOException {
+    /** Opens the Darwin queue or masks Linux SIGPIPE. Linux opens its counter after pipe validation. */
+    Posix(Arena arena, long[] descriptors, PosixPipeWakeup wakeup) throws IOException {
         super(arena, descriptors);
         errno = arena.allocate(CAPTURE);
         this.wakeup = wakeup;
         polls = arena.allocate(wakeup == null ? 24 : 32, 4);
         if (MACOS) {
-            if (wakeup != null) wakeup.open(arena);
+            if (wakeup instanceof MacPipeWakeup mac) mac.open(arena);
             pipeSignals = previousSignals = pendingSignals = noWait = MemorySegment.NULL;
             return;
         }
@@ -131,20 +131,21 @@ final class Posix extends PipeIo {
     @Override void interest(int slot, int index) {
         interest(slot, (int) descriptors[index], index == 0 ? POLLOUT : POLLIN);
     }
-    /** Writes a fresh pollfd for an endpoint or the Darwin queue notification. */
+    /** Writes a fresh pollfd for an endpoint or a queue notification. */
     private void interest(int slot, int fd, int flags) {
         long offset = slot * 8L;
         polls.set(ValueLayout.JAVA_INT, offset, fd);
         polls.set(ValueLayout.JAVA_SHORT, offset + 4, (short) flags);
         polls.set(ValueLayout.JAVA_SHORT, offset + 6, (short) 0);
     }
-    /** Polls for ready endpoints and tolerates interruption of the polling syscall. */
+    /** Returns true only for ready pipes. A wakeup alone causes the owner to rebuild its poll set. */
     @Override boolean await(int count) throws IOException {
-        if (wakeup != null) interest(count, wakeup.descriptor(), POLLIN);
-        int ready = poll(wakeup == null ? count : count + 1);
+        int wakeFd = wakeup == null ? -1 : wakeup.descriptor();
+        if (wakeFd >= 0) interest(count, wakeFd, POLLIN);
+        int ready = poll(wakeFd < 0 ? count : count + 1);
         if (ready < 0 && error() != EINTR) throw new IOException("poll failed with " + errorDetail());
-        if (wakeup != null && ready > 0 && events(count) != 0) {
-            if ((events(count) & READABLE) == 0) throw new IOException("Invalid Darwin pipe wakeup");
+        if (wakeFd >= 0 && ready > 0 && events(count) != 0) {
+            if ((events(count) & READABLE) == 0) throw new IOException("Invalid POSIX pipe wakeup");
             wakeup.drain();
             ready--;
         }
@@ -208,9 +209,19 @@ final class Posix extends PipeIo {
     private void check(int result, String operation) throws IOException {
         if (result < 0) throw new IOException(operation + " failed with errno " + error());
     }
-    /** Closes the Darwin notification descriptor or restores the Linux thread signal mask. */
+    /** Releases the notification descriptor and restores the Linux signal mask even if close fails. */
     @Override public void close() throws IOException {
-        if (wakeup != null) wakeup.close();
+        try {
+            if (wakeup != null) wakeup.close();
+        } catch (IOException failure) {
+            try { restoreSignals(); }
+            catch (IOException restore) { failure.addSuppressed(restore); }
+            throw failure;
+        }
+        restoreSignals();
+    }
+    /** Restores the signal mask saved by the Linux IO owner exactly once. */
+    private void restoreSignals() throws IOException {
         if (!masked) return;
         masked = false;
         try {

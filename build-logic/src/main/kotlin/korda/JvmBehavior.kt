@@ -306,7 +306,7 @@ internal class JvmHarness(
                 val prefix = if (aot) listOf(executable(if (isAllocationFault(suite)) allocationImage else image)) + heap
                 else listOf(tool("java")) + heap + listOf("--enable-native-access=ALL-UNNAMED", "-ea", "-cp", classpath, "RuntimeSuite")
                 val command = prefix + suite
-                if (aot && suite == "io-allocation-failure") {
+                if (aot && isAllocationFault(suite)) {
                     val diagnostic = run(
                         listOf("bash", "-c", "ulimit -c 0; exec \"$@\"", "mxctest") +
                             prefix + listOf("-XX:+ReportFatalErrorOnOutOfMemoryError", suite),
@@ -317,17 +317,25 @@ internal class JvmHarness(
                     require(diagnostic.exit != 0 && report.contains("Fatal error: reporting due to java.lang.OutOfMemoryError") &&
                         Regex("(slowPathNewArrayLikeObject|slowNewArrayLikeObject).*?\\.StreamEndpoint\\.grow\\(.*?\\.StreamEndpoint\\.writableForRead\\(.*?\\.IoEngine\\.read\\(",
                             RegexOption.DOT_MATCHES_ALL).containsMatchIn(stack)) {
-                        "Unexpected native allocation failure site: ${diagnostic.diagnostic()}"
+                        "Unexpected native allocation failure site for $suite: ${diagnostic.diagnostic()}"
                     }
+                    println("$suite exhausted the heap while reserving output storage before a native read")
                 }
                 if (suite == "io-dual-output-pressure") {
-                    repeat(150) { index ->
-                        val result = run(command, baseEnvironment, 30, directory,
-                            timeoutDiagnostic = directory.resolve("dual-output-thread-dump.txt"))
+                    val observations = 150
+                    repeat(observations) { index ->
+                        val label = "Dual-output observation ${index + 1}/$observations"
+                        val result = try {
+                            run(command, baseEnvironment, 30, directory,
+                                timeoutDiagnostic = directory.resolve("dual-output-thread-dump.txt"))
+                        } catch (failure: GradleException) {
+                            throw GradleException("$label failed. ${failure.message}", failure)
+                        }
                         require("Dual-output process completed its cleanup and public telemetry query" in result.stdout) {
-                            "Dual-output observation ${index + 1}: ${result.diagnostic()}"
+                            "$label did not complete the telemetry query. ${result.diagnostic()}"
                         }
                     }
+                    println("Dual-output pressure passed in $observations fresh Native Image processes")
                     passed += suite
                     continue
                 }

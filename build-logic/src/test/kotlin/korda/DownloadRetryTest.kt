@@ -57,6 +57,16 @@ class DownloadRetryTest {
         assertFalse(isTransientDownloadFailure("the lock file needs to be updated but --locked was passed"))
     }
 
+    /** A peer closing the TLS stream early is retryable. Certificate and protocol failures are permanent. */
+    @Test
+    fun distinguishesTruncatedTlsDownloadsFromVerificationFailures() {
+        assertTrue(isTransientDownloadFailure(
+            "curl: (35) TLS connect error: error:0A000126:SSL routines::unexpected eof while reading",
+        ))
+        assertFalse(isTransientDownloadFailure("curl: (35) TLS connect error: wrong version number"))
+        assertFalse(isTransientDownloadFailure("curl: (60) SSL certificate problem: unable to get local issuer certificate"))
+    }
+
     /** Only a Maven dependency transfer may trigger a retry after that process has failed. */
     @Test
     fun mavenRequiresAnArtifactTransferFailure() {

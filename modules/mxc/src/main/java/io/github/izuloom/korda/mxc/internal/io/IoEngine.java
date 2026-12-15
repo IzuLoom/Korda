@@ -42,7 +42,7 @@ public final class IoEngine {
     }
     private final Object lock = new Object();
     private final WindowsPipeWait windowsWait = WINDOWS ? new WindowsPipeWait() : null;
-    private final MacPipeWakeup macWakeup;
+    private final PosixPipeWakeup posixWakeup;
     private final PipeWakeup pipeWait;
     private Runnable outputDrained;
     private final long[] descriptors;
@@ -90,8 +90,9 @@ public final class IoEngine {
         this.descriptors = descriptors.clone();
         this.options = Objects.requireNonNull(options);
         this.inherited = inherited;
-        macWakeup = !inherited && RuntimeTarget.isMacOs() ? new MacPipeWakeup() : null;
-        pipeWait = WINDOWS ? windowsWait : macWakeup;
+        posixWakeup = WINDOWS || inherited ? null
+                : RuntimeTarget.isMacOs() ? new MacPipeWakeup() : new LinuxPipeWakeup();
+        pipeWait = WINDOWS ? windowsWait : posixWakeup;
         this.failureSignal = Objects.requireNonNull(failureSignal);
         // Resolve the destructor before accepting any native endpoints.
         NativeGateway.handle("mxc_native_pipe_close");
@@ -323,10 +324,10 @@ public final class IoEngine {
                 if (validDescriptor(descriptors[index]))
                     endpoints[index] = new StreamEndpoint(index == 0, options.streamBufferBytes(), options.closeTimeout(), pipeWait);
             }
-            try (Arena arena = macWakeup == null ? Arena.ofConfined() : Arena.ofShared();
-                 PipeIo pipe = WINDOWS ? new WindowsPipes(arena, descriptors) : new Posix(arena, descriptors, macWakeup)) {
+            try (Arena arena = posixWakeup instanceof MacPipeWakeup ? Arena.ofShared() : Arena.ofConfined();
+                 PipeIo pipe = WINDOWS ? new WindowsPipes(arena, descriptors) : new Posix(arena, descriptors, posixWakeup)) {
                 try {
-                    pump(pipe);
+                    pump(pipe, arena);
                 } catch (OutOfMemoryError allocationFailure) {
                     // This handler is inside both resource scopes. Native Image needs
                     // the allocation edge while this owner still holds the descriptors.
@@ -346,13 +347,15 @@ public final class IoEngine {
     }
 
     /** Configures the endpoints and pumps input and output until every slot is released. */
-    private void pump(PipeIo pipe) throws IOException {
+    private void pump(PipeIo pipe, Arena arena) throws IOException {
         for (int i = 0; i < 3; i++) {
             long descriptor = descriptors[i];
             if (descriptor == absentDescriptor()) released[i] = true;
             else if (validDescriptor(descriptor)) pipe.configureEndpoint(i);
             else throw new IOException("Native stdio endpoint is outside the platform descriptor domain");
         }
+        // A new descriptor must not mask an invalid descriptor in the transferred set.
+        if (!allReleased(released) && posixWakeup instanceof LinuxPipeWakeup linux) linux.open(arena);
         if (closing) for (StreamEndpoint endpoint : endpoints) if (endpoint != null) endpoint.requestClose(true);
         ready.complete(null);
         byte[] scratch = new byte[PipeIo.BUFFER_SIZE];
@@ -417,7 +420,7 @@ public final class IoEngine {
 
     /** Publishes an owner failure to initialized endpoints and notifies native control. */
     private void failOwner(Throwable failure) {
-        if (macWakeup != null && macWakeup.unconfirmedRelease()) {
+        if (posixWakeup != null && posixWakeup.unconfirmedRelease()) {
             unconfirmedRelease = true;
             retainedRelease = failure;
         }
