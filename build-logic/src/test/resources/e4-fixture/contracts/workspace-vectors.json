@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "module": "workspace",
+  "vectors": [
+    {
+      "id": "E3-POS-01",
+      "input": "abc",
+      "expectedLength": 3,
+      "expectedSha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "E3-NEG-01",
+      "input": "../escape",
+      "expectedOutcome": "REJECT_INVALID_PATH"
+    },
+    {
+      "id": "E3-NEG-02",
+      "input": "",
+      "expectedOutcome": "REJECT_EMPTY"
+    }
+  ]
+}
