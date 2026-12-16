@@ -15,6 +15,7 @@ repositories {
 
 dependencies {
     implementation(localGroovy())
+    implementation(libs.jackson)
     implementation(libs.jsonSchema)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
@@ -27,7 +28,16 @@ gradlePlugin {
             id = "korda.mxc"
             implementationClass = "korda.MxcPlugin"
         }
+        create("library") {
+            id = "korda.library"
+            implementationClass = "korda.LibraryPlugin"
+        }
     }
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    System.getProperty("org.gradle.java.installations.paths")?.let {
+        systemProperty("org.gradle.java.installations.paths", it)
+    }
+}

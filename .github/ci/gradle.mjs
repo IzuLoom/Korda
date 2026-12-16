@@ -48,11 +48,15 @@ export function isTransientDownloadFailure(output) {
 
 /** Retry a temporary download failure up to twice, preserving the final exit code. */
 export async function runGradle(args, run = launchGradle, wait = delay) {
-  const publishes = args.some(arg => !arg.startsWith('-') && /^publish/i.test(arg.split(':').at(-1)));
-  const preparesTag = args.some(arg => arg.split(':').at(-1) === 'prepareReleaseTag');
+  const noMirrorFlag = args.includes('--no-central-mirror');
+  const forwarded = noMirrorFlag ? args.filter(arg => arg !== '--no-central-mirror') : args;
+  const targetsLibrary = forwarded.some(arg => /^:[a-z][a-z0-9-]*:/.test(arg) && !arg.startsWith(':mxc:'));
+  const allowMirror = !noMirrorFlag && !targetsLibrary;
+  const publishes = forwarded.some(arg => !arg.startsWith('-') && /^publish/i.test(arg.split(':').at(-1)));
+  const preparesTag = forwarded.some(arg => arg.split(':').at(-1) === 'prepareReleaseTag');
   let mirror = false;
   for (let attempt = 1; ; attempt++) {
-    const { code, output } = await run(mirror ? ['--init-script', mirrorScript, ...args] : args);
+    const { code, output } = await run(mirror ? ['--init-script', mirrorScript, ...forwarded] : forwarded);
     if (code === 0 || publishes || attempt === maxAttempts) return code;
     const failure = output.slice(output.lastIndexOf('* What went wrong:'));
     // A mirror can lag behind Central. Allow the remaining attempt on the original repository.
@@ -61,7 +65,7 @@ export async function runGradle(args, run = launchGradle, wait = delay) {
     if (!missing && !isTransientDownloadFailure(output)) return code;
     // Tag creation can only be retried while Gradle is still bootstrapping or configuring.
     if (preparesTag && !/configuring (?:root )?project|org\.gradle\.wrapper\./i.test(output)) return code;
-    mirror = !mirror && centralRateLimit.test(failure);
+    mirror = allowMirror && !mirror && centralRateLimit.test(failure);
     console.error('Gradle download failed. Retrying in %s seconds (attempt %s/%s).%s',
       pauseMs / 1000, attempt + 1, maxAttempts, mirror ? ' Using the Google-hosted Maven Central mirror.' : '');
     await wait(pauseMs);

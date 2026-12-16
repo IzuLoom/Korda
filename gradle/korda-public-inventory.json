@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "source": "4f124b9ea4c0015abdfe4a4ec412b696699fccd1",
+  "artifacts": [
+    {
+      "id": "mxc",
+      "version": "0.2.0",
+      "abiSha256": "bdc5b270a5c99b39ce6d1f698627fd31b0bc7dcde055558b5a9e549a0271daea",
+      "files": [
+        {
+          "path": "io/github/izuloom/korda/mxc/0.2.0/mxc-0.2.0-javadoc.jar",
+          "bytes": 4553944,
+          "sha256": "2415a702c98d1b7852bf2027cfea88a272e4a512be0bcb4f2dff6969dcd8a3d8"
+        },
+        {
+          "path": "io/github/izuloom/korda/mxc/0.2.0/mxc-0.2.0-sources.jar",
+          "bytes": 266980,
+          "sha256": "c6d63ffce80306a9e9c806d0c6b7c23cef541d8422d3c392362e3fe9c80780b4"
+        },
+        {
+          "path": "io/github/izuloom/korda/mxc/0.2.0/mxc-0.2.0.jar",
+          "bytes": 7705087,
+          "sha256": "f49b639cda41d3bf7cc335a08733bd819bb72e0c8c37274c084b3aec7d34d6e7"
+        },
+        {
+          "path": "io/github/izuloom/korda/mxc/0.2.0/mxc-0.2.0.pom",
+          "bytes": 1543,
+          "sha256": "b756fda38ecba81c429c6818a9489036c684256368b4e6fedfb55afba14dda3e"
+        }
+      ]
+    }
+  ]
+}

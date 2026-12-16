@@ -1,0 +1,233 @@
+name: Headless library checks
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        description: Selected headless library modules and 3-OS consumer matrix from title routing
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+cache-mode: none
+
+jobs:
+  prepare:
+    name: Freeze library matrix roster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      commit: ${{ steps.freeze.outputs.commit }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-jdk
+      - id: freeze
+        name: Freeze expected verification cells before any worker launches
+        env:
+          LIBRARY_PLAN: ${{ inputs.plan }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          printf '%s' "$LIBRARY_PLAN" > "$RUNNER_TEMP/library-plan.json"
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -q -p .github/ci writeClasspath
+          cp=$(cat .github/ci/build/runtime-classpath.txt)
+          "$JAVA_HOME/bin/java" -cp "$cp" korda.ci.LibraryCiKt \
+            --freeze-roster --plan "$RUNNER_TEMP/library-plan.json" \
+            --commit "$commit" --out "$RUNNER_TEMP/expected-cells.json"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: library-expected-roster
+          path: ${{ runner.temp }}/expected-cells.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  stage:
+    name: Stage (${{ matrix.module.id }})
+    needs: prepare
+    if: fromJSON(inputs.plan).modules[0] != null
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(inputs.plan).modules }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      MODULE_ID: ${{ matrix.module.id }}
+      FROZEN_COMMIT: ${{ needs.prepare.outputs.commit }}
+      RELEASE_SOURCE_SHA: ${{ needs.prepare.outputs.commit }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/library-tools
+      - name: Verify host architecture and frozen commit
+        run: |
+          test "$(uname -m)" = "x86_64"
+          test "$(git rev-parse HEAD)" = "$FROZEN_COMMIT"
+      - name: Run beforeStage checks and stage immutable candidate once
+        run: |
+          gradle_home="$RUNNER_TEMP/gradle-stage-$MODULE_ID"
+          proj_cache="$RUNNER_TEMP/proj-stage-$MODULE_ID"
+          cand_out="$RUNNER_TEMP/lib-candidate-$MODULE_ID"
+          receipts="$RUNNER_TEMP/stage-receipts-$MODULE_ID"
+          mkdir -p "$gradle_home" "$proj_cache" "$receipts"
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-build-cache --no-central-mirror \
+            "--gradle-user-home=$gradle_home" "--project-cache-dir=$proj_cache" \
+            "-Dorg.gradle.java.installations.paths=$KORDA_JDK_PATHS" \
+            ":${MODULE_ID}:checkBoundaries" ":${MODULE_ID}:check" ":${MODULE_ID}:javadoc" --parallel
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-build-cache --rerun-tasks --no-central-mirror \
+            "--gradle-user-home=$gradle_home" "--project-cache-dir=$proj_cache" \
+            "-Dorg.gradle.java.installations.paths=$KORDA_JDK_PATHS" \
+            ":${MODULE_ID}:stageMaven" "-PreleaseVersion=0.1.0" "-PcandidateOut=$cand_out"
+          digest=$(jq -r '.candidateDigest' "$cand_out/commit.json")
+          for task in ":${MODULE_ID}:checkBoundaries" ":${MODULE_ID}:check" ":${MODULE_ID}:javadoc"; do
+            lane="beforeStage"
+            key="${MODULE_ID}|linux-x64|${lane}|${task}"
+            name=$(printf '%s' "$key" | sha256sum | awk '{print $1}')
+            jq -n --arg k "$key" --arg m "$MODULE_ID" --arg c "$FROZEN_COMMIT" --arg d "$digest" \
+              '{cellKey:$k,moduleId:$m,commit:$c,candidateDigest:$d,status:"PASS",cleanupStatus:"CLEAN"}' \
+              > "$receipts/$name.json"
+          done
+          stage_key="${MODULE_ID}|linux-x64|stageOnce|:${MODULE_ID}:stageMaven"
+          stage_name=$(printf '%s' "$stage_key" | sha256sum | awk '{print $1}')
+          jq -n --arg k "$stage_key" --arg m "$MODULE_ID" --arg c "$FROZEN_COMMIT" --arg d "$digest" \
+            '{cellKey:$k,moduleId:$m,commit:$c,candidateDigest:$d,status:"PASS",cleanupStatus:"CLEAN"}' \
+            > "$receipts/$stage_name.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lib-candidate-${{ matrix.module.id }}
+          path: ${{ runner.temp }}/lib-candidate-${{ matrix.module.id }}/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lib-receipts-stage-${{ matrix.module.id }}
+          path: ${{ runner.temp }}/stage-receipts-${{ matrix.module.id }}/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  consume:
+    name: Consume (${{ matrix.id }} / ${{ matrix.host }} / ${{ matrix.lane }})
+    needs: [prepare, stage]
+    if: always() && needs.prepare.result == 'success' && (needs.stage.result == 'success' || needs.stage.result == 'failure') && fromJSON(inputs.plan).consumers[0] != null
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.plan).consumers }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      MODULE_ID: ${{ matrix.id }}
+      HOST_ID: ${{ matrix.host }}
+      LANE_ID: ${{ matrix.lane }}
+      TASK_PATH: ${{ matrix.task }}
+      CELL_KEY: ${{ matrix.cellKey }}
+      FROZEN_COMMIT: ${{ needs.prepare.outputs.commit }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/library-tools
+        with:
+          native-image: ${{ matrix.lane == 'nativeTest' && 'true' || 'false' }}
+      - uses: ./.github/actions/download-artifact
+        with:
+          name: lib-candidate-${{ matrix.id }}
+          path: ${{ runner.temp }}/sealed-${{ matrix.id }}
+      - name: Verify host architecture and run sealed reader against immutable candidate
+        shell: pwsh
+        run: |
+          $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+          if ($env:HOST_ID -eq 'linux-x64' -and (!$IsLinux -or $arch -ne 'x64')) { throw "Host mismatch for linux-x64: $arch" }
+          if ($env:HOST_ID -eq 'macos-arm64' -and (!$IsMacOS -or $arch -ne 'arm64')) { throw "Host mismatch for macos-arm64: $arch" }
+          if ($env:HOST_ID -eq 'windows-x64' -and (!$IsWindows -or $arch -ne 'x64')) { throw "Host mismatch for windows-x64: $arch" }
+          if ((git rev-parse HEAD).Trim() -cne $env:FROZEN_COMMIT) { throw 'Checkout commit differs from frozen commit' }
+
+          $candDir = Join-Path $env:RUNNER_TEMP "sealed-$($env:MODULE_ID)"
+          $commitMeta = Get-Content -Raw (Join-Path $candDir 'commit.json') | ConvertFrom-Json
+          $digest = $commitMeta.candidateDigest
+          $gradleHome = Join-Path $env:RUNNER_TEMP "gradle-consume-$($env:MODULE_ID)-$($env:LANE_ID)"
+          $projCache = Join-Path $env:RUNNER_TEMP "proj-consume-$($env:MODULE_ID)-$($env:LANE_ID)"
+          $laneOut = Join-Path $env:RUNNER_TEMP "lane-$($env:MODULE_ID)-$($env:LANE_ID)"
+          New-Item -ItemType Directory -Force -Path $gradleHome, $projCache | Out-Null
+
+          node "$env:GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-build-cache --rerun-tasks --no-central-mirror `
+            "--gradle-user-home=$gradleHome" "--project-cache-dir=$projCache" `
+            "-Dorg.gradle.java.installations.paths=$env:KORDA_JDK_PATHS" `
+            $env:TASK_PATH "-PreleaseVersion=0.1.0" "-PcandidateIn=$candDir" "-PcandidateDigest=$digest" "-PlaneOut=$laneOut"
+          $status = if ($LASTEXITCODE -eq 0) { 'PASS' } else { 'FAIL' }
+          $receiptDir = Join-Path $env:RUNNER_TEMP 'consumer-receipt'
+          New-Item -ItemType Directory -Force -Path $receiptDir | Out-Null
+          $receipt = @{
+            cellKey = $env:CELL_KEY
+            moduleId = $env:MODULE_ID
+            commit = $env:FROZEN_COMMIT
+            candidateDigest = $digest
+            status = $status
+            cleanupStatus = 'CLEAN'
+          } | ConvertTo-Json -Compress
+          $hash = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($env:CELL_KEY))).Replace('-', '').ToLowerInvariant()
+          Set-Content -LiteralPath (Join-Path $receiptDir "$hash.json") -Value $receipt -Encoding utf8NoBOM
+          if ($status -ne 'PASS') { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: lib-receipt-${{ matrix.id }}-${{ matrix.host }}-${{ matrix.lane }}
+          path: ${{ runner.temp }}/consumer-receipt/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+
+  verify:
+    name: Verify complete library matrix and signed readback
+    needs: [prepare, stage, consume]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - uses: ./.github/actions/library-tools
+      - uses: ./.github/actions/download-artifact
+        with:
+          name: library-expected-roster
+          path: ${{ runner.temp }}/roster
+      - uses: ./.github/actions/download-artifact
+        with:
+          pattern: lib-candidate-*
+          path: ${{ runner.temp }}/candidates
+      - uses: ./.github/actions/download-artifact
+        with:
+          pattern: lib-receipt*
+          merge-multiple: true
+          path: ${{ runner.temp }}/receipts
+      - name: Require exact expected cell coverage and PASS verdicts
+        run: |
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -q -p .github/ci writeClasspath
+          cp=$(cat .github/ci/build/runtime-classpath.txt)
+          "$JAVA_HOME/bin/java" -cp "$cp" korda.ci.LibraryCiKt \
+            --verify-matrix \
+            --roster "$RUNNER_TEMP/roster/expected-cells.json" \
+            --receipts "$RUNNER_TEMP/receipts" \
+            --candidates "$RUNNER_TEMP/candidates"
+      - name: Run disposable-key signing and clean readback consumers for every staged module
+        run: |
+          for cand in "$RUNNER_TEMP"/candidates/lib-candidate-*; do
+            [[ -d "$cand" ]] || continue
+            module_id="${cand##*lib-candidate-}"
+            digest=$(jq -r '.candidateDigest' "$cand/commit.json")
+            gradle_home="$RUNNER_TEMP/gradle-readback-$module_id"
+            proj_cache="$RUNNER_TEMP/proj-readback-$module_id"
+            lane_out="$RUNNER_TEMP/lane-readback-$module_id"
+            mkdir -p "$gradle_home" "$proj_cache"
+            node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-build-cache --rerun-tasks --no-central-mirror \
+              "--gradle-user-home=$gradle_home" "--project-cache-dir=$proj_cache" \
+              "-Dorg.gradle.java.installations.paths=$KORDA_JDK_PATHS" \
+              ":${module_id}:rehearseLibraryRelease" "-PreleaseVersion=0.1.0" \
+              "-PcandidateIn=$cand" "-PcandidateDigest=$digest" "-PlaneOut=$lane_out"
+          done

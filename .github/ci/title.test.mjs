@@ -163,7 +163,7 @@ test('the required check reports its exact name even on description edits', () =
   assert.match(workflow, /security:\n    needs: title\n    if: needs.title.outputs.verified == ''/);
   assert.match(gate, /if: needs.title.result == 'success' && needs.title.outputs.verified != ''/);
   assert.match(gate, /if: needs.title.result != 'success' \|\| needs.title.outputs.verified == ''/);
-  assert.match(gate, /needs: \[title, ci, build, doc, mxc, rehearsal, security\]/);
+  assert.match(gate, /needs: \[title, ci, build, doc, mxc, libraries, rehearsal, security\]/);
   assert.match(gate, /needs.title.result == 'success' && needs.security.result == 'success'/);
   for (const group of ['ci', 'build', 'doc', 'mxc', 'rehearsal']) {
     const result = 'needs.' + group + ".result == (fromJSON(needs.title.outputs.selected)." + group +
@@ -171,5 +171,7 @@ test('the required check reports its exact name even on description edits', () =
     assert.ok(gate.includes(result));
     assert.ok(workflow.includes("if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected)." + group + '\n'));
   }
+  assert.ok(gate.includes("needs.libraries.result == (fromJSON(needs.title.outputs.libraries).active && 'success' || 'skipped')"));
+  assert.ok(workflow.includes("if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.libraries).active\n"));
   assert.doesNotMatch(gate, /github\.token|gh api|run_attempt|python/);
 });

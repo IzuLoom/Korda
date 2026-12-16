@@ -1,0 +1,1261 @@
+{
+  "schema": 1,
+  "designPin": "9d2a1b92b415cd1d33a79e8ff5425f1958321374",
+  "memberInventorySha256": "91feaec65ce4d1b7f1deda24de252742565cfbecaa3d4b56782509bd1d8c6061",
+  "group": "io.github.izuloom.korda",
+  "existing": {
+    "mxc": "0.2.0"
+  },
+  "artifacts": [
+    {
+      "id": "workspace",
+      "public": [],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.workspace.Access",
+          "io.github.izuloom.korda.workspace.Area",
+          "io.github.izuloom.korda.workspace.BlobRef",
+          "io.github.izuloom.korda.workspace.CallContext",
+          "io.github.izuloom.korda.workspace.FileRef",
+          "io.github.izuloom.korda.workspace.Grant",
+          "io.github.izuloom.korda.workspace.HostGuard",
+          "io.github.izuloom.korda.workspace.LeaseId",
+          "io.github.izuloom.korda.workspace.LocalWorkspaceResolver",
+          "io.github.izuloom.korda.workspace.LocalWorkspaces",
+          "io.github.izuloom.korda.workspace.ReleaseMode",
+          "io.github.izuloom.korda.workspace.ReleaseResult",
+          "io.github.izuloom.korda.workspace.RootPin",
+          "io.github.izuloom.korda.workspace.TargetRef",
+          "io.github.izuloom.korda.workspace.WorkspaceException",
+          "io.github.izuloom.korda.workspace.WorkspaceHost",
+          "io.github.izuloom.korda.workspace.WorkspaceLease",
+          "io.github.izuloom.korda.workspace.WorkspaceRef",
+          "io.github.izuloom.korda.workspace.WorkspaceRequest",
+          "io.github.izuloom.korda.workspace.WorkspaceView",
+          "io.github.izuloom.korda.workspace.Workspaces"
+        ],
+        "classCount": 21,
+        "publicMemberCount": 118,
+        "abiSha256": "d0e7a4e2197efd04c940b02669e8df4059472bcd2b7151ce7ba02d5a41a3fca5"
+      }
+    },
+    {
+      "id": "sandbox",
+      "public": [
+        "workspace"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.sandbox.Admission",
+          "io.github.izuloom.korda.sandbox.Assurance",
+          "io.github.izuloom.korda.sandbox.CapabilityReport",
+          "io.github.izuloom.korda.sandbox.Cleanup",
+          "io.github.izuloom.korda.sandbox.CleanupReceipt",
+          "io.github.izuloom.korda.sandbox.Evidence",
+          "io.github.izuloom.korda.sandbox.Exit",
+          "io.github.izuloom.korda.sandbox.Feature",
+          "io.github.izuloom.korda.sandbox.HostControls",
+          "io.github.izuloom.korda.sandbox.Launch",
+          "io.github.izuloom.korda.sandbox.LeaseEntry",
+          "io.github.izuloom.korda.sandbox.LeaseJournal",
+          "io.github.izuloom.korda.sandbox.Mode",
+          "io.github.izuloom.korda.sandbox.Phase",
+          "io.github.izuloom.korda.sandbox.PolicyDecision",
+          "io.github.izuloom.korda.sandbox.Reaper",
+          "io.github.izuloom.korda.sandbox.Requirement",
+          "io.github.izuloom.korda.sandbox.SandboxDigests",
+          "io.github.izuloom.korda.sandbox.SandboxException",
+          "io.github.izuloom.korda.sandbox.SandboxLease",
+          "io.github.izuloom.korda.sandbox.SandboxProvider",
+          "io.github.izuloom.korda.sandbox.SandboxSpec",
+          "io.github.izuloom.korda.sandbox.SandboxedProcess",
+          "io.github.izuloom.korda.sandbox.Status"
+        ],
+        "classCount": 24,
+        "publicMemberCount": 187,
+        "abiSha256": "fc3a50ca97eab1438f29fb3e02d72efbf0f323381d15590adb28652fded5a6e7"
+      }
+    },
+    {
+      "id": "sandbox-mxc",
+      "public": [
+        "workspace",
+        "sandbox",
+        "mxc"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.sandbox.mxc.LaunchBinding",
+          "io.github.izuloom.korda.sandbox.mxc.LaunchRegistry",
+          "io.github.izuloom.korda.sandbox.mxc.MxcSandboxes"
+        ],
+        "classCount": 3,
+        "publicMemberCount": 13,
+        "abiSha256": "81373cd7d7818747f923337b01087c36d0b858424b549b4f9688bd89da25d444"
+      }
+    },
+    {
+      "id": "execution-api",
+      "public": [
+        "workspace"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 3,
+        "topLevel": [
+          "io.github.izuloom.korda.execution.AdmissionPolicy",
+          "io.github.izuloom.korda.execution.ApprovalPort",
+          "io.github.izuloom.korda.execution.ApprovedPlan",
+          "io.github.izuloom.korda.execution.ArtifactManifest",
+          "io.github.izuloom.korda.execution.ArtifactSpec",
+          "io.github.izuloom.korda.execution.ArtifactStore",
+          "io.github.izuloom.korda.execution.Bound",
+          "io.github.izuloom.korda.execution.CallContext",
+          "io.github.izuloom.korda.execution.CancelAck",
+          "io.github.izuloom.korda.execution.CancelRequest",
+          "io.github.izuloom.korda.execution.Cancellation",
+          "io.github.izuloom.korda.execution.Changed",
+          "io.github.izuloom.korda.execution.Channel",
+          "io.github.izuloom.korda.execution.ChannelEnd",
+          "io.github.izuloom.korda.execution.Cleanup",
+          "io.github.izuloom.korda.execution.Command",
+          "io.github.izuloom.korda.execution.Cursor",
+          "io.github.izuloom.korda.execution.Detail",
+          "io.github.izuloom.korda.execution.Direction",
+          "io.github.izuloom.korda.execution.EventPage",
+          "io.github.izuloom.korda.execution.EvidenceStore",
+          "io.github.izuloom.korda.execution.ExecutionBackend",
+          "io.github.izuloom.korda.execution.ExecutionDigests",
+          "io.github.izuloom.korda.execution.ExecutionEvent",
+          "io.github.izuloom.korda.execution.ExecutionException",
+          "io.github.izuloom.korda.execution.ExecutionHandle",
+          "io.github.izuloom.korda.execution.ExecutionId",
+          "io.github.izuloom.korda.execution.ExecutionJournal",
+          "io.github.izuloom.korda.execution.ExecutionMode",
+          "io.github.izuloom.korda.execution.ExecutionReceipt",
+          "io.github.izuloom.korda.execution.ExecutionRuntime",
+          "io.github.izuloom.korda.execution.ExecutionService",
+          "io.github.izuloom.korda.execution.ExecutionSnapshot",
+          "io.github.izuloom.korda.execution.ExecutionSpec",
+          "io.github.izuloom.korda.execution.ExitFact",
+          "io.github.izuloom.korda.execution.Fault",
+          "io.github.izuloom.korda.execution.HostServices",
+          "io.github.izuloom.korda.execution.InputChunk",
+          "io.github.izuloom.korda.execution.InputMode",
+          "io.github.izuloom.korda.execution.JournalPage",
+          "io.github.izuloom.korda.execution.Observation",
+          "io.github.izuloom.korda.execution.Outcome",
+          "io.github.izuloom.korda.execution.OutputAvailable",
+          "io.github.izuloom.korda.execution.OutputChunk",
+          "io.github.izuloom.korda.execution.OutputGap",
+          "io.github.izuloom.korda.execution.OutputPolicy",
+          "io.github.izuloom.korda.execution.OutputReader",
+          "io.github.izuloom.korda.execution.Overflow",
+          "io.github.izuloom.korda.execution.Phase",
+          "io.github.izuloom.korda.execution.PlanDecision",
+          "io.github.izuloom.korda.execution.Problem",
+          "io.github.izuloom.korda.execution.ProcessView",
+          "io.github.izuloom.korda.execution.Published",
+          "io.github.izuloom.korda.execution.ReceiptAttempt",
+          "io.github.izuloom.korda.execution.Reconciliation",
+          "io.github.izuloom.korda.execution.Recorded",
+          "io.github.izuloom.korda.execution.Recovery",
+          "io.github.izuloom.korda.execution.Reservation",
+          "io.github.izuloom.korda.execution.ResourceObserver",
+          "io.github.izuloom.korda.execution.ResourceRequest",
+          "io.github.izuloom.korda.execution.ResourceSample",
+          "io.github.izuloom.korda.execution.Running",
+          "io.github.izuloom.korda.execution.RuntimeRow",
+          "io.github.izuloom.korda.execution.Sampled",
+          "io.github.izuloom.korda.execution.ToolRef",
+          "io.github.izuloom.korda.execution.TransferRow",
+          "io.github.izuloom.korda.execution.TransferService",
+          "io.github.izuloom.korda.execution.TransferSpec",
+          "io.github.izuloom.korda.execution.TransferState",
+          "io.github.izuloom.korda.execution.TransferStore",
+          "io.github.izuloom.korda.execution.WorkspaceAccess",
+          "io.github.izuloom.korda.execution.WriteAck"
+        ],
+        "classCount": 72,
+        "publicMemberCount": 508,
+        "abiSha256": "9ff3960b1f17c113a49da7ca6a6a1afda94b539956945d1b9736f026ac947a1c"
+      }
+    },
+    {
+      "id": "execution-local",
+      "public": [
+        "execution-api",
+        "workspace"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.execution.local.LocalBinding",
+          "io.github.izuloom.korda.execution.local.LocalExecution",
+          "io.github.izuloom.korda.execution.local.TrustedCommands"
+        ],
+        "classCount": 3,
+        "publicMemberCount": 14,
+        "abiSha256": "b8f680e05b2c27fd83ea45e2ff23efb6576d6ce7a550a5f6e286fcac5f661c40"
+      }
+    },
+    {
+      "id": "execution-sandbox",
+      "public": [
+        "execution-api",
+        "workspace",
+        "sandbox"
+      ],
+      "acceptAlso": [
+        "sandbox-mxc"
+      ],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.execution.sandbox.Binding",
+          "io.github.izuloom.korda.execution.sandbox.SandboxBindings",
+          "io.github.izuloom.korda.execution.sandbox.SandboxExecution"
+        ],
+        "classCount": 3,
+        "publicMemberCount": 10,
+        "abiSha256": "642c2dbc76a414d556ed84de462b4c0416f36e24e96a9bd5fc7aaee82ce92a8d"
+      }
+    },
+    {
+      "id": "device-contracts",
+      "public": [],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 17,
+      "activation": "standard",
+      "api": {
+        "revision": 3,
+        "topLevel": [
+          "io.github.izuloom.korda.device.Ack",
+          "io.github.izuloom.korda.device.CallHandle",
+          "io.github.izuloom.korda.device.CallOptions",
+          "io.github.izuloom.korda.device.CancelAck",
+          "io.github.izuloom.korda.device.CancelState",
+          "io.github.izuloom.korda.device.Cancellation",
+          "io.github.izuloom.korda.device.Capability",
+          "io.github.izuloom.korda.device.CatalogChange",
+          "io.github.izuloom.korda.device.CatalogPage",
+          "io.github.izuloom.korda.device.Codec",
+          "io.github.izuloom.korda.device.ConnectionRegistry",
+          "io.github.izuloom.korda.device.Decision",
+          "io.github.izuloom.korda.device.DeviceAuthenticator",
+          "io.github.izuloom.korda.device.DeviceAuthorizer",
+          "io.github.izuloom.korda.device.DeviceClient",
+          "io.github.izuloom.korda.device.DeviceException",
+          "io.github.izuloom.korda.device.Dispatch",
+          "io.github.izuloom.korda.device.DispatchJournal",
+          "io.github.izuloom.korda.device.DispatchResult",
+          "io.github.izuloom.korda.device.Endpoint",
+          "io.github.izuloom.korda.device.Evidence",
+          "io.github.izuloom.korda.device.GatewayRelay",
+          "io.github.izuloom.korda.device.InvocationContext",
+          "io.github.izuloom.korda.device.Lease",
+          "io.github.izuloom.korda.device.Manifest",
+          "io.github.izuloom.korda.device.Method",
+          "io.github.izuloom.korda.device.Principal",
+          "io.github.izuloom.korda.device.Problem",
+          "io.github.izuloom.korda.device.Progress",
+          "io.github.izuloom.korda.device.ProgressSink",
+          "io.github.izuloom.korda.device.Receipt",
+          "io.github.izuloom.korda.device.ReceiptInbox",
+          "io.github.izuloom.korda.device.ReceiptReplay",
+          "io.github.izuloom.korda.device.Reservation",
+          "io.github.izuloom.korda.device.RouteResolver",
+          "io.github.izuloom.korda.device.Selection",
+          "io.github.izuloom.korda.device.ServiceCatalog",
+          "io.github.izuloom.korda.device.ServiceHandler",
+          "io.github.izuloom.korda.device.Services",
+          "io.github.izuloom.korda.device.TransferBroker",
+          "io.github.izuloom.korda.device.TransferOffer",
+          "io.github.izuloom.korda.device.Verdict"
+        ],
+        "classCount": 46,
+        "publicMemberCount": 257,
+        "abiSha256": "47374b32587d5e5eb9fd9fa8bf8cf1d86ca7ab6ebdd41fcace972939ae576090"
+      }
+    },
+    {
+      "id": "device-client-jdk",
+      "public": [
+        "device-contracts"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.device.jdk.Connection",
+          "io.github.izuloom.korda.device.jdk.ConnectionEvent",
+          "io.github.izuloom.korda.device.jdk.CredentialProvider",
+          "io.github.izuloom.korda.device.jdk.DeviceConnector",
+          "io.github.izuloom.korda.device.jdk.Profile"
+        ],
+        "classCount": 6,
+        "publicMemberCount": 36,
+        "abiSha256": "21dc36a647b1294cfcca79fb903f9b441275d5bfbefde0eea852d056e1a3cb3d"
+      }
+    },
+    {
+      "id": "device-spring-boot-starter",
+      "public": [
+        "device-contracts"
+      ],
+      "acceptAlso": [],
+      "profile": "spring-native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 3,
+        "topLevel": [
+          "io.github.izuloom.korda.device.spring.DeviceGateway",
+          "io.github.izuloom.korda.device.spring.DeviceGatewayAutoConfiguration"
+        ],
+        "classCount": 2,
+        "publicMemberCount": 6,
+        "abiSha256": "7a440f8bc8e4a9dfb01ecb9f46fd83fd54770eb255c2b4ca2766de1fcbe8799a"
+      }
+    },
+    {
+      "id": "execution-device",
+      "public": [
+        "device-contracts",
+        "execution-api",
+        "workspace"
+      ],
+      "acceptAlso": [
+        "execution-sandbox",
+        "sandbox-mxc",
+        "device-client-jdk",
+        "device-spring-boot-starter"
+      ],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 3,
+        "topLevel": [
+          "io.github.izuloom.korda.execution.device.DeviceExecutionEndpoint",
+          "io.github.izuloom.korda.execution.device.DocumentRef",
+          "io.github.izuloom.korda.execution.device.Exchange",
+          "io.github.izuloom.korda.execution.device.GrantResolver",
+          "io.github.izuloom.korda.execution.device.ReceiptSender",
+          "io.github.izuloom.korda.execution.device.RecoveryPosition",
+          "io.github.izuloom.korda.execution.device.RemoteExecution",
+          "io.github.izuloom.korda.execution.device.ResolvedGrant",
+          "io.github.izuloom.korda.execution.device.Route",
+          "io.github.izuloom.korda.execution.device.RoutePage",
+          "io.github.izuloom.korda.execution.device.RouteStore",
+          "io.github.izuloom.korda.execution.device.WriterLease"
+        ],
+        "classCount": 12,
+        "publicMemberCount": 82,
+        "abiSha256": "e6b5d01a627d3ff5f265ae0feef76a74f897c979995e4bfc7ab06b01ffbb0808"
+      }
+    },
+    {
+      "id": "mcp-core",
+      "public": [],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.mcp.Block",
+          "io.github.izuloom.korda.mcp.CancelStatus",
+          "io.github.izuloom.korda.mcp.Decision",
+          "io.github.izuloom.korda.mcp.Identity",
+          "io.github.izuloom.korda.mcp.Invocation",
+          "io.github.izuloom.korda.mcp.McpFailure",
+          "io.github.izuloom.korda.mcp.McpValidation",
+          "io.github.izuloom.korda.mcp.Outcome",
+          "io.github.izuloom.korda.mcp.Page",
+          "io.github.izuloom.korda.mcp.Profile",
+          "io.github.izuloom.korda.mcp.Progress",
+          "io.github.izuloom.korda.mcp.ToolCall",
+          "io.github.izuloom.korda.mcp.ToolDef",
+          "io.github.izuloom.korda.mcp.ToolDirectory",
+          "io.github.izuloom.korda.mcp.ToolHandler",
+          "io.github.izuloom.korda.mcp.ToolKey",
+          "io.github.izuloom.korda.mcp.ToolPolicy",
+          "io.github.izuloom.korda.mcp.ToolRequest",
+          "io.github.izuloom.korda.mcp.ToolResult"
+        ],
+        "classCount": 19,
+        "publicMemberCount": 106,
+        "abiSha256": "b2cb7feb274c205a261aba66b77b557a70c25c30b3dbecd5e19a8c4e8f54d6fa"
+      }
+    },
+    {
+      "id": "mcp-client",
+      "public": [
+        "mcp-core"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.mcp.client.Capabilities",
+          "io.github.izuloom.korda.mcp.client.Child",
+          "io.github.izuloom.korda.mcp.client.ChildTarget",
+          "io.github.izuloom.korda.mcp.client.CredentialSource",
+          "io.github.izuloom.korda.mcp.client.HttpTarget",
+          "io.github.izuloom.korda.mcp.client.McpClientFactory",
+          "io.github.izuloom.korda.mcp.client.McpPeer",
+          "io.github.izuloom.korda.mcp.client.McpProcessSupervisor",
+          "io.github.izuloom.korda.mcp.client.ServerSpec",
+          "io.github.izuloom.korda.mcp.client.Transport"
+        ],
+        "classCount": 10,
+        "publicMemberCount": 46,
+        "abiSha256": "46992aed2de8171a40721198e3fca058833f11f526a58c356c0ce755b3950e3a"
+      }
+    },
+    {
+      "id": "mcp-server",
+      "public": [
+        "mcp-core"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.mcp.server.McpGateway",
+          "io.github.izuloom.korda.mcp.server.McpServerBuilder",
+          "io.github.izuloom.korda.mcp.server.Message",
+          "io.github.izuloom.korda.mcp.server.PromptDef",
+          "io.github.izuloom.korda.mcp.server.PromptProvider",
+          "io.github.izuloom.korda.mcp.server.Registration",
+          "io.github.izuloom.korda.mcp.server.ResourceDef",
+          "io.github.izuloom.korda.mcp.server.ResourceReader",
+          "io.github.izuloom.korda.mcp.server.RunningServer",
+          "io.github.izuloom.korda.mcp.server.ServletMount"
+        ],
+        "classCount": 10,
+        "publicMemberCount": 35,
+        "abiSha256": "3e33f1e47098eed9b6f54d9482e91ea13aa6e8ff741c4b51ca742b16ade17fc1"
+      }
+    },
+    {
+      "id": "mcp-device",
+      "public": [
+        "mcp-core",
+        "device-contracts"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.mcp.device.BridgeAuthority",
+          "io.github.izuloom.korda.mcp.device.Correlations",
+          "io.github.izuloom.korda.mcp.device.DeviceGrant",
+          "io.github.izuloom.korda.mcp.device.DeviceInput",
+          "io.github.izuloom.korda.mcp.device.DeviceOutput",
+          "io.github.izuloom.korda.mcp.device.DeviceRoute",
+          "io.github.izuloom.korda.mcp.device.McpDeviceBridge"
+        ],
+        "classCount": 7,
+        "publicMemberCount": 38,
+        "abiSha256": "060eb2c8f72b9d026dc880dd60dabff2c2e4c0178f47ec641e0e775698dda589"
+      }
+    },
+    {
+      "id": "mcp-execution",
+      "public": [
+        "mcp-core",
+        "execution-api",
+        "workspace"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.mcp.execution.Action",
+          "io.github.izuloom.korda.mcp.execution.Binding",
+          "io.github.izuloom.korda.mcp.execution.Claim",
+          "io.github.izuloom.korda.mcp.execution.EffectIndex",
+          "io.github.izuloom.korda.mcp.execution.ExecutionAuthority",
+          "io.github.izuloom.korda.mcp.execution.ExecutionRoute",
+          "io.github.izuloom.korda.mcp.execution.McpExecutionBridge",
+          "io.github.izuloom.korda.mcp.execution.Stage"
+        ],
+        "classCount": 8,
+        "publicMemberCount": 53,
+        "abiSha256": "5410c4ef2abc893dba66efcb87252864bd79b517f859b4e8520952458079ccc2"
+      }
+    },
+    {
+      "id": "skills",
+      "public": [],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.skills.Activation",
+          "io.github.izuloom.korda.skills.Manifest",
+          "io.github.izuloom.korda.skills.ResolvedSkill",
+          "io.github.izuloom.korda.skills.Scope",
+          "io.github.izuloom.korda.skills.SkillCatalog",
+          "io.github.izuloom.korda.skills.SkillCatalogs",
+          "io.github.izuloom.korda.skills.SkillError",
+          "io.github.izuloom.korda.skills.SkillException",
+          "io.github.izuloom.korda.skills.SkillFile",
+          "io.github.izuloom.korda.skills.SkillHeader",
+          "io.github.izuloom.korda.skills.SkillId",
+          "io.github.izuloom.korda.skills.SkillOperation",
+          "io.github.izuloom.korda.skills.SkillSource",
+          "io.github.izuloom.korda.skills.TrustPolicy",
+          "io.github.izuloom.korda.skills.Verification"
+        ],
+        "classCount": 15,
+        "publicMemberCount": 102,
+        "abiSha256": "4f61fceff910072a0f0fc503f3ec9a19cae476b9b5497d83de5629455bb09989"
+      }
+    },
+    {
+      "id": "harness-api",
+      "public": [],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 3,
+        "topLevel": [
+          "io.github.izuloom.korda.harness.AgentDriver",
+          "io.github.izuloom.korda.harness.ApprovalDecision",
+          "io.github.izuloom.korda.harness.ApprovalId",
+          "io.github.izuloom.korda.harness.ApprovalMode",
+          "io.github.izuloom.korda.harness.ApprovalRequest",
+          "io.github.izuloom.korda.harness.ApprovalState",
+          "io.github.izuloom.korda.harness.ApprovalView",
+          "io.github.izuloom.korda.harness.Approvals",
+          "io.github.izuloom.korda.harness.ArtifactDraft",
+          "io.github.izuloom.korda.harness.ArtifactId",
+          "io.github.izuloom.korda.harness.ArtifactReceipt",
+          "io.github.izuloom.korda.harness.ArtifactVersion",
+          "io.github.izuloom.korda.harness.Artifacts",
+          "io.github.izuloom.korda.harness.AttemptId",
+          "io.github.izuloom.korda.harness.Blob",
+          "io.github.izuloom.korda.harness.Branch",
+          "io.github.izuloom.korda.harness.BranchDiff",
+          "io.github.izuloom.korda.harness.BranchId",
+          "io.github.izuloom.korda.harness.Branches",
+          "io.github.izuloom.korda.harness.CallContext",
+          "io.github.izuloom.korda.harness.CancelAck",
+          "io.github.izuloom.korda.harness.CancelRequest",
+          "io.github.izuloom.korda.harness.Checkpoint",
+          "io.github.izuloom.korda.harness.CheckpointId",
+          "io.github.izuloom.korda.harness.Checkpoints",
+          "io.github.izuloom.korda.harness.Citation",
+          "io.github.izuloom.korda.harness.Commit",
+          "io.github.izuloom.korda.harness.ContextPolicy",
+          "io.github.izuloom.korda.harness.ContextQuery",
+          "io.github.izuloom.korda.harness.ContextService",
+          "io.github.izuloom.korda.harness.ContextSnapshot",
+          "io.github.izuloom.korda.harness.Cursor",
+          "io.github.izuloom.korda.harness.DecisionKind",
+          "io.github.izuloom.korda.harness.DecisionReceipt",
+          "io.github.izuloom.korda.harness.Direction",
+          "io.github.izuloom.korda.harness.DrainReport",
+          "io.github.izuloom.korda.harness.Durability",
+          "io.github.izuloom.korda.harness.Effect",
+          "io.github.izuloom.korda.harness.EnginePorts",
+          "io.github.izuloom.korda.harness.EventHeader",
+          "io.github.izuloom.korda.harness.GenerationOptions",
+          "io.github.izuloom.korda.harness.Harness",
+          "io.github.izuloom.korda.harness.HarnessException",
+          "io.github.izuloom.korda.harness.HarnessState",
+          "io.github.izuloom.korda.harness.Harnesses",
+          "io.github.izuloom.korda.harness.Head",
+          "io.github.izuloom.korda.harness.Hit",
+          "io.github.izuloom.korda.harness.Lease",
+          "io.github.izuloom.korda.harness.Locator",
+          "io.github.izuloom.korda.harness.Memories",
+          "io.github.izuloom.korda.harness.Memory",
+          "io.github.izuloom.korda.harness.MemoryDraft",
+          "io.github.izuloom.korda.harness.MemoryEdit",
+          "io.github.izuloom.korda.harness.MemoryId",
+          "io.github.izuloom.korda.harness.MemoryQuery",
+          "io.github.izuloom.korda.harness.MemoryScope",
+          "io.github.izuloom.korda.harness.Message",
+          "io.github.izuloom.korda.harness.MessageDraft",
+          "io.github.izuloom.korda.harness.MessageEdit",
+          "io.github.izuloom.korda.harness.MessageId",
+          "io.github.izuloom.korda.harness.MessageStatus",
+          "io.github.izuloom.korda.harness.Messages",
+          "io.github.izuloom.korda.harness.ModelCallId",
+          "io.github.izuloom.korda.harness.ModelCard",
+          "io.github.izuloom.korda.harness.ModelCatalog",
+          "io.github.izuloom.korda.harness.ModelCheck",
+          "io.github.izuloom.korda.harness.ModelFeature",
+          "io.github.izuloom.korda.harness.ModelFilter",
+          "io.github.izuloom.korda.harness.ModelReason",
+          "io.github.izuloom.korda.harness.ModelRef",
+          "io.github.izuloom.korda.harness.ModelSelection",
+          "io.github.izuloom.korda.harness.Mutation",
+          "io.github.izuloom.korda.harness.Page",
+          "io.github.izuloom.korda.harness.Part",
+          "io.github.izuloom.korda.harness.Problem",
+          "io.github.izuloom.korda.harness.PurgeReceipt",
+          "io.github.izuloom.korda.harness.QuerySpec",
+          "io.github.izuloom.korda.harness.RankingPolicy",
+          "io.github.izuloom.korda.harness.ReadyReport",
+          "io.github.izuloom.korda.harness.RegisteredTool",
+          "io.github.izuloom.korda.harness.ResumeDecision",
+          "io.github.izuloom.korda.harness.ResumeRequest",
+          "io.github.izuloom.korda.harness.ResumeStatus",
+          "io.github.izuloom.korda.harness.Retrieval",
+          "io.github.izuloom.korda.harness.RetrievalPage",
+          "io.github.izuloom.korda.harness.RetrievalPlan",
+          "io.github.izuloom.korda.harness.Retriever",
+          "io.github.izuloom.korda.harness.RetryClass",
+          "io.github.izuloom.korda.harness.Role",
+          "io.github.izuloom.korda.harness.Row",
+          "io.github.izuloom.korda.harness.RowKey",
+          "io.github.izuloom.korda.harness.RunChannel",
+          "io.github.izuloom.korda.harness.RunEvent",
+          "io.github.izuloom.korda.harness.RunHandle",
+          "io.github.izuloom.korda.harness.RunId",
+          "io.github.izuloom.korda.harness.RunLimits",
+          "io.github.izuloom.korda.harness.RunRequest",
+          "io.github.izuloom.korda.harness.RunSnapshot",
+          "io.github.izuloom.korda.harness.RunState",
+          "io.github.izuloom.korda.harness.RunStore",
+          "io.github.izuloom.korda.harness.Runs",
+          "io.github.izuloom.korda.harness.Selector",
+          "io.github.izuloom.korda.harness.Session",
+          "io.github.izuloom.korda.harness.SessionChange",
+          "io.github.izuloom.korda.harness.SessionFilter",
+          "io.github.izuloom.korda.harness.SessionId",
+          "io.github.izuloom.korda.harness.SessionSpec",
+          "io.github.izuloom.korda.harness.SessionState",
+          "io.github.izuloom.korda.harness.Sessions",
+          "io.github.izuloom.korda.harness.SkillBinding",
+          "io.github.izuloom.korda.harness.SkillSelection",
+          "io.github.izuloom.korda.harness.SkillSummary",
+          "io.github.izuloom.korda.harness.Skills",
+          "io.github.izuloom.korda.harness.Snapshot",
+          "io.github.izuloom.korda.harness.SnapshotId",
+          "io.github.izuloom.korda.harness.SourceRef",
+          "io.github.izuloom.korda.harness.SpanView",
+          "io.github.izuloom.korda.harness.StoreScope",
+          "io.github.izuloom.korda.harness.Support",
+          "io.github.izuloom.korda.harness.Table",
+          "io.github.izuloom.korda.harness.ToolCall",
+          "io.github.izuloom.korda.harness.ToolCallId",
+          "io.github.izuloom.korda.harness.ToolCodec",
+          "io.github.izuloom.korda.harness.ToolContext",
+          "io.github.izuloom.korda.harness.ToolDefinition",
+          "io.github.izuloom.korda.harness.ToolGate",
+          "io.github.izuloom.korda.harness.ToolHandler",
+          "io.github.izuloom.korda.harness.ToolKey",
+          "io.github.izuloom.korda.harness.ToolPreparation",
+          "io.github.izuloom.korda.harness.ToolProposal",
+          "io.github.izuloom.korda.harness.ToolRegistry",
+          "io.github.izuloom.korda.harness.ToolResult",
+          "io.github.izuloom.korda.harness.ToolStatus",
+          "io.github.izuloom.korda.harness.ToolSummary",
+          "io.github.izuloom.korda.harness.ToolTarget",
+          "io.github.izuloom.korda.harness.TraceLink",
+          "io.github.izuloom.korda.harness.TraceQuery",
+          "io.github.izuloom.korda.harness.TraceSink",
+          "io.github.izuloom.korda.harness.Traces",
+          "io.github.izuloom.korda.harness.Verification",
+          "io.github.izuloom.korda.harness.WorkspaceBinding",
+          "io.github.izuloom.korda.harness.usage.AttemptStatus",
+          "io.github.izuloom.korda.harness.usage.AttemptUsage",
+          "io.github.izuloom.korda.harness.usage.BudgetCalculator",
+          "io.github.izuloom.korda.harness.usage.BudgetInput",
+          "io.github.izuloom.korda.harness.usage.CallTimings",
+          "io.github.izuloom.korda.harness.usage.CallUsage",
+          "io.github.izuloom.korda.harness.usage.CaptureKind",
+          "io.github.izuloom.korda.harness.usage.Confidence",
+          "io.github.izuloom.korda.harness.usage.ConfirmedPrompt",
+          "io.github.izuloom.korda.harness.usage.ContextBudget",
+          "io.github.izuloom.korda.harness.usage.ContextComponent",
+          "io.github.izuloom.korda.harness.usage.CorrectionReceipt",
+          "io.github.izuloom.korda.harness.usage.Count",
+          "io.github.izuloom.korda.harness.usage.CountState",
+          "io.github.izuloom.korda.harness.usage.Coverage",
+          "io.github.izuloom.korda.harness.usage.FieldSubtotal",
+          "io.github.izuloom.korda.harness.usage.Grouping",
+          "io.github.izuloom.korda.harness.usage.IngestResult",
+          "io.github.izuloom.korda.harness.usage.IngestStatus",
+          "io.github.izuloom.korda.harness.usage.Operation",
+          "io.github.izuloom.korda.harness.usage.Purpose",
+          "io.github.izuloom.korda.harness.usage.RawUsageRef",
+          "io.github.izuloom.korda.harness.usage.RollupOptions",
+          "io.github.izuloom.korda.harness.usage.StoreCommit",
+          "io.github.izuloom.korda.harness.usage.StoreEntry",
+          "io.github.izuloom.korda.harness.usage.StoreHead",
+          "io.github.izuloom.korda.harness.usage.StreamMode",
+          "io.github.izuloom.korda.harness.usage.TokenVector",
+          "io.github.izuloom.korda.harness.usage.UsageAccess",
+          "io.github.izuloom.korda.harness.usage.UsageBreakdown",
+          "io.github.izuloom.korda.harness.usage.UsageCorrection",
+          "io.github.izuloom.korda.harness.usage.UsageEvent",
+          "io.github.izuloom.korda.harness.usage.UsageFactId",
+          "io.github.izuloom.korda.harness.usage.UsageKind",
+          "io.github.izuloom.korda.harness.usage.UsageLedger",
+          "io.github.izuloom.korda.harness.usage.UsageLedgers",
+          "io.github.izuloom.korda.harness.usage.UsageObservation",
+          "io.github.izuloom.korda.harness.usage.UsageQuery",
+          "io.github.izuloom.korda.harness.usage.UsageScope",
+          "io.github.izuloom.korda.harness.usage.UsageService",
+          "io.github.izuloom.korda.harness.usage.UsageSink",
+          "io.github.izuloom.korda.harness.usage.UsageStore",
+          "io.github.izuloom.korda.harness.usage.UsageSummary",
+          "io.github.izuloom.korda.harness.usage.UsageTotals"
+        ],
+        "classCount": 218,
+        "publicMemberCount": 1736,
+        "abiSha256": "1c6a9ef45b023377fd4441a90ef24b2dd76ef501dd3d355a41e8e9a51b9bd22c"
+      }
+    },
+    {
+      "id": "harness-adk",
+      "public": [
+        "harness-api",
+        "skills"
+      ],
+      "acceptAlso": [],
+      "profile": "ai-jvm",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 3,
+        "topLevel": [
+          "io.github.izuloom.korda.harness.adk.AccessGrant",
+          "io.github.izuloom.korda.harness.adk.Action",
+          "io.github.izuloom.korda.harness.adk.AgentDefinition",
+          "io.github.izuloom.korda.harness.adk.CloudProfile",
+          "io.github.izuloom.korda.harness.adk.Decision",
+          "io.github.izuloom.korda.harness.adk.EgressPolicy",
+          "io.github.izuloom.korda.harness.adk.HarnessBuilder",
+          "io.github.izuloom.korda.harness.adk.HostServices",
+          "io.github.izuloom.korda.harness.adk.IdentitySource",
+          "io.github.izuloom.korda.harness.adk.InputDigest",
+          "io.github.izuloom.korda.harness.adk.InstructionSource",
+          "io.github.izuloom.korda.harness.adk.JournalAppend",
+          "io.github.izuloom.korda.harness.adk.JournalBytes",
+          "io.github.izuloom.korda.harness.adk.JournalCommit",
+          "io.github.izuloom.korda.harness.adk.JournalEvent",
+          "io.github.izuloom.korda.harness.adk.JournalKey",
+          "io.github.izuloom.korda.harness.adk.JournalSlot",
+          "io.github.izuloom.korda.harness.adk.PolicyService",
+          "io.github.izuloom.korda.harness.adk.Projection",
+          "io.github.izuloom.korda.harness.adk.ProtectedValue",
+          "io.github.izuloom.korda.harness.adk.Scope",
+          "io.github.izuloom.korda.harness.adk.SessionImage",
+          "io.github.izuloom.korda.harness.adk.SessionJournal",
+          "io.github.izuloom.korda.harness.adk.Target",
+          "io.github.izuloom.korda.harness.adk.ValueRole",
+          "io.github.izuloom.korda.harness.adk.Workflow"
+        ],
+        "classCount": 26,
+        "publicMemberCount": 217,
+        "abiSha256": "d60b8db1f95b4783fc2ff8e0b61a2b949f18c9cac79a0f0778fa0ca362aa9de2"
+      }
+    },
+    {
+      "id": "harness-mcp",
+      "public": [
+        "harness-api",
+        "mcp-client",
+        "mcp-core"
+      ],
+      "acceptAlso": [
+        "mcp-server"
+      ],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.harness.mcp.McpBinding",
+          "io.github.izuloom.korda.harness.mcp.McpGrantGate",
+          "io.github.izuloom.korda.harness.mcp.McpSelection",
+          "io.github.izuloom.korda.harness.mcp.McpTools"
+        ],
+        "classCount": 4,
+        "publicMemberCount": 23,
+        "abiSha256": "91111fac365ea0e0f0a59209516ad96572a40d22a90361e509f445f67507fd07"
+      }
+    },
+    {
+      "id": "harness-execution",
+      "public": [
+        "harness-api",
+        "execution-api",
+        "workspace"
+      ],
+      "acceptAlso": [
+        "execution-sandbox",
+        "sandbox-mxc"
+      ],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.harness.execution.ExecutionBinding",
+          "io.github.izuloom.korda.harness.execution.ExecutionTemplate",
+          "io.github.izuloom.korda.harness.execution.ExecutionTools",
+          "io.github.izuloom.korda.harness.execution.GrantMapper",
+          "io.github.izuloom.korda.harness.execution.PreparationKey",
+          "io.github.izuloom.korda.harness.execution.PreparationRow",
+          "io.github.izuloom.korda.harness.execution.PreparationStore",
+          "io.github.izuloom.korda.harness.execution.PreparedExecution"
+        ],
+        "classCount": 8,
+        "publicMemberCount": 42,
+        "abiSha256": "1c0a5650ec55b20f4a8520b37f92de92162d16042a0ee4fb25c07b3538a54bb3"
+      }
+    },
+    {
+      "id": "harness-spring-boot-starter",
+      "public": [
+        "harness-api",
+        "harness-adk"
+      ],
+      "acceptAlso": [],
+      "profile": "ai-jvm",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.harness.spring.HarnessAutoConfiguration",
+          "io.github.izuloom.korda.harness.spring.HarnessProperties"
+        ],
+        "classCount": 2,
+        "publicMemberCount": 17,
+        "abiSha256": "10818a9de063a04d9070fdfd39878ca1aec3c98738dd3e51d8f4208c308305d5"
+      }
+    },
+    {
+      "id": "ci-executor",
+      "public": [
+        "execution-api",
+        "execution-sandbox",
+        "sandbox",
+        "workspace"
+      ],
+      "acceptAlso": [
+        "sandbox-mxc"
+      ],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.ci.CancelAck",
+          "io.github.izuloom.korda.ci.CancelIntent",
+          "io.github.izuloom.korda.ci.CancelRequest",
+          "io.github.izuloom.korda.ci.CiException",
+          "io.github.izuloom.korda.ci.CiExecutor",
+          "io.github.izuloom.korda.ci.CiExecutors",
+          "io.github.izuloom.korda.ci.CleanupReport",
+          "io.github.izuloom.korda.ci.CleanupState",
+          "io.github.izuloom.korda.ci.CollectedOutputs",
+          "io.github.izuloom.korda.ci.FinishReason",
+          "io.github.izuloom.korda.ci.JobHost",
+          "io.github.izuloom.korda.ci.JobKey",
+          "io.github.izuloom.korda.ci.JobLease",
+          "io.github.izuloom.korda.ci.JobReceipt",
+          "io.github.izuloom.korda.ci.JobRecord",
+          "io.github.izuloom.korda.ci.JobSpec",
+          "io.github.izuloom.korda.ci.JobState",
+          "io.github.izuloom.korda.ci.NodeReport",
+          "io.github.izuloom.korda.ci.NodeRequirements",
+          "io.github.izuloom.korda.ci.Outcome",
+          "io.github.izuloom.korda.ci.OutputRules",
+          "io.github.izuloom.korda.ci.Phase",
+          "io.github.izuloom.korda.ci.ScriptType",
+          "io.github.izuloom.korda.ci.StageReceipt",
+          "io.github.izuloom.korda.ci.StageSpec",
+          "io.github.izuloom.korda.ci.Tool",
+          "io.github.izuloom.korda.ci.Trust"
+        ],
+        "classCount": 27,
+        "publicMemberCount": 216,
+        "abiSha256": "a707586c3b90d1c73dcaf8940374cbf906ed0e7a409ccea635134967c1ab2ce5"
+      }
+    },
+    {
+      "id": "ci-gitlab",
+      "public": [
+        "ci-executor",
+        "sandbox-mxc",
+        "sandbox",
+        "execution-sandbox",
+        "workspace",
+        "execution-api"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.ci.gitlab.Assignment",
+          "io.github.izuloom.korda.ci.gitlab.DriverHost",
+          "io.github.izuloom.korda.ci.gitlab.GitLabDriver",
+          "io.github.izuloom.korda.ci.gitlab.GitLabSupervisor"
+        ],
+        "classCount": 4,
+        "publicMemberCount": 19,
+        "abiSha256": "84dd8569e4030a8c3eaad065dabc9f2056af2c6c28317ba85872d0994d61b9ca"
+      }
+    },
+    {
+      "id": "release-verification",
+      "public": [],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 21,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.release.ArtifactVerifier",
+          "io.github.izuloom.korda.release.Bucket",
+          "io.github.izuloom.korda.release.CandidateSet",
+          "io.github.izuloom.korda.release.Check",
+          "io.github.izuloom.korda.release.Counts",
+          "io.github.izuloom.korda.release.Decision",
+          "io.github.izuloom.korda.release.Direction",
+          "io.github.izuloom.korda.release.Evidence",
+          "io.github.izuloom.korda.release.EvidenceReader",
+          "io.github.izuloom.korda.release.EvidenceSink",
+          "io.github.izuloom.korda.release.FileEntry",
+          "io.github.izuloom.korda.release.Finding",
+          "io.github.izuloom.korda.release.Identity",
+          "io.github.izuloom.korda.release.Level",
+          "io.github.izuloom.korda.release.Mode",
+          "io.github.izuloom.korda.release.Operation",
+          "io.github.izuloom.korda.release.Policy",
+          "io.github.izuloom.korda.release.ReleaseContext",
+          "io.github.izuloom.korda.release.ReleaseGate",
+          "io.github.izuloom.korda.release.ReleasePlan",
+          "io.github.izuloom.korda.release.Replay",
+          "io.github.izuloom.korda.release.ReportFacts",
+          "io.github.izuloom.korda.release.ReportWriter",
+          "io.github.izuloom.korda.release.Resolved",
+          "io.github.izuloom.korda.release.ScenarioKey",
+          "io.github.izuloom.korda.release.ScenarioRunner",
+          "io.github.izuloom.korda.release.Settings",
+          "io.github.izuloom.korda.release.Verdict",
+          "io.github.izuloom.korda.release.WorkerInput"
+        ],
+        "classCount": 29,
+        "publicMemberCount": 212,
+        "abiSha256": "ac48bbec8cbfc616be87cb3b8155c399ceae7ca2256c3903aeb7264ad09336cc"
+      }
+    },
+    {
+      "id": "release-verification-junit",
+      "public": [
+        "release-verification"
+      ],
+      "acceptAlso": [],
+      "profile": "junit-native",
+      "release": 21,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.release.junit.ReleaseExtension",
+          "io.github.izuloom.korda.release.junit.ReleaseScenario",
+          "io.github.izuloom.korda.release.junit.ScenarioDiscovery",
+          "io.github.izuloom.korda.release.junit.ScenarioManifest"
+        ],
+        "classCount": 4,
+        "publicMemberCount": 20,
+        "abiSha256": "736c229aaca13505bd21a72e51538ae5f69d73cfbe2f18216af74ee9684f60b3"
+      }
+    },
+    {
+      "id": "release-gradle-plugin",
+      "public": [
+        "release-verification"
+      ],
+      "acceptAlso": [
+        "release-verification-junit"
+      ],
+      "profile": "gradle-host",
+      "release": 21,
+      "activation": "standard",
+      "api": {
+        "revision": 2,
+        "topLevel": [
+          "io.github.izuloom.korda.release.gradle.ReleaseVerificationExtension",
+          "io.github.izuloom.korda.release.gradle.ReleaseVerificationPlugin"
+        ],
+        "classCount": 2,
+        "publicMemberCount": 14,
+        "abiSha256": "4155919fd744759ff6f6cfba050b3537e525d4f0fa2270ab7fdae34b22a78968"
+      }
+    },
+    {
+      "id": "documents-api",
+      "public": [],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "on-demand",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.documents.Access",
+          "io.github.izuloom.korda.documents.Block",
+          "io.github.izuloom.korda.documents.Chunk",
+          "io.github.izuloom.korda.documents.Control",
+          "io.github.izuloom.korda.documents.Detector",
+          "io.github.izuloom.korda.documents.DocumentException",
+          "io.github.izuloom.korda.documents.DocumentParser",
+          "io.github.izuloom.korda.documents.DocumentVersion",
+          "io.github.izuloom.korda.documents.Failure",
+          "io.github.izuloom.korda.documents.Input",
+          "io.github.izuloom.korda.documents.Limits",
+          "io.github.izuloom.korda.documents.Locator",
+          "io.github.izuloom.korda.documents.Positions",
+          "io.github.izuloom.korda.documents.Request",
+          "io.github.izuloom.korda.documents.Resolution",
+          "io.github.izuloom.korda.documents.Snapshot",
+          "io.github.izuloom.korda.documents.Source",
+          "io.github.izuloom.korda.documents.Status",
+          "io.github.izuloom.korda.documents.TextParser"
+        ],
+        "classCount": 19,
+        "publicMemberCount": 107,
+        "abiSha256": "5703da3f3b6d7226e4f4f24d27f406ac64fb1b06f51521e78891105e773ca61a"
+      }
+    },
+    {
+      "id": "documents-html",
+      "public": [
+        "documents-api"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "on-demand",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.documents.html.HtmlParser"
+        ],
+        "classCount": 1,
+        "publicMemberCount": 3,
+        "abiSha256": "dbe03ca49fa9fa2867ff4b775940190b595cd2642be1cf4c387f7c2427eabd1d"
+      }
+    },
+    {
+      "id": "documents-pdf",
+      "public": [
+        "documents-api"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "on-demand",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.documents.pdf.PdfParser"
+        ],
+        "classCount": 1,
+        "publicMemberCount": 3,
+        "abiSha256": "e618c95e8eab7555c2094690bb5fb61a00f917acaec3e46ed6a9c87e643c2059"
+      }
+    },
+    {
+      "id": "documents-tika",
+      "public": [
+        "documents-api"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "on-demand",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.documents.tika.TikaDetector"
+        ],
+        "classCount": 1,
+        "publicMemberCount": 2,
+        "abiSha256": "83cb11eec13a01940ffdb808263acde5cb806f3cb284ae28d2e5f46947152c35"
+      }
+    },
+    {
+      "id": "search-api",
+      "public": [
+        "documents-api"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "on-demand",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.search.Batch",
+          "io.github.izuloom.korda.search.Call",
+          "io.github.izuloom.korda.search.Embedding",
+          "io.github.izuloom.korda.search.Engine",
+          "io.github.izuloom.korda.search.Entry",
+          "io.github.izuloom.korda.search.Explanation",
+          "io.github.izuloom.korda.search.Hit",
+          "io.github.izuloom.korda.search.IndexSpec",
+          "io.github.izuloom.korda.search.IndexWriterPort",
+          "io.github.izuloom.korda.search.Nearest",
+          "io.github.izuloom.korda.search.Page",
+          "io.github.izuloom.korda.search.Policy",
+          "io.github.izuloom.korda.search.Predicate",
+          "io.github.izuloom.korda.search.Profile",
+          "io.github.izuloom.korda.search.Query",
+          "io.github.izuloom.korda.search.Reason",
+          "io.github.izuloom.korda.search.Receipt",
+          "io.github.izuloom.korda.search.Right",
+          "io.github.izuloom.korda.search.Scope",
+          "io.github.izuloom.korda.search.Score",
+          "io.github.izuloom.korda.search.ScoreKind",
+          "io.github.izuloom.korda.search.Search",
+          "io.github.izuloom.korda.search.SearchException",
+          "io.github.izuloom.korda.search.SearchFormat",
+          "io.github.izuloom.korda.search.Text"
+        ],
+        "classCount": 25,
+        "publicMemberCount": 150,
+        "abiSha256": "8eded7a0ed7675ea98ff6eeeea44329b549a3e1581c26a6d7784543b1b7a8d91"
+      }
+    },
+    {
+      "id": "search-sqlite",
+      "public": [
+        "documents-api",
+        "search-api"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "on-demand",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.search.sqlite.SqliteSearch"
+        ],
+        "classCount": 1,
+        "publicMemberCount": 1,
+        "abiSha256": "33e9323ac8b7315f2acfab5594fd48bc5073212cd8500b5e175c46bfaec6104a"
+      }
+    },
+    {
+      "id": "search-lucene",
+      "public": [
+        "documents-api",
+        "search-api"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "on-demand",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.search.lucene.LuceneSearch"
+        ],
+        "classCount": 1,
+        "publicMemberCount": 1,
+        "abiSha256": "a9b9bb7bfc8d48c5f276e1ad84c9b93fc2f9b5fa0907aa8ded02e0c25d2ac823"
+      }
+    },
+    {
+      "id": "search-pgvector",
+      "public": [
+        "documents-api",
+        "search-api"
+      ],
+      "acceptAlso": [],
+      "profile": "native",
+      "release": 25,
+      "activation": "on-demand",
+      "api": {
+        "revision": 1,
+        "topLevel": [
+          "io.github.izuloom.korda.search.pgvector.PgVectorSearch"
+        ],
+        "classCount": 1,
+        "publicMemberCount": 1,
+        "abiSha256": "51c32a5e841e8815337ad11514ce8f8fb3c1a6129b60942de959b9b896427322"
+      }
+    },
+    {
+      "id": "bom",
+      "public": [
+        "workspace",
+        "execution-api"
+      ],
+      "acceptAlso": [],
+      "profile": "platform",
+      "release": null,
+      "activation": "on-demand",
+      "api": null
+    }
+  ]
+}

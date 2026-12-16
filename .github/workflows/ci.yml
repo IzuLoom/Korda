@@ -25,12 +25,13 @@ jobs:
       (github.event.action == 'closed' && github.event.pull_request.merged) ||
       github.event.pull_request.state == 'open'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
     outputs:
       selected: ${{ steps.read.outputs.selected }}
+      libraries: ${{ steps.read.outputs.libraries }}
       verified: ${{ steps.previous.outputs.verified }}
     steps:
       - &checkout
@@ -38,13 +39,18 @@ jobs:
         with:
           # Open PRs use the proposed merge commit. Merged PRs use the recorded commit.
           ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - &java
+        uses: ./.github/actions/setup-jdk
       - id: read
         # The run API records the PR head, not the proposed merge commit tested here.
         name: Validate scopes for ${{ github.sha }}
         env:
           # Merge groups have no single title. Each constituent PR already ran its scopes.
           PR_TITLE: ${{ github.event_name == 'merge_group' && '[ci] Validate merge group' || github.event.pull_request.title }}
+          EVENT_NAME: ${{ github.event_name }}
+          MERGED: ${{ github.event.pull_request.merged || false }}
         run: |
           node .github/ci/title.mjs --actions
           printf '\nRevision: %s\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
@@ -60,7 +66,7 @@ jobs:
     needs: title
     if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected).ci
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - *checkout
       - name: Check titles, scopes and trigger contracts
@@ -72,8 +78,9 @@ jobs:
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint"
-      - &java
-        uses: ./.github/actions/setup-jdk
+      - *java
+      - name: Run Kotlin CI scope and matrix verification tests
+        run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -p .github/ci test
       - name: Configure the Gradle project
         run: |
           node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --console=plain help :mxc:tasks --all > "$RUNNER_TEMP/mxc-tasks.txt"
@@ -84,11 +91,16 @@ jobs:
     needs: title
     if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected).build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - *checkout
-      - *java
-      - run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -p build-logic test
+      - uses: ./.github/actions/library-tools
+        with:
+          native-image: 'true'
+      - run: |
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon \
+            "-Dorg.gradle.java.installations.paths=$KORDA_JDK_PATHS" \
+            -p build-logic test
 
   doc:
     name: Check documentation
@@ -108,6 +120,14 @@ jobs:
     with:
       selected: ${{ needs.title.outputs.selected }}
 
+  libraries:
+    name: Headless libraries
+    needs: title
+    if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.libraries).active
+    uses: ./.github/workflows/libraries.yml
+    with:
+      plan: ${{ needs.title.outputs.libraries }}
+
   rehearsal:
     name: Release rehearsal
     needs: title
@@ -123,6 +143,7 @@ jobs:
     with:
       analyze: >-
         ${{ fromJSON(needs.title.outputs.selected).mxc ||
+            fromJSON(needs.title.outputs.libraries).active ||
             fromJSON(needs.title.outputs.selected).ci ||
             fromJSON(needs.title.outputs.selected).build ||
             fromJSON(needs.title.outputs.selected).rehearsal }}
@@ -135,7 +156,7 @@ jobs:
   verification:
     # The latest check suite must always report the exact name required by branch protection.
     name: CI / Verification
-    needs: [title, ci, build, doc, mxc, rehearsal, security]
+    needs: [title, ci, build, doc, mxc, libraries, rehearsal, security]
     if: always() && (github.event_name == 'merge_group' || github.event.pull_request.state == 'open' || github.event.pull_request.merged)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -158,5 +179,6 @@ jobs:
                 needs.build.result == (fromJSON(needs.title.outputs.selected).build && 'success' || 'skipped') &&
                 needs.doc.result == (fromJSON(needs.title.outputs.selected).doc && 'success' || 'skipped') &&
                 needs.mxc.result == (fromJSON(needs.title.outputs.selected).mxc && 'success' || 'skipped') &&
+                needs.libraries.result == (fromJSON(needs.title.outputs.libraries).active && 'success' || 'skipped') &&
                 needs.rehearsal.result == (fromJSON(needs.title.outputs.selected).rehearsal && 'success' || 'skipped') }}
         run: test "$PASS" = true

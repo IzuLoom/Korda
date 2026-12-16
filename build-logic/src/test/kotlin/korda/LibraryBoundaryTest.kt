@@ -1,0 +1,174 @@
+package korda
+
+import org.gradle.testfixtures.ProjectBuilder
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+
+/** Verifies EB-01, EB-07, E5 and E6 closure, declaration, lockfile and origin boundary enforcement. */
+class LibraryBoundaryTest {
+    private val catalog: LibraryCatalog by lazy {
+        loadLibraryCatalog(Path.of("../gradle/korda-library-catalog.json").normalize())
+    }
+
+    private val publicInventory: ArtifactInventory by lazy {
+        loadArtifactInventory(Path.of("../gradle/korda-public-inventory.json").normalize())
+    }
+
+    /** EB-01: execution-sandbox compile vs acceptance closures, direct-root rejection, and BLOCKED_PUBLIC on hidden mxc. */
+    @Test
+    fun eb01ExecutionSandboxClosureAndBlockedPublic(@TempDir scratch: Path) {
+        val allExceptMxc = setOf("execution-api", "workspace", "sandbox", "sandbox-mxc")
+        val readiness = computeClosures(catalog, "execution-sandbox", allExceptMxc)
+        assertEquals(listOf("execution-api", "sandbox", "workspace"), readiness.compileClosure)
+        assertEquals(listOf("execution-api", "mxc", "sandbox", "sandbox-mxc", "workspace"), readiness.acceptClosure)
+        assertEquals(emptyList<String>(), readiness.compileMissing)
+        assertEquals(listOf("mxc"), readiness.acceptMissing)
+
+        // Direct compile-time import of sandbox-mxc or mxc on execution-sandbox must fail pre-compilation.
+        for (forbidden in listOf("sandbox-mxc", "mxc")) {
+            val project = ProjectBuilder.builder().withName("execution-sandbox").withProjectDir(scratch.resolve("bad-$forbidden").toFile()).build()
+            project.plugins.apply("java-library")
+            project.dependencies.add("implementation", "io.github.izuloom.korda:$forbidden:0.2.0")
+            val ex = assertThrows(IllegalArgumentException::class.java) {
+                validateDeclaredBoundaries(project, catalog, "execution-sandbox")
+            }
+            assertTrue(ex.message.orEmpty().contains(forbidden), ex.message)
+        }
+
+        // Hiding mxc:0.2.0 in acceptance lane throws BLOCKED_PUBLIC while producer compile lane stays unaffected.
+        val localRepo = Files.createDirectories(scratch.resolve("local-repo"))
+        val localArtifacts = linkedMapOf<String, InventoryArtifact>()
+        for (id in allExceptMxc.sorted()) {
+            val rel = "io/github/izuloom/korda/$id/0.1.0/$id-0.1.0.jar"
+            val file = localRepo.resolve(rel)
+            Files.createDirectories(file.parent)
+            Files.write(file, "fixture-$id".toByteArray(StandardCharsets.UTF_8))
+            val (sz, sha) = streamHashRegularFile(file)
+            localArtifacts[id] = InventoryArtifact(id, "0.1.0", "", listOf(InventoryFile(rel, sz, sha)))
+        }
+        val emptyPublic = ArtifactInventory(1, "4f124b9ea4c0015abdfe4a4ec412b696699fccd1", emptyMap())
+        val combined = CombinedInventories(emptyPublic, ArtifactInventory(1, "4f124b9ea4c0015abdfe4a4ec412b696699fccd1", localArtifacts), localRepo)
+
+        // Compile lane succeeds with mxc hidden.
+        val compileAllowed = verifyClosureAvailability(catalog, "execution-sandbox", combined, includeAcceptanceRoots = false)
+        assertEquals(setOf("execution-api", "sandbox", "workspace"), compileAllowed.keys)
+
+        // Acceptance lane fails with BLOCKED_PUBLIC(mxc).
+        val blocked = assertThrows(BlockedPublicException::class.java) {
+            verifyClosureAvailability(catalog, "execution-sandbox", combined, includeAcceptanceRoots = true)
+        }
+        assertEquals("mxc", blocked.artifactId)
+        assertTrue(blocked.message.orEmpty().contains("BLOCKED_PUBLIC(mxc)"))
+    }
+
+    /** EB-07: execution-device phase readiness transitions as sandbox, mxc and workspace enter/leave availability. */
+    @Test
+    fun eb07ExecutionDeviceReadinessTransitions() {
+        val base = linkedSetOf(
+            "device-contracts", "workspace", "execution-api", "execution-sandbox",
+            "sandbox-mxc", "device-client-jdk", "device-spring-boot-starter",
+        )
+        val step1 = computeClosures(catalog, "execution-device", base)
+        assertEquals(emptyList<String>(), step1.compileMissing)
+        assertEquals(listOf("mxc", "sandbox"), step1.acceptMissing)
+
+        val step2 = computeClosures(catalog, "execution-device", base + "sandbox")
+        assertEquals(emptyList<String>(), step2.compileMissing)
+        assertEquals(listOf("mxc"), step2.acceptMissing)
+
+        val step3 = computeClosures(catalog, "execution-device", base + "sandbox" + "mxc")
+        assertEquals(emptyList<String>(), step3.compileMissing)
+        assertEquals(emptyList<String>(), step3.acceptMissing)
+
+        val step4 = computeClosures(catalog, "execution-device", (base + "sandbox" + "mxc") - "workspace")
+        assertEquals(listOf("workspace"), step4.compileMissing)
+        assertEquals(listOf("workspace"), step4.acceptMissing)
+    }
+
+    /** E5: every forbidden Gradle dependency, external source root, repo, files dep and dynamic version fails pre-compile. */
+    @Test
+    fun e5RejectsForbiddenConstructsBeforeCompilation(@TempDir scratch: Path) {
+        val root = ProjectBuilder.builder().withName("root").withProjectDir(scratch.resolve("root").toFile()).build()
+        val sibling = ProjectBuilder.builder().withName("sandbox").withParent(root)
+            .withProjectDir(scratch.resolve("root/modules/sandbox").toFile()).build()
+
+        // 1. Sibling Gradle project(...) dependency
+        val p1 = ProjectBuilder.builder().withName("workspace").withParent(root)
+            .withProjectDir(scratch.resolve("root/modules/workspace").toFile()).build()
+        p1.plugins.apply("java-library")
+        p1.dependencies.add("implementation", sibling)
+        assertThrows(IllegalArgumentException::class.java) { validateDeclaredBoundaries(p1, catalog, "workspace") }
+
+        // 2. External test fixture / source directory outside module root
+        val p2 = ProjectBuilder.builder().withName("workspace").withProjectDir(scratch.resolve("p2").toFile()).build()
+        p2.plugins.apply("java-library")
+        val externalSrc = Files.createDirectories(scratch.resolve("external-fixtures"))
+        p2.extensions.getByType(org.gradle.api.tasks.SourceSetContainer::class.java)
+            .getByName("test").java.srcDir(externalSrc.toFile())
+        assertThrows(IllegalArgumentException::class.java) { validateDeclaredBoundaries(p2, catalog, "workspace") }
+
+        // 3. Private repository on project
+        val p3 = ProjectBuilder.builder().withName("workspace").withProjectDir(scratch.resolve("p3").toFile()).build()
+        p3.plugins.apply("java-library")
+        p3.repositories.maven { setUrl("https://private.example.invalid/repo") }
+        assertThrows(IllegalArgumentException::class.java) { validateDeclaredBoundaries(p3, catalog, "workspace") }
+
+        // 4. Bare files(...) dependency
+        val p4 = ProjectBuilder.builder().withName("workspace").withProjectDir(scratch.resolve("p4").toFile()).build()
+        p4.plugins.apply("java-library")
+        val bareJar = Files.writeString(scratch.resolve("bare.jar"), "fake")
+        p4.dependencies.add("implementation", p4.files(bareJar.toFile()))
+        assertThrows(IllegalArgumentException::class.java) { validateDeclaredBoundaries(p4, catalog, "workspace") }
+
+        // 5. mavenLocal() override on project
+        val p5 = ProjectBuilder.builder().withName("workspace").withProjectDir(scratch.resolve("p5").toFile()).build()
+        p5.plugins.apply("java-library")
+        p5.repositories.mavenLocal()
+        assertThrows(IllegalArgumentException::class.java) { validateDeclaredBoundaries(p5, catalog, "workspace") }
+
+        // 6. Dynamic version range & SNAPSHOT
+        for (badVer in listOf("1.+", "[1.0,2.0)", "0.1.0-SNAPSHOT", "latest.release")) {
+            val p6 = ProjectBuilder.builder().withName("workspace").withProjectDir(scratch.resolve("p6-${badVer.hashCode()}").toFile()).build()
+            p6.plugins.apply("java-library")
+            p6.dependencies.add("implementation", "org.jspecify:jspecify:$badVer")
+            assertThrows(IllegalArgumentException::class.java) { validateDeclaredBoundaries(p6, catalog, "workspace") }
+        }
+    }
+
+    /** E6: tampered local upstream JAR (or missing file) fails with exact path and origin before consumer launch. */
+    @Test
+    fun e6TamperedUpstreamOrWrongOriginFailsWithDiagnostics(@TempDir scratch: Path) {
+        val repo = Files.createDirectories(scratch.resolve("upstream"))
+        val rel = "io/github/izuloom/korda/workspace/0.1.0/workspace-0.1.0.jar"
+        val jar = repo.resolve(rel)
+        Files.createDirectories(jar.parent)
+        Files.write(jar, "good-bytes".toByteArray(StandardCharsets.UTF_8))
+        val (size, sha) = streamHashRegularFile(jar)
+        val entry = InventoryArtifact("workspace", "0.1.0", "", listOf(InventoryFile(rel, size, sha)))
+
+        // Valid bytes pass.
+        verifyLocalInventoryFiles(repo, entry, "io.github.izuloom.korda")
+
+        // Preseed wrong bytes with same length -> fails with path & LocalUpstream origin.
+        Files.write(jar, "evil-bytes".toByteArray(StandardCharsets.UTF_8))
+        val ex = assertThrows(IllegalArgumentException::class.java) {
+            verifyLocalInventoryFiles(repo, entry, "io.github.izuloom.korda")
+        }
+        assertTrue(ex.message.orEmpty().contains("workspace-0.1.0.jar"))
+        assertTrue(ex.message.orEmpty().contains("LocalUpstream"))
+
+        // Public inventory matches verified mxc:0.2.0 Central SHA-256.
+        val mxc = publicInventory.artifacts.getValue("mxc")
+        assertEquals("0.2.0", mxc.version)
+        assertEquals(
+            "f49b639cda41d3bf7cc335a08733bd819bb72e0c8c37274c084b3aec7d34d6e7",
+            mxc.files.single { it.path.endsWith("mxc-0.2.0.jar") }.sha256,
+        )
+    }
+}

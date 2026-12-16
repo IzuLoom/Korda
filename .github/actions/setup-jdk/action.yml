@@ -4,19 +4,27 @@ inputs:
   native-image:
     description: Install the pinned GraalVM distribution instead of Temurin
     default: 'false'
+  version-key:
+    description: Version key in gradle/libs.versions.toml for Temurin setup
+    default: 'java'
 runs:
   using: composite
   steps:
     - id: versions
       name: Read the JDK versions declared by Gradle
       shell: pwsh
+      env:
+        VERSION_KEY: ${{ inputs.version-key }}
+        NATIVE_IMAGE: ${{ inputs.native-image }}
       run: |
         $catalog = Get-Content -LiteralPath gradle/libs.versions.toml -Raw
-        foreach ($key in 'java', 'graalvm') {
-          $match = [regex]::Match($catalog, "(?m)^$key\s*=\s*""([0-9]+(?:[.][0-9]+)*)""\s*$")
-          if (!$match.Success) { throw "Missing $key in gradle/libs.versions.toml" }
-          "$key=$($match.Groups[1].Value)" >> $env:GITHUB_OUTPUT
-        }
+        $selectedKey = if ($env:NATIVE_IMAGE -eq 'true') { 'java' } else { $env:VERSION_KEY }
+        $javaMatch = [regex]::Match($catalog, "(?m)^$selectedKey\s*=\s*""([0-9]+(?:[.][0-9]+)*)""\s*$")
+        if (!$javaMatch.Success) { throw "Missing $selectedKey in gradle/libs.versions.toml" }
+        "java=$($javaMatch.Groups[1].Value)" >> $env:GITHUB_OUTPUT
+        $graalMatch = [regex]::Match($catalog, "(?m)^graalvm\s*=\s*""([0-9]+(?:[.][0-9]+)*)""\s*$")
+        if (!$graalMatch.Success) { throw "Missing graalvm in gradle/libs.versions.toml" }
+        "graalvm=$($graalMatch.Groups[1].Value)" >> $env:GITHUB_OUTPUT
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       id: temurin
       if: inputs.native-image != 'true'

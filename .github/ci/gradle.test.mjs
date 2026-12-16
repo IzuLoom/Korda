@@ -101,6 +101,17 @@ test('ordinary download retries leave the Gradle repositories unchanged', async 
   }
 });
 
+test('headless library tasks never switch to the MXC Central mirror on 429 retries', async () => {
+  const args = ['--no-daemon', ':workspace:checkConsumers'];
+  let attempts = 0;
+  const run = actualArgs => {
+    assert.deepEqual(actualArgs, args);
+    return { code: ++attempts === 2 ? 0 : 1, output: mavenFailure };
+  };
+  assert.equal(await runGradle(args, run, ms => assert.equal(ms, 120_000)), 0);
+  assert.equal(attempts, 2);
+});
+
 test('keeps the final nonzero status and never retries publication or test failures', async () => {
   let attempts = 0;
   const failedDownload = () => ({ code: ++attempts, output: mavenFailure });
