@@ -8,6 +8,9 @@ paths:
   ".github/workflows/mxc.yml":
     ignore:
       - 'unexpected key "cache-mode" for "workflow" section'
+  ".github/workflows/libraries.yml":
+    ignore:
+      - 'unexpected key "cache-mode" for "workflow" section'
   ".github/workflows/security.yml":
     ignore:
       - 'unexpected key "cache-mode" for "workflow" section'

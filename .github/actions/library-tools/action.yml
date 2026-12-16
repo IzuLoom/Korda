@@ -1,0 +1,28 @@
+name: Set up headless library toolchains
+description: Install pinned GraalVM 25 and Temurin JDK 27 from gradle/libs.versions.toml with retry handling
+inputs:
+  native-image:
+    description: Install GraalVM Native Image alongside JDK 27
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-jdk
+      if: inputs.native-image == 'true'
+      with:
+        native-image: 'true'
+    - name: Record GraalVM home before switching JAVA_HOME
+      if: inputs.native-image == 'true'
+      shell: pwsh
+      run: |
+        $graal = if ($env:GRAALVM_HOME) { $env:GRAALVM_HOME } else { $env:JAVA_HOME }
+        if (!$graal) { throw 'Missing GraalVM installation path' }
+        "GRAALVM_HOME=$graal" >> $env:GITHUB_ENV
+    - uses: ./.github/actions/setup-jdk
+      with:
+        version-key: libraryJava
+    - name: Expose installed JDKs for Gradle toolchains
+      shell: pwsh
+      run: |
+        $paths = @($env:JAVA_HOME, $env:GRAALVM_HOME) | Where-Object { $_ } | Select-Object -Unique
+        "KORDA_JDK_PATHS=$($paths -join ',')" >> $env:GITHUB_ENV
