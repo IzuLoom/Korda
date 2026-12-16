@@ -1,5 +1,6 @@
 [versions]
 java = "25"
+libraryJava = "27"
 graalvm = "25.6.5.1"
 kotlin = "2.5.0"
 jackson = "3.3.0"
