@@ -32,11 +32,21 @@ class LibraryMatrixVerifierTest {
         }
         verifyBootstrapReceipts(workspace, root, digest)
         val marker = root.resolve("bootstrap-receipt.macos-arm64.integrationTest/integrationTest.verified")
+        val deferred = setOf("workspace|macos-arm64|integration|:workspace:integrationTest")
+        assertThrows(IllegalArgumentException::class.java) { verifyBootstrapReceipts(workspace, root, digest, deferred) }
         val duplicate = Files.copy(marker, root.resolve(marker.fileName))
         assertThrows(IllegalArgumentException::class.java) { verifyBootstrapReceipts(workspace, root, digest) }
         Files.delete(duplicate)
         Files.delete(marker)
         assertThrows(IllegalArgumentException::class.java) { verifyBootstrapReceipts(workspace, root, digest) }
+        verifyBootstrapReceipts(workspace, root, digest, deferred)
+        assertThrows(IllegalArgumentException::class.java) {
+            verifyBootstrapReceipts(workspace, root, digest, setOf("workspace|windows-x64|integration|:workspace:integrationTest"))
+        }
+        val other = root.resolve("bootstrap-receipt.linux-x64.nativeTest/nativeTest.verified")
+        Files.writeString(other, "f".repeat(64))
+        assertThrows(IllegalArgumentException::class.java) { verifyBootstrapReceipts(workspace, root, digest, deferred) }
+        Files.writeString(other, digest)
         Files.writeString(marker, "b".repeat(64))
         assertThrows(IllegalArgumentException::class.java) { verifyBootstrapReceipts(workspace, root, digest) }
     }

@@ -90,6 +90,10 @@ jobs:
     name: Check shared Gradle build logic
     needs: title
     if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected).build
+    permissions: &evidence
+      contents: read
+      actions: read
+      checks: read
     uses: ./.github/workflows/library-bootstrap.yml
 
   doc:
@@ -114,6 +118,7 @@ jobs:
     name: Headless library (${{ matrix.module.id }})
     needs: title
     if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.libraries).active
+    permissions: *evidence
     # Run a separate producer and its 15 readers for each selected module.
     # A single aggregate consumer matrix exceeds 256 cells once 18 modules are enabled.
     strategy:
@@ -150,10 +155,39 @@ jobs:
       pull-requests: read
       security-events: write
 
+  # A reusable workflow can report cancellation even when its receipt verifier succeeded.
+  # Independently check every affected module, including its producer and final readback.
+  capacity:
+    name: Verify hosted runner allocation failures
+    needs: [title, build, libraries]
+    if: >-
+      always() && needs.title.result == 'success' && needs.title.outputs.verified == '' &&
+      (needs.build.result == 'failure' || needs.build.result == 'cancelled' ||
+       needs.libraries.result == 'failure' || needs.libraries.result == 'cancelled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: *evidence
+    steps:
+      - *checkout
+      - *java
+      - name: Build the CI verifier
+        run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -q -p .github/ci writeClasspath
+      - name: Require GitHub evidence for every deferred reader
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          LIBRARY_RESULT: ${{ needs.libraries.result }}
+          MODULES: ${{ toJSON(fromJSON(needs.title.outputs.libraries).selectedLibraries) }}
+        run: |
+          cp=$(cat .github/ci/build/runtime-classpath.txt)
+          "$JAVA_HOME/bin/java" -cp "$cp" korda.ci.LibraryCiKt --audit-capacity \
+            --build "$BUILD_RESULT" --libraries "$LIBRARY_RESULT" --modules "$MODULES"
+
   verification:
     # The latest check suite must always report the exact name required by branch protection.
     name: CI / Verification
-    needs: [title, ci, build, doc, mxc, libraries, rehearsal, security]
+    needs: [title, ci, build, doc, mxc, libraries, rehearsal, security, capacity]
     if: always() && (github.event_name == 'merge_group' || github.event.pull_request.state == 'open' || github.event.pull_request.merged)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -173,9 +207,13 @@ jobs:
           PASS: >-
             ${{ needs.title.result == 'success' && needs.security.result == 'success' &&
                 needs.ci.result == (fromJSON(needs.title.outputs.selected).ci && 'success' || 'skipped') &&
-                needs.build.result == (fromJSON(needs.title.outputs.selected).build && 'success' || 'skipped') &&
+                (needs.build.result == (fromJSON(needs.title.outputs.selected).build && 'success' || 'skipped') ||
+                  (fromJSON(needs.title.outputs.selected).build && needs.capacity.result == 'success' &&
+                   (needs.build.result == 'failure' || needs.build.result == 'cancelled'))) &&
                 needs.doc.result == (fromJSON(needs.title.outputs.selected).doc && 'success' || 'skipped') &&
                 needs.mxc.result == (fromJSON(needs.title.outputs.selected).mxc && 'success' || 'skipped') &&
-                needs.libraries.result == (fromJSON(needs.title.outputs.libraries).active && 'success' || 'skipped') &&
+                (needs.libraries.result == (fromJSON(needs.title.outputs.libraries).active && 'success' || 'skipped') ||
+                  (fromJSON(needs.title.outputs.libraries).active && needs.capacity.result == 'success' &&
+                   (needs.libraries.result == 'failure' || needs.libraries.result == 'cancelled'))) &&
                 needs.rehearsal.result == (fromJSON(needs.title.outputs.selected).rehearsal && 'success' || 'skipped') }}
         run: test "$PASS" = true

@@ -109,12 +109,16 @@ jobs:
     name: Verify all 15 E4 results
     needs: [producer, reader]
     if: always()
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Require both the producer and the full reader matrix
+      - name: Require the sealed producer before checking reader outcomes
         env:
-          READY: ${{ needs.producer.result == 'success' && needs.reader.result == 'success' }}
+          READY: ${{ needs.producer.result == 'success' }}
         run: test "$READY" = true
       - *checkout
       - uses: ./.github/actions/setup-jdk
@@ -122,11 +126,16 @@ jobs:
         with:
           pattern: bootstrap-receipt.*
           path: ${{ runner.temp }}/bootstrap-receipts
+      - name: Build the CI verifier
+        run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -q -p .github/ci writeClasspath
       - name: Compare the downloaded results with the catalog
         env:
           DIGEST: ${{ needs.producer.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          READER_RESULT: ${{ needs.reader.result }}
         run: |
-          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -q -p .github/ci writeClasspath
+          mkdir -p "$RUNNER_TEMP/bootstrap-receipts"
           cp=$(cat .github/ci/build/runtime-classpath.txt)
           "$JAVA_HOME/bin/java" -cp "$cp" korda.ci.LibraryCiKt \
-            --verify-bootstrap --digest "$DIGEST" --receipts "$RUNNER_TEMP/bootstrap-receipts"
+            --verify-bootstrap --digest "$DIGEST" --receipts "$RUNNER_TEMP/bootstrap-receipts" --readers "$READER_RESULT"

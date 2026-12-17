@@ -209,15 +209,19 @@ jobs:
     name: Verify complete library matrix and signed readback
     needs: [prepare, stage, consume]
     if: always()
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       FROZEN_COMMIT: ${{ needs.prepare.outputs.commit }}
       CANDIDATE_DIGEST: ${{ needs.stage.outputs.digest }}
     steps:
-      - name: Block readback after any incomplete or unsuccessful dependency
+      - name: Require a frozen roster and successful producer
         env:
-          READY: ${{ needs.prepare.result == 'success' && needs.stage.result == 'success' && needs.consume.result == 'success' }}
+          READY: ${{ needs.prepare.result == 'success' && needs.stage.result == 'success' }}
         run: test "$READY" = true
       - *checkout
       - uses: ./.github/actions/library-tools
@@ -236,13 +240,18 @@ jobs:
           # Preserve separate artifact directories so a duplicate cannot overwrite an earlier report.
           pattern: lib-receipt.${{ inputs.module }}.*
           path: ${{ runner.temp }}/receipts
-      - name: Require exact expected cell coverage and PASS verdicts
+      - name: Build the CI verifier
+        run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -q -p .github/ci writeClasspath
+      - name: Verify executed receipts and any hosted runner deferrals
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          READER_RESULT: ${{ needs.consume.result }}
         run: |
           test "$(git rev-parse HEAD)" = "$FROZEN_COMMIT"
-          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -q -p .github/ci writeClasspath
           cp=$(cat .github/ci/build/runtime-classpath.txt)
           "$JAVA_HOME/bin/java" -cp "$cp" korda.ci.LibraryCiKt \
-            --verify-matrix --module "$MODULE_ID" --commit "$FROZEN_COMMIT" \
+            --verify-matrix --module "$MODULE_ID" --commit "$FROZEN_COMMIT" --readers "$READER_RESULT" \
             --version "$RELEASE_VERSION" --digest "$CANDIDATE_DIGEST" \
             --roster "$RUNNER_TEMP/roster/expected-cells.json" \
             --receipts "$RUNNER_TEMP/receipts" \
