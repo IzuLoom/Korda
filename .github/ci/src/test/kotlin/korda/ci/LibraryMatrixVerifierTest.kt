@@ -18,6 +18,29 @@ class LibraryMatrixVerifierTest {
 
     private val legacyScopes = setOf("ci", "build", "doc", "all")
 
+    /** A trimmed matrix, a duplicate from another directory and a stale digest must fail the final E4 gate. */
+    @Test
+    fun e4RequiresAllHostAndTaskReceipts(@TempDir root: Path) {
+        val workspace = catalog.getValue("workspace")
+        val digest = "a".repeat(64)
+        val tasks = listOf("checkConsumers", "checkCompatibility", "checkExamples", "integrationTest", "nativeTest")
+        for (host in listOf("linux-x64", "windows-x64", "macos-arm64")) {
+            for (task in tasks) {
+                val directory = Files.createDirectory(root.resolve("bootstrap-receipt.$host.$task"))
+                Files.writeString(directory.resolve("$task.verified"), digest)
+            }
+        }
+        verifyBootstrapReceipts(workspace, root, digest)
+        val marker = root.resolve("bootstrap-receipt.macos-arm64.integrationTest/integrationTest.verified")
+        val duplicate = Files.copy(marker, root.resolve(marker.fileName))
+        assertThrows(IllegalArgumentException::class.java) { verifyBootstrapReceipts(workspace, root, digest) }
+        Files.delete(duplicate)
+        Files.delete(marker)
+        assertThrows(IllegalArgumentException::class.java) { verifyBootstrapReceipts(workspace, root, digest) }
+        Files.writeString(marker, "b".repeat(64))
+        assertThrows(IllegalArgumentException::class.java) { verifyBootstrapReceipts(workspace, root, digest) }
+    }
+
     /** E7: two unrelated IDs x three hosts; duplicate selector deduplicated; cancelled, omitted or wrong-commit sets fail. */
     @Test
     fun e7MultiModuleThreeHostMatrixAndFaultControls() {

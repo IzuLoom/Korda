@@ -9,6 +9,31 @@ import java.util.HexFormat
 
 private val digestPattern = Regex("[0-9a-f]{64}")
 
+/**
+ * Requires exactly one post-cleanup marker per catalog host and task for the E4 [fixture].
+ * The producer's [digest] binds the source commit. Separate artifact directories under [root]
+ * keep a repeated task on a second runner visible instead of overwriting another marker.
+ */
+internal fun verifyBootstrapReceipts(fixture: CiCatalogEntry, root: Path, digest: String) {
+    require(digestPattern.matches(digest)) { "Missing or malformed E4 producer digest" }
+    val cells = consumerCellsFor(stageModule(fixture))
+    val expected = cells.map { cell ->
+        val task = cell.task.substringAfterLast(':')
+        root.resolve("bootstrap-receipt.${cell.host}.$task").resolve("$task.verified")
+    }.toSet()
+    require(expected.size == 15 && cells.size == expected.size) { "Expected three hosts and five distinct E4 tasks" }
+    val found = Files.walk(root).use { paths ->
+        paths.filter { !Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }.toList().toSet()
+    }
+    require(found == expected) { "Missing E4 receipts ${expected - found}, unexpected receipts ${found - expected}" }
+    for (marker in expected) {
+        require(Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) && Files.readString(marker) == digest) {
+            "Invalid E4 candidate digest in $marker"
+        }
+    }
+    println("Verified ${expected.size} E4 receipts for $digest")
+}
+
 /** One frozen expected cell generated before any stage or consumer worker launches. */
 data class ExpectedCiCell(
     val cellKey: String,

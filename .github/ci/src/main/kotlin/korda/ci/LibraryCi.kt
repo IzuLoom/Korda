@@ -9,11 +9,18 @@ import java.nio.file.Path
  * and `.github/workflows/libraries.yml`.
  */
 fun main(args: Array<String>) {
-    require(args.isNotEmpty()) { "Expected subcommand: --select, --freeze-roster, or --verify-matrix" }
+    require(args.isNotEmpty()) { "Expected --select, --freeze-roster, --verify-matrix or --verify-bootstrap" }
     when (args[0]) {
         "--select" -> runSelect(parseFlags(args.drop(1)))
         "--freeze-roster" -> runFreezeRoster(parseFlags(args.drop(1)))
         "--verify-matrix" -> runVerifyMatrix(parseFlags(args.drop(1)))
+        "--verify-bootstrap" -> {
+            val flags = parseFlags(args.drop(1))
+            val catalog = loadCiCatalog(Path.of("gradle/korda-library-catalog.json"))
+            verifyBootstrapReceipts(
+                catalog.getValue("workspace"), Path.of(flags.getValue("--receipts")), flags.getValue("--digest"),
+            )
+        }
         else -> throw IllegalArgumentException("Unknown subcommand '${args[0]}'")
     }
 }

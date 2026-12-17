@@ -140,7 +140,8 @@ class JointBootstrapIntegrationTest {
                 "GRADLE_USER_HOME" to gradleUserHome.toAbsolutePath().toString(),
                 "TMPDIR" to Files.createDirectories(projectCacheDir.resolve("tmp")).toString(),
             ),
-            timeout = 480,
+            // A cold host also compiles the fixture build before the 600-second Native Image step.
+            timeout = if (args.any { it.endsWith(":nativeTest") }) 1200 else 480,
             expected = expectExit,
         )
     }
