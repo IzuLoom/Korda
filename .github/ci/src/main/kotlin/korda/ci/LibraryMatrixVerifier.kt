@@ -2,7 +2,12 @@ package korda.ci
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
+
+private val digestPattern = Regex("[0-9a-f]{64}")
 
 /** One frozen expected cell generated before any stage or consumer worker launches. */
 data class ExpectedCiCell(
@@ -38,16 +43,19 @@ data class CiMatrixResult(
  * Enumerates the complete expected cell roster (beforeStage + stageOnce + every consumer cell)
  * directly from the frozen [plan] before any worker executes.
  */
-fun buildExpectedRoster(plan: LibrarySelectionPlan): List<ExpectedCiCell> {
+fun buildExpectedRoster(plan: LibrarySelectionPlan): List<ExpectedCiCell> =
+    buildExpectedRoster(plan.modules, plan.consumers)
+
+/** Expands the selected [modules] and [consumers] into the receipt keys for their workflow. */
+fun buildExpectedRoster(modules: List<StageModule>, consumers: List<ConsumerCell>): List<ExpectedCiCell> {
     val cells = mutableListOf<ExpectedCiCell>()
-    for (module in plan.modules) {
+    for (module in modules) {
         for (task in module.beforeStageTasks) {
-            val lane = task.substringAfterLast(':')
             cells += ExpectedCiCell("${module.id}|linux-x64|beforeStage|$task", module.id, "linux-x64", "beforeStage", task)
         }
         cells += ExpectedCiCell("${module.id}|linux-x64|stageOnce|${module.stageTask}", module.id, "linux-x64", "stageOnce", module.stageTask)
     }
-    for (consumer in plan.consumers) {
+    for (consumer in consumers) {
         cells += ExpectedCiCell(consumer.cellKey, consumer.id, consumer.host, consumer.lane, consumer.task)
     }
     return cells.sortedBy { it.cellKey }
@@ -65,6 +73,10 @@ fun verifyCiMatrix(
     expectedCandidateDigests: Map<String, String>,
 ): CiMatrixResult {
     require(expectedCells.isNotEmpty()) { "Expected cell roster must not be empty" }
+    require(Regex("[0-9a-f]{40}").matches(expectedCommit)) { "Invalid frozen commit" }
+    require(expectedCells.all { it.cellKey == "${it.moduleId}|${it.host}|${it.lane}|${it.task}" }) {
+        "Expected cell key disagrees with the scheduled module, host, lane or task"
+    }
     val expectedMap = expectedCells.associateBy { it.cellKey }
     require(expectedMap.size == expectedCells.size) { "Duplicate cell in expected roster" }
 
@@ -72,12 +84,20 @@ fun verifyCiMatrix(
     var failed = false
     var incomplete = false
     val seen = mutableSetOf<String>()
+    val expectedModules = expectedCells.map { it.moduleId }.toSet()
+    for (unexpected in (expectedCandidateDigests.keys - expectedModules).sorted()) {
+        failed = true
+        findings += "UNEXPECTED_CANDIDATE:$unexpected"
+    }
 
     for (receipt in receipts) {
         val expected = expectedMap[receipt.cellKey]
         if (expected == null) {
             failed = true
             findings += "UNEXPECTED_CELL:${receipt.cellKey}"
+        } else if (receipt.moduleId != expected.moduleId) {
+            failed = true
+            findings += "MODULE_MISMATCH:${receipt.cellKey}:${receipt.moduleId}"
         }
         if (!seen.add(receipt.cellKey)) {
             failed = true
@@ -87,8 +107,8 @@ fun verifyCiMatrix(
             failed = true
             findings += "COMMIT_MISMATCH:${receipt.cellKey}:${receipt.commit}"
         }
-        val expectedDigest = expectedCandidateDigests[receipt.moduleId]
-        if (expectedDigest == null || receipt.candidateDigest != expectedDigest) {
+        val expectedDigest = expected?.let { expectedCandidateDigests[it.moduleId] }
+        if (expectedDigest == null || !digestPattern.matches(expectedDigest) || receipt.candidateDigest != expectedDigest) {
             failed = true
             findings += "CANDIDATE_DIGEST_MISMATCH:${receipt.cellKey}"
         }
@@ -129,6 +149,27 @@ fun verifyCiMatrix(
     return CiMatrixResult(verdict, expectedMap.size, seen.size, findings.sorted())
 }
 
+/**
+ * Binds an independently downloaded [directory] to the staged [digest], [commit] and [releaseId].
+ * Rejects stale, disposable or relabelled candidates before any readback can be signed.
+ * The sealed Gradle readers additionally verify every payload before and after consumption.
+ */
+fun verifyCandidateIdentity(directory: Path, releaseId: String, commit: String, digest: String) {
+    val marker = directory.resolve("commit.json")
+    val manifest = directory.resolve("manifest.json")
+    require(Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) && Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)) {
+        "Missing candidate identity for $releaseId"
+    }
+    val metadata = parseStrictCiJson(Files.readAllBytes(marker)) as Map<*, *>
+    val bytes = Files.readAllBytes(manifest)
+    val actualDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+    require(actualDigest == digest && metadata["candidateDigest"] == digest) { "Manifest digest mismatch for $releaseId" }
+    val content = parseStrictCiJson(bytes) as Map<*, *>
+    require(metadata["schemaVersion"] == 1L && metadata["official"] == true) { "Unsealed candidate for $releaseId" }
+    require(metadata["commit"] == commit && content["commit"] == commit) { "Wrong candidate commit for $releaseId" }
+    require(metadata["releaseId"] == releaseId && content["releaseId"] == releaseId) { "Wrong release for $releaseId" }
+}
+
 /** Parses a receipt JSON file uploaded by a stage or consumer job. */
 fun readReceiptFile(path: Path): CiCellReceipt {
     val obj = parseStrictCiJson(Files.readAllBytes(path)) as Map<*, *>
@@ -144,7 +185,7 @@ fun readReceiptFile(path: Path): CiCellReceipt {
 
 /** Serializes the frozen expected cell roster to compact UTF-8 JSON. */
 fun writeExpectedRoster(path: Path, commit: String, cells: List<ExpectedCiCell>) {
-    Files.createDirectories(path.parent)
+    Files.createDirectories(path.toAbsolutePath().parent)
     val payload = linkedMapOf<String, Any?>(
         "schemaVersion" to 1,
         "commit" to commit,

@@ -18,6 +18,7 @@ fun main(args: Array<String>) {
     }
 }
 
+/** Parses [args] as flag-value pairs and rejects missing or duplicate option values. */
 private fun parseFlags(args: List<String>): Map<String, String> {
     val map = linkedMapOf<String, String>()
     var i = 0
@@ -31,6 +32,7 @@ private fun parseFlags(args: List<String>): Map<String, String> {
     return map
 }
 
+/** Prints title scopes and their module assignments for the Git event identified by [flags]. */
 private fun runSelect(flags: Map<String, String>) {
     val repo = Path.of(requireNotNull(flags["--repo"]) { "Missing --repo" })
     val title = requireNotNull(flags["--title"]) { "Missing --title" }
@@ -57,72 +59,58 @@ private fun runSelect(flags: Map<String, String>) {
                 "stageTask" to m.stageTask,
             )
         },
-        "consumers" to plan.consumers.map { c ->
-            linkedMapOf<String, Any?>(
-                "id" to c.id,
-                "host" to c.host,
-                "runner" to c.runner,
-                "lane" to c.lane,
-                "task" to c.task,
-                "profile" to c.profile,
-                "release" to c.release,
-                "cellKey" to c.cellKey,
-            )
-        },
+        "consumers" to plan.consumers.map(::consumerPayload),
     )
     println(encodeCiJson(payload))
 }
 
+/** Encodes one [cell] for use in a GitHub Actions include matrix. */
+private fun consumerPayload(cell: ConsumerCell): Map<String, Any?> = linkedMapOf(
+    "id" to cell.id,
+    "host" to cell.host,
+    "runner" to cell.runner,
+    "lane" to cell.lane,
+    "task" to cell.task,
+    "profile" to cell.profile,
+    "release" to cell.release,
+    "cellKey" to cell.cellKey,
+)
+
+/** Reopens the checked-out registry and fails if [flags] name an absent or disabled producer. */
+private fun selectedModule(flags: Map<String, String>): StageModule {
+    val id = requireNotNull(flags["--module"]) { "Missing --module" }
+    val gradle = Path.of(flags["--repo"] ?: ".").resolve("gradle")
+    val catalog = loadCiCatalog(gradle.resolve("korda-library-catalog.json"))
+    val enabled = parseEnabledRegistry(Files.readAllBytes(gradle.resolve("korda-libraries.json")), catalog)
+    require(id in enabled) { "Disabled library $id" }
+    return stageModule(catalog.getValue(id))
+}
+
+/** Writes the per-module host matrix and expected receipt roster before executing the tasks in [flags]. */
 private fun runFreezeRoster(flags: Map<String, String>) {
-    val planPath = Path.of(requireNotNull(flags["--plan"]) { "Missing --plan" })
+    val module = selectedModule(flags)
     val commit = requireNotNull(flags["--commit"]) { "Missing --commit" }
+    require(Regex("[0-9a-f]{40}").matches(commit)) { "Invalid frozen commit" }
     val outPath = Path.of(requireNotNull(flags["--out"]) { "Missing --out" })
-    val obj = parseStrictCiJson(Files.readAllBytes(planPath)) as Map<*, *>
-    val modules = (obj["modules"] as List<*>).map { m ->
-        val row = m as Map<*, *>
-        StageModule(
-            id = row["id"] as String,
-            profile = row["profile"] as String,
-            release = (row["release"] as? Long)?.toInt(),
-            beforeStageTasks = (row["beforeStageTasks"] as List<*>).map { it as String },
-            stageTask = row["stageTask"] as String,
-        )
-    }
-    val consumers = (obj["consumers"] as List<*>).map { c ->
-        val row = c as Map<*, *>
-        ConsumerCell(
-            id = row["id"] as String,
-            host = row["host"] as String,
-            runner = row["runner"] as String,
-            lane = row["lane"] as String,
-            task = row["task"] as String,
-            profile = row["profile"] as String,
-            release = (row["release"] as? Long)?.toInt(),
-        )
-    }
-    val plan = LibrarySelectionPlan(
-        active = obj["active"] as Boolean,
-        eventKind = obj["eventKind"] as String,
-        legacyTokens = emptyList(),
-        legacyTitle = null,
-        summary = "",
-        selectedLibraries = modules.map { it.id },
-        retiredLibraries = emptyList(),
-        requiredLibraries = emptyList(),
-        modules = modules,
-        consumers = consumers,
-    )
-    val cells = buildExpectedRoster(plan)
+    val matrixPath = Path.of(requireNotNull(flags["--matrix"]) { "Missing --matrix" })
+    val consumers = consumerCellsFor(module)
+    val cells = buildExpectedRoster(listOf(module), consumers)
     writeExpectedRoster(outPath, commit, cells)
+    Files.writeString(matrixPath, encodeCiJson(consumers.map(::consumerPayload)), StandardCharsets.UTF_8)
     println("Frozen ${cells.size} expected library CI cells for commit $commit.")
 }
 
+/** Rejects cross-revision, partial or duplicate results in the downloaded artifacts selected by [flags]. */
 private fun runVerifyMatrix(flags: Map<String, String>) {
+    val module = selectedModule(flags)
+    val commit = requireNotNull(flags["--commit"]) { "Missing --commit" }
+    val version = requireNotNull(flags["--version"]) { "Missing --version" }
+    val digest = requireNotNull(flags["--digest"]) { "Missing --digest" }
     val rosterPath = Path.of(requireNotNull(flags["--roster"]) { "Missing --roster" })
     val receiptsDir = Path.of(requireNotNull(flags["--receipts"]) { "Missing --receipts" })
-    val candidatesDir = Path.of(requireNotNull(flags["--candidates"]) { "Missing --candidates" })
+    val candidateDir = Path.of(requireNotNull(flags["--candidate"]) { "Missing --candidate" })
     val rosterObj = parseStrictCiJson(Files.readAllBytes(rosterPath)) as Map<*, *>
-    val commit = rosterObj["commit"] as String
+    require(rosterObj["schemaVersion"] == 1L && rosterObj["commit"] == commit) { "Wrong roster schema or commit" }
     val cells = (rosterObj["cells"] as List<*>).map { item ->
         val row = item as Map<*, *>
         ExpectedCiCell(
@@ -133,19 +121,8 @@ private fun runVerifyMatrix(flags: Map<String, String>) {
             task = row["task"] as String,
         )
     }
-    val expectedDigests = linkedMapOf<String, String>()
-    if (Files.isDirectory(candidatesDir)) {
-        Files.list(candidatesDir).use { dirs ->
-            dirs.filter { Files.isDirectory(it) }.forEach { dir ->
-                val commitFile = dir.resolve("commit.json")
-                if (Files.isRegularFile(commitFile)) {
-                    val c = parseStrictCiJson(Files.readAllBytes(commitFile)) as Map<*, *>
-                    val moduleId = dir.fileName.toString().removePrefix("lib-candidate-")
-                    expectedDigests[moduleId] = c["candidateDigest"] as String
-                }
-            }
-        }
-    }
+    require(cells == buildExpectedRoster(listOf(module), consumerCellsFor(module))) { "Roster differs from catalog" }
+    verifyCandidateIdentity(candidateDir, "${module.id}-$version", commit, digest)
     val receipts = mutableListOf<CiCellReceipt>()
     if (Files.isDirectory(receiptsDir)) {
         Files.walk(receiptsDir).use { files ->
@@ -154,15 +131,14 @@ private fun runVerifyMatrix(flags: Map<String, String>) {
                 .forEach { receipts += readReceiptFile(it) }
         }
     }
-    val result = verifyCiMatrix(cells, receipts, commit, expectedDigests)
+    val result = verifyCiMatrix(cells, receipts, commit, mapOf(module.id to digest))
     println(encodeCiJson(linkedMapOf(
         "verdict" to result.verdict.name,
         "expected" to result.expectedCount,
         "seen" to result.seenCount,
         "findings" to result.findings,
     )))
-    if (result.verdict != CiVerdict.PASS) {
-        System.err.println("Matrix verification ${result.verdict}: ${result.findings.joinToString(", ")}")
-        kotlin.system.exitProcess(1)
+    check(result.verdict == CiVerdict.PASS) {
+        "Matrix verification ${result.verdict}: ${result.findings.joinToString(", ")}"
     }
 }

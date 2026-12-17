@@ -399,46 +399,8 @@ fun evaluateLibrarySelection(
     val retiredSelected = selectedLibSet.filter { it in removedModules }.sorted()
     val activeSelected = selectedLibSet.filter { it in headSet }.sorted()
 
-    val stageModules = activeSelected.map { id ->
-        val entry = catalog.getValue(id)
-        StageModule(
-            id = id,
-            profile = entry.profile,
-            release = entry.release,
-            beforeStageTasks = listOf(":$id:checkBoundaries", ":$id:check", ":$id:javadoc"),
-            stageTask = ":$id:stageMaven",
-        )
-    }
-
-    val consumerCells = activeSelected.flatMap { id ->
-        val entry = catalog.getValue(id)
-        val fifthTask = when (entry.profile) {
-            "platform" -> "alignmentTest"
-            "ai-jvm" -> "aiJvmTest"
-            else -> "nativeTest"
-        }
-        val lanes = listOf(
-            "consumers" to ":$id:checkConsumers",
-            "compatibility" to ":$id:checkCompatibility",
-            "examples" to ":$id:checkExamples",
-            "integration" to ":$id:integrationTest",
-            fifthTask to ":$id:$fifthTask",
-        )
-        libraryHosts.flatMap { host ->
-            lanes.map { (lane, task) ->
-                ConsumerCell(
-                    id = id,
-                    host = host.id,
-                    runner = host.runner,
-                    lane = lane,
-                    task = task,
-                    profile = entry.profile,
-                    release = entry.release,
-                )
-            }
-        }
-    }.distinctBy { it.cellKey }
-        .sortedWith(compareBy<ConsumerCell> { it.id }.thenBy { it.host }.thenBy { it.lane }.thenBy { it.task })
+    val stageModules = activeSelected.map { stageModule(catalog.getValue(it)) }
+    val consumerCells = stageModules.flatMap(::consumerCellsFor)
 
     val legacyTitle = if (legacyTokens.isEmpty()) null else legacyTokens.joinToString("") { "[$it]" } + " " + summary
     return LibrarySelectionPlan(
@@ -453,6 +415,39 @@ fun evaluateLibrarySelection(
         modules = stageModules,
         consumers = consumerCells,
     )
+}
+
+/** Derives the pre-stage checks and single producer from the protected catalog [entry]. */
+fun stageModule(entry: CiCatalogEntry): StageModule {
+    val id = entry.id
+    return StageModule(
+        id, entry.profile, entry.release,
+        listOf(":$id:checkBoundaries", ":$id:check", ":$id:javadoc"),
+        ":$id:stageMaven",
+    )
+}
+
+/** Returns all required cells in stable host and lane order for one staged [module]. */
+fun consumerCellsFor(module: StageModule): List<ConsumerCell> {
+    val id = module.id
+    val profileTask = when (module.profile) {
+        "platform" -> "alignmentTest"
+        "ai-jvm" -> "aiJvmTest"
+        "native", "spring-native", "junit-native", "gradle-host" -> "nativeTest"
+        else -> throw IllegalArgumentException("Unknown library profile for $id: ${module.profile}")
+    }
+    val lanes = sortedMapOf(
+        "consumers" to "checkConsumers",
+        "compatibility" to "checkCompatibility",
+        "examples" to "checkExamples",
+        "integration" to "integrationTest",
+        profileTask to profileTask,
+    )
+    return libraryHosts.flatMap { host ->
+        lanes.map { (lane, task) ->
+            ConsumerCell(id, host.id, host.runner, lane, ":$id:$task", module.profile, module.release)
+        }
+    }
 }
 
 /** Reads changed paths and base/head registry files from a real Git repository via argv (no shell). */
@@ -498,20 +493,12 @@ fun evaluateGitRepositorySelection(
     }
     require(shaPattern.matches(startCommit)) { "Could not resolve diff base between $baseSha and $headSha" }
 
-    val baseRegistry = runGitOptional(repoRoot, "show", "$startCommit:gradle/korda-libraries.json")
-        ?.let { parseEnabledRegistry(it, catalog) }
-        ?: emptyList()
-
-    val diffBytes = runGitBytes(repoRoot, "diff", "--no-renames", "--name-only", "-z", startCommit, headSha)
-    val changed = if (diffBytes.isEmpty()) {
-        emptyList()
-    } else {
-        String(diffBytes, StandardCharsets.UTF_8)
-            .split('\u0000')
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .map { ChangedPath(it, it) }
-    }
+    val baseRegistry = parseEnabledRegistry(
+        runGitBytes(repoRoot, "show", "$startCommit:gradle/korda-libraries.json"), catalog,
+    )
+    val changed = parseGitChanges(
+        runGitBytes(repoRoot, "diff", "--name-status", "-z", "--find-renames", "--find-copies-harder", startCommit, headSha),
+    )
 
     return evaluateLibrarySelection(
         title = title,
@@ -525,9 +512,38 @@ fun evaluateGitRepositorySelection(
     )
 }
 
+/**
+ * Reads NUL-terminated Git name-status [bytes], retaining both paths of copies and moves.
+ * Throws for truncated records, invalid UTF-8 and unsupported statuses before any title can pass.
+ */
+internal fun parseGitChanges(bytes: ByteArray): List<ChangedPath> {
+    if (bytes.isEmpty()) return emptyList()
+    require(bytes.last() == 0.toByte()) { "Truncated Git path list" }
+    val fields = bytes.decodeToString(endIndex = bytes.size - 1, throwOnInvalidSequence = true).split('\u0000')
+    val changes = mutableListOf<ChangedPath>()
+    var i = 0
+    while (i < fields.size) {
+        val status = fields[i++]
+        val first = requireNotNull(fields.getOrNull(i++)?.takeIf { it.isNotEmpty() }) { "Missing Git path" }
+        changes += when {
+            status == "A" -> ChangedPath(null, first)
+            status == "D" -> ChangedPath(first, null)
+            status == "M" || status == "T" -> ChangedPath(first, first)
+            status.matches(Regex("[RC][0-9]{1,3}")) -> {
+                val second = requireNotNull(fields.getOrNull(i++)?.takeIf { it.isNotEmpty() }) { "Missing Git destination" }
+                ChangedPath(first, second)
+            }
+            else -> throw IllegalArgumentException("Unsupported Git status '$status'")
+        }
+    }
+    return changes
+}
+
+/** Decodes the output of Git [args] in [repo], propagating command failures. */
 private fun runGit(repo: Path, vararg args: String): String =
     String(runGitBytes(repo, *args), StandardCharsets.UTF_8)
 
+/** Invokes Git [args] directly in [repo] and returns raw stdout, rejecting any nonzero exit. */
 private fun runGitBytes(repo: Path, vararg args: String): ByteArray {
     val pb = ProcessBuilder(listOf("git", "-C", repo.toAbsolutePath().toString()) + args)
     pb.redirectErrorStream(false)
@@ -539,12 +555,4 @@ private fun runGitBytes(repo: Path, vararg args: String): ByteArray {
         "git ${args.joinToString(" ")} failed ($exit): ${String(stderr, StandardCharsets.UTF_8).trim()}"
     }
     return stdout
-}
-
-private fun runGitOptional(repo: Path, vararg args: String): ByteArray? {
-    val pb = ProcessBuilder(listOf("git", "-C", repo.toAbsolutePath().toString()) + args)
-    val proc = pb.start()
-    val stdout = proc.inputStream.readAllBytes()
-    proc.errorStream.readAllBytes()
-    return if (proc.waitFor() == 0) stdout else null
 }

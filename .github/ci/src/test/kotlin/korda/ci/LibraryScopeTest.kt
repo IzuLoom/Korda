@@ -227,9 +227,62 @@ class LibraryScopeTest {
         val pushOk = evaluateGitRepositorySelection(repo, "[lib-all] Move alpha", "push", baseSha, headSha)
         assertEquals("push", pushOk.eventKind)
 
+        // A copy has no deletion side in a --name-only diff. Both owners must still be selected.
+        Files.createDirectories(repo.resolve("modules/workspace/src"))
+        Files.copy(repo.resolve("modules/sandbox/src/Beta.java"), repo.resolve("modules/workspace/src/Beta.java"))
+        git("add", ".")
+        git("commit", "-qm", "copy an unchanged source")
+        val copySha = git("rev-parse", "HEAD")
+        for (event in listOf("pull_request", "merged")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                evaluateGitRepositorySelection(repo, "[lib-workspace] Copy", event, headSha, copySha)
+            }
+            val copy = evaluateGitRepositorySelection(repo, "[lib-all] Copy", event, headSha, copySha)
+            assertEquals(listOf("sandbox", "workspace"), copy.requiredLibraries)
+        }
+
+        git("rm", "modules/workspace/src/Beta.java")
+        git("commit", "-qm", "delete a source")
+        val deleted = evaluateGitRepositorySelection(repo, "[lib-workspace] Delete", "merged", copySha, "HEAD")
+        assertEquals(listOf("workspace"), deleted.requiredLibraries)
+
         // Missing base commit must fail closed.
         assertThrows(IllegalArgumentException::class.java) {
             evaluateGitRepositorySelection(repo, "[lib-all] Missing base", "pull_request", "deadbeef".repeat(5), headSha)
+        }
+    }
+
+    /** Rejects a truncated Git status, unpaired rename, lost terminator or suppressed status token. */
+    @Test
+    fun incompleteGitRecordsCannotHideAChangedPath() {
+        for (record in listOf("D\u0000", "R100\u0000old\u0000", "C100\u0000old\u0000new", "X\u0000old\u0000")) {
+            assertThrows(IllegalArgumentException::class.java) { parseGitChanges(record.toByteArray()) }
+        }
+        assertEquals(listOf(ChangedPath(null, "a\nb")), parseGitChanges("A\u0000a\nb\u0000".toByteArray()))
+    }
+
+    /** Exercises every catalog profile and checks that the per-module matrix preserves the full roster. */
+    @Test
+    fun fullCatalogPartitionsIntoIndependentPerModuleMatrices() {
+        val enabled = repoCatalog.keys.sorted()
+        val plan = evaluateLibrarySelection(
+            "[ci][lib-all] Adjust workflow", "merged", enabled, enabled, emptyMap(), repoCatalog,
+            listOf(ChangedPath(null, ".github/workflows/libraries.yml")), legacyScopes,
+        )
+        assertEquals(enabled, plan.requiredLibraries)
+        assertEquals(enabled, plan.modules.map { it.id })
+        assertEquals(plan.consumers, plan.modules.flatMap(::consumerCellsFor))
+        for (module in plan.modules) {
+            val cells = consumerCellsFor(module)
+            assertEquals(15, cells.size)
+            assertEquals(3, cells.map { it.host }.distinct().size)
+            assertEquals(19, buildExpectedRoster(listOf(module), cells).size)
+            val expected = when (module.profile) {
+                "platform" -> "alignmentTest"
+                "ai-jvm" -> "aiJvmTest"
+                else -> "nativeTest"
+            }
+            assertEquals(3, cells.count { it.task == ":${module.id}:$expected" })
         }
     }
 }
