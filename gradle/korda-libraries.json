@@ -4,6 +4,7 @@
     "device-contracts",
     "harness-api",
     "mcp-core",
-    "release-verification"
+    "release-verification",
+    "skills"
   ]
 }
