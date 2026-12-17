@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "artifact": "mcp-core",
+  "abiSha256": "b2cb7feb274c205a261aba66b77b557a70c25c30b3dbecd5e19a8c4e8f54d6fa",
+  "echoSchema": {
+    "bytes": 120,
+    "json": "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\",\"maxLength\":4}},\"required\":[\"text\"],\"additionalProperties\":false}",
+    "versionSha256": "5bf0ba72773bd5e1403e1a2d68e233b249ee2c26191605f1477727621f2c3115"
+  },
+  "resultBudget": {
+    "acceptedBytes": 262144,
+    "acceptedLastBlockLen": 65399,
+    "acceptedSha256": "5740431a120a417bd778a7008ee166341de0e1c51a4276fdd21a1ee120a50e99",
+    "rejectedBytes": 262145,
+    "rejectedLastBlockLen": 65400,
+    "rejectedSha256": "df792cc22caaff8132d7d4c1db20b30038616f80c8fd05656b8107f9c2929fd7"
+  },
+  "nodeBudget": {
+    "acceptedArrayElements": 4094,
+    "acceptedNodes": 4096,
+    "rejectedArrayElements": 4095,
+    "rejectedNodes": 4097
+  },
+  "cases": [
+    "MC01",
+    "MC02",
+    "MC03",
+    "MC04",
+    "MC05",
+    "MC06",
+    "MC07",
+    "MC08",
+    "MC09",
+    "ML02",
+    "MS01",
+    "MX01",
+    "MX03",
+    "MX05"
+  ]
+}

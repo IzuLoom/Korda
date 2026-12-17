@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "description": "Frozen US-T01 / US-T02 / US-T03 / US-D02 / US-D03 / US-R02 arithmetic and watermark vectors",
+  "fixtures": {
+    "A": {
+      "input": 1200,
+      "cached": 300,
+      "uncached": 900,
+      "candidate": 80,
+      "reasoning": 20,
+      "toolPrompt": 0,
+      "total": 1300
+    },
+    "B": {
+      "input": 1600,
+      "cached": 300,
+      "uncached": 1300,
+      "candidate": 100,
+      "reasoning": 40,
+      "toolPrompt": 10,
+      "total": 1750
+    },
+    "A_UNION_B": {
+      "input": 2800,
+      "cached": 600,
+      "uncached": 2200,
+      "candidate": 180,
+      "reasoning": 60,
+      "toolPrompt": 10,
+      "total": 3050
+    },
+    "B_REV2": {
+      "input": 1600,
+      "cached": 300,
+      "uncached": 1300,
+      "candidate": 110,
+      "reasoning": 40,
+      "toolPrompt": 10,
+      "total": 1760
+    },
+    "A_UNION_B_REV2": {
+      "input": 2800,
+      "cached": 600,
+      "uncached": 2200,
+      "candidate": 190,
+      "reasoning": 60,
+      "toolPrompt": 10,
+      "total": 3060
+    }
+  },
+  "watermarks": {
+    "afterA": 1300,
+    "afterAB": 3050,
+    "afterBRev2": 3060,
+    "bRev2Delta": 10,
+    "sessionPreExisting": 5000,
+    "sessionWithAB": 8050
+  },
+  "factIds": {
+    "unit_cloud_a_GENERATE": "f879c1a2b8e7833fa6cdd0e3c0b9d177ef2fcaaf546f2a32555c755ff00ff8c2",
+    "unit_cloud_b_GENERATE": "3578216b28ab22f1186712db007ca405cb29e9912cc4edd7bb43de1bb9a366c8",
+    "unit_cloud_g_COUNT": "f2b1b758b116d5f0f377579bee247ece557b716f3a16375bff4a2ccd1f018a63",
+    "unit_gap_cloud_c_o1": "f5bac88d758324af1140748526b4d778630f3a45ef78f3e90102e644cc88213e"
+  },
+  "deltaChunks": {
+    "chunks": [
+      { "seq": 1, "total": 2 },
+      { "seq": 2, "total": 0 },
+      { "seq": 3, "total": 3 }
+    ],
+    "terminalSeq": 3,
+    "expectedTotal": 5
+  }
+}

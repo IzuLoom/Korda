@@ -1,0 +1,278 @@
+public final class io.github.izuloom.korda.workspace.Access extends java.lang.Enum<io.github.izuloom.korda.workspace.Access> {
+public static final io.github.izuloom.korda.workspace.Access READ;
+descriptor: Lio/github/izuloom/korda/workspace/Access;
+public static final io.github.izuloom.korda.workspace.Access WRITE;
+descriptor: Lio/github/izuloom/korda/workspace/Access;
+public static final io.github.izuloom.korda.workspace.Access EXECUTE;
+descriptor: Lio/github/izuloom/korda/workspace/Access;
+public static final io.github.izuloom.korda.workspace.Access EXPORT;
+descriptor: Lio/github/izuloom/korda/workspace/Access;
+public static io.github.izuloom.korda.workspace.Access[] values();
+descriptor: ()[Lio/github/izuloom/korda/workspace/Access;
+public static io.github.izuloom.korda.workspace.Access valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/workspace/Access;
+}
+public final class io.github.izuloom.korda.workspace.Area extends java.lang.Enum<io.github.izuloom.korda.workspace.Area> {
+public static final io.github.izuloom.korda.workspace.Area WORKSPACE;
+descriptor: Lio/github/izuloom/korda/workspace/Area;
+public static final io.github.izuloom.korda.workspace.Area HOME;
+descriptor: Lio/github/izuloom/korda/workspace/Area;
+public static final io.github.izuloom.korda.workspace.Area TEMP;
+descriptor: Lio/github/izuloom/korda/workspace/Area;
+public static final io.github.izuloom.korda.workspace.Area CACHE;
+descriptor: Lio/github/izuloom/korda/workspace/Area;
+public static final io.github.izuloom.korda.workspace.Area LOGS;
+descriptor: Lio/github/izuloom/korda/workspace/Area;
+public static final io.github.izuloom.korda.workspace.Area ARTIFACTS;
+descriptor: Lio/github/izuloom/korda/workspace/Area;
+public static io.github.izuloom.korda.workspace.Area[] values();
+descriptor: ()[Lio/github/izuloom/korda/workspace/Area;
+public static io.github.izuloom.korda.workspace.Area valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/workspace/Area;
+}
+public final class io.github.izuloom.korda.workspace.BlobRef extends java.lang.Record {
+public io.github.izuloom.korda.workspace.BlobRef(java.lang.String, java.lang.String, long);
+descriptor: (Ljava/lang/String;Ljava/lang/String;J)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String algorithm();
+descriptor: ()Ljava/lang/String;
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public long length();
+descriptor: ()J
+}
+public final class io.github.izuloom.korda.workspace.CallContext extends java.lang.Record {
+public io.github.izuloom.korda.workspace.CallContext(java.lang.String, java.util.Set<java.lang.String>, java.lang.String, java.lang.String, java.time.Instant, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/util/Set;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String subject();
+descriptor: ()Ljava/lang/String;
+public java.util.Set<java.lang.String> scopes();
+descriptor: ()Ljava/util/Set;
+public java.lang.String traceId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String requestId();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant deadline();
+descriptor: ()Ljava/time/Instant;
+public java.lang.String idempotencyKey();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.workspace.FileRef extends java.lang.Record {
+public io.github.izuloom.korda.workspace.FileRef(io.github.izuloom.korda.workspace.WorkspaceRef, io.github.izuloom.korda.workspace.Area, java.util.List<java.lang.String>);
+descriptor: (Lio/github/izuloom/korda/workspace/WorkspaceRef;Lio/github/izuloom/korda/workspace/Area;Ljava/util/List;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.workspace.WorkspaceRef workspace();
+descriptor: ()Lio/github/izuloom/korda/workspace/WorkspaceRef;
+public io.github.izuloom.korda.workspace.Area area();
+descriptor: ()Lio/github/izuloom/korda/workspace/Area;
+public java.util.List<java.lang.String> segments();
+descriptor: ()Ljava/util/List;
+}
+public final class io.github.izuloom.korda.workspace.Grant extends java.lang.Record {
+public io.github.izuloom.korda.workspace.Grant(io.github.izuloom.korda.workspace.FileRef, java.util.Set<io.github.izuloom.korda.workspace.Access>);
+descriptor: (Lio/github/izuloom/korda/workspace/FileRef;Ljava/util/Set;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.workspace.FileRef subtree();
+descriptor: ()Lio/github/izuloom/korda/workspace/FileRef;
+public java.util.Set<io.github.izuloom.korda.workspace.Access> rights();
+descriptor: ()Ljava/util/Set;
+}
+public interface io.github.izuloom.korda.workspace.HostGuard {
+public abstract boolean permits(io.github.izuloom.korda.workspace.CallContext, io.github.izuloom.korda.workspace.CallContext, io.github.izuloom.korda.workspace.WorkspaceRef, java.util.List<io.github.izuloom.korda.workspace.Grant>);
+descriptor: (Lio/github/izuloom/korda/workspace/CallContext;Lio/github/izuloom/korda/workspace/CallContext;Lio/github/izuloom/korda/workspace/WorkspaceRef;Ljava/util/List;)Z
+public abstract java.lang.String identity(java.nio.file.Path);
+descriptor: (Ljava/nio/file/Path;)Ljava/lang/String;
+public abstract boolean safe(java.nio.file.Path, java.nio.file.Path, io.github.izuloom.korda.workspace.Access);
+descriptor: (Ljava/nio/file/Path;Ljava/nio/file/Path;Lio/github/izuloom/korda/workspace/Access;)Z
+public abstract boolean quiescent(io.github.izuloom.korda.workspace.WorkspaceRef);
+descriptor: (Lio/github/izuloom/korda/workspace/WorkspaceRef;)Z
+public abstract void persist(java.nio.file.Path);
+descriptor: (Ljava/nio/file/Path;)V
+}
+public final class io.github.izuloom.korda.workspace.LeaseId extends java.lang.Record {
+public io.github.izuloom.korda.workspace.LeaseId(java.lang.String);
+descriptor: (Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String value();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.workspace.LocalWorkspaceResolver {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.workspace.RootPin> pin(io.github.izuloom.korda.workspace.WorkspaceLease, io.github.izuloom.korda.workspace.CallContext);
+descriptor: (Lio/github/izuloom/korda/workspace/WorkspaceLease;Lio/github/izuloom/korda/workspace/CallContext;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.workspace.LocalWorkspaces {
+public static io.github.izuloom.korda.workspace.WorkspaceHost open(java.nio.file.Path, io.github.izuloom.korda.workspace.TargetRef, io.github.izuloom.korda.workspace.HostGuard, java.time.Clock, java.util.function.LongSupplier, java.util.concurrent.Executor);
+descriptor: (Ljava/nio/file/Path;Lio/github/izuloom/korda/workspace/TargetRef;Lio/github/izuloom/korda/workspace/HostGuard;Ljava/time/Clock;Ljava/util/function/LongSupplier;Ljava/util/concurrent/Executor;)Lio/github/izuloom/korda/workspace/WorkspaceHost;
+}
+public final class io.github.izuloom.korda.workspace.ReleaseMode extends java.lang.Enum<io.github.izuloom.korda.workspace.ReleaseMode> {
+public static final io.github.izuloom.korda.workspace.ReleaseMode DISCARD;
+descriptor: Lio/github/izuloom/korda/workspace/ReleaseMode;
+public static final io.github.izuloom.korda.workspace.ReleaseMode QUARANTINE;
+descriptor: Lio/github/izuloom/korda/workspace/ReleaseMode;
+public static io.github.izuloom.korda.workspace.ReleaseMode[] values();
+descriptor: ()[Lio/github/izuloom/korda/workspace/ReleaseMode;
+public static io.github.izuloom.korda.workspace.ReleaseMode valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/workspace/ReleaseMode;
+}
+public final class io.github.izuloom.korda.workspace.ReleaseResult extends java.lang.Enum<io.github.izuloom.korda.workspace.ReleaseResult> {
+public static final io.github.izuloom.korda.workspace.ReleaseResult RELEASED;
+descriptor: Lio/github/izuloom/korda/workspace/ReleaseResult;
+public static final io.github.izuloom.korda.workspace.ReleaseResult CLEANUP_PENDING;
+descriptor: Lio/github/izuloom/korda/workspace/ReleaseResult;
+public static io.github.izuloom.korda.workspace.ReleaseResult[] values();
+descriptor: ()[Lio/github/izuloom/korda/workspace/ReleaseResult;
+public static io.github.izuloom.korda.workspace.ReleaseResult valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/workspace/ReleaseResult;
+}
+public interface io.github.izuloom.korda.workspace.RootPin extends java.lang.AutoCloseable {
+public abstract java.nio.file.Path directory(io.github.izuloom.korda.workspace.FileRef, io.github.izuloom.korda.workspace.Access);
+descriptor: (Lio/github/izuloom/korda/workspace/FileRef;Lio/github/izuloom/korda/workspace/Access;)Ljava/nio/file/Path;
+public abstract java.nio.channels.SeekableByteChannel read(io.github.izuloom.korda.workspace.FileRef, io.github.izuloom.korda.workspace.Access);
+descriptor: (Lio/github/izuloom/korda/workspace/FileRef;Lio/github/izuloom/korda/workspace/Access;)Ljava/nio/channels/SeekableByteChannel;
+public abstract java.nio.channels.SeekableByteChannel create(io.github.izuloom.korda.workspace.FileRef);
+descriptor: (Lio/github/izuloom/korda/workspace/FileRef;)Ljava/nio/channels/SeekableByteChannel;
+public abstract void close();
+descriptor: ()V
+}
+public final class io.github.izuloom.korda.workspace.TargetRef extends java.lang.Record {
+public io.github.izuloom.korda.workspace.TargetRef(java.lang.String, java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String deviceId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String applicationId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String instanceId();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.workspace.WorkspaceException extends java.lang.RuntimeException {
+public static io.github.izuloom.korda.workspace.WorkspaceException of(java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;)Lio/github/izuloom/korda/workspace/WorkspaceException;
+public java.lang.String code();
+descriptor: ()Ljava/lang/String;
+public java.lang.String traceId();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.workspace.WorkspaceHost extends java.lang.AutoCloseable {
+public abstract io.github.izuloom.korda.workspace.Workspaces sessions(io.github.izuloom.korda.workspace.CallContext);
+descriptor: (Lio/github/izuloom/korda/workspace/CallContext;)Lio/github/izuloom/korda/workspace/Workspaces;
+public abstract io.github.izuloom.korda.workspace.LocalWorkspaceResolver resolver();
+descriptor: ()Lio/github/izuloom/korda/workspace/LocalWorkspaceResolver;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> recover();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+public abstract void close();
+descriptor: ()V
+}
+public final class io.github.izuloom.korda.workspace.WorkspaceLease extends java.lang.Record {
+public io.github.izuloom.korda.workspace.WorkspaceLease(io.github.izuloom.korda.workspace.LeaseId, io.github.izuloom.korda.workspace.WorkspaceRef, java.lang.String, java.time.Instant);
+descriptor: (Lio/github/izuloom/korda/workspace/LeaseId;Lio/github/izuloom/korda/workspace/WorkspaceRef;Ljava/lang/String;Ljava/time/Instant;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.workspace.LeaseId id();
+descriptor: ()Lio/github/izuloom/korda/workspace/LeaseId;
+public io.github.izuloom.korda.workspace.WorkspaceRef ref();
+descriptor: ()Lio/github/izuloom/korda/workspace/WorkspaceRef;
+public java.lang.String mappingDigest();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+}
+public final class io.github.izuloom.korda.workspace.WorkspaceRef extends java.lang.Record {
+public io.github.izuloom.korda.workspace.WorkspaceRef(io.github.izuloom.korda.workspace.TargetRef, java.lang.String, long);
+descriptor: (Lio/github/izuloom/korda/workspace/TargetRef;Ljava/lang/String;J)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.workspace.TargetRef target();
+descriptor: ()Lio/github/izuloom/korda/workspace/TargetRef;
+public java.lang.String workspaceId();
+descriptor: ()Ljava/lang/String;
+public long generation();
+descriptor: ()J
+}
+public final class io.github.izuloom.korda.workspace.WorkspaceRequest extends java.lang.Record {
+public io.github.izuloom.korda.workspace.WorkspaceRequest(io.github.izuloom.korda.workspace.WorkspaceRef, java.util.List<io.github.izuloom.korda.workspace.Grant>, java.time.Duration, long, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/workspace/WorkspaceRef;Ljava/util/List;Ljava/time/Duration;JLjava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.workspace.WorkspaceRef ref();
+descriptor: ()Lio/github/izuloom/korda/workspace/WorkspaceRef;
+public java.util.List<io.github.izuloom.korda.workspace.Grant> grants();
+descriptor: ()Ljava/util/List;
+public java.time.Duration ttl();
+descriptor: ()Ljava/time/Duration;
+public long quotaBytes();
+descriptor: ()J
+public java.lang.String policyDigest();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.workspace.WorkspaceView extends java.lang.Record {
+public io.github.izuloom.korda.workspace.WorkspaceView(io.github.izuloom.korda.workspace.WorkspaceRef, java.util.List<io.github.izuloom.korda.workspace.Grant>, java.time.Instant, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/workspace/WorkspaceRef;Ljava/util/List;Ljava/time/Instant;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.workspace.WorkspaceRef ref();
+descriptor: ()Lio/github/izuloom/korda/workspace/WorkspaceRef;
+public java.util.List<io.github.izuloom.korda.workspace.Grant> grants();
+descriptor: ()Ljava/util/List;
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+public java.lang.String mappingDigest();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.workspace.Workspaces {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.workspace.WorkspaceLease> acquire(io.github.izuloom.korda.workspace.WorkspaceRequest, io.github.izuloom.korda.workspace.CallContext);
+descriptor: (Lio/github/izuloom/korda/workspace/WorkspaceRequest;Lio/github/izuloom/korda/workspace/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.workspace.WorkspaceView> describe(io.github.izuloom.korda.workspace.WorkspaceRef, io.github.izuloom.korda.workspace.CallContext);
+descriptor: (Lio/github/izuloom/korda/workspace/WorkspaceRef;Lio/github/izuloom/korda/workspace/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.workspace.WorkspaceLease> renew(io.github.izuloom.korda.workspace.LeaseId, java.time.Duration, io.github.izuloom.korda.workspace.CallContext);
+descriptor: (Lio/github/izuloom/korda/workspace/LeaseId;Ljava/time/Duration;Lio/github/izuloom/korda/workspace/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.workspace.ReleaseResult> release(io.github.izuloom.korda.workspace.LeaseId, io.github.izuloom.korda.workspace.ReleaseMode);
+descriptor: (Lio/github/izuloom/korda/workspace/LeaseId;Lio/github/izuloom/korda/workspace/ReleaseMode;)Ljava/util/concurrent/CompletionStage;
+}

@@ -1,0 +1,234 @@
+public final class io.github.izuloom.korda.skills.Activation extends java.lang.Record {
+public io.github.izuloom.korda.skills.Activation(io.github.izuloom.korda.skills.SkillId, java.lang.String, long, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/skills/SkillId;Ljava/lang/String;JLjava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.skills.SkillId id();
+descriptor: ()Lio/github/izuloom/korda/skills/SkillId;
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public long revision();
+descriptor: ()J
+public java.lang.String scopeDigest();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.skills.Manifest extends java.lang.Record {
+public io.github.izuloom.korda.skills.Manifest(io.github.izuloom.korda.skills.SkillId, java.lang.String, java.util.List<io.github.izuloom.korda.skills.SkillFile>, java.util.Set<java.lang.String>, java.util.Optional<java.lang.String>, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/skills/SkillId;Ljava/lang/String;Ljava/util/List;Ljava/util/Set;Ljava/util/Optional;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.skills.SkillId id();
+descriptor: ()Lio/github/izuloom/korda/skills/SkillId;
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public java.util.List<io.github.izuloom.korda.skills.SkillFile> files();
+descriptor: ()Ljava/util/List;
+public java.util.Set<java.lang.String> requiredPermissions();
+descriptor: ()Ljava/util/Set;
+public java.util.Optional<java.lang.String> compatibility();
+descriptor: ()Ljava/util/Optional;
+public java.lang.String trustRef();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.skills.ResolvedSkill extends java.lang.Record {
+public io.github.izuloom.korda.skills.ResolvedSkill(io.github.izuloom.korda.skills.SkillHeader, java.util.Set<java.lang.String>, io.github.izuloom.korda.skills.Verification);
+descriptor: (Lio/github/izuloom/korda/skills/SkillHeader;Ljava/util/Set;Lio/github/izuloom/korda/skills/Verification;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.skills.SkillHeader header();
+descriptor: ()Lio/github/izuloom/korda/skills/SkillHeader;
+public java.util.Set<java.lang.String> requiredPermissions();
+descriptor: ()Ljava/util/Set;
+public io.github.izuloom.korda.skills.Verification verification();
+descriptor: ()Lio/github/izuloom/korda/skills/Verification;
+}
+public final class io.github.izuloom.korda.skills.Scope extends java.lang.Record {
+public io.github.izuloom.korda.skills.Scope(java.lang.String, java.lang.String, java.util.Set<java.lang.String>, long);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;J)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String subject();
+descriptor: ()Ljava/lang/String;
+public java.lang.String namespace();
+descriptor: ()Ljava/lang/String;
+public java.util.Set<java.lang.String> permissions();
+descriptor: ()Ljava/util/Set;
+public long grantRevision();
+descriptor: ()J
+}
+public interface io.github.izuloom.korda.skills.SkillCatalog extends java.lang.AutoCloseable {
+public abstract java.util.concurrent.CompletionStage<java.util.List<io.github.izuloom.korda.skills.SkillHeader>> discover(io.github.izuloom.korda.skills.Scope);
+descriptor: (Lio/github/izuloom/korda/skills/Scope;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.skills.SkillHeader> inspect(io.github.izuloom.korda.skills.SkillId, io.github.izuloom.korda.skills.Scope);
+descriptor: (Lio/github/izuloom/korda/skills/SkillId;Lio/github/izuloom/korda/skills/Scope;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.skills.Verification> verify(io.github.izuloom.korda.skills.SkillId, io.github.izuloom.korda.skills.Scope);
+descriptor: (Lio/github/izuloom/korda/skills/SkillId;Lio/github/izuloom/korda/skills/Scope;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.skills.ResolvedSkill> resolve(io.github.izuloom.korda.skills.SkillId, java.lang.String, io.github.izuloom.korda.skills.Scope);
+descriptor: (Lio/github/izuloom/korda/skills/SkillId;Ljava/lang/String;Lio/github/izuloom/korda/skills/Scope;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.skills.Activation> activate(io.github.izuloom.korda.skills.ResolvedSkill, long, io.github.izuloom.korda.skills.Scope);
+descriptor: (Lio/github/izuloom/korda/skills/ResolvedSkill;JLio/github/izuloom/korda/skills/Scope;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Long> disable(io.github.izuloom.korda.skills.SkillId, long, io.github.izuloom.korda.skills.Scope);
+descriptor: (Lio/github/izuloom/korda/skills/SkillId;JLio/github/izuloom/korda/skills/Scope;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.nio.ByteBuffer> read(io.github.izuloom.korda.skills.Activation, java.lang.String, io.github.izuloom.korda.skills.Scope);
+descriptor: (Lio/github/izuloom/korda/skills/Activation;Ljava/lang/String;Lio/github/izuloom/korda/skills/Scope;)Ljava/util/concurrent/CompletionStage;
+public abstract void close();
+descriptor: ()V
+}
+public final class io.github.izuloom.korda.skills.SkillCatalogs {
+public static io.github.izuloom.korda.skills.SkillCatalog open(io.github.izuloom.korda.skills.SkillSource, io.github.izuloom.korda.skills.TrustPolicy, java.util.concurrent.Executor);
+descriptor: (Lio/github/izuloom/korda/skills/SkillSource;Lio/github/izuloom/korda/skills/TrustPolicy;Ljava/util/concurrent/Executor;)Lio/github/izuloom/korda/skills/SkillCatalog;
+}
+public final class io.github.izuloom.korda.skills.SkillError extends java.lang.Enum<io.github.izuloom.korda.skills.SkillError> {
+public static final io.github.izuloom.korda.skills.SkillError CLOSED;
+descriptor: Lio/github/izuloom/korda/skills/SkillError;
+public static final io.github.izuloom.korda.skills.SkillError CONFLICT;
+descriptor: Lio/github/izuloom/korda/skills/SkillError;
+public static final io.github.izuloom.korda.skills.SkillError UNSAFE_SOURCE;
+descriptor: Lio/github/izuloom/korda/skills/SkillError;
+public static final io.github.izuloom.korda.skills.SkillError UNTRUSTED;
+descriptor: Lio/github/izuloom/korda/skills/SkillError;
+public static final io.github.izuloom.korda.skills.SkillError DENIED;
+descriptor: Lio/github/izuloom/korda/skills/SkillError;
+public static final io.github.izuloom.korda.skills.SkillError INCOMPATIBLE;
+descriptor: Lio/github/izuloom/korda/skills/SkillError;
+public static final io.github.izuloom.korda.skills.SkillError MALFORMED;
+descriptor: Lio/github/izuloom/korda/skills/SkillError;
+public static final io.github.izuloom.korda.skills.SkillError LIMIT;
+descriptor: Lio/github/izuloom/korda/skills/SkillError;
+public static final io.github.izuloom.korda.skills.SkillError DIGEST_CHANGED;
+descriptor: Lio/github/izuloom/korda/skills/SkillError;
+public static final io.github.izuloom.korda.skills.SkillError NOT_FOUND;
+descriptor: Lio/github/izuloom/korda/skills/SkillError;
+public static final io.github.izuloom.korda.skills.SkillError IO;
+descriptor: Lio/github/izuloom/korda/skills/SkillError;
+public static io.github.izuloom.korda.skills.SkillError[] values();
+descriptor: ()[Lio/github/izuloom/korda/skills/SkillError;
+public static io.github.izuloom.korda.skills.SkillError valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/skills/SkillError;
+}
+public final class io.github.izuloom.korda.skills.SkillException extends java.lang.RuntimeException {
+public io.github.izuloom.korda.skills.SkillException(io.github.izuloom.korda.skills.SkillError, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/skills/SkillError;Ljava/lang/String;)V
+public io.github.izuloom.korda.skills.SkillError code();
+descriptor: ()Lio/github/izuloom/korda/skills/SkillError;
+}
+public final class io.github.izuloom.korda.skills.SkillFile extends java.lang.Record {
+public io.github.izuloom.korda.skills.SkillFile(java.lang.String, long, java.lang.String);
+descriptor: (Ljava/lang/String;JLjava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String path();
+descriptor: ()Ljava/lang/String;
+public long length();
+descriptor: ()J
+public java.lang.String sha256();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.skills.SkillHeader extends java.lang.Record {
+public io.github.izuloom.korda.skills.SkillHeader(io.github.izuloom.korda.skills.SkillId, java.lang.String, java.lang.String, java.util.Optional<java.lang.String>, java.util.Map<java.lang.String, java.lang.String>, long, boolean);
+descriptor: (Lio/github/izuloom/korda/skills/SkillId;Ljava/lang/String;Ljava/lang/String;Ljava/util/Optional;Ljava/util/Map;JZ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.skills.SkillId id();
+descriptor: ()Lio/github/izuloom/korda/skills/SkillId;
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String description();
+descriptor: ()Ljava/lang/String;
+public java.util.Optional<java.lang.String> compatibility();
+descriptor: ()Ljava/util/Optional;
+public java.util.Map<java.lang.String, java.lang.String> metadata();
+descriptor: ()Ljava/util/Map;
+public long revision();
+descriptor: ()J
+public boolean active();
+descriptor: ()Z
+}
+public final class io.github.izuloom.korda.skills.SkillId extends java.lang.Record {
+public io.github.izuloom.korda.skills.SkillId(java.lang.String, java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String origin();
+descriptor: ()Ljava/lang/String;
+public java.lang.String name();
+descriptor: ()Ljava/lang/String;
+public java.lang.String version();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.skills.SkillOperation extends java.lang.Enum<io.github.izuloom.korda.skills.SkillOperation> {
+public static final io.github.izuloom.korda.skills.SkillOperation DISCOVER;
+descriptor: Lio/github/izuloom/korda/skills/SkillOperation;
+public static final io.github.izuloom.korda.skills.SkillOperation INSPECT;
+descriptor: Lio/github/izuloom/korda/skills/SkillOperation;
+public static final io.github.izuloom.korda.skills.SkillOperation VERIFY;
+descriptor: Lio/github/izuloom/korda/skills/SkillOperation;
+public static final io.github.izuloom.korda.skills.SkillOperation RESOLVE;
+descriptor: Lio/github/izuloom/korda/skills/SkillOperation;
+public static final io.github.izuloom.korda.skills.SkillOperation ACTIVATE;
+descriptor: Lio/github/izuloom/korda/skills/SkillOperation;
+public static final io.github.izuloom.korda.skills.SkillOperation DISABLE;
+descriptor: Lio/github/izuloom/korda/skills/SkillOperation;
+public static final io.github.izuloom.korda.skills.SkillOperation READ;
+descriptor: Lio/github/izuloom/korda/skills/SkillOperation;
+public static io.github.izuloom.korda.skills.SkillOperation[] values();
+descriptor: ()[Lio/github/izuloom/korda/skills/SkillOperation;
+public static io.github.izuloom.korda.skills.SkillOperation valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/skills/SkillOperation;
+}
+public interface io.github.izuloom.korda.skills.SkillSource {
+public abstract java.util.List<io.github.izuloom.korda.skills.Manifest> list(io.github.izuloom.korda.skills.Scope) throws java.io.IOException;
+descriptor: (Lio/github/izuloom/korda/skills/Scope;)Ljava/util/List;
+public abstract java.io.InputStream open(io.github.izuloom.korda.skills.SkillId, java.lang.String, java.lang.String, io.github.izuloom.korda.skills.Scope) throws java.io.IOException;
+descriptor: (Lio/github/izuloom/korda/skills/SkillId;Ljava/lang/String;Ljava/lang/String;Lio/github/izuloom/korda/skills/Scope;)Ljava/io/InputStream;
+}
+public interface io.github.izuloom.korda.skills.TrustPolicy {
+public abstract boolean permits(io.github.izuloom.korda.skills.Manifest, io.github.izuloom.korda.skills.Scope, io.github.izuloom.korda.skills.SkillOperation);
+descriptor: (Lio/github/izuloom/korda/skills/Manifest;Lio/github/izuloom/korda/skills/Scope;Lio/github/izuloom/korda/skills/SkillOperation;)Z
+}
+public final class io.github.izuloom.korda.skills.Verification extends java.lang.Record {
+public io.github.izuloom.korda.skills.Verification(io.github.izuloom.korda.skills.SkillId, java.lang.String, long, int);
+descriptor: (Lio/github/izuloom/korda/skills/SkillId;Ljava/lang/String;JI)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.skills.SkillId id();
+descriptor: ()Lio/github/izuloom/korda/skills/SkillId;
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public long verifiedBytes();
+descriptor: ()J
+public int verifiedFiles();
+descriptor: ()I
+}

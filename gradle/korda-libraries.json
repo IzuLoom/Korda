@@ -1,4 +1,11 @@
 {
   "schema": 1,
-  "enabled": []
+  "enabled": [
+    "device-contracts",
+    "harness-api",
+    "mcp-core",
+    "release-verification",
+    "skills",
+    "workspace"
+  ]
 }
