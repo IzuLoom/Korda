@@ -163,7 +163,13 @@ test('the required check reports its exact name even on description edits', () =
   assert.match(workflow, /security:\n    needs: title\n    if: needs.title.outputs.verified == ''/);
   assert.match(gate, /if: needs.title.result == 'success' && needs.title.outputs.verified != ''/);
   assert.match(gate, /if: needs.title.result != 'success' \|\| needs.title.outputs.verified == ''/);
-  assert.match(gate, /needs: \[title, ci, build, doc, mxc, libraries, rehearsal, security\]/);
+  assert.match(gate, /needs: \[title, ci, build, doc, mxc, libraries, rehearsal, security, capacity\]/);
+  assert.equal(gate.match(/needs\.capacity\.result == 'success'/g)?.length, 2);
+  for (const group of ['build', 'libraries']) {
+    const check = `contains(fromJSON('["abandoned","cancelled","failure"]'), needs.${group}.result)`;
+    assert.ok(workflow.split('\n  capacity:\n')[1].split('\n  verification:\n')[0].includes(check));
+    assert.ok(gate.includes(check));
+  }
   assert.match(gate, /needs.title.result == 'success' && needs.security.result == 'success'/);
   for (const group of ['ci', 'build', 'doc', 'mxc', 'rehearsal']) {
     const result = 'needs.' + group + ".result == (fromJSON(needs.title.outputs.selected)." + group +

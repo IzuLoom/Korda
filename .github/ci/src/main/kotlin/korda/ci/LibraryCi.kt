@@ -9,17 +9,22 @@ import java.nio.file.Path
  * and `.github/workflows/libraries.yml`.
  */
 fun main(args: Array<String>) {
-    require(args.isNotEmpty()) { "Expected --select, --freeze-roster, --verify-matrix or --verify-bootstrap" }
+    require(args.isNotEmpty()) { "Expected --select, --freeze-roster, --verify-matrix, --verify-bootstrap or --audit-capacity" }
     when (args[0]) {
         "--select" -> runSelect(parseFlags(args.drop(1)))
         "--freeze-roster" -> runFreezeRoster(parseFlags(args.drop(1)))
         "--verify-matrix" -> runVerifyMatrix(parseFlags(args.drop(1)))
+        "--audit-capacity" -> {
+            val catalog = loadCiCatalog(Path.of("gradle/korda-library-catalog.json"))
+            reportDeferred(auditCapacity(parseFlags(args.drop(1)), currentCapacity(), catalog))
+        }
         "--verify-bootstrap" -> {
             val flags = parseFlags(args.drop(1))
             val catalog = loadCiCatalog(Path.of("gradle/korda-library-catalog.json"))
-            verifyBootstrapReceipts(
-                catalog.getValue("workspace"), Path.of(flags.getValue("--receipts")), flags.getValue("--digest"),
-            )
+            val fixture = catalog.getValue("workspace")
+            val deferred = deferredReaders(flags["--readers"] ?: "success", stageModule(fixture), bootstrap = true)
+            verifyBootstrapReceipts(fixture, Path.of(flags.getValue("--receipts")), flags.getValue("--digest"), deferred.keys)
+            reportDeferred(deferred)
         }
         else -> throw IllegalArgumentException("Unknown subcommand '${args[0]}'")
     }
@@ -138,14 +143,17 @@ private fun runVerifyMatrix(flags: Map<String, String>) {
                 .forEach { receipts += readReceiptFile(it) }
         }
     }
-    val result = verifyCiMatrix(cells, receipts, commit, mapOf(module.id to digest))
+    val deferred = deferredReaders(flags["--readers"] ?: "success", module, bootstrap = false)
+    val result = verifyCiMatrix(cells.filterNot { it.cellKey in deferred }, receipts, commit, mapOf(module.id to digest))
     println(encodeCiJson(linkedMapOf(
         "verdict" to result.verdict.name,
         "expected" to result.expectedCount,
         "seen" to result.seenCount,
+        "deferred" to deferred.keys.sorted(),
         "findings" to result.findings,
     )))
     check(result.verdict == CiVerdict.PASS) {
         "Matrix verification ${result.verdict}: ${result.findings.joinToString(", ")}"
     }
+    reportDeferred(deferred)
 }
