@@ -64,6 +64,18 @@ jobs:
         with:
           name: bootstrap-candidate
           path: ${{ runner.temp }}/bootstrap
+      - name: Exercise read-only Git pack cleanup on Windows
+        if: runner.os == 'Windows' && matrix.task == 'nativeTest'
+        shell: pwsh
+        run: |
+          node "$env:GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-central-mirror `
+            -p build-logic test --tests korda.NativeCleanupTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$report = Get-Content -Raw -LiteralPath 'build-logic/build/test-results/test/TEST-korda.NativeCleanupTest.xml'
+          $case = @($report.testsuite.testcase | Where-Object { $_.name -like 'deletesReadOnlyPackCopyOnWindows*' })
+          if ($case.Count -ne 1 -or $report.testsuite.skipped -ne '0') {
+            throw 'Expected the Windows read-only cleanup test to run once'
+          }
       - name: Verify the selected Java application against the producer digest
         id: verify
         shell: pwsh
