@@ -11,6 +11,8 @@ import java.time.Duration
 
 private const val bootstrapName = "Check shared Gradle build logic"
 private const val noRunner = "The job was not acquired by Runner of type hosted even after multiple attempts"
+// Actions reports the matrix as abandoned even when its REST job conclusion is cancelled.
+private val interruptedResults = setOf("abandoned", "cancelled", "failure")
 
 /** Checks a single GitHub Actions attempt. Only GitHub metadata can account for a reader without a receipt. */
 internal class HostedCapacity(
@@ -118,10 +120,15 @@ internal fun reportDeferred(deferred: Map<String, Long>) {
 }
 
 /** Keeps the usual receipt-only path independent of the GitHub API when all readers succeeded. */
-internal fun deferredReaders(result: String, module: StageModule, bootstrap: Boolean): Map<String, Long> {
+internal fun deferredReaders(
+    result: String,
+    module: StageModule,
+    bootstrap: Boolean,
+    evidence: () -> HostedCapacity = ::currentCapacity,
+): Map<String, Long> {
     if (result == "success") return emptyMap()
-    require(result == "failure" || result == "cancelled") { "Missing reader matrix" }
-    return currentCapacity().deferred(module, bootstrap, finalCheck = false).also {
+    require(result in interruptedResults) { "Missing reader matrix ($result)" }
+    return evidence().deferred(module, bootstrap, finalCheck = false).also {
         require(it.isNotEmpty()) { "Reader failure without a confirmed capacity issue" }
     }
 }
@@ -135,14 +142,13 @@ internal fun auditCapacity(
     capacity: HostedCapacity,
     catalog: Map<String, CiCatalogEntry>,
 ): Map<String, Long> {
-    val abnormal = setOf("failure", "cancelled")
     val deferred = linkedMapOf<String, Long>()
-    if (flags.getValue("--build") in abnormal) {
+    if (flags.getValue("--build") in interruptedResults) {
         val cells = capacity.deferred(stageModule(catalog.getValue("workspace")), true, finalCheck = true)
         require(cells.isNotEmpty()) { "No explanation for the failed shared build" }
         deferred.putAll(cells.mapKeys { "E4|${it.key}" })
     }
-    if (flags.getValue("--libraries") in abnormal) {
+    if (flags.getValue("--libraries") in interruptedResults) {
         val ids = parseStrictCiJson(flags.getValue("--modules").toByteArray()) as List<*>
         val readers = ids.flatMap { id ->
             capacity.deferred(stageModule(catalog.getValue(id as String)), false, finalCheck = true).entries

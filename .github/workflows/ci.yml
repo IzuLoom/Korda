@@ -162,8 +162,8 @@ jobs:
     needs: [title, build, libraries]
     if: >-
       always() && needs.title.result == 'success' && needs.title.outputs.verified == '' &&
-      (needs.build.result == 'failure' || needs.build.result == 'cancelled' ||
-       needs.libraries.result == 'failure' || needs.libraries.result == 'cancelled')
+      (contains(fromJSON('["abandoned","cancelled","failure"]'), needs.build.result) ||
+       contains(fromJSON('["abandoned","cancelled","failure"]'), needs.libraries.result))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions: *evidence
@@ -209,11 +209,11 @@ jobs:
                 needs.ci.result == (fromJSON(needs.title.outputs.selected).ci && 'success' || 'skipped') &&
                 (needs.build.result == (fromJSON(needs.title.outputs.selected).build && 'success' || 'skipped') ||
                   (fromJSON(needs.title.outputs.selected).build && needs.capacity.result == 'success' &&
-                   (needs.build.result == 'failure' || needs.build.result == 'cancelled'))) &&
+                   contains(fromJSON('["abandoned","cancelled","failure"]'), needs.build.result))) &&
                 needs.doc.result == (fromJSON(needs.title.outputs.selected).doc && 'success' || 'skipped') &&
                 needs.mxc.result == (fromJSON(needs.title.outputs.selected).mxc && 'success' || 'skipped') &&
                 (needs.libraries.result == (fromJSON(needs.title.outputs.libraries).active && 'success' || 'skipped') ||
                   (fromJSON(needs.title.outputs.libraries).active && needs.capacity.result == 'success' &&
-                   (needs.libraries.result == 'failure' || needs.libraries.result == 'cancelled'))) &&
+                   contains(fromJSON('["abandoned","cancelled","failure"]'), needs.libraries.result))) &&
                 needs.rehearsal.result == (fromJSON(needs.title.outputs.selected).rehearsal && 'success' || 'skipped') }}
         run: test "$PASS" = true

@@ -66,6 +66,25 @@ class HostedCapacityTest {
         }
     }
 
+    /** Actions can expose a cancelled REST job as an abandoned matrix in the needs context. */
+    @Test
+    fun abandonedMatrixNeedsEvidenceForEveryInterruption() {
+        for (bootstrap in listOf(true, false)) {
+            val rows = jobs(bootstrap, finalCheck = false).toMutableList()
+            rows[0] = rows[0] + unassigned + ("conclusion" to "cancelled")
+            val capacity = HostedCapacity(81, 2, head, rows) { listOf(failure) }
+            val selected = deferredReaders("abandoned", module, bootstrap) { capacity }
+            assertEquals(mapOf(cells.first().cellKey to 1L), selected)
+            assertThrows(IllegalArgumentException::class.java) {
+                deferredReaders("skipped", module, bootstrap) { capacity }
+            }
+            rows[1] = rows[1] + ("conclusion" to "failure")
+            assertThrows(IllegalArgumentException::class.java) {
+                deferredReaders("abandoned", module, bootstrap) { capacity }
+            }
+        }
+    }
+
     /** One valid deferral cannot mask a second failed workflow, an omitted module or a failed readback. */
     @Test
     fun callerRequiresEachAffectedWorkflowToExplainItsResult() {
@@ -82,6 +101,8 @@ class HostedCapacityTest {
         library[0] = library[0] + cancelled
         val key = cells.first().cellKey
         assertEquals(mapOf("E4|$key" to 1L, key to 1001L), auditCapacity(flags, snapshot(), catalog))
+        val abandoned = flags + mapOf("--build" to "abandoned", "--libraries" to "abandoned")
+        assertEquals(mapOf("E4|$key" to 1L, key to 1001L), auditCapacity(abandoned, snapshot(), catalog))
         assertThrows(IllegalArgumentException::class.java) {
             auditCapacity(flags + ("--modules" to """["workspace","sandbox"]"""), snapshot(), catalog)
         }
