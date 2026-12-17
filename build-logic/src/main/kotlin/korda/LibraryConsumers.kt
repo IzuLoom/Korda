@@ -22,11 +22,9 @@ internal fun seedGradleWrapperDistribution(parentGradleUserHome: Path?, targetGr
     val dstWrapper = Files.createDirectories(targetGradleUserHome.resolve("wrapper"))
     val dstDists = dstWrapper.resolve("dists")
     if (Files.exists(dstDists)) return
-    runCatching {
-        Files.createSymbolicLink(dstDists, srcDists.toRealPath())
-    }.onFailure {
-        srcDists.toFile().copyRecursively(dstDists.toFile(), overwrite = false)
-    }
+    // The wrapper takes a writable distribution lock even when its archive is already installed.
+    // Give every reader its own lock and installation while leaving dependency caches empty.
+    srcDists.toFile().copyRecursively(dstDists.toFile(), overwrite = false)
 }
 
 /** Normalized resolution report returned by each independent external consumer resolver. */
@@ -70,32 +68,16 @@ internal fun runIsolatedMavenConsumer(
     isPlatform: Boolean = false,
     platformTestCoords: List<Pair<String, String>> = emptyList(),
     warmReuseM2Cache: Path? = null,
+    verifiedMavenSdk: Path? = null,
 ): ConsumerResolutionReport {
     val mavenHome = workRoot.resolve("maven-dist")
-    val javaForBuild = javaHomes[27] ?: javaHomes.values.first()
-    val m2Cache = warmReuseM2Cache ?: Files.createDirectories(workRoot.resolve("m2-cache"))
-    val localRepoUri = candidate.repositoryRoot.toUri().toString()
-    val upstreamRepoUri = inventories.localUpstreamRepo?.toUri()?.toString()
-
-    // Copy candidate (and local upstream) into a clean read-only file repository only for this consumer.
+    val javaForBuild = javaHomes.getValue(27)
+    val m2Cache = Files.createDirectories(warmReuseM2Cache ?: workRoot.resolve("m2-cache"))
+    verifyMavenInputs(candidate, inventories, group, m2Cache, seed = true)
     val mavenProject = Files.createDirectories(workRoot.resolve("maven-consumer"))
     val settingsFile = mavenProject.resolve("settings.xml")
     val reposXml = buildString {
         appendLine("      <repositories>")
-        appendLine("        <repository>")
-        appendLine("          <id>korda-candidate</id>")
-        appendLine("          <url>$localRepoUri</url>")
-        appendLine("          <releases><enabled>true</enabled><checksumPolicy>ignore</checksumPolicy></releases>")
-        appendLine("          <snapshots><enabled>false</enabled></snapshots>")
-        appendLine("        </repository>")
-        if (upstreamRepoUri != null) {
-            appendLine("        <repository>")
-            appendLine("          <id>korda-local-upstream</id>")
-            appendLine("          <url>$upstreamRepoUri</url>")
-            appendLine("          <releases><enabled>true</enabled><checksumPolicy>ignore</checksumPolicy></releases>")
-            appendLine("          <snapshots><enabled>false</enabled></snapshots>")
-            appendLine("        </repository>")
-        }
         appendLine("        <repository>")
         appendLine("          <id>central</id>")
         appendLine("          <url>https://repo.maven.apache.org/maven2</url>")
@@ -106,7 +88,8 @@ internal fun runIsolatedMavenConsumer(
     }
     val settingsXml = buildString {
         appendLine("<settings xmlns=\"http://maven.apache.org/SETTINGS/1.0.0\">")
-        appendLine("  <localRepository>${m2Cache.toAbsolutePath()}</localRepository>")
+        appendLine("  <mirrors><mirror><id>korda-central</id><mirrorOf>*</mirrorOf>")
+        appendLine("    <url>https://repo.maven.apache.org/maven2</url></mirror></mirrors>")
         appendLine("  <interactiveMode>false</interactiveMode>")
         appendLine("  <profiles>")
         appendLine("    <profile>")
@@ -188,6 +171,19 @@ internal fun runIsolatedMavenConsumer(
         appendLine("        <artifactId>maven-resources-plugin</artifactId>")
         appendLine("        <version>3.5.0</version>")
         appendLine("      </plugin>")
+        appendLine("      <plugin>")
+        appendLine("        <groupId>org.apache.maven.plugins</groupId>")
+        appendLine("        <artifactId>maven-dependency-plugin</artifactId>")
+        appendLine("        <version>3.9.0</version>")
+        appendLine("        <executions>")
+        for (scope in listOf("compile", "runtime")) {
+            appendLine("          <execution><id>$scope-cp</id><configuration>")
+            appendLine("            <includeScope>$scope</includeScope>")
+            appendLine("            <outputFile>\${project.basedir}/$scope-classpath.txt</outputFile>")
+            appendLine("          </configuration></execution>")
+        }
+        appendLine("        </executions>")
+        appendLine("      </plugin>")
         appendLine("    </plugins>")
         appendLine("  </build>")
         appendLine("</project>")
@@ -206,57 +202,127 @@ internal fun runIsolatedMavenConsumer(
         Files.copy(src.toPath(), dest, StandardCopyOption.REPLACE_EXISTING)
     }
 
-    val maven = project.consumerMaven(javaForBuild, mavenHome.toFile(), m2Cache.toFile())
-    val cpFile = mavenProject.resolve("runtime-classpath.txt")
-    executeIsolatedMaven(
-        javaForBuild,
-        mavenHome.resolve("maven-distribution/apache-maven-${project.consumerToolVersion("maven")}"),
-        mavenProject,
-        settingsFile,
-        m2Cache,
-        listOf(
-            "compile",
-            "org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath",
-            "-DincludeScope=runtime",
-            "-Dmdep.outputFile=${cpFile.toAbsolutePath()}",
-        ),
-    )
-
-    val cpText = if (Files.exists(cpFile)) Files.readString(cpFile, StandardCharsets.UTF_8).trim() else ""
-    val cpEntries = if (cpText.isEmpty()) emptyList() else cpText.split(File.pathSeparator).map { Path.of(it) }
-
-    val tuples = verifyMavenResolvedArtifacts(
-        lane = "maven",
-        m2Cache = m2Cache,
-        cpEntries = cpEntries,
-        candidate = candidate,
-        group = group,
-        artifactId = artifactId,
-        version = version,
-        inventories = inventories,
-    )
-
-    if (mainClass != null) {
-        val classesDir = mavenProject.resolve("target/classes")
-        val fullCp = (listOf(classesDir) + cpEntries).joinToString(File.pathSeparator)
-        val runtimes = buildList {
-            if (floor != null && javaHomes[floor] != null) add(floor to javaHomes.getValue(floor))
-            javaHomes[27]?.let { add(27 to it) }
-        }.distinctBy { it.first }
-        for ((jdkVer, jdkHome) in runtimes) {
-            val out = consumerProcess(
-                mavenProject.toFile(),
-                listOf(consumerTool(jdkHome, "java"), "-ea", "-cp", fullCp, mainClass),
-                timeout = 120,
-            )
-            check(out.exit == 0) { "Maven consumer failed on JDK $jdkVer" }
-        }
+    val sdk = verifiedMavenSdk ?: run {
+        project.consumerMaven(javaForBuild, mavenHome.toFile(), m2Cache.toFile())
+        mavenHome.resolve("maven-distribution/apache-maven-${project.consumerToolVersion("maven")}")
     }
-    // Keep reference to maven so the helper distribution check stayed active.
-    check(maven.toString().isNotEmpty())
-    return ConsumerResolutionReport("maven", cpEntries, tuples.sorted())
+    val scopes = listOf("compile", "runtime")
+    executeIsolatedMaven(
+        javaForBuild, sdk, mavenProject, settingsFile, m2Cache,
+        listOf("compile") + scopes.map { "org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath@$it-cp" },
+    )
+    verifyMavenInputs(candidate, inventories, group, m2Cache, seed = false)
+    val paths = scopes.associateWith { scope ->
+        val report = mavenProject.resolve("$scope-classpath.txt")
+        val cp = if (isPlatform && !Files.exists(report)) "" else Files.readString(report, StandardCharsets.UTF_8).trim()
+        if (cp.isEmpty()) emptyList() else cp.split(File.pathSeparator).map { Path.of(it) }
+    }
+    val tuples = scopes.flatMap { scope ->
+        verifyMavenResolvedArtifacts(
+            scope, m2Cache, paths.getValue(scope), candidate, group, artifactId, version, inventories,
+        )
+    }
+    val runtime = paths.getValue("runtime")
+    if (!isPlatform) {
+        requireCandidateClasspath(tuples, group, artifactId, version)
+        requireRuntimeClosure(tuples, group, artifactId, inventories.availableIds())
+        runJavaProbe(mavenProject, mavenProject.resolve("target/classes"), runtime, javaHomes, floor, mainClass)
+    }
+    return ConsumerResolutionReport("maven", runtime, tuples.sorted())
 }
 
+/**
+ * Seeds only authenticated local files into [cache] before Maven starts. A warm cache must
+ * already agree on every existing byte. Reopening the cache after resolution also rejects
+ * attempts to fetch a local coordinate remotely, including its POM and alternate versions.
+ */
+private fun verifyMavenInputs(
+    candidate: SealedCandidate,
+    inventories: CombinedInventories,
+    group: String,
+    cache: Path,
+    seed: Boolean,
+) {
+    val files = linkedMapOf<String, Pair<Path, Pair<Long, String>>>()
+    for (entry in candidate.entries) {
+        files[entry.path] = candidate.repositoryRoot.resolve(entry.path) to (entry.size to entry.sha256)
+    }
+    for (artifact in inventories.localUpstreamInventory?.artifacts?.values.orEmpty()) {
+        val repo = requireNotNull(inventories.localUpstreamRepo)
+        verifyLocalInventoryFiles(repo, artifact, group)
+        for (file in artifact.files) {
+            require(file.path !in files) { "Duplicate local coordinate ${file.path}" }
+            files[file.path] = repo.resolve(file.path) to (file.bytes to file.sha256)
+        }
+    }
+    val moduleRoots = files.keys.map { cache.resolve(it).parent.parent }.toSet()
+    for (root in moduleRoots) {
+        requireNoSymlinkAncestors(root)
+        if (!Files.exists(root)) continue
+        for (relative in enumerateRegularFiles(root)) {
+            val key = cache.relativize(root.resolve(relative)).joinToString("/")
+            require(key in files) { "Tampered Maven cache: unexpected local file or remote origin $key" }
+        }
+    }
+    for ((relative, input) in files) {
+        val (source, expected) = input
+        val target = cache.resolve(relative)
+        require(streamHashRegularFile(source) == expected) { "Changed Maven input $relative" }
+        if (seed && !Files.exists(target)) {
+            Files.createDirectories(target.parent)
+            Files.copy(source, target)
+        }
+        require(streamHashRegularFile(target) == expected) { "Tampered Maven cache: $relative" }
+        if (!relative.endsWith(".pom")) continue
+        val pom = pomRoot(target)
+        require(pom.elements("repositories").isEmpty() && pom.elements("pluginRepositories").isEmpty()) {
+            "Additional Maven repository in $relative"
+        }
+        for (dependency in pom.elements("dependencies").flatMap { it.elements("dependency") }) {
+            if (dependency.value("groupId") != group) continue
+            val artifact = requireNotNull(dependency.value("artifactId"))
+            val version = requireNotNull(dependency.value("version"))
+            val path = "${group.replace('.', '/')}/$artifact/$version/$artifact-$version.pom"
+            require(path in files || inventories.publicInventory.artifacts[artifact]?.version == version) {
+                "Unknown Maven dependency $group:$artifact:$version in $relative"
+            }
+        }
+    }
+}
+
+/** Rejects resolver success without the exact subject on both classpaths. */
+private fun requireCandidateClasspath(tuples: List<ResolvedArtifactTuple>, group: String, id: String, version: String) {
+    for (scope in listOf("compile", "runtime")) {
+        require(tuples.count {
+            it.scope == scope && it.group == group && it.artifact == id && it.version == version &&
+                it.extension == "jar" && it.classifier.isEmpty()
+        } == 1) { "Missing or duplicated $scope candidate $group:$id:$version" }
+    }
+}
+
+/** Launches a compiled consumer application on its required floor and JDK 27, failing missing inputs. */
+private fun runJavaProbe(
+    project: Path,
+    classes: Path,
+    runtime: List<Path>,
+    homes: Map<Int, File>,
+    floor: Int?,
+    mainClass: String?,
+) {
+    require(!mainClass.isNullOrBlank() && Files.isRegularFile(classes.resolve(mainClass.replace('.', '/') + ".class"))) {
+        "Missing compiled consumer entry point $mainClass"
+    }
+    val classpath = (listOf(classes) + runtime).joinToString(File.pathSeparator)
+    for (version in setOf(requireNotNull(floor), 27)) {
+        consumerProcess(
+            project.toFile(),
+            listOf(consumerTool(homes.getValue(version), "java"), "-ea", "-cp", classpath, mainClass),
+            timeout = 120,
+        )
+    }
+}
+
+/** Executes [goals] with a single sanitized settings file, bounded retries and an isolated Maven cache. */
 private fun executeIsolatedMaven(
     javaHome: File,
     mavenSdk: Path,
@@ -295,8 +361,9 @@ private fun executeIsolatedMaven(
     }
 }
 
+/** Checks byte identity and per-file repository provenance for one Maven [scope]. */
 private fun verifyMavenResolvedArtifacts(
-    lane: String,
+    scope: String,
     m2Cache: Path,
     cpEntries: List<Path>,
     candidate: SealedCandidate,
@@ -322,10 +389,9 @@ private fun verifyMavenResolvedArtifacts(
         val resolvedGroup = parts.subList(0, parts.size - 3).joinToString(".")
         val (_, sha) = streamHashRegularFile(realFile)
 
-        // Inspect Maven's _remote.repositories to enforce origin isolation (no fallback to Central for local coords).
         val remoteMeta = realFile.parent.resolve("_remote.repositories")
-        val remoteText = if (Files.isRegularFile(remoteMeta)) Files.readString(remoteMeta, StandardCharsets.UTF_8) else ""
-
+        val remoteLines = if (Files.isRegularFile(remoteMeta)) Files.readAllLines(remoteMeta) else emptyList()
+        val isCentral = "${realFile.fileName}>korda-central=" in remoteLines
         val origin: String = when {
             resolvedGroup == group && resolvedArtifact == artifactId -> {
                 require(resolvedVersion == version) {
@@ -336,9 +402,7 @@ private fun verifyMavenResolvedArtifacts(
                 require(sha == expected.sha256) {
                     "Maven resolved altered candidate bytes for $rel: expected ${expected.sha256}, actual $sha"
                 }
-                require("korda-candidate" in remoteText && ">central=" !in remoteText) {
-                    "Candidate $rel fell back to wrong repository origin: $remoteText"
-                }
+                require(!Files.exists(remoteMeta)) { "Remote origin for local Maven candidate $rel" }
                 "Candidate"
             }
             resolvedGroup == group -> {
@@ -354,27 +418,30 @@ private fun verifyMavenResolvedArtifacts(
                     "Maven resolved tampered bytes for Korda upstream $rel: expected ${expectedFile.sha256}, actual $sha"
                 }
                 if (expectedOrigin == "LocalUpstream") {
-                    require("korda-local-upstream" in remoteText && ">central=" !in remoteText) {
-                        "Local upstream $rel fell back to Central instead of LocalUpstream: $remoteText"
-                    }
+                    require(!Files.exists(remoteMeta)) { "Remote origin for local Maven upstream $rel" }
                 } else {
-                    require("central" in remoteText) {
-                        "Public Korda artifact $rel did not resolve from Central: $remoteText"
-                    }
+                    require(isCentral) { "Public Korda file $rel did not resolve from Central" }
+                    val pom = invEntry.files.single { it.path.endsWith("/$resolvedArtifact-$resolvedVersion.pom") }
+                    val cached = realCache.resolve(pom.path)
+                    require("${cached.fileName}>korda-central=" in remoteLines &&
+                        streamHashRegularFile(cached) == (pom.bytes to pom.sha256)) { "Unverified upstream POM: ${pom.path}" }
                 }
                 expectedOrigin
             }
-            else -> "MavenRepo"
+            else -> {
+                require(isCentral) { "Unapproved repository for Maven file $rel" }
+                "MavenRepo"
+            }
         }
 
         tuples += ResolvedArtifactTuple(
-            lane = lane,
-            scope = "runtime",
+            lane = "maven",
+            scope = scope,
             group = resolvedGroup,
             artifact = resolvedArtifact,
             version = resolvedVersion,
             extension = realFile.fileName.toString().substringAfterLast('.', "jar"),
-            classifier = "",
+            classifier = realFile.fileName.toString().substringBeforeLast('.').removePrefix("$resolvedArtifact-$resolvedVersion").removePrefix("-"),
             sha256 = sha,
             origin = origin,
         )
@@ -402,6 +469,7 @@ internal fun runIsolatedGradleConsumer(
     isPlatform: Boolean = false,
     platformTestCoords: List<Pair<String, String>> = emptyList(),
     warmGradleUserHome: Path? = null,
+    acceptanceRoots: Map<String, String> = emptyMap(),
 ): ConsumerResolutionReport {
     val laneName = if (pomOnly) "gradle-pom" else "gradle-module"
     val consumerDir = Files.createDirectories(workRoot.resolve(laneName))
@@ -410,10 +478,13 @@ internal fun runIsolatedGradleConsumer(
         System.getenv("GRADLE_USER_HOME")?.takeIf(String::isNotBlank)?.let(Path::of)?.let { envHome ->
             seedGradleWrapperDistribution(envHome, it)
         }
-        seedGradleWrapperDistribution(Path.of(System.getProperty("user.home"), ".gradle"), it)
     }
+    verifyGradleLocalCache(gradleUserHome, candidate, inventories, group)
     val projectCacheDir = Files.createDirectories(workRoot.resolve("$laneName-cache"))
-    val javaForGradle = javaHomes[25] ?: javaHomes[27] ?: javaHomes.values.first()
+    val javaForGradle = javaHomes.getValue(27)
+    for (input in inventories.localUpstreamInventory?.artifacts?.values.orEmpty()) {
+        verifyLocalInventoryFiles(requireNotNull(inventories.localUpstreamRepo), input, group)
+    }
     val jdkPaths = javaHomes.values.map { it.absolutePath }.distinct().joinToString(",")
 
     // Copy wrapper jar & properties verbatim so the isolated consumer uses the exact pinned Gradle 9.8.1.
@@ -440,12 +511,12 @@ internal fun runIsolatedGradleConsumer(
         """
         metadataSources {
             gradleMetadata()
-            mavenPom()
         }
         """.trimIndent()
     }
 
-    val localUpstreamRepoBlock = if (inventories.localUpstreamRepo != null && inventories.localUpstreamInventory != null) {
+    val localUpstreamRepoBlock = if (inventories.localUpstreamRepo != null && inventories.localUpstreamInventory != null &&
+        inventories.localUpstreamInventory.artifacts.isNotEmpty()) {
         val includes = inventories.localUpstreamInventory.artifacts.keys.joinToString("\n") { id ->
             "                includeModule(\"$group\", \"$id\")"
         }
@@ -486,7 +557,9 @@ $includes
                     }
                 }
         $localUpstreamRepoBlock
-                mavenCentral()
+                mavenCentral {
+                    ${if (pomOnly) metadataSourcesBlock else ""}
+                }
             }
         }
         rootProject.name = "isolated-$laneName-consumer"
@@ -502,7 +575,10 @@ $includes
             }
         }
     } else {
-        "    implementation(\"$group:$artifactId:$version\")"
+        buildString {
+            appendLine("    implementation(\"$group:$artifactId:$version\")")
+            for ((id, pin) in acceptanceRoots) appendLine("    implementation(\"$group:$id:$pin\")")
+        }
     }
 
     val compileRelease = floor ?: 25
@@ -520,6 +596,12 @@ $includes
         $depsBlock
         }
 
+        configurations.configureEach {
+            resolutionStrategy.useGlobalDependencySubstitutionRules.set(false)
+            resolutionStrategy.failOnVersionConflict()
+            resolutionStrategy.failOnNonReproducibleResolution()
+        }
+
         tasks.withType<JavaCompile>().configureEach {
             options.encoding = "UTF-8"
             options.release.set($compileRelease)
@@ -530,10 +612,14 @@ $includes
             dependsOn(tasks.classes)
             doLast {
                 val out = file("${reportFile.toAbsolutePath().toString().replace("\\", "\\\\")}")
-                val lines = configurations.runtimeClasspath.get().resolvedConfiguration.resolvedArtifacts.map { art ->
-                    val id = art.moduleVersion.id
-                    val sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(art.file.readBytes()))
-                    listOf(id.group, id.name, id.version, art.extension ?: "jar", art.classifier ?: "", sha, art.file.absolutePath).joinToString("\t")
+                val lines = listOf("compile", "runtime").flatMap { scope ->
+                    val config = configurations.getByName(scope + "Classpath")
+                    config.resolvedConfiguration.resolvedArtifacts.map { art ->
+                        val id = art.moduleVersion.id
+                        val sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(art.file.readBytes()))
+                        listOf(id.group, id.name, id.version, art.extension ?: "jar", art.classifier ?: "", sha,
+                            art.file.absolutePath, scope).joinToString("\t")
+                    }
                 }.sorted()
                 out.writeText(lines.joinToString("\n", postfix = if (lines.isEmpty()) "" else "\n"))
             }
@@ -575,9 +661,15 @@ $includes
     consumerProcess(
         consumerDir.toFile(),
         command,
-        environment = mapOf("JAVA_HOME" to javaForGradle.absolutePath),
+        environment = mapOf(
+            "JAVA_HOME" to javaForGradle.absolutePath,
+            "GRADLE_USER_HOME" to gradleUserHome.toAbsolutePath().toString(),
+            "TMPDIR" to Files.createDirectories(workRoot.resolve("tmp")).toString(),
+        ),
         timeout = 420,
     )
+
+    verifyGradleLocalCache(gradleUserHome, candidate, inventories, group)
 
     // In Gradle module-metadata mode, confirm the staged .module payload was present in candidate.
     if (!pomOnly) {
@@ -592,7 +684,7 @@ $includes
 
     for (line in resolvedLines) {
         val cols = line.split('\t')
-        require(cols.size == 7) { "Malformed Gradle resolution row: $line" }
+        require(cols.size == 8) { "Malformed Gradle resolution row: $line" }
         val g = cols[0]
         val a = cols[1]
         val v = cols[2]
@@ -600,12 +692,16 @@ $includes
         val cls = cols[4]
         val sha = cols[5]
         val filePath = cols[6]
-        cpEntries.add(Path.of(filePath))
+        val scope = cols[7]
+        if (scope == "runtime") cpEntries.add(Path.of(filePath))
         val origin = when {
             g == group && a == artifactId -> {
                 require(v == version) { "$laneName resolved wrong candidate version: $v != $version" }
                 val expected = candidateByName[Path.of(filePath).fileName.toString()]
                     ?: error("$laneName resolved unlisted candidate file $filePath")
+                require(Files.isSameFile(Path.of(filePath), candidate.repositoryRoot.resolve(expected.path))) {
+                    "$laneName resolved candidate outside the isolated repository: $filePath"
+                }
                 require(sha == expected.sha256) {
                     "$laneName resolved altered candidate bytes for $filePath: expected ${expected.sha256}, actual $sha"
                 }
@@ -619,6 +715,11 @@ $includes
                 }
                 val expectedFile = invEntry.files.find { it.path.substringAfterLast('/') == Path.of(filePath).fileName.toString() }
                     ?: error("$laneName resolved unlisted file $filePath for Korda upstream $a")
+                if (expectedOrigin == "LocalUpstream") {
+                    require(Files.isSameFile(Path.of(filePath), requireNotNull(inventories.localUpstreamRepo).resolve(expectedFile.path))) {
+                        "$laneName resolved upstream outside the isolated repository: $filePath"
+                    }
+                }
                 require(sha == expectedFile.sha256) {
                     "$laneName resolved tampered bytes for Korda upstream $a: expected ${expectedFile.sha256}, actual $sha"
                 }
@@ -626,34 +727,75 @@ $includes
             }
             else -> "MavenRepo"
         }
-        tuples += ResolvedArtifactTuple(laneName, "runtime", g, a, v, ext, cls, sha, origin)
+        tuples += ResolvedArtifactTuple(laneName, scope, g, a, v, ext, cls, sha, origin)
     }
 
-    if (mainClass != null) {
-        val classesDir = consumerDir.resolve("build/classes/java/main")
-        val fullCp = (listOf(classesDir) + cpEntries).joinToString(File.pathSeparator)
-        val runtimes = buildList {
-            if (floor != null && javaHomes[floor] != null) add(floor to javaHomes.getValue(floor))
-            javaHomes[27]?.let { add(27 to it) }
-        }.distinctBy { it.first }
-        for ((jdkVer, jdkHome) in runtimes) {
-            val out = consumerProcess(
-                consumerDir.toFile(),
-                listOf(consumerTool(jdkHome, "java"), "-ea", "-cp", fullCp, mainClass),
-                timeout = 120,
-            )
-            check(out.exit == 0) { "$laneName consumer failed on JDK $jdkVer" }
-        }
+    if (!isPlatform) {
+        requireCandidateClasspath(tuples, group, artifactId, version)
+        for ((id, pin) in acceptanceRoots) requireCandidateClasspath(tuples, group, id, pin)
+        requireRuntimeClosure(tuples, group, artifactId, inventories.availableIds())
+        runJavaProbe(consumerDir, consumerDir.resolve("build/classes/java/main"), cpEntries, javaHomes, floor, mainClass)
     }
 
     return ConsumerResolutionReport(laneName, cpEntries, tuples.sorted())
 }
 
-/** Requires identical runtime dependency graphs and SHA-256 bytes across Maven, Gradle-module and Gradle-POM consumers. */
+/**
+ * Rejects stale, unlisted or altered local coordinates in Gradle's files cache, even when
+ * Gradle would bypass the cache and read the original local file directly. Public modules
+ * remain independently checked on resolution. Only [home] belonging to this reader is examined.
+ */
+private fun verifyGradleLocalCache(
+    home: Path,
+    candidate: SealedCandidate,
+    inventories: CombinedInventories,
+    group: String,
+) {
+    val cache = home.resolve("caches/modules-2/files-2.1")
+    val files = candidate.entries.map { InventoryFile(it.path, it.size, it.sha256) } +
+        inventories.localUpstreamInventory?.artifacts?.values.orEmpty().flatMap { it.files }
+    for ((module, expected) in files.groupBy { it.path.substringBeforeLast('/').substringBeforeLast('/') }) {
+        val moduleId = module.substringAfterLast('/')
+        val groupId = module.substringBeforeLast('/').replace('/', '.')
+        require(groupId == group || groupId.startsWith("$group.")) { "Unexpected group in local inventory: $groupId" }
+        val root = cache.resolve(groupId).resolve(moduleId)
+        if (!Files.exists(root)) continue
+        requireNoSymlinkAncestors(root)
+        for (relative in enumerateRegularFiles(root)) {
+            val parts = relative.split('/')
+            val pin = expected.singleOrNull { it.path == "$module/${parts.first()}/${parts.last()}" }
+            require(parts.size == 3 && pin != null &&
+                streamHashRegularFile(root.resolve(relative)) == (pin.bytes to pin.sha256)) {
+                "Tampered Gradle cache: $groupId:$moduleId/$relative"
+            }
+        }
+    }
+}
+
+/**
+ * Checks the runtime Korda JARs against the selected catalog closure before starting a Java probe.
+ * An upstream omitted by both metadata formats must still fail, even when the application never loads it.
+ */
+internal fun requireRuntimeClosure(
+    tuples: List<ResolvedArtifactTuple>,
+    group: String,
+    target: String,
+    upstream: Set<String>,
+) {
+    val expected = upstream + target
+    val actual = tuples.filter { it.scope == "runtime" && it.group == group && it.extension == "jar" && it.classifier.isEmpty() }
+        .map { it.artifact }
+    require(actual.size == expected.size && actual.toSet() == expected) {
+        "Unexpected Korda runtime closure for $target: expected=${expected.sorted()}, resolved=${actual.sorted()}"
+    }
+}
+
+/** Requires identical compile and runtime graphs, origins and byte hashes across independent resolvers. */
 internal fun assertResolverParity(reports: List<ConsumerResolutionReport>) {
     require(reports.size >= 2) { "Expected at least two resolver reports to compare parity" }
+    /** Normalizes results across resolver implementations without discarding scope or origin. */
     fun normalize(report: ConsumerResolutionReport): List<String> = report.tuples.map {
-        "${it.scope}|${it.group}|${it.artifact}|${it.version}|${it.extension}|${it.classifier}|${it.sha256}"
+        "${it.scope}|${it.group}|${it.artifact}|${it.version}|${it.extension}|${it.classifier}|${it.sha256}|${it.origin}"
     }.sorted()
 
     val baseline = normalize(reports.first())
@@ -665,60 +807,6 @@ internal fun assertResolverParity(reports: List<ConsumerResolutionReport>) {
                 "Only in $baselineName: ${(baseline.toSet() - actual.toSet()).sorted()}\n" +
                 "Only in ${other.resolver}: ${(actual.toSet() - baseline.toSet()).sorted()}"
         }
-    }
-}
-
-/** Compiles and runs a Kotlin 2.5.0 consumer against the resolved runtime classpath with strict JSpecify checking. */
-internal fun runIsolatedKotlinConsumer(
-    project: Project,
-    javaHome: File,
-    floor: Int,
-    runtimeClasspath: List<Path>,
-    kotlinSources: List<File>,
-    mainClass: String,
-    workRoot: Path,
-    runJavaHomes: List<File> = listOf(javaHome),
-) {
-    val compiler = project.consumerKotlin(javaHome)
-    val outClasses = Files.createDirectories(workRoot.resolve("kotlin-classes")).toFile()
-    val cp = runtimeClasspath.joinToString(File.pathSeparator) { it.toAbsolutePath().toString() }
-    val jvmTarget = if (floor <= 21) floor.toString() else "25"
-    consumerProcess(
-        workRoot.toFile(),
-        listOf(
-            consumerTool(javaHome, "java"),
-            "-cp",
-            project.configurations.detachedConfiguration(
-                project.dependencies.create("org.jetbrains.kotlin:kotlin-compiler-embeddable:${project.consumerToolVersion("kotlin")}")
-            ).asPath,
-            "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
-            "-jdk-home",
-            javaHome.absolutePath,
-            "-jvm-target",
-            jvmTarget,
-            "-no-stdlib",
-            "-no-reflect",
-            "-Xjspecify-annotations=strict",
-            "-Werror",
-            "-classpath",
-            consumerClasspath(cp, compiler.stdlib),
-            "-d",
-            outClasses.absolutePath,
-        ) + kotlinSources.map { it.absolutePath },
-        timeout = 180,
-    )
-    for (runHome in runJavaHomes.distinctBy { it.canonicalPath }) {
-        consumerProcess(
-            workRoot.toFile(),
-            listOf(
-                consumerTool(runHome, "java"),
-                "-ea",
-                "-cp",
-                consumerClasspath(outClasses, cp, compiler.stdlib),
-                mainClass,
-            ),
-            timeout = 120,
-        )
     }
 }
 
@@ -802,7 +890,12 @@ internal fun executeWithoutAmbientJdk(
     pb.environment()["PATH"] = "/usr/bin:/bin"
     pb.environment().putAll(extraEnv)
     val proc = pb.start()
-    check(proc.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)) { "Native executable timed out: $executable" }
+    if (!proc.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)) {
+        proc.descendants().forEach { it.destroyForcibly() }
+        proc.destroyForcibly()
+        check(proc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) { "Unable to stop native executable $executable" }
+        error("Native executable timed out: $executable")
+    }
     val result = ConsumerProcess(proc.exitValue(), log.readText())
     if (expectFailure) {
         check(result.exit != 0) { "Expected native executable failure but exited 0:\n${result.output}" }
@@ -827,6 +920,7 @@ internal fun signAndReadbackCandidate(
     val keyring = Files.createDirectories(scratch.resolve("keyring"))
     runCatching { Files.setPosixFilePermissions(keyring, PosixFilePermissions.fromString("rwx------")) }
 
+    /** Runs GPG only against the disposable keyring, reporting the failed operation. */
     fun gpg(action: String, vararg args: String, input: ByteArray = byteArrayOf()): String =
         releaseCommand(
             scratch,
@@ -860,6 +954,7 @@ internal fun signAndReadbackCandidate(
             val dst = snapRepo.resolve(entry.path)
             Files.createDirectories(dst.parent)
             Files.copy(verified.repositoryRoot.resolve(entry.path), dst)
+            require(streamHashRegularFile(dst) == (entry.size to entry.sha256)) { "Changed input before signing: ${entry.path}" }
         }
 
         val sigDir = Files.createDirectories(scratch.resolve("signatures"))
@@ -938,13 +1033,14 @@ internal fun signAndReadbackCandidate(
         Files.move(pendingZip, bundlePath, StandardCopyOption.REPLACE_EXISTING)
         return SignedReadbackResult(bundlePath, readbackRepo, verified.digest, fingerprint)
     } finally {
-        runCatching {
+        try {
             releaseCommand(
                 scratch,
                 listOf("gpgconf", "--homedir", keyring.fileName.toString(), "--kill", "gpg-agent"),
                 safeFailure = "Unable to stop temporary GPG agent",
             )
+        } finally {
+            check(scratch.toFile().deleteRecursively()) { "Unable to remove the disposable signing directory" }
         }
-        scratch.toFile().deleteRecursively()
     }
 }

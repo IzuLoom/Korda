@@ -20,6 +20,78 @@ class LibraryBoundaryTest {
         loadArtifactInventory(Path.of("../gradle/korda-public-inventory.json").normalize())
     }
 
+    /** Rejects Kotlin sources in every Java module lane under [scratch], preserving Gradle DSL scripts. */
+    @Test
+    fun rejectsKotlinEvenOutsideStandardJavaSourceSets(@TempDir scratch: Path) {
+        val project = ProjectBuilder.builder().withName("workspace").withProjectDir(scratch.toFile()).build()
+        enforceJavaOnly(project)
+        project.plugins.apply("java-library")
+        project.extensions.getByType(org.gradle.api.tasks.SourceSetContainer::class.java)
+            .getByName("main").java.srcDir("custom")
+        Files.createDirectories(scratch.resolve("consumers/gradle"))
+        Files.writeString(scratch.resolve("consumers/gradle/build.gradle.kts"), "plugins { java }")
+        validateDeclaredBoundaries(project, catalog, "workspace")
+        for (name in listOf(
+            "src/main/kotlin/Library.kt", "src/test/java/Test.kt", "src/consumerTest/kotlin/Probe.kt",
+            "examples/Example.kt", "consumers/gradle/src/main/kotlin/Probe.kt",
+            "build/generated/src/Generated.kt", "custom/Unexpected.kts",
+        )) {
+            val path = scratch.resolve(name)
+            Files.createDirectories(path.parent)
+            Files.writeString(path, "// Kotlin source must fail before compilation")
+            val error = assertThrows(IllegalArgumentException::class.java) {
+                validateDeclaredBoundaries(project, catalog, "workspace")
+            }
+            assertTrue(error.message.orEmpty().contains(path.fileName.toString()), error.message)
+            Files.delete(path)
+        }
+        validateDeclaredBoundaries(project, catalog, "workspace")
+    }
+
+    /** E6 checks exact third-party coverage against independently altered pin manifests in [scratch]. */
+    @Test
+    fun requiresOneReviewedPinForEveryResolvedThirdPartyFile(@TempDir scratch: Path) {
+        val path = scratch.resolve("dependency-verification.json")
+        val sha = "a".repeat(64)
+        val artifact = ResolvedArtifactTuple(
+            "gradle", "runtimeClasspath", "org.example", "library", "1.0.0", "jar", "", sha, "MavenRepo",
+        )
+        val files = listOf(artifact)
+        val row = """{"scope":"runtimeClasspath","gav":"org.example:library:1.0.0","sha256":"$sha","origin":"MavenRepo"}"""
+        verifyThirdPartyPins("workspace", emptyList(), path)
+        assertThrows(IllegalArgumentException::class.java) { verifyThirdPartyPins("workspace", files, path) }
+        for (invalid in listOf("", "$row,$row", row.replace(sha, "b".repeat(64)), row.replace("MavenRepo", "Other"))) {
+            Files.writeString(path, """{"schema":1,"dependencies":[$invalid]}""")
+            assertThrows(IllegalArgumentException::class.java) { verifyThirdPartyPins("workspace", files, path) }
+        }
+        Files.writeString(path, """{"schema":1,"dependencies":[$row]}""")
+        verifyThirdPartyPins("workspace", files, path)
+        assertThrows(IllegalArgumentException::class.java) { verifyThirdPartyPins("workspace", emptyList(), path) }
+        assertThrows(IllegalArgumentException::class.java) { verifyThirdPartyPins("workspace", files + files, path) }
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            verifyThirdPartyPins("workspace", listOf(artifact.copy(scope = "compileClasspath")), path)
+        }
+        for (part in listOf("library-1.0.0.jar", "compileClasspath", "MavenRepo")) {
+            assertTrue(error.message.orEmpty().contains(part), error.message)
+        }
+    }
+
+    /** Rejects a missing, duplicated or compile-only upstream even if every resolver makes the same mistake. */
+    @Test
+    fun enforcesRuntimeClosureIndependentlyOfResolverParity() {
+        val target = ResolvedArtifactTuple(
+            "maven", "runtime", catalog.group, "sandbox", "0.1.0", "jar", "", "a".repeat(64), "Candidate",
+        )
+        val upstream = target.copy(artifact = "workspace", origin = "LocalUpstream")
+        val roots = setOf("workspace")
+        requireRuntimeClosure(listOf(target, upstream), catalog.group, target.artifact, roots)
+        for (invalid in listOf(listOf(target), listOf(target, upstream, upstream), listOf(target, upstream.copy(scope = "compile")))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                requireRuntimeClosure(invalid, catalog.group, target.artifact, roots)
+            }
+        }
+    }
+
     /** EB-01: execution-sandbox compile vs acceptance closures, direct-root rejection, and BLOCKED_PUBLIC on hidden mxc. */
     @Test
     fun eb01ExecutionSandboxClosureAndBlockedPublic(@TempDir scratch: Path) {

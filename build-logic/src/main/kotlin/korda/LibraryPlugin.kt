@@ -2,7 +2,6 @@ package korda
 
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.artifacts.dsl.LockMode
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.plugins.JavaPlatformExtension
@@ -27,15 +26,14 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 
 /** Optional module-local configuration for Korda library consumer and compatibility fixtures. */
 open class KordaLibraryExtension {
     /** Fully qualified main class compiled and executed in standalone Maven/Gradle consumers. */
     var consumerMainClass: String? = null
 
-    /** Fully qualified main class compiled and executed in standalone Kotlin consumers. */
-    var kotlinMainClass: String? = null
+    /** Java application under src/integrationTest/java exercising the complete acceptance closure. */
+    var integrationMainClass: String? = null
 
     /** Fully qualified main class compiled and executed in GraalVM Native Image consumers. */
     var nativeMainClass: String? = null
@@ -53,6 +51,7 @@ open class KordaLibraryExtension {
 class LibraryPlugin : Plugin<Project> {
     /** Applies the shared headless library conventions to [project] without altering MXC. */
     override fun apply(project: Project) {
+        enforceJavaOnly(project)
         val ext = project.extensions.create("kordaLibrary", KordaLibraryExtension::class.java)
         val catalogPath = project.providers.gradleProperty("kordaCatalogFile").orNull?.let(Path::of)
             ?: project.rootProject.file("gradle/korda-library-catalog.json").toPath()
@@ -64,13 +63,20 @@ class LibraryPlugin : Plugin<Project> {
 
         project.group = catalog.group
         val releaseVersionProp = project.providers.gradleProperty("releaseVersion").orNull
-        project.version = releaseVersionProp ?: "0-SNAPSHOT"
-        require(project.version == "0-SNAPSHOT" || semverPattern.matches(project.version.toString())) {
-            "Expected 0-SNAPSHOT or immutable MAJOR.MINOR.PATCH releaseVersion, saw '${project.version}'"
+        val sealedMode = project.providers.gradleProperty("candidateIn").isPresent
+        val officialStage = project.providers.gradleProperty("candidateOut").isPresent
+        require(!sealedMode || !officialStage) { "A sealed reader cannot stage a second candidate" }
+        if (sealedMode || officialStage || releaseVersionProp != null) {
+            require(releaseVersionProp != null && semverPattern.matches(releaseVersionProp)) {
+                "A sealed reader or producer requires immutable -PreleaseVersion=MAJOR.MINOR.PATCH"
+            }
         }
+        // Resolve the disposable version before Gradle derives POM, module and archive names.
+        project.version = releaseVersionProp ?: "0.1.0"
 
         // Strict dependency locking for all library configurations; MXC is untouched.
         project.dependencyLocking {
+            lockAllConfigurations()
             lockMode.set(LockMode.STRICT)
         }
 
@@ -78,9 +84,9 @@ class LibraryPlugin : Plugin<Project> {
         val isGradlePlugin = spec.profile == "gradle-host"
         val isAiJvm = spec.profile == "ai-jvm"
         val floor = spec.release
-        val sealedMode = project.providers.gradleProperty("candidateIn").isPresent
 
         installReaderTaskGraphGuard(project)
+        configureSealedOutput(project, sealedMode)
 
         if (isPlatform) {
             configurePlatformModule(project, catalog, spec, publicInvPath, sealedMode)
@@ -89,6 +95,7 @@ class LibraryPlugin : Plugin<Project> {
         }
     }
 
+    /** Registers Java producer tasks for [spec] and external readers using only sealed publications. */
     private fun configureJavaModule(
         project: Project,
         ext: KordaLibraryExtension,
@@ -231,17 +238,9 @@ class LibraryPlugin : Plugin<Project> {
             }
             outputs.upToDateWhen { false }
             doLast {
-                val ver = project.version.toString()
+                val effectiveVersion = project.version.toString()
                 val candidateOutProp = project.providers.gradleProperty("candidateOut").orNull
                 val official = candidateOutProp != null
-                val effectiveVersion = if (official) {
-                    require(semverPattern.matches(ver)) {
-                        "Official stageMaven requires immutable -PreleaseVersion=MAJOR.MINOR.PATCH, saw '$ver'"
-                    }
-                    ver
-                } else {
-                    if (semverPattern.matches(ver)) ver else "0.1.0"
-                }
                 val rawStage = Files.createTempDirectory(
                     project.layout.buildDirectory.dir("tmp/stage-raw").get().asFile.toPath().also { Files.createDirectories(it) },
                     "raw-",
@@ -309,78 +308,43 @@ class LibraryPlugin : Plugin<Project> {
             }
         }
 
-        // Helper to resolve sealed candidate (official -PcandidateIn or local disposable shorthand) and verify before + after.
-        fun withVerifiedCandidate(lane: String, block: (SealedCandidate, Path, String) -> Unit) {
-            val candidateInProp = project.providers.gradleProperty("candidateIn").orNull
-            val candidateDigestProp = project.providers.gradleProperty("candidateDigest").orNull
-            val (candDir, candDigest, candVersion, official) = if (candidateInProp != null) {
-                val d = requireNotNull(candidateDigestProp) { "candidateDigest is required with candidateIn" }
-                val v = project.version.toString()
-                require(semverPattern.matches(v)) { "Sealed reader requires immutable -PreleaseVersion=MAJOR.MINOR.PATCH, saw '$v'" }
-                Quad(Path.of(candidateInProp), d, v, true)
-            } else {
-                val ptr = project.layout.buildDirectory.file("disposable-stage/latest.txt").get().asFile.toPath()
-                require(Files.isRegularFile(ptr)) { "No disposable stage found; run stageMaven first" }
-                val lines = Files.readAllLines(ptr, StandardCharsets.UTF_8)
-                Quad(Path.of(lines[0]), lines[1], lines[2], false)
-            }
-            val forbiddenBuild = if (official) project.layout.buildDirectory.get().asFile.toPath() else null
-            val opened = openSealedCandidate(candDir, candDigest, requireOfficial = official, forbiddenDefaultBuildDir = forbiddenBuild)
-            val laneOutProp = project.providers.gradleProperty("laneOut").orNull
-            val laneDir = if (laneOutProp != null) {
-                reserveExclusiveDirectory(Path.of(laneOutProp))
-            } else {
-                Files.createTempDirectory(
-                    project.layout.buildDirectory.dir("lanes/$lane").get().asFile.toPath().also { Files.createDirectories(it) },
-                    "lane-",
+        /** Restricts each external application to exactly the catalog closure it is verifying. */
+        fun scopedInputs(acceptance: Boolean = false): CombinedInventories {
+            val all = loadCombinedInventories(project, catalog.group, publicInvPath)
+            val allowed = verifyClosureAvailability(catalog, spec.id, all, acceptance).keys
+            return all.copy(
+                publicInventory = all.publicInventory.copy(artifacts = all.publicInventory.artifacts.filterKeys { it in allowed }),
+                localUpstreamInventory = all.localUpstreamInventory?.let { inventory ->
+                    inventory.copy(artifacts = inventory.artifacts.filterKeys { it in allowed })
+                },
+            )
+        }
+
+        /** Compiles and runs the same Java application against three independent resolution modes. */
+        fun runConsumers(candidate: SealedCandidate, laneDir: Path, version: String) {
+            val inventories = scopedInputs()
+            val sources = consumerSources(project, "src/consumerTest/java")
+            val main = requireEntryPoint(ext.consumerMainClass, "consumerMainClass")
+            val homes = discoverJdkHomes(project, floor)
+            val maven = runIsolatedMavenConsumer(
+                project, candidate, catalog.group, spec.id, version, floor, homes, sources, main,
+                Files.createDirectories(laneDir.resolve("maven")), inventories,
+            )
+            val gradle = listOf(false, true).map { pomOnly ->
+                runIsolatedGradleConsumer(
+                    project, candidate, catalog.group, spec.id, version, floor, homes, sources, main,
+                    Files.createDirectories(laneDir.resolve(if (pomOnly) "gradle-pom" else "gradle-mod")), inventories, pomOnly,
                 )
             }
-            try {
-                block(opened, laneDir, candVersion)
-            } finally {
-                // Re-verify candidate bytes on return even if consumer execution threw (EB-10).
-                openSealedCandidate(candDir, candDigest, requireOfficial = official, forbiddenDefaultBuildDir = forbiddenBuild)
-            }
+            assertResolverParity(listOf(maven) + gradle)
         }
 
         val checkConsumers = project.tasks.register("checkConsumers") {
             group = "verification"
-            description = "Verify sealed candidate via independent Maven, Gradle-module, Gradle-POM and Kotlin consumers."
+            description = "Compile and run external Java consumers using Maven and both Gradle metadata modes."
             if (!sealedMode) dependsOn(stageMaven)
             outputs.upToDateWhen { false }
-            doLast {
-                withVerifiedCandidate("consumers") { candidate, laneDir, candVer ->
-                    val inventories = loadCombinedInventories(project, catalog.group, publicInvPath)
-                    verifyClosureAvailability(catalog, spec.id, inventories, includeAcceptanceRoots = false)
-                    val javaSources = project.file("src/consumerTest/java").takeIf { it.isDirectory }
-                        ?.walkTopDown()?.filter { it.isFile && it.extension == "java" }?.sorted()?.toList().orEmpty()
-                    val kotlinSources = project.file("src/consumerTest/kotlin").takeIf { it.isDirectory }
-                        ?.walkTopDown()?.filter { it.isFile && it.extension == "kt" }?.sorted()?.toList().orEmpty()
-                    val homes = discoverJdkHomes(project, floor)
-                    val mavenReport = runIsolatedMavenConsumer(
-                        project, candidate, catalog.group, spec.id, candVer, floor, homes, javaSources, ext.consumerMainClass,
-                        Files.createDirectories(laneDir.resolve("maven")), inventories,
-                    )
-                    val gradleModReport = runIsolatedGradleConsumer(
-                        project, candidate, catalog.group, spec.id, candVer, floor, homes, javaSources, ext.consumerMainClass,
-                        Files.createDirectories(laneDir.resolve("gradle-mod")), inventories, pomOnly = false,
-                    )
-                    val gradlePomReport = runIsolatedGradleConsumer(
-                        project, candidate, catalog.group, spec.id, candVer, floor, homes, javaSources, ext.consumerMainClass,
-                        Files.createDirectories(laneDir.resolve("gradle-pom")), inventories, pomOnly = true,
-                    )
-                    assertResolverParity(listOf(mavenReport, gradleModReport, gradlePomReport))
-                    if (kotlinSources.isNotEmpty() && ext.kotlinMainClass != null) {
-                        val kotlinCompileHome = homes[floor] ?: homes[25] ?: homes.values.first()
-                        val kotlinRunHomes = listOfNotNull(homes[floor], homes[27]).ifEmpty { listOf(kotlinCompileHome) }
-                        runIsolatedKotlinConsumer(
-                            project, kotlinCompileHome, floor, mavenReport.runtimeClasspath,
-                            kotlinSources, ext.kotlinMainClass!!, Files.createDirectories(laneDir.resolve("kotlin")),
-                            runJavaHomes = kotlinRunHomes,
-                        )
-                    }
-                }
-            }
+            doLast { withVerifiedCandidate(project, catalog, spec, "consumers", ::runConsumers) }
         }
 
         val checkCompatibility = project.tasks.register("checkCompatibility") {
@@ -389,7 +353,7 @@ class LibraryPlugin : Plugin<Project> {
             if (!sealedMode) dependsOn(stageMaven)
             outputs.upToDateWhen { false }
             doLast {
-                withVerifiedCandidate("compatibility") { candidate, laneDir, candVer ->
+                withVerifiedCandidate(project, catalog, spec, "compatibility") { candidate, laneDir, candVer ->
                     val mainJar = candidate.repositoryRoot.resolve(
                         "${catalog.group.replace('.', '/')}/${spec.id}/$candVer/${spec.id}-$candVer.jar"
                     )
@@ -404,20 +368,19 @@ class LibraryPlugin : Plugin<Project> {
                         }
                     }
                     val baselineFile = project.file("src/test/resources/contracts/abi-baseline.abi").toPath()
-                    if (Files.isRegularFile(baselineFile)) {
-                        val expectedLines = Files.readAllLines(baselineFile, StandardCharsets.UTF_8)
-                            .map { it.trim() }.filter { it.isNotEmpty() }
-                        val parsed = parseNormalizedJavap(expectedLines)
-                        val expectedNorm = expectedLines.joinToString("\n", postfix = "\n")
-                        val expectedSnap = AbiSnapshot(
-                            expectedNorm,
-                            librarySha256(expectedNorm.toByteArray(StandardCharsets.UTF_8)),
-                            parsed.second.size,
-                            parsed.first,
-                            parsed.second,
-                        )
-                        verifyAbiCompatibility(snapshot, expectedSnap)
-                    }
+                    require(Files.isRegularFile(baselineFile)) { "Missing reviewed ABI baseline: $baselineFile" }
+                    val expectedLines = Files.readAllLines(baselineFile, StandardCharsets.UTF_8)
+                        .map { it.trim() }.filter { it.isNotEmpty() }
+                    val parsed = parseNormalizedJavap(expectedLines)
+                    val expectedNorm = expectedLines.joinToString("\n", postfix = "\n")
+                    val expectedSnap = AbiSnapshot(
+                        expectedNorm,
+                        librarySha256(expectedNorm.toByteArray(StandardCharsets.UTF_8)),
+                        parsed.second.size,
+                        parsed.first,
+                        parsed.second,
+                    )
+                    verifyAbiCompatibility(snapshot, expectedSnap)
                     Files.writeString(laneDir.resolve("measured.abi"), snapshot.normalizedText, StandardCharsets.UTF_8)
                 }
             }
@@ -429,18 +392,13 @@ class LibraryPlugin : Plugin<Project> {
             if (!sealedMode) dependsOn(stageMaven)
             outputs.upToDateWhen { false }
             doLast {
-                withVerifiedCandidate("examples") { candidate, laneDir, candVer ->
-                    val inventories = loadCombinedInventories(project, catalog.group, publicInvPath)
-                    val javaSources = (project.file("src/consumerTest/examples/java").takeIf { it.isDirectory }
-                        ?: project.file("src/consumerTest/java").takeIf { it.isDirectory })
-                        ?.walkTopDown()?.filter { it.isFile && it.extension == "java" }?.sorted()?.toList().orEmpty()
-                    if (javaSources.isNotEmpty()) {
-                        val homes = discoverJdkHomes(project, floor)
-                        runIsolatedGradleConsumer(
-                            project, candidate, catalog.group, spec.id, candVer, floor, homes, javaSources, ext.consumerMainClass,
-                            Files.createDirectories(laneDir.resolve("examples-gradle")), inventories, pomOnly = false,
-                        )
-                    }
+                withVerifiedCandidate(project, catalog, spec, "examples") { candidate, laneDir, candVer ->
+                    val sources = consumerSources(project, "src/consumerTest/examples/java", "src/consumerTest/java")
+                    runIsolatedGradleConsumer(
+                        project, candidate, catalog.group, spec.id, candVer, floor, discoverJdkHomes(project, floor),
+                        sources, requireEntryPoint(ext.consumerMainClass, "consumerMainClass"),
+                        Files.createDirectories(laneDir.resolve("examples-gradle")), scopedInputs(), pomOnly = false,
+                    )
                 }
             }
         }
@@ -451,10 +409,17 @@ class LibraryPlugin : Plugin<Project> {
             if (!sealedMode) dependsOn(stageMaven)
             outputs.upToDateWhen { false }
             doLast {
-                withVerifiedCandidate("integration") { candidate, laneDir, _ ->
-                    val inventories = loadCombinedInventories(project, catalog.group, publicInvPath)
-                    verifyClosureAvailability(catalog, spec.id, inventories, includeAcceptanceRoots = true)
-                    Files.writeString(laneDir.resolve("integration-verified.txt"), "${candidate.digest}\n", StandardCharsets.UTF_8)
+                withVerifiedCandidate(project, catalog, spec, "integration") { candidate, laneDir, candVer ->
+                    val inventories = scopedInputs(acceptance = true)
+                    val sources = consumerSources(project, "src/integrationTest/java")
+                    val roots = spec.acceptAlso.associateWith { id -> requireNotNull(inventories.lookup(id)).first.version }
+                    val runtimeFloor = spec.acceptAlso.mapNotNull { catalog.artifacts[it]?.release }.plus(floor).max()
+                    runIsolatedGradleConsumer(
+                        project, candidate, catalog.group, spec.id, candVer, runtimeFloor, discoverJdkHomes(project, runtimeFloor),
+                        sources, requireEntryPoint(ext.integrationMainClass, "integrationMainClass"),
+                        Files.createDirectories(laneDir.resolve("integration-gradle")), inventories, pomOnly = false,
+                        acceptanceRoots = roots,
+                    )
                 }
             }
         }
@@ -466,23 +431,21 @@ class LibraryPlugin : Plugin<Project> {
             if (!sealedMode) dependsOn(stageMaven)
             outputs.upToDateWhen { false }
             doLast {
-                withVerifiedCandidate(profileTaskName) { candidate, laneDir, candVer ->
-                    val inventories = loadCombinedInventories(project, catalog.group, publicInvPath)
-                    verifyClosureAvailability(catalog, spec.id, inventories, includeAcceptanceRoots = false)
-                    val homes = discoverJdkHomes(project, floor)
-                    val javaSources = (project.file("src/consumerTest/native").takeIf { it.isDirectory }
-                        ?: project.file("src/consumerTest/java").takeIf { it.isDirectory })
-                        ?.walkTopDown()?.filter { it.isFile && it.extension == "java" }?.sorted()?.toList().orEmpty()
-                    val resolved = runIsolatedGradleConsumer(
-                        project, candidate, catalog.group, spec.id, candVer, floor, homes, javaSources, null,
-                        Files.createDirectories(laneDir.resolve("resolve-native")), inventories, pomOnly = false,
+                withVerifiedCandidate(project, catalog, spec, profileTaskName) { candidate, laneDir, candVer ->
+                    val sources = if (isAiJvm) consumerSources(project, "src/consumerTest/java")
+                        else consumerSources(project, "src/consumerTest/native", "src/consumerTest/java")
+                    val main = requireEntryPoint(
+                        if (isAiJvm) ext.consumerMainClass else ext.nativeMainClass ?: ext.consumerMainClass,
+                        if (isAiJvm) "consumerMainClass" else "nativeMainClass or consumerMainClass",
                     )
-                    if (!isAiJvm && javaSources.isNotEmpty() && (ext.nativeMainClass ?: ext.consumerMainClass) != null) {
-                        val graal = project.consumerJavaHome()
+                    val resolved = runIsolatedGradleConsumer(
+                        project, candidate, catalog.group, spec.id, candVer, floor, discoverJdkHomes(project, floor),
+                        sources, main, Files.createDirectories(laneDir.resolve("resolve-profile")), scopedInputs(), pomOnly = false,
+                    )
+                    if (!isAiJvm) {
                         runIsolatedNativeImageConsumer(
-                            graal, resolved.runtimeClasspath, javaSources,
-                            requireNotNull(ext.nativeMainClass ?: ext.consumerMainClass),
-                            floor, Files.createDirectories(laneDir.resolve("native-work")),
+                            project.consumerJavaHome(), resolved.runtimeClasspath, sources, main, floor,
+                            Files.createDirectories(laneDir.resolve("native-work")),
                         )
                     }
                 }
@@ -505,22 +468,9 @@ class LibraryPlugin : Plugin<Project> {
             if (!sealedMode) dependsOn(stageMaven)
             outputs.upToDateWhen { false }
             doLast {
-                withVerifiedCandidate("rehearsal") { candidate, laneDir, candVer ->
-                    val inventories = loadCombinedInventories(project, catalog.group, publicInvPath)
+                withVerifiedCandidate(project, catalog, spec, "rehearsal") { candidate, laneDir, candVer ->
                     val signed = signAndReadbackCandidate(candidate, laneDir)
-                    val readbackCandidate = candidate.copy(repositoryRoot = signed.readbackRepo)
-                    val javaSources = project.file("src/consumerTest/java").takeIf { it.isDirectory }
-                        ?.walkTopDown()?.filter { it.isFile && it.extension == "java" }?.sorted()?.toList().orEmpty()
-                    val homes = discoverJdkHomes(project, floor)
-                    val m = runIsolatedMavenConsumer(
-                        project, readbackCandidate, catalog.group, spec.id, candVer, floor, homes, javaSources, ext.consumerMainClass,
-                        Files.createDirectories(laneDir.resolve("readback-maven")), inventories,
-                    )
-                    val g = runIsolatedGradleConsumer(
-                        project, readbackCandidate, catalog.group, spec.id, candVer, floor, homes, javaSources, ext.consumerMainClass,
-                        Files.createDirectories(laneDir.resolve("readback-gradle")), inventories, pomOnly = false,
-                    )
-                    assertResolverParity(listOf(m, g))
+                    runConsumers(candidate.copy(repositoryRoot = signed.readbackRepo), laneDir, candVer)
                 }
             }
         }
@@ -532,6 +482,7 @@ class LibraryPlugin : Plugin<Project> {
         }
     }
 
+    /** Registers platform checks without applying a Java compiler or creating any code artifact. */
     private fun configurePlatformModule(
         project: Project,
         catalog: LibraryCatalog,
@@ -540,6 +491,7 @@ class LibraryPlugin : Plugin<Project> {
         sealedMode: Boolean,
     ) {
         project.plugins.apply("java-platform")
+        project.plugins.apply("jvm-toolchains")
         project.plugins.apply("maven-publish")
         project.extensions.getByType<JavaPlatformExtension>()
 
@@ -579,10 +531,9 @@ class LibraryPlugin : Plugin<Project> {
             dependsOn("generatePomFileForPlatformPublication", "generateMetadataFileForPlatformPublication")
             outputs.upToDateWhen { false }
             doLast {
-                val ver = project.version.toString()
+                val effectiveVersion = project.version.toString()
                 val candidateOutProp = project.providers.gradleProperty("candidateOut").orNull
                 val official = candidateOutProp != null
-                val effectiveVersion = if (official) ver else if (semverPattern.matches(ver)) ver else "0.1.0"
                 val rawStage = Files.createTempDirectory(
                     project.layout.buildDirectory.dir("tmp/bom-stage").get().asFile.toPath().also { Files.createDirectories(it) },
                     "bom-",
@@ -614,23 +565,42 @@ class LibraryPlugin : Plugin<Project> {
                 }
             }
         }
-        val readerTasks = listOf("checkConsumers", "checkCompatibility", "checkExamples", "integrationTest", "alignmentTest").map { name ->
+        val readerTasks = listOf("checkConsumers", "checkCompatibility", "checkExamples", "integrationTest", "alignmentTest")
+        for (name in readerTasks + "rehearseLibraryRelease") {
             project.tasks.register(name) {
                 group = "verification"
-                description = "Platform verification lane: $name."
+                description = "Verify platform constraints and independent bare imports for $name."
                 if (!sealedMode) dependsOn(stageMaven)
                 outputs.upToDateWhen { false }
                 doLast {
-                    val candIn = project.providers.gradleProperty("candidateIn").orNull
-                    val candDigest = project.providers.gradleProperty("candidateDigest").orNull
-                    val (dir, digest, official) = if (candIn != null) {
-                        Triple(Path.of(candIn), requireNotNull(candDigest), true)
-                    } else {
-                        val lines = Files.readAllLines(project.layout.buildDirectory.file("disposable-stage/latest.txt").get().asFile.toPath())
-                        Triple(Path.of(lines[0]), lines[1], false)
+                    withVerifiedCandidate(project, catalog, spec, name) { sealed, laneDir, version ->
+                        verifyPlatformConstraints(sealed, catalog.group, spec.publicDeps)
+                        val candidate = if (name == "rehearseLibraryRelease") {
+                            sealed.copy(repositoryRoot = signAndReadbackCandidate(sealed, laneDir).readbackRepo)
+                        } else sealed
+                        val homes = discoverJdkHomes(project, 27)
+                        val inventories = loadCombinedInventories(project, catalog.group, publicInvPath)
+                        val maven = runIsolatedMavenConsumer(
+                            project, candidate, catalog.group, spec.id, version, null, homes, emptyList(), null,
+                            Files.createDirectories(laneDir.resolve("maven")), inventories, isPlatform = true,
+                        )
+                        val gradle = listOf(false, true).map { pomOnly ->
+                            runIsolatedGradleConsumer(
+                                project, candidate, catalog.group, spec.id, version, null, homes, emptyList(), null,
+                                Files.createDirectories(laneDir.resolve(if (pomOnly) "pom" else "module")),
+                                inventories, pomOnly, isPlatform = true,
+                            )
+                        }
+                        assertResolverParity(listOf(maven) + gradle)
+                        require(maven.tuples.isEmpty()) { "A bare platform import must not contribute any JAR" }
+                        Files.writeString(
+                            laneDir.resolve("platform-imports.tsv"),
+                            (listOf(maven) + gradle).joinToString("\n", postfix = "\n") {
+                                "${it.resolver}\t${candidate.digest}\t${it.runtimeClasspath.size}"
+                            },
+                            StandardCharsets.UTF_8,
+                        )
                     }
-                    val sealed = openSealedCandidate(dir, digest, requireOfficial = official)
-                    require(sealed.entries.none { it.path.endsWith(".jar") }) { "Platform candidate must never contain a JAR" }
                 }
             }
         }
@@ -638,13 +608,114 @@ class LibraryPlugin : Plugin<Project> {
             group = "verification"
             description = "Run all platform checks for :${spec.id}."
             dependsOn(checkBoundaries, checkTask, javadocTask, stageMaven)
-            readerTasks.forEach { dependsOn(it) }
+            dependsOn(readerTasks)
         }
     }
 }
 
-private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+/** Configures an isolated Gradle build directory for each sealed reader before tasks are realized. */
+private fun configureSealedOutput(project: Project, sealed: Boolean) {
+    if (!sealed) return
+    val path = project.providers.gradleProperty("laneOut").orNull?.let(Path::of)?.normalize()
+    val expected = path?.resolve("gradle-build")?.resolve(project.name)
+    if (expected != null) project.layout.buildDirectory.set(expected.toFile())
+    project.gradle.taskGraph.whenReady {
+        if (allTasks.none { it.project == project }) return@whenReady
+        require(path != null && path.isAbsolute && !path.startsWith(project.rootDir.toPath())) {
+            "Sealed readers require a private absolute -PlaneOut outside the checkout"
+        }
+        require(project.layout.buildDirectory.get().asFile.toPath().normalize() == expected) {
+            "Sealed reader must use its own laneOut Gradle build directory"
+        }
+        val candidate = Path.of(project.providers.gradleProperty("candidateIn").get()).normalize()
+        require(!path.startsWith(candidate) && !candidate.startsWith(path)) { "Reader output overlaps the candidate" }
+    }
+}
 
+/**
+ * Opens and authenticates the assigned publication, reserving a private [lane] directory before
+ * invoking [block]. Rechecks the complete file set on every exit, including failed test runs.
+ */
+private fun withVerifiedCandidate(
+    project: Project,
+    catalog: LibraryCatalog,
+    spec: LibraryArtifactSpec,
+    lane: String,
+    block: (SealedCandidate, Path, String) -> Unit,
+) {
+    val candidateIn = project.providers.gradleProperty("candidateIn").orNull
+    val version = project.version.toString()
+    val (directory, digest) = if (candidateIn != null) {
+        Path.of(candidateIn) to project.providers.gradleProperty("candidateDigest").get()
+    } else {
+        val pointer = project.layout.buildDirectory.file("disposable-stage/latest.txt").get().asFile.toPath()
+        val lines = Files.readAllLines(pointer, StandardCharsets.UTF_8)
+        require(lines.size == 3 && lines[2] == version) { "Stale or malformed disposable stage pointer" }
+        Path.of(lines[0]) to lines[1]
+    }
+    val commit = resolveGitCommit(project.rootDir.toPath())
+    val forbiddenBuild = if (candidateIn == null) null else project.file("build").toPath()
+    val candidate = openSealedCandidate(directory, digest, candidateIn != null, forbiddenBuild)
+        .requireIdentity(catalog.group, spec.id, version, spec.profile, commit)
+    val laneDir = project.providers.gradleProperty("laneOut").orNull?.let { reserveExclusiveDirectory(Path.of(it)) }
+        ?: Files.createTempDirectory("korda-${spec.id}-$lane-")
+    try {
+        block(candidate, laneDir, version)
+    } finally {
+        openSealedCandidate(directory, digest, candidateIn != null, forbiddenBuild)
+            .requireIdentity(catalog.group, spec.id, version, spec.profile, commit)
+    }
+}
+
+/** Selects the first existing source tree and rejects empty or symbolic external test inputs. */
+private fun consumerSources(project: Project, vararg paths: String): List<File> {
+    val directory = paths.map { project.file(it) }.firstOrNull { it.isDirectory }
+        ?: error("Missing Java consumer sources in ${paths.toList()}")
+    val sources = directory.walkTopDown().filter { it.isFile && it.extension == "java" }.sorted().toList()
+    require(sources.isNotEmpty()) { "Missing Java consumer sources in $directory" }
+    for (source in sources) requireNoSymlinkAncestors(source.toPath())
+    return sources
+}
+
+/** Requires a Java application entry point for each mandatory consumer or profile. */
+private fun requireEntryPoint(value: String?, property: String): String {
+    require(!value.isNullOrBlank()) { "Missing Java consumer entry point: $property" }
+    return value
+}
+
+/** Rejects missing or duplicate constraints, leaked implementations and POM/module divergence. */
+private fun verifyPlatformConstraints(candidate: SealedCandidate, group: String, roots: List<String>) {
+    val pom = pomRoot(candidate.repositoryRoot.resolve(candidate.entries.single { it.path.endsWith(".pom") }.path))
+    require(pom.value("packaging") == "pom" && pom.elements("dependencies").isEmpty()) {
+        "A platform POM cannot contribute runtime dependencies"
+    }
+    val constraints = pom.elements("dependencyManagement").single().elements("dependencies").single()
+        .elements("dependency").map { dependency ->
+            require(dependency.value("groupId") == group && dependency.value("scope") in setOf(null, "compile") &&
+                dependency.value("type") in setOf(null, "jar")) { "Unsupported platform dependency" }
+            val version = requireNotNull(dependency.value("version"))
+            require(semverPattern.matches(version)) { "Unpinned platform constraint $version" }
+            requireNotNull(dependency.value("artifactId")) to version
+        }
+    require(constraints.map { it.first }.sorted() == roots.sorted()) { "Platform constraints do not match the catalog" }
+    val module = readStrictJsonFile(candidate.repositoryRoot.resolve(candidate.entries.single { it.path.endsWith(".module") }.path))
+    val variants = (module["variants"] as List<*>).map { it as Map<*, *> }
+    for (variant in variants) {
+        require((variant["dependencies"] as? List<*>).isNullOrEmpty()) { "A platform variant adds a runtime dependency" }
+        val actual = (variant["dependencyConstraints"] as List<*>).map { item ->
+            val row = item as Map<*, *>
+            val version = row["version"] as Map<*, *>
+            require(row["group"] == group && version.keys == setOf("requires")) { "Unsupported platform constraint" }
+            (row["module"] as String) to (version["requires"] as String)
+        }
+        require(actual.sortedBy { it.first } == constraints.sortedBy { it.first }) { "Platform POM/module constraints diverge" }
+    }
+    require(variants.map { it["name"] }.containsAll(listOf("apiElements", "runtimeElements"))) {
+        "Missing platform API or runtime variant"
+    }
+}
+
+/** Adds the project's common license, SCM and maintainer details for [artifactId]. */
 private fun MavenPublication.configureKordaPom(artifactId: String) {
     pom {
         name.set("Korda $artifactId")
@@ -672,6 +743,7 @@ private fun MavenPublication.configureKordaPom(artifactId: String) {
     }
 }
 
+/** Loads [publicInvPath] and the optional paired local repository and manifest supplied to [project]. */
 internal fun loadCombinedInventories(project: Project, group: String, publicInvPath: Path): CombinedInventories {
     val pub = loadArtifactInventory(publicInvPath, group)
     val localRepo = project.providers.gradleProperty("localUpstreamRepo").orNull?.let(Path::of)
@@ -683,21 +755,20 @@ internal fun loadCombinedInventories(project: Project, group: String, publicInvP
     return CombinedInventories(pub, localInv, localRepo)
 }
 
+/** Resolves every mandatory runtime for [floor] without silently dropping missing launchers. */
 internal fun discoverJdkHomes(project: Project, floor: Int): Map<Int, File> {
     val toolchains = project.extensions.getByType<JavaToolchainService>()
-    val result = linkedMapOf<Int, File>()
-    for (ver in listOf(floor, 25, 27).distinct()) {
-        runCatching {
-            toolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(ver)) }.get().metadata.installationPath.asFile
-        }.getOrNull()?.let { result[ver] = it }
+    return setOf(floor, 27).associateWith { version ->
+        toolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(version)) }.get().metadata.installationPath.asFile
     }
-    return result
 }
 
+/** Binds staging and consumption to the checkout SHA, allowing a synthetic SHA for detached test fixtures. */
 private fun resolveGitCommit(root: Path): String {
-    val fromEnv = System.getenv("RELEASE_SOURCE_SHA")?.takeIf(commitShaPattern::matches)
-    if (fromEnv != null) return fromEnv
-    return runCatching {
-        releaseHead(root).takeIf(commitShaPattern::matches)
-    }.getOrNull() ?: "0".repeat(40)
+    val expected = System.getenv("RELEASE_SOURCE_SHA")
+    if (expected != null) require(commitShaPattern.matches(expected)) { "Invalid RELEASE_SOURCE_SHA" }
+    if (!Files.exists(root.resolve(".git"))) return expected ?: "0".repeat(40)
+    val actual = releaseHead(root)
+    require(expected == null || expected == actual) { "Checkout HEAD does not match RELEASE_SOURCE_SHA" }
+    return actual
 }

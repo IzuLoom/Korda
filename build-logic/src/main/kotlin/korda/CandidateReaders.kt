@@ -63,6 +63,7 @@ internal fun reserveExclusiveDirectory(path: Path): Path {
     require(path.isAbsolute) { "Exclusive output path must be absolute: $path" }
     val normalized = path.normalize()
     val parent = normalized.parent ?: error("Path has no parent directory: $normalized")
+    requireNoSymlinkAncestors(parent)
     Files.createDirectories(parent)
     requireNoSymlinkAncestors(parent)
     if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) {
@@ -144,6 +145,59 @@ internal fun expectedCandidatePayloads(
 }
 
 /**
+ * Returns this verified candidate only if it matches the reader's independently supplied
+ * [group], [artifactId], [version], [profile] and [expectedCommit]. Rejects
+ * foreign coordinates, missing payloads, incorrect classifiers and unrequested plugin markers.
+ */
+internal fun SealedCandidate.requireIdentity(
+    group: String,
+    artifactId: String,
+    version: String,
+    profile: String,
+    expectedCommit: String,
+): SealedCandidate {
+    require(releaseId == "$artifactId-$version") {
+        "Candidate release mismatch: expected $artifactId-$version, found $releaseId"
+    }
+    require(commit == expectedCommit) {
+        "Candidate commit mismatch: expected $expectedCommit, found $commit"
+    }
+    val expected = expectedCandidatePayloads(group, artifactId, version, profile)
+    require(entries.map { Triple(it.path, it.gav, it.classifier) } == expected) {
+        "Candidate payload identities differ from the expected $profile publication for $group:$artifactId:$version"
+    }
+    return this
+}
+
+/**
+ * Checks the actual Maven and Gradle coordinates in [repository] against [entries] and
+ * [releaseId]. Rejects stale descriptors even when every file matches its own recorded hash.
+ */
+private fun verifyCandidateDescriptors(repository: Path, entries: List<CandidateFileEntry>, releaseId: String) {
+    val metadata = requireNotNull(entries.singleOrNull { it.path.endsWith(".module") }) {
+        "Expected one Gradle module descriptor for $releaseId"
+    }
+    val component = readStrictJsonFile(repository.resolve(metadata.path))["component"] as? Map<*, *>
+    val group = component?.get("group") as? String
+    val id = component?.get("module") as? String
+    val version = component?.get("version") as? String
+    require(!group.isNullOrBlank() && id != null && artifactIdPattern.matches(id) &&
+        version != null && semverPattern.matches(version) && releaseId == "$id-$version" &&
+        metadata.gav == "$group:$id:$version") {
+        "Gradle module coordinates do not match ${metadata.gav} for $releaseId"
+    }
+    val poms = entries.filter { it.path.endsWith(".pom") }
+    require(poms.count { it.gav == metadata.gav } == 1) { "Expected one Maven POM for ${metadata.gav}" }
+    for (entry in poms) {
+        val pom = pomRoot(repository.resolve(entry.path))
+        val coordinates = listOf("groupId", "artifactId", "version").joinToString(":") { pom.value(it).orEmpty() }
+        require(pom.tagName == "project" && pom.elements("parent").isEmpty() && coordinates == entry.gav) {
+            "Maven POM must declare ${entry.gav} without a parent, found '$coordinates' in ${entry.path}"
+        }
+    }
+}
+
+/**
  * Seals a staged Maven payload directory [stagingRepo] into an exclusive [candidateOut] directory.
  *
  * Performs E8 hygiene checks (exact payload set, no extra GAVs, no machine paths, valid root LICENSE,
@@ -191,9 +245,6 @@ internal fun sealCandidate(
                 for (needle in machineNeedles) {
                     require(needle !in text) { "Machine path '$needle' leaked into staged metadata $relPath" }
                 }
-                if (relPath.endsWith(".pom")) {
-                    require("<parent>" !in text) { "Staged POM $relPath must not declare a parent POM" }
-                }
             }
         }
     }
@@ -224,6 +275,7 @@ internal fun sealCandidate(
     }
 
     val releaseId = "$artifactId-$version"
+    verifyCandidateDescriptors(repoTarget, verifiedEntries, releaseId)
     val manifestBytes = canonicalCandidateManifestBytes(releaseId, commit, verifiedEntries)
     val digest = librarySha256(manifestBytes)
     val manifestPath = root.resolve("manifest.json")
@@ -282,10 +334,18 @@ internal fun openSealedCandidate(
     require(Files.isDirectory(repoRoot, LinkOption.NOFOLLOW_LINKS)) {
         "Incomplete or unsealed candidate: missing repository/ in $realCandidate"
     }
+    Files.list(realCandidate).use { children ->
+        require(children.toList().toSet() == setOf(commitPath, manifestPath, repoRoot)) {
+            "Unexpected file outside the sealed candidate repository: $realCandidate"
+        }
+    }
 
     val commitObj = readStrictJsonFile(commitPath)
+    require(commitObj.keys == setOf("schemaVersion", "releaseId", "commit", "candidateDigest", "entryCount", "official")) {
+        "Invalid completion record fields in $commitPath"
+    }
     require((commitObj["schemaVersion"] as? Long) == 1L) { "Unsupported candidate commit schemaVersion" }
-    val official = commitObj["official"] as? Boolean ?: false
+    val official = requireNotNull(commitObj["official"] as? Boolean) { "Missing candidate stage type in $commitPath" }
     if (requireOfficial) {
         require(official) { "Disposable local stage cannot satisfy an official sealed reader run: $realCandidate" }
     }
@@ -303,6 +363,7 @@ internal fun openSealedCandidate(
     val manifestObj = parseStrictJson(manifestBytes) as? Map<*, *> ?: error("Invalid manifest.json")
     val releaseId = manifestObj["releaseId"] as? String ?: error("Missing releaseId in manifest.json")
     val commit = manifestObj["commit"] as? String ?: error("Missing commit in manifest.json")
+    require(commitShaPattern.matches(commit)) { "Invalid commit in manifest.json" }
     require(commitObj["releaseId"] == releaseId && commitObj["commit"] == commit) {
         "commit.json identity disagrees with manifest.json"
     }
@@ -322,6 +383,9 @@ internal fun openSealedCandidate(
         )
     }
 
+    require(manifestBytes.contentEquals(canonicalCandidateManifestBytes(releaseId, commit, entries))) {
+        "Candidate manifest is not canonical REL-1 JSON"
+    }
     val expectedPaths = entries.map { it.path }.toSet()
     require(expectedPaths.size == entries.size) { "Duplicate paths in candidate manifest.json" }
     val actualPaths = enumerateRegularFiles(repoRoot)
@@ -340,6 +404,7 @@ internal fun openSealedCandidate(
         }
     }
 
+    verifyCandidateDescriptors(repoRoot, entries, releaseId)
     return SealedCandidate(realCandidate, repoRoot, releaseId, commit, entries, actualManifestSha)
 }
 
@@ -393,6 +458,9 @@ internal fun validateArchiveHygiene(
         }
     }
     ZipFile(archive.toFile()).use { zip ->
+        require(releaseZipFiles(zip) == rawNames.filterNot { it.endsWith('/') }.toSet()) {
+            "ZIP local headers and central directory disagree in $archive"
+        }
         if (classifier.isEmpty()) {
             val licenseEntry = zip.getEntry("META-INF/LICENSE")
                 ?: throw IllegalArgumentException("Missing META-INF/LICENSE in $archive")

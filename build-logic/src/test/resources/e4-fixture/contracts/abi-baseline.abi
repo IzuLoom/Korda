@@ -1,0 +1,6 @@
+public final class io.github.izuloom.korda.workspace.FixtureWorkspace {
+public static java.lang.String sha256(java.lang.String);
+descriptor: (Ljava/lang/String;)Ljava/lang/String;
+public static java.lang.String readBundledMarker() throws java.io.IOException;
+descriptor: ()Ljava/lang/String;
+}
