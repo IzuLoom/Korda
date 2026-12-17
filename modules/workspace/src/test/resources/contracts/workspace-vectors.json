@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "module": "workspace",
+  "vectors": [
+    {
+      "id": "WS-A-SLOT",
+      "deviceId": "pc-2",
+      "applicationId": "worker",
+      "instanceId": "i-4",
+      "workspaceId": "w-8",
+      "expectedBytes": 32,
+      "expectedSha256": "8fb1a552a88da6347c5f8747207e00d104c4f2603900e95dcb972962df8e15e4"
+    },
+    {
+      "id": "WS-A-REQUEST",
+      "generation": 12,
+      "ttlMillis": 600000,
+      "quotaBytes": 1048576,
+      "policyDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+      "expectedBytes": 319,
+      "expectedSha256": "88c27f5546a756bc8ea0d165ce085dbf25c06347ebe46f48462b52827277020b"
+    },
+    {
+      "id": "WS-A-MAPPING",
+      "baseIdentity": "base1",
+      "jobIdentity": "job1",
+      "areaIdentities": ["id1", "id2", "id3", "id4", "id5", "id6"],
+      "expectedBytes": 258,
+      "expectedSha256": "a35921c20a119923b44cc5bf6f3f5a20a39eff84ef5d04f8ed921c9c0bb31d93"
+    },
+    {
+      "id": "WS-A-BLOB",
+      "inputAscii": "abc",
+      "expectedLength": 3,
+      "expectedSha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    },
+    {
+      "id": "WS-G-RENEW",
+      "leaseId": "0000000000000000000000000000000000000000000000000000000000000000",
+      "ttlMillis": 90000,
+      "expectedBytes": 97,
+      "expectedSha256": "4ea0d4143e319768ff6a7d30af26fb251589ca231218789c8243d7650c6db360"
+    },
+    {
+      "id": "WS-H-REGISTRY-REGISTER",
+      "sequence": 1,
+      "tag": 1,
+      "expectedBodyBytes": 73,
+      "expectedTotalBytes": 109,
+      "expectedTrailerSha256": "4e710a973463671b61fffb03cc08f6d44631a8004233c1aadd30c0a4218d2a58",
+      "expectedFullSha256": "9a86d27471170ab764375e7aed80f7a2f0e0abfd3c6fa20773ab9f1ea98d0527"
+    },
+    {
+      "id": "WS-L-KEY",
+      "subject": "u1",
+      "idempotencyKey": "op1",
+      "operation": "acquire",
+      "expectedBytes": 68,
+      "expectedSha256": "7bf0724c93b332a62155a4ddd681de26fa7e5480fae24625b541165cfa483dd0"
+    },
+    {
+      "id": "WS-L-ADVANCE",
+      "sequence": 2,
+      "tag": 2,
+      "generation": 12,
+      "expectedTotalBytes": 149,
+      "expectedFullSha256": "4e19cd971a2a754952e819a4b3c37075b81c59fe5eb37659486afe0afe2688ad"
+    },
+    {
+      "id": "WS-L-PREPARING",
+      "sequence": 1,
+      "tag": 16,
+      "nowMillis": 1800000000000,
+      "expiryMillis": 1800000600000,
+      "retainedUntilMillis": 1800086400000,
+      "expectedTotalBytes": 369,
+      "expectedFullSha256": "245542bf31a0140628ee2660f021ed755cd8d4f68f554f6c2fb1d483312a55aa"
+    },
+    {
+      "id": "E3-NEG-01",
+      "input": "../escape",
+      "expectedOutcome": "REJECT_INVALID_PATH"
+    },
+    {
+      "id": "E3-NEG-02",
+      "input": "",
+      "expectedOutcome": "REJECT_EMPTY"
+    }
+  ]
+}

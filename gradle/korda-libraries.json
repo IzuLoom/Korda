@@ -5,6 +5,7 @@
     "harness-api",
     "mcp-core",
     "release-verification",
-    "skills"
+    "skills",
+    "workspace"
   ]
 }
