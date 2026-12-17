@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "module": "harness-api",
+  "vectors": [
+    {
+      "id": "HA-D01-PART-01",
+      "category": "partition-digest",
+      "input": "[\"ns\",\"alice\",\"app\"]",
+      "expectedLength": 20,
+      "expectedSha256": "5a66c87216fc8917a7d8de5d866ad14ada91e615faeb0577e957c9c12442c787",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "HA-R01-PART-02",
+      "category": "partition-digest",
+      "input": "[\"n\",\"u\",\"worker\"]",
+      "expectedLength": 18,
+      "expectedSha256": "2b53bc48213f16eb269425e6d83629340d9b2547afdc7bfac26296c0669ed850",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "HA-D08-ARG-EMPTY",
+      "category": "canonical-arguments",
+      "input": "{}",
+      "expectedLength": 2,
+      "expectedSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "HA-D08-ARG-NULL",
+      "category": "canonical-arguments",
+      "input": "{\"x\":null}",
+      "expectedLength": 10,
+      "expectedSha256": "c6b8df5aba33a39cbdee46ffaf77fae93ea2aa7d99d66408162b05a42105bd71",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "HA-D08-ARG-EMPTY-STR",
+      "category": "canonical-arguments",
+      "input": "{\"x\":\"\"}",
+      "expectedLength": 8,
+      "expectedSha256": "7d73b63cce8409d230db137d8be7f40e4d49bc4d79735ef9835ebd4a9d68106d",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "HA-R05-RRF60-X",
+      "category": "rrf60-score",
+      "input": "2/61",
+      "expectedNumerator": 2,
+      "expectedDenominator": 61,
+      "expectedHexDouble": "0x1.0c9714fbcda3bp-5",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "HA-R05-RRF60-Y",
+      "category": "rrf60-score",
+      "input": "125/3906",
+      "expectedNumerator": 125,
+      "expectedDenominator": 3906,
+      "expectedHexDouble": "0x1.062928c418a4ap-5",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "US-D03-FACT-A",
+      "category": "usage-fact-id",
+      "input": "[\"unit\",\"cloud\",\"a\",\"GENERATE\"]",
+      "expectedLength": 31,
+      "expectedSha256": "f879c1a2b8e7833fa6cdd0e3c0b9d177ef2fcaaf546f2a32555c755ff00ff8c2",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "US-R02-FACT-B",
+      "category": "usage-fact-id",
+      "input": "[\"unit\",\"cloud\",\"b\",\"GENERATE\"]",
+      "expectedLength": 31,
+      "expectedSha256": "3578216b28ab22f1186712db007ca405cb29e9912cc4edd7bb43de1bb9a366c8",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "US-R02-FACT-G",
+      "category": "usage-fact-id",
+      "input": "[\"unit\",\"cloud\",\"g\",\"COUNT\"]",
+      "expectedLength": 28,
+      "expectedSha256": "f2b1b758b116d5f0f377579bee247ece557b716f3a16375bff4a2ccd1f018a63",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "US-R02-FACT-GAP",
+      "category": "usage-fact-id",
+      "input": "[\"unit\",\"gap\",\"cloud\",\"c\",\"o1\"]",
+      "expectedLength": 31,
+      "expectedSha256": "f5bac88d758324af1140748526b4d778630f3a45ef78f3e90102e644cc88213e",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "E3-NEG-INVALID-ID",
+      "category": "validation",
+      "input": "bad id with spaces!",
+      "expectedOutcome": "REJECT_ILLEGAL_ARGUMENT"
+    },
+    {
+      "id": "E3-NEG-EMPTY-ID",
+      "category": "validation",
+      "input": "",
+      "expectedOutcome": "REJECT_ILLEGAL_ARGUMENT"
+    },
+    {
+      "id": "E3-NEG-INVALID-CURSOR",
+      "category": "validation",
+      "input": "not+valid/base64=",
+      "expectedOutcome": "REJECT_ILLEGAL_ARGUMENT"
+    },
+    {
+      "id": "E3-NEG-DUPLICATE-JSON-KEYS",
+      "category": "canonical-arguments",
+      "input": "{\"x\":1,\"x\":2}",
+      "expectedOutcome": "REJECT_DUPLICATE_KEY"
+    },
+    {
+      "id": "E3-NEG-UNGATED-WRITE",
+      "category": "tool-registration",
+      "input": "effect=WRITE,approval=NEVER",
+      "expectedOutcome": "REJECT_ILLEGAL_ARGUMENT"
+    },
+    {
+      "id": "E3-NEG-SCOPE-CALL-WITHOUT-RUN",
+      "category": "usage-scope",
+      "input": "runId=empty,modelCallId=present",
+      "expectedOutcome": "REJECT_ILLEGAL_ARGUMENT"
+    }
+  ]
+}

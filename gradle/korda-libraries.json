@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "enabled": [
-    "device-contracts"
+    "device-contracts",
+    "harness-api"
   ]
 }
