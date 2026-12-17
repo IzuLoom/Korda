@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "module": "release-verification",
+  "vectors": [
+    {
+      "id": "E3-REL-POLICY-01",
+      "description": "R21 canonical protected policy payload SHA-256",
+      "payload": "{\"required\":[{\"id\":\"bytes.roundtrip\",\"target\":\"linux-x64\"}],\"floors\":[{\"key\":{\"id\":\"bytes.roundtrip\",\"target\":\"linux-x64\"},\"value\":{\"mode\":\"COUNT\",\"level\":\"NORMAL\",\"iterations\":8,\"parallelism\":1,\"tolerancePpm\":0,\"opTimeout\":\"PT30S\",\"deadline\":\"PT30M\",\"seed\":0,\"resources\":[]}}],\"requiredProducers\":[\"scenario\"],\"maxAge\":\"PT1M\",\"maxWorkers\":1}",
+      "expectedSha256": "b46ee53bc1e4a67d7b436447481bfc3ebbc2007c387bef9d59d2c6a9db37dddb",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "E3-REL-PLAN-01",
+      "description": "R34 resolved plan canonical digest",
+      "expectedPlanDigest": "271acffc8927137d74d07e2f00fb7ba9addf1fbfc21ebab1a6512ada273d56a0",
+      "expectedCleanupRef": "4f6805b57a5465ea61ff3dd23e285133b5556e9c1188068a8990d9ccdb5dddbf",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "E3-REL-CANDIDATE-01",
+      "description": "R07/R24 candidate manifest digest for bytes abc and one-byte mutation abd",
+      "abcSha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "abcCandidateDigest": "3863eda2cf47a5dbbfb759e4a405c606ae0828eac21bac2d31d4e80d1e86129a",
+      "abdCandidateDigest": "12c90069d51f5648d556c416d9512959378401cda7fac0ad1f4b93d0dd2eb170",
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "E3-REL-SEEDS-01",
+      "description": "R03 deterministic operation seeds for bytes.roundtrip linux-x64 seed 0",
+      "seedIndex0": -8222312744659368422,
+      "seedIndex1": -6768895540768714820,
+      "seedIndex49999": 4584092223501195950,
+      "expectedOutcome": "ACCEPT"
+    },
+    {
+      "id": "E3-REL-EMPTY-EVIDENCE-01",
+      "description": "R26 empty evidence array canonical digest",
+      "expectedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "expectedVerdict": "INCOMPLETE"
+    }
+  ]
+}

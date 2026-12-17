@@ -1,0 +1,482 @@
+public interface io.github.izuloom.korda.release.ArtifactVerifier {
+public abstract io.github.izuloom.korda.release.Evidence verify(io.github.izuloom.korda.release.CandidateSet, io.github.izuloom.korda.release.Identity, io.github.izuloom.korda.release.ScenarioKey) throws java.io.IOException;
+descriptor: (Lio/github/izuloom/korda/release/CandidateSet;Lio/github/izuloom/korda/release/Identity;Lio/github/izuloom/korda/release/ScenarioKey;)Lio/github/izuloom/korda/release/Evidence;
+}
+public final class io.github.izuloom.korda.release.Bucket extends java.lang.Record {
+public io.github.izuloom.korda.release.Bucket(int, long, long, long, long, long);
+descriptor: (IJJJJJ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public int second();
+descriptor: ()I
+public long due();
+descriptor: ()J
+public long started();
+descriptor: ()J
+public long completed();
+descriptor: ()J
+public long late();
+descriptor: ()J
+public long maxJitterNanos();
+descriptor: ()J
+}
+public final class io.github.izuloom.korda.release.CandidateSet extends java.lang.Record {
+public io.github.izuloom.korda.release.CandidateSet(java.lang.String, java.lang.String, java.util.List<io.github.izuloom.korda.release.FileEntry>, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)V
+public static io.github.izuloom.korda.release.CandidateSet manifest(java.lang.String, java.lang.String, java.nio.file.Path, java.util.List<io.github.izuloom.korda.release.FileEntry>);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/nio/file/Path;Ljava/util/List;)Lio/github/izuloom/korda/release/CandidateSet;
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String releaseId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String commit();
+descriptor: ()Ljava/lang/String;
+public java.util.List<io.github.izuloom.korda.release.FileEntry> entries();
+descriptor: ()Ljava/util/List;
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.release.Check {
+public abstract void run(io.github.izuloom.korda.release.Operation) throws java.lang.Exception;
+descriptor: (Lio/github/izuloom/korda/release/Operation;)V
+}
+public final class io.github.izuloom.korda.release.Counts extends java.lang.Record {
+public io.github.izuloom.korda.release.Counts(long, long, long, long, long, long, long, long, long, java.util.List<io.github.izuloom.korda.release.Bucket>);
+descriptor: (JJJJJJJJJLjava/util/List;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public long scheduled();
+descriptor: ()J
+public long started();
+descriptor: ()J
+public long succeeded();
+descriptor: ()J
+public long failed();
+descriptor: ()J
+public long cancelled();
+descriptor: ()J
+public long skipped();
+descriptor: ()J
+public long retried();
+descriptor: ()J
+public long warmup();
+descriptor: ()J
+public long activeNanos();
+descriptor: ()J
+public java.util.List<io.github.izuloom.korda.release.Bucket> buckets();
+descriptor: ()Ljava/util/List;
+}
+public final class io.github.izuloom.korda.release.Decision extends java.lang.Record {
+public io.github.izuloom.korda.release.Decision(io.github.izuloom.korda.release.Verdict, java.util.List<io.github.izuloom.korda.release.Finding>, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/release/Verdict;Ljava/util/List;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.release.Verdict verdict();
+descriptor: ()Lio/github/izuloom/korda/release/Verdict;
+public java.util.List<io.github.izuloom.korda.release.Finding> findings();
+descriptor: ()Ljava/util/List;
+public java.lang.String evidenceDigest();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.release.Direction extends java.lang.Enum<io.github.izuloom.korda.release.Direction> {
+public static final io.github.izuloom.korda.release.Direction LOWER;
+descriptor: Lio/github/izuloom/korda/release/Direction;
+public static final io.github.izuloom.korda.release.Direction HIGHER;
+descriptor: Lio/github/izuloom/korda/release/Direction;
+public static io.github.izuloom.korda.release.Direction[] values();
+descriptor: ()[Lio/github/izuloom/korda/release/Direction;
+public static io.github.izuloom.korda.release.Direction valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/release/Direction;
+}
+public final class io.github.izuloom.korda.release.Evidence extends java.lang.Record {
+public io.github.izuloom.korda.release.Evidence(io.github.izuloom.korda.release.Identity, io.github.izuloom.korda.release.ScenarioKey, java.lang.String, java.lang.String, java.time.Instant, java.time.Instant, int, io.github.izuloom.korda.release.Verdict, io.github.izuloom.korda.release.Counts, java.lang.String, java.lang.String, java.lang.String, java.util.List<io.github.izuloom.korda.release.Finding>);
+descriptor: (Lio/github/izuloom/korda/release/Identity;Lio/github/izuloom/korda/release/ScenarioKey;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/time/Instant;ILio/github/izuloom/korda/release/Verdict;Lio/github/izuloom/korda/release/Counts;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.release.Identity identity();
+descriptor: ()Lio/github/izuloom/korda/release/Identity;
+public io.github.izuloom.korda.release.ScenarioKey key();
+descriptor: ()Lio/github/izuloom/korda/release/ScenarioKey;
+public java.lang.String producer();
+descriptor: ()Ljava/lang/String;
+public java.lang.String toolVersion();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant start();
+descriptor: ()Ljava/time/Instant;
+public java.time.Instant end();
+descriptor: ()Ljava/time/Instant;
+public int exit();
+descriptor: ()I
+public io.github.izuloom.korda.release.Verdict verdict();
+descriptor: ()Lio/github/izuloom/korda/release/Verdict;
+public io.github.izuloom.korda.release.Counts counts();
+descriptor: ()Lio/github/izuloom/korda/release/Counts;
+public java.lang.String rawSha256();
+descriptor: ()Ljava/lang/String;
+public java.lang.String environmentDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String cleanupRef();
+descriptor: ()Ljava/lang/String;
+public java.util.List<io.github.izuloom.korda.release.Finding> findings();
+descriptor: ()Ljava/util/List;
+}
+public interface io.github.izuloom.korda.release.EvidenceReader {
+public static io.github.izuloom.korda.release.EvidenceReader junitXml(io.github.izuloom.korda.release.ReportFacts, java.util.Set<java.lang.String>);
+descriptor: (Lio/github/izuloom/korda/release/ReportFacts;Ljava/util/Set;)Lio/github/izuloom/korda/release/EvidenceReader;
+public static io.github.izuloom.korda.release.EvidenceReader jmh(io.github.izuloom.korda.release.ReportFacts, java.lang.String, java.util.Map<java.lang.String, java.lang.String>, java.lang.String, java.lang.String, java.math.BigDecimal, io.github.izuloom.korda.release.Direction);
+descriptor: (Lio/github/izuloom/korda/release/ReportFacts;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;Ljava/math/BigDecimal;Lio/github/izuloom/korda/release/Direction;)Lio/github/izuloom/korda/release/EvidenceReader;
+public static io.github.izuloom.korda.release.EvidenceReader korda(io.github.izuloom.korda.release.ReportFacts);
+descriptor: (Lio/github/izuloom/korda/release/ReportFacts;)Lio/github/izuloom/korda/release/EvidenceReader;
+public abstract io.github.izuloom.korda.release.Evidence read(java.nio.file.Path, io.github.izuloom.korda.release.Identity, java.lang.String, java.lang.String) throws java.io.IOException;
+descriptor: (Ljava/nio/file/Path;Lio/github/izuloom/korda/release/Identity;Ljava/lang/String;Ljava/lang/String;)Lio/github/izuloom/korda/release/Evidence;
+}
+public interface io.github.izuloom.korda.release.EvidenceSink {
+public abstract void accept(io.github.izuloom.korda.release.Evidence) throws java.io.IOException;
+descriptor: (Lio/github/izuloom/korda/release/Evidence;)V
+}
+public final class io.github.izuloom.korda.release.FileEntry extends java.lang.Record {
+public io.github.izuloom.korda.release.FileEntry(java.lang.String, java.lang.String, java.lang.String, long, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String path();
+descriptor: ()Ljava/lang/String;
+public java.lang.String gav();
+descriptor: ()Ljava/lang/String;
+public java.lang.String classifier();
+descriptor: ()Ljava/lang/String;
+public long size();
+descriptor: ()J
+public java.lang.String sha256();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.release.Finding extends java.lang.Record {
+public io.github.izuloom.korda.release.Finding(java.lang.String, java.lang.String, java.lang.String, java.util.OptionalLong);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/OptionalLong;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String code();
+descriptor: ()Ljava/lang/String;
+public java.lang.String expected();
+descriptor: ()Ljava/lang/String;
+public java.lang.String actual();
+descriptor: ()Ljava/lang/String;
+public java.util.OptionalLong index();
+descriptor: ()Ljava/util/OptionalLong;
+}
+public final class io.github.izuloom.korda.release.Identity extends java.lang.Record {
+public io.github.izuloom.korda.release.Identity(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, int, java.lang.String, java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String releaseId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String commit();
+descriptor: ()Ljava/lang/String;
+public java.lang.String tag();
+descriptor: ()Ljava/lang/String;
+public java.lang.String pipeline();
+descriptor: ()Ljava/lang/String;
+public java.lang.String job();
+descriptor: ()Ljava/lang/String;
+public int attempt();
+descriptor: ()I
+public java.lang.String candidateDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String policyDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String planDigest();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.release.Level extends java.lang.Enum<io.github.izuloom.korda.release.Level> {
+public static final io.github.izuloom.korda.release.Level VERY_LOW;
+descriptor: Lio/github/izuloom/korda/release/Level;
+public static final io.github.izuloom.korda.release.Level LOW;
+descriptor: Lio/github/izuloom/korda/release/Level;
+public static final io.github.izuloom.korda.release.Level NORMAL;
+descriptor: Lio/github/izuloom/korda/release/Level;
+public static final io.github.izuloom.korda.release.Level HIGH;
+descriptor: Lio/github/izuloom/korda/release/Level;
+public static final io.github.izuloom.korda.release.Level VERY_HIGH;
+descriptor: Lio/github/izuloom/korda/release/Level;
+public static io.github.izuloom.korda.release.Level[] values();
+descriptor: ()[Lio/github/izuloom/korda/release/Level;
+public static io.github.izuloom.korda.release.Level valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/release/Level;
+}
+public final class io.github.izuloom.korda.release.Mode extends java.lang.Enum<io.github.izuloom.korda.release.Mode> {
+public static final io.github.izuloom.korda.release.Mode ONCE;
+descriptor: Lio/github/izuloom/korda/release/Mode;
+public static final io.github.izuloom.korda.release.Mode COUNT;
+descriptor: Lio/github/izuloom/korda/release/Mode;
+public static final io.github.izuloom.korda.release.Mode DURATION;
+descriptor: Lio/github/izuloom/korda/release/Mode;
+public static final io.github.izuloom.korda.release.Mode BOTH;
+descriptor: Lio/github/izuloom/korda/release/Mode;
+public static io.github.izuloom.korda.release.Mode[] values();
+descriptor: ()[Lio/github/izuloom/korda/release/Mode;
+public static io.github.izuloom.korda.release.Mode valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/release/Mode;
+}
+public final class io.github.izuloom.korda.release.Operation extends java.lang.Record {
+public io.github.izuloom.korda.release.Operation(long, long, java.time.Instant, java.util.Optional<java.lang.String>);
+descriptor: (JJLjava/time/Instant;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public long index();
+descriptor: ()J
+public long seed();
+descriptor: ()J
+public java.time.Instant deadline();
+descriptor: ()Ljava/time/Instant;
+public java.util.Optional<java.lang.String> fixtureRef();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.release.Policy extends java.lang.Record {
+public io.github.izuloom.korda.release.Policy(java.lang.String, java.util.Set<io.github.izuloom.korda.release.ScenarioKey>, java.util.Map<io.github.izuloom.korda.release.ScenarioKey, io.github.izuloom.korda.release.Settings>, java.util.Set<java.lang.String>, java.time.Duration, int);
+descriptor: (Ljava/lang/String;Ljava/util/Set;Ljava/util/Map;Ljava/util/Set;Ljava/time/Duration;I)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public java.util.Set<io.github.izuloom.korda.release.ScenarioKey> required();
+descriptor: ()Ljava/util/Set;
+public java.util.Map<io.github.izuloom.korda.release.ScenarioKey, io.github.izuloom.korda.release.Settings> floors();
+descriptor: ()Ljava/util/Map;
+public java.util.Set<java.lang.String> requiredProducers();
+descriptor: ()Ljava/util/Set;
+public java.time.Duration maxAge();
+descriptor: ()Ljava/time/Duration;
+public int maxWorkers();
+descriptor: ()I
+}
+public interface io.github.izuloom.korda.release.ReleaseContext extends java.lang.AutoCloseable {
+public abstract void verifyEach(io.github.izuloom.korda.release.Check);
+descriptor: (Lio/github/izuloom/korda/release/Check;)V
+public abstract void replay(java.util.List<io.github.izuloom.korda.release.Replay>, io.github.izuloom.korda.release.Check);
+descriptor: (Ljava/util/List;Lio/github/izuloom/korda/release/Check;)V
+public abstract void observe(java.lang.String, long, java.lang.String);
+descriptor: (Ljava/lang/String;JLjava/lang/String;)V
+public abstract void attachEvidence(java.lang.String, java.nio.file.Path);
+descriptor: (Ljava/lang/String;Ljava/nio/file/Path;)V
+public abstract void fail(java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;)V
+public abstract void close();
+descriptor: ()V
+}
+public final class io.github.izuloom.korda.release.ReleaseGate {
+public static io.github.izuloom.korda.release.Decision evaluate(io.github.izuloom.korda.release.Policy, io.github.izuloom.korda.release.ReleasePlan, io.github.izuloom.korda.release.CandidateSet, java.util.Set<io.github.izuloom.korda.release.Identity>, java.util.List<io.github.izuloom.korda.release.Evidence>, java.time.Instant);
+descriptor: (Lio/github/izuloom/korda/release/Policy;Lio/github/izuloom/korda/release/ReleasePlan;Lio/github/izuloom/korda/release/CandidateSet;Ljava/util/Set;Ljava/util/List;Ljava/time/Instant;)Lio/github/izuloom/korda/release/Decision;
+}
+public final class io.github.izuloom.korda.release.ReleasePlan extends java.lang.Record {
+public io.github.izuloom.korda.release.ReleasePlan(java.util.List<io.github.izuloom.korda.release.Resolved>, java.lang.String, java.lang.String);
+descriptor: (Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)V
+public static io.github.izuloom.korda.release.ReleasePlan resolve(io.github.izuloom.korda.release.Policy, io.github.izuloom.korda.release.Settings, java.util.Map<io.github.izuloom.korda.release.ScenarioKey, java.util.Map<java.lang.String, java.lang.String>>, java.util.Map<io.github.izuloom.korda.release.ScenarioKey, java.util.Map<java.lang.String, java.lang.String>>, java.util.Map<io.github.izuloom.korda.release.ScenarioKey, java.util.Map<java.lang.String, java.lang.String>>);
+descriptor: (Lio/github/izuloom/korda/release/Policy;Lio/github/izuloom/korda/release/Settings;Ljava/util/Map;Ljava/util/Map;Ljava/util/Map;)Lio/github/izuloom/korda/release/ReleasePlan;
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.util.List<io.github.izuloom.korda.release.Resolved> scenarios();
+descriptor: ()Ljava/util/List;
+public java.lang.String policyDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String planDigest();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.release.Replay extends java.lang.Record {
+public io.github.izuloom.korda.release.Replay(long, java.lang.String, java.lang.String, java.time.Duration);
+descriptor: (JLjava/lang/String;Ljava/lang/String;Ljava/time/Duration;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public long index();
+descriptor: ()J
+public java.lang.String fixtureRef();
+descriptor: ()Ljava/lang/String;
+public java.lang.String fixtureHash();
+descriptor: ()Ljava/lang/String;
+public java.time.Duration offset();
+descriptor: ()Ljava/time/Duration;
+}
+public final class io.github.izuloom.korda.release.ReportFacts extends java.lang.Record {
+public io.github.izuloom.korda.release.ReportFacts(io.github.izuloom.korda.release.ScenarioKey, java.lang.String, java.time.Instant, java.time.Instant, int, java.lang.String, java.lang.String, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/release/ScenarioKey;Ljava/lang/String;Ljava/time/Instant;Ljava/time/Instant;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.release.ScenarioKey key();
+descriptor: ()Lio/github/izuloom/korda/release/ScenarioKey;
+public java.lang.String toolVersion();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant start();
+descriptor: ()Ljava/time/Instant;
+public java.time.Instant end();
+descriptor: ()Ljava/time/Instant;
+public int exit();
+descriptor: ()I
+public java.lang.String rawSha256();
+descriptor: ()Ljava/lang/String;
+public java.lang.String environmentDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String cleanupRef();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.release.ReportWriter {
+public static io.github.izuloom.korda.release.ReportWriter standard();
+descriptor: ()Lio/github/izuloom/korda/release/ReportWriter;
+public abstract void writeJson(java.nio.file.Path, io.github.izuloom.korda.release.Decision, java.util.List<io.github.izuloom.korda.release.Evidence>) throws java.io.IOException;
+descriptor: (Ljava/nio/file/Path;Lio/github/izuloom/korda/release/Decision;Ljava/util/List;)V
+public abstract void writeJUnitXml(java.nio.file.Path, io.github.izuloom.korda.release.Decision, java.util.List<io.github.izuloom.korda.release.Evidence>) throws java.io.IOException;
+descriptor: (Ljava/nio/file/Path;Lio/github/izuloom/korda/release/Decision;Ljava/util/List;)V
+public abstract void writeSummary(java.nio.file.Path, io.github.izuloom.korda.release.Decision, java.util.List<io.github.izuloom.korda.release.Evidence>) throws java.io.IOException;
+descriptor: (Ljava/nio/file/Path;Lio/github/izuloom/korda/release/Decision;Ljava/util/List;)V
+}
+public final class io.github.izuloom.korda.release.Resolved extends java.lang.Record {
+public io.github.izuloom.korda.release.Resolved(io.github.izuloom.korda.release.ScenarioKey, io.github.izuloom.korda.release.Settings, java.util.Map<java.lang.String, java.lang.String>);
+descriptor: (Lio/github/izuloom/korda/release/ScenarioKey;Lio/github/izuloom/korda/release/Settings;Ljava/util/Map;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.release.ScenarioKey key();
+descriptor: ()Lio/github/izuloom/korda/release/ScenarioKey;
+public io.github.izuloom.korda.release.Settings effective();
+descriptor: ()Lio/github/izuloom/korda/release/Settings;
+public java.util.Map<java.lang.String, java.lang.String> origins();
+descriptor: ()Ljava/util/Map;
+}
+public final class io.github.izuloom.korda.release.ScenarioKey extends java.lang.Record {
+public io.github.izuloom.korda.release.ScenarioKey(java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String id();
+descriptor: ()Ljava/lang/String;
+public java.lang.String target();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.release.ScenarioRunner extends java.lang.AutoCloseable {
+public static io.github.izuloom.korda.release.ScenarioRunner create(io.github.izuloom.korda.release.Policy, io.github.izuloom.korda.release.ReleasePlan, io.github.izuloom.korda.release.Identity, io.github.izuloom.korda.release.WorkerInput, io.github.izuloom.korda.release.EvidenceSink);
+descriptor: (Lio/github/izuloom/korda/release/Policy;Lio/github/izuloom/korda/release/ReleasePlan;Lio/github/izuloom/korda/release/Identity;Lio/github/izuloom/korda/release/WorkerInput;Lio/github/izuloom/korda/release/EvidenceSink;)Lio/github/izuloom/korda/release/ScenarioRunner;
+public abstract io.github.izuloom.korda.release.ReleaseContext open(io.github.izuloom.korda.release.ScenarioKey);
+descriptor: (Lio/github/izuloom/korda/release/ScenarioKey;)Lio/github/izuloom/korda/release/ReleaseContext;
+public abstract void close();
+descriptor: ()V
+}
+public final class io.github.izuloom.korda.release.Settings extends java.lang.Record {
+public io.github.izuloom.korda.release.Settings(io.github.izuloom.korda.release.Mode, io.github.izuloom.korda.release.Level, java.util.OptionalLong, java.util.Optional<java.time.Duration>, int, java.util.OptionalInt, int, java.time.Duration, java.time.Duration, long, java.util.Set<java.lang.String>);
+descriptor: (Lio/github/izuloom/korda/release/Mode;Lio/github/izuloom/korda/release/Level;Ljava/util/OptionalLong;Ljava/util/Optional;ILjava/util/OptionalInt;ILjava/time/Duration;Ljava/time/Duration;JLjava/util/Set;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.release.Mode mode();
+descriptor: ()Lio/github/izuloom/korda/release/Mode;
+public io.github.izuloom.korda.release.Level level();
+descriptor: ()Lio/github/izuloom/korda/release/Level;
+public java.util.OptionalLong iterations();
+descriptor: ()Ljava/util/OptionalLong;
+public java.util.Optional<java.time.Duration> duration();
+descriptor: ()Ljava/util/Optional;
+public int parallelism();
+descriptor: ()I
+public java.util.OptionalInt ratePerSecond();
+descriptor: ()Ljava/util/OptionalInt;
+public int tolerancePpm();
+descriptor: ()I
+public java.time.Duration opTimeout();
+descriptor: ()Ljava/time/Duration;
+public java.time.Duration deadline();
+descriptor: ()Ljava/time/Duration;
+public long seed();
+descriptor: ()J
+public java.util.Set<java.lang.String> resources();
+descriptor: ()Ljava/util/Set;
+}
+public final class io.github.izuloom.korda.release.Verdict extends java.lang.Enum<io.github.izuloom.korda.release.Verdict> {
+public static final io.github.izuloom.korda.release.Verdict PASS;
+descriptor: Lio/github/izuloom/korda/release/Verdict;
+public static final io.github.izuloom.korda.release.Verdict FAIL;
+descriptor: Lio/github/izuloom/korda/release/Verdict;
+public static final io.github.izuloom.korda.release.Verdict INCOMPLETE;
+descriptor: Lio/github/izuloom/korda/release/Verdict;
+public static io.github.izuloom.korda.release.Verdict[] values();
+descriptor: ()[Lio/github/izuloom/korda/release/Verdict;
+public static io.github.izuloom.korda.release.Verdict valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/release/Verdict;
+}
+public final class io.github.izuloom.korda.release.WorkerInput extends java.lang.Record {
+public io.github.izuloom.korda.release.WorkerInput(java.nio.file.Path, java.nio.file.Path, java.lang.String, java.lang.String);
+descriptor: (Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.nio.file.Path fixtureRoot();
+descriptor: ()Ljava/nio/file/Path;
+public java.nio.file.Path outputRoot();
+descriptor: ()Ljava/nio/file/Path;
+public java.lang.String environmentDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String toolVersion();
+descriptor: ()Ljava/lang/String;
+}

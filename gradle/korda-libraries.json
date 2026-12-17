@@ -3,6 +3,7 @@
   "enabled": [
     "device-contracts",
     "harness-api",
-    "mcp-core"
+    "mcp-core",
+    "release-verification"
   ]
 }
