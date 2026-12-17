@@ -2,6 +2,7 @@ package korda
 
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -242,5 +243,20 @@ class LibraryBoundaryTest {
             "f49b639cda41d3bf7cc335a08733bd819bb72e0c8c37274c084b3aec7d34d6e7",
             mxc.files.single { it.path.endsWith("mxc-0.2.0.jar") }.sha256,
         )
+    }
+
+    /** Verifies Maven `_remote.repositories` Central mirror matching for Resolver 1.x and 2.x formats. */
+    @Test
+    fun verifiesCentralMirrorRemoteOriginEntries() {
+        val jar = "snakeyaml-engine-2.10.jar"
+        val centralUrlSha1 = "8fac3ebd6edbaca3c794783fa38088af0aa128e7"
+        assertTrue(isVerifiedCentralRemoteOrigin(jar, listOf("#NOTE", "$jar>korda-central=")))
+        assertTrue(isVerifiedCentralRemoteOrigin(jar, listOf("#NOTE", "$jar>korda-central-$centralUrlSha1=")))
+        assertFalse(isVerifiedCentralRemoteOrigin(jar, emptyList()))
+        assertFalse(isVerifiedCentralRemoteOrigin(jar, listOf("$jar>other-mirror=")))
+        assertFalse(isVerifiedCentralRemoteOrigin(jar, listOf("$jar>other-mirror-$centralUrlSha1=")))
+        assertFalse(isVerifiedCentralRemoteOrigin(jar, listOf("$jar>korda-central-0000000000000000000000000000000000000000=")))
+        assertFalse(isVerifiedCentralRemoteOrigin(jar, listOf("other-2.10.jar>korda-central-$centralUrlSha1=")))
+        assertFalse(isVerifiedCentralRemoteOrigin(jar, listOf("$jar>korda-central-$centralUrlSha1=extra")))
     }
 }

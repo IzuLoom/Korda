@@ -42,6 +42,9 @@ internal data class SignedReadbackResult(
     val keyFingerprint: String,
 )
 
+private const val centralMirrorId = "korda-central"
+private const val centralMirrorUrl = "https://repo.maven.apache.org/maven2"
+
 private val libraryChecksums = mapOf(
     "md5" to "MD5",
     "sha1" to "SHA-1",
@@ -80,7 +83,7 @@ internal fun runIsolatedMavenConsumer(
         appendLine("      <repositories>")
         appendLine("        <repository>")
         appendLine("          <id>central</id>")
-        appendLine("          <url>https://repo.maven.apache.org/maven2</url>")
+        appendLine("          <url>$centralMirrorUrl</url>")
         appendLine("          <releases><enabled>true</enabled><checksumPolicy>fail</checksumPolicy></releases>")
         appendLine("          <snapshots><enabled>false</enabled></snapshots>")
         appendLine("        </repository>")
@@ -88,8 +91,8 @@ internal fun runIsolatedMavenConsumer(
     }
     val settingsXml = buildString {
         appendLine("<settings xmlns=\"http://maven.apache.org/SETTINGS/1.0.0\">")
-        appendLine("  <mirrors><mirror><id>korda-central</id><mirrorOf>*</mirrorOf>")
-        appendLine("    <url>https://repo.maven.apache.org/maven2</url></mirror></mirrors>")
+        appendLine("  <mirrors><mirror><id>$centralMirrorId</id><mirrorOf>*</mirrorOf>")
+        appendLine("    <url>$centralMirrorUrl</url></mirror></mirrors>")
         appendLine("  <interactiveMode>false</interactiveMode>")
         appendLine("  <profiles>")
         appendLine("    <profile>")
@@ -362,6 +365,20 @@ private fun executeIsolatedMaven(
 }
 
 /** Checks byte identity and per-file repository provenance for one Maven [scope]. */
+/**
+ * Verifies that [fileName] was recorded in Maven's `_remote.repositories` [remoteLines] as
+ * fetched from [centralMirrorId] at [centralMirrorUrl] (supporting both Maven Resolver 1.x
+ * `>korda-central=` and Maven 3.10 / Resolver 2.x `>korda-central-<sha1(url)>=`).
+ */
+internal fun isVerifiedCentralRemoteOrigin(fileName: String, remoteLines: List<String>): Boolean {
+    val urlSha1 = java.util.HexFormat.of().formatHex(
+        java.security.MessageDigest.getInstance("SHA-1")
+            .digest(centralMirrorUrl.toByteArray(StandardCharsets.UTF_8)),
+    )
+    return "$fileName>$centralMirrorId=" in remoteLines ||
+        "$fileName>$centralMirrorId-$urlSha1=" in remoteLines
+}
+
 private fun verifyMavenResolvedArtifacts(
     scope: String,
     m2Cache: Path,
@@ -391,7 +408,7 @@ private fun verifyMavenResolvedArtifacts(
 
         val remoteMeta = realFile.parent.resolve("_remote.repositories")
         val remoteLines = if (Files.isRegularFile(remoteMeta)) Files.readAllLines(remoteMeta) else emptyList()
-        val isCentral = "${realFile.fileName}>korda-central=" in remoteLines
+        val isCentral = isVerifiedCentralRemoteOrigin(realFile.fileName.toString(), remoteLines)
         val origin: String = when {
             resolvedGroup == group && resolvedArtifact == artifactId -> {
                 require(resolvedVersion == version) {
@@ -423,7 +440,7 @@ private fun verifyMavenResolvedArtifacts(
                     require(isCentral) { "Public Korda file $rel did not resolve from Central" }
                     val pom = invEntry.files.single { it.path.endsWith("/$resolvedArtifact-$resolvedVersion.pom") }
                     val cached = realCache.resolve(pom.path)
-                    require("${cached.fileName}>korda-central=" in remoteLines &&
+                    require(isVerifiedCentralRemoteOrigin(cached.fileName.toString(), remoteLines) &&
                         streamHashRegularFile(cached) == (pom.bytes to pom.sha256)) { "Unverified upstream POM: ${pom.path}" }
                 }
                 expectedOrigin
