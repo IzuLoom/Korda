@@ -90,17 +90,7 @@ jobs:
     name: Check shared Gradle build logic
     needs: title
     if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected).build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - *checkout
-      - uses: ./.github/actions/library-tools
-        with:
-          native-image: 'true'
-      - run: |
-          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon \
-            "-Dorg.gradle.java.installations.paths=$KORDA_JDK_PATHS" \
-            -p build-logic test
+    uses: ./.github/workflows/library-bootstrap.yml
 
   doc:
     name: Check documentation
@@ -121,12 +111,19 @@ jobs:
       selected: ${{ needs.title.outputs.selected }}
 
   libraries:
-    name: Headless libraries
+    name: Headless library (${{ matrix.module.id }})
     needs: title
     if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.libraries).active
+    # Run a separate producer and its 15 readers for each selected module.
+    # A single aggregate consumer matrix exceeds 256 cells once 18 modules are enabled.
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.title.outputs.libraries).modules }}
     uses: ./.github/workflows/libraries.yml
     with:
-      plan: ${{ needs.title.outputs.libraries }}
+      module: ${{ matrix.module.id }}
+      floor: ${{ format('{0}', matrix.module.release || 25) }}
 
   rehearsal:
     name: Release rehearsal

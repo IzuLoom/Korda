@@ -24,6 +24,76 @@ class CandidateReadersTest {
 
     private val license = "MIT License\n".toByteArray(StandardCharsets.UTF_8)
     private val commit = "a".repeat(40)
+    private val group = "io.github.izuloom.korda"
+
+    /** A valid digest cannot authorize a different artifact, version, commit or publication layout. */
+    @Test
+    fun readerRequiresAssignedCoordinatesAndCommit() {
+        val version = "0.1.0"
+        val candidate = sealCandidate(
+            createValidStage("workspace", version), scratch.resolve("sealed"), group,
+            "workspace", version, "native", commit, license,
+        )
+        val opened = openSealedCandidate(candidate.root, candidate.digest)
+        assertEquals(candidate, opened.requireIdentity(group, "workspace", version, "native", commit))
+        assertThrows(IllegalArgumentException::class.java) {
+            opened.requireIdentity("other.group", "workspace", version, "native", commit)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            opened.requireIdentity(group, "sandbox", version, "native", commit)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            opened.requireIdentity(group, "workspace", "0.2.0", "native", commit)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            opened.requireIdentity(group, "workspace", version, "native", "b".repeat(40))
+        }
+        for (profile in listOf("gradle-host", "platform")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                opened.requireIdentity(group, "workspace", version, profile, commit)
+            }
+        }
+        val wrongClassifiers = opened.entries.map { it.copy(classifier = "") }
+        assertThrows(IllegalArgumentException::class.java) {
+            opened.copy(entries = wrongClassifiers).requireIdentity(group, "workspace", version, "native", commit)
+        }
+    }
+
+    /** A copied publication with renamed files must also declare the selected version in both descriptors. */
+    @Test
+    fun rejectsStalePomOrGradleMetadataBeforeWritingCompletionRecord() {
+        for (extension in listOf("pom", "module")) {
+            val stage = createValidStage("workspace", "0.1.0")
+            val file = stage.resolve("io/github/izuloom/korda/workspace/0.1.0/workspace-0.1.0.$extension")
+            Files.writeString(file, Files.readString(file).replace("0.1.0", "0-SNAPSHOT"))
+            val output = scratch.resolve("stale-$extension")
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                sealCandidate(stage, output, group, "workspace", "0.1.0", "native", commit, license)
+            }
+            assertTrue(failure.message.orEmpty().contains("$group:workspace:0.1.0"))
+            assertFalse(Files.exists(output.resolve("commit.json")))
+        }
+    }
+
+    /** Rehashing noncanonical JSON or adding an unlisted top-level file must fail before signing. */
+    @Test
+    fun rejectsNoncanonicalManifestAndUnexpectedFiles() {
+        val candidate = sealCandidate(
+            createValidStage("workspace", "0.1.0"), scratch.resolve("sealed"), group,
+            "workspace", "0.1.0", "native", commit, license,
+        )
+        val extra = Files.writeString(candidate.root.resolve("unexpected"), "stale")
+        assertThrows(IllegalArgumentException::class.java) { openSealedCandidate(candidate.root, candidate.digest) }
+        Files.delete(extra)
+        val manifest = candidate.root.resolve("manifest.json")
+        val completion = candidate.root.resolve("commit.json")
+        val bytes = Files.readAllBytes(manifest) + '\n'.code.toByte()
+        val digest = librarySha256(bytes)
+        Files.write(manifest, bytes)
+        Files.writeString(completion, Files.readString(completion).replace(candidate.digest, digest))
+        val failure = assertThrows(IllegalArgumentException::class.java) { openSealedCandidate(candidate.root, digest) }
+        assertTrue(failure.message.orEmpty().contains("canonical REL-1"))
+    }
 
     /** Verifies exact REL-1 canonical CandidateSet digest vector from Korda-Design docs/libraries/release.md. */
     @Test
@@ -166,6 +236,7 @@ class CandidateReadersTest {
         assertFalse(Files.exists(signWork.resolve("workspace-0.1.0-signed-bundle.zip")))
     }
 
+    /** Creates a five-file fixture for [id] and [version] under a private root using [licenseBytes] verbatim. */
     private fun createValidStage(
         id: String,
         version: String,
@@ -181,6 +252,7 @@ class CandidateReadersTest {
         return dir
     }
 
+    /** Writes the supplied [entries] to [path], closing the archive before returning. */
     private fun writeSimpleZip(path: Path, entries: Map<String, ByteArray>) {
         ZipOutputStream(Files.newOutputStream(path)).use { zip ->
             for ((name, bytes) in entries) {
@@ -191,6 +263,7 @@ class CandidateReadersTest {
         }
     }
 
+    /** Copies a fixture tree from [src] to [dst] for independent destructive mutation checks. */
     private fun copyDir(src: Path, dst: Path) {
         Files.walk(src).use { stream ->
             stream.forEach { p ->

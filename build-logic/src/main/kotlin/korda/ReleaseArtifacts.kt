@@ -96,7 +96,7 @@ internal fun releaseZipFiles(zip: ZipFile): Set<String> {
 }
 
 /** Read the generated publication descriptor without external XML entities. */
-private fun pomRoot(path: Path): org.w3c.dom.Element {
+internal fun pomRoot(path: Path): org.w3c.dom.Element {
     val factory = DocumentBuilderFactory.newInstance()
     factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
     factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
@@ -105,12 +105,12 @@ private fun pomRoot(path: Path): org.w3c.dom.Element {
 }
 
 /** Get direct nested elements of the descriptor with a specific name. */
-private fun org.w3c.dom.Element.elements(name: String): List<org.w3c.dom.Element> =
+internal fun org.w3c.dom.Element.elements(name: String): List<org.w3c.dom.Element> =
     (0 until childNodes.length).map { childNodes.item(it) }.filterIsInstance<org.w3c.dom.Element>()
         .filter { it.tagName == name }
 
 /** Read a direct descriptor field. */
-private fun org.w3c.dom.Element.value(name: String): String? = elements(name).singleOrNull()?.textContent?.trim()
+internal fun org.w3c.dom.Element.value(name: String): String? = elements(name).singleOrNull()?.textContent?.trim()
 
 /** Check the parent-free Maven publication coordinates. */
 private fun verifyPom(artifacts: ReleaseArtifacts) {

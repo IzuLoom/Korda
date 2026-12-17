@@ -37,7 +37,18 @@ gradlePlugin {
 
 tasks.test {
     useJUnitPlatform()
+    providers.environmentVariable("KORDA_BOOTSTRAP_OUT").orNull?.let {
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf("Export the candidate staged by this run") { true }
+    }
     System.getProperty("org.gradle.java.installations.paths")?.let {
         systemProperty("org.gradle.java.installations.paths", it)
     }
+}
+
+tasks.register<JavaExec>("verifyBootstrapHost") {
+    group = "verification"
+    description = "Run one external Java reader against the downloaded E4 fixture without staging it again."
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("korda.JointBootstrapIntegrationTestKt")
 }

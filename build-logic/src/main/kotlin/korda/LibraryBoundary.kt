@@ -11,8 +11,10 @@ import org.gradle.api.artifacts.repositories.MavenArtifactRepository
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.compile.JavaCompile
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.PriorityQueue
 
@@ -203,6 +205,50 @@ internal fun verifyLocalInventoryFiles(repo: Path, entry: InventoryArtifact, gro
 }
 
 /**
+ * Rejects Kotlin compiler plugins on [project] regardless of application order. Checks selected
+ * projects before task execution and checks generated sources again just before javac runs.
+ * Build logic and CI run in separate projects and may use the Kotlin DSL.
+ */
+internal fun enforceJavaOnly(project: Project) {
+    for (id in listOf(
+        "org.jetbrains.kotlin.jvm", "org.jetbrains.kotlin.multiplatform", "org.jetbrains.kotlin.android",
+        "org.jetbrains.kotlin.js", "org.gradle.kotlin.kotlin-dsl", "kotlin", "kotlin-android",
+    )) {
+        project.pluginManager.withPlugin(id) {
+            throw IllegalArgumentException("Java-only module ${project.path} cannot apply Kotlin plugin '$id'")
+        }
+    }
+    project.gradle.taskGraph.whenReady {
+        if (allTasks.any { it.project == project }) requireJavaSources(project)
+    }
+    project.tasks.withType(JavaCompile::class.java).configureEach {
+        doFirst { requireJavaSources(project) }
+    }
+}
+
+/**
+ * Checks the source roots of [project], including tests, external probes and custom source sets.
+ * Throws with the offending path even if Gradle's Java file filters would silently ignore it.
+ */
+private fun requireJavaSources(project: Project) {
+    val roots = linkedSetOf(
+        project.file("src"), project.file("consumers"), project.file("examples"),
+        project.layout.buildDirectory.dir("generated").get().asFile,
+    )
+    project.extensions.findByType(SourceSetContainer::class.java)?.forEach { set ->
+        roots.addAll(set.allSource.srcDirs)
+    }
+    for (root in roots) {
+        if (!root.isDirectory) continue
+        val source = project.fileTree(root).firstOrNull { file ->
+            file.extension.equals("kt", ignoreCase = true) ||
+                (file.extension.equals("kts", ignoreCase = true) && !file.name.endsWith(".gradle.kts"))
+        }
+        require(source == null) { "Java-only module ${project.path} contains Kotlin source: $source" }
+    }
+}
+
+/**
  * Validates that a module's declared source roots, repositories, and dependencies obey E5/ENG-01
  * boundaries BEFORE compilation starts.
  */
@@ -214,6 +260,8 @@ internal fun validateDeclaredBoundaries(
 ) {
     val spec = catalog.artifacts[artifactId]
         ?: throw IllegalArgumentException("Unknown catalog artifact '$artifactId'")
+
+    requireJavaSources(project)
 
     // 1. Reject any project-level repository (including mavenLocal and private repos).
     val projectRepos = project.repositories.toList()
@@ -322,7 +370,8 @@ internal fun isDynamicOrSnapshotVersion(version: String): Boolean {
  * Inspects resolved dependency graphs and artifact files of [configurations], verifying:
  * - No project or composite substitution occurred (even if file hashes match).
  * - Every resolved Korda artifact is inside [allowedKorda] with exact version and SHA-256.
- * - Optional per-module reviewed verification manifest [verificationFile] matches every resolved file, scope and origin.
+ * - [verificationFile] covers each third-party file, scope and origin exactly once. It may
+ *   be omitted only if no third-party files were resolved. Korda files use [allowedKorda].
  * - Optional bytecode floor check at [floor] passes on every resolved runtime JAR.
  */
 internal fun verifyResolvedConfigurations(
@@ -333,11 +382,6 @@ internal fun verifyResolvedConfigurations(
     verificationFile: Path?,
     floor: Int?,
 ): List<ResolvedArtifactTuple> {
-    val expectedPins: Map<String, Map<String, String>> = if (verificationFile != null && Files.isRegularFile(verificationFile)) {
-        loadDependencyVerificationPins(verificationFile)
-    } else {
-        emptyMap()
-    }
     val tuples = mutableListOf<ResolvedArtifactTuple>()
 
     for (config in configurations) {
@@ -395,7 +439,7 @@ internal fun verifyResolvedConfigurations(
         for (artifact in resolvedArtifacts) {
             val mv = artifact.moduleVersion.id
             val file = artifact.file.toPath()
-            val (_, sha) = streamHashRegularFile(file)
+            val (bytes, sha) = streamHashRegularFile(file)
             val ext = artifact.extension ?: "jar"
             val classifier = artifact.classifier.orEmpty()
             val origin = if (mv.group == catalog.group) {
@@ -404,26 +448,13 @@ internal fun verifyResolvedConfigurations(
                 val fileName = file.fileName.toString()
                 val invFile = entry.files.find { it.path.substringAfterLast('/') == fileName }
                     ?: error("Unexpected Korda file '$fileName' for ${mv.name}:${mv.version} (origin=$expectedOrigin)")
-                require(sha == invFile.sha256) {
+                require(bytes == invFile.bytes && sha == invFile.sha256) {
                     "SHA-256 mismatch for Korda artifact $fileName in :$artifactId (scope=${config.name}, origin=$expectedOrigin): " +
-                        "expected=${invFile.sha256}, actual=$sha"
+                        "expected=${invFile.bytes}/${invFile.sha256}, actual=$bytes/$sha"
                 }
                 expectedOrigin
             } else {
                 "MavenRepo"
-            }
-
-            if (expectedPins.isNotEmpty()) {
-                val key = "${config.name}|${mv.group}:${mv.name}:${mv.version}|$ext|$classifier"
-                val pin = expectedPins[key]
-                    ?: throw IllegalArgumentException(
-                        "Unapproved dependency in :$artifactId (file=${file.fileName}, scope=${config.name}, origin=$origin): " +
-                            "${mv.group}:${mv.name}:${mv.version} not present in dependency-verification.json"
-                    )
-                require(pin["sha256"] == sha && pin["origin"] == origin) {
-                    "Dependency verification failed for :$artifactId (file=${file.fileName}, scope=${config.name}, origin=$origin): " +
-                        "expected sha256=${pin["sha256"]}/origin=${pin["origin"]}, actual sha256=$sha/origin=$origin"
-                }
             }
 
             if (floor != null && ext == "jar" && config.name == "runtimeClasspath") {
@@ -443,9 +474,44 @@ internal fun verifyResolvedConfigurations(
             )
         }
     }
+    verifyThirdPartyPins(artifactId, tuples.filter { it.group != catalog.group }, verificationFile)
     return tuples.sorted()
 }
 
+/**
+ * Matches each third-party file in [resolved] to exactly one row of [verificationFile] for
+ * [artifactId]. Missing files, stale pins, duplicate observations and altered origins all fail.
+ */
+internal fun verifyThirdPartyPins(
+    artifactId: String,
+    resolved: List<ResolvedArtifactTuple>,
+    verificationFile: Path?,
+) {
+    val remaining = if (verificationFile != null && Files.exists(verificationFile, LinkOption.NOFOLLOW_LINKS)) {
+        loadDependencyVerificationPins(verificationFile).toMutableMap()
+    } else {
+        mutableMapOf()
+    }
+    for (file in resolved) {
+        val gav = "${file.group}:${file.artifact}:${file.version}"
+        val key = "${file.scope}|$gav|${file.extension}|${file.classifier}"
+        val suffix = file.classifier.takeIf { it.isNotEmpty() }?.let { "-$it" }.orEmpty()
+        val name = "${file.artifact}-${file.version}$suffix.${file.extension}"
+        val label = ":${artifactId} (file=$name, scope=${file.scope}, origin=${file.origin})"
+        val pin = requireNotNull(remaining.remove(key)) {
+            "Unapproved dependency in $label: $gav lacks a unique entry in dependency-verification.json"
+        }
+        require(pin["sha256"] == file.sha256 && pin["origin"] == file.origin) {
+            "Dependency verification failed for $label: expected sha256=${pin["sha256"]}/origin=${pin["origin"]}, " +
+                "actual sha256=${file.sha256}/origin=${file.origin}"
+        }
+    }
+    require(remaining.isEmpty()) {
+        "Unresolved dependency-verification.json entries for :$artifactId: ${remaining.keys.sorted()}"
+    }
+}
+
+/** Returns the third-party pins in [path], rejecting duplicate scope/artifact pairs and malformed digests. */
 private fun loadDependencyVerificationPins(path: Path): Map<String, Map<String, String>> {
     val root = readStrictJsonFile(path)
     require((root["schema"] as? Long) == 1L) { "Unsupported dependency-verification.json schema in $path" }

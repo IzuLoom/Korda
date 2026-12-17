@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 
 private val titleGrammar = Regex("""^((?:\[[a-z][a-z0-9-]*\])+)[ ]+([^\s\[].*)$""")
 private val idPattern = Regex("[a-z][a-z0-9-]*")
@@ -399,50 +401,13 @@ fun evaluateLibrarySelection(
     val retiredSelected = selectedLibSet.filter { it in removedModules }.sorted()
     val activeSelected = selectedLibSet.filter { it in headSet }.sorted()
 
-    val stageModules = activeSelected.map { id ->
-        val entry = catalog.getValue(id)
-        StageModule(
-            id = id,
-            profile = entry.profile,
-            release = entry.release,
-            beforeStageTasks = listOf(":$id:checkBoundaries", ":$id:check", ":$id:javadoc"),
-            stageTask = ":$id:stageMaven",
-        )
-    }
-
-    val consumerCells = activeSelected.flatMap { id ->
-        val entry = catalog.getValue(id)
-        val fifthTask = when (entry.profile) {
-            "platform" -> "alignmentTest"
-            "ai-jvm" -> "aiJvmTest"
-            else -> "nativeTest"
-        }
-        val lanes = listOf(
-            "consumers" to ":$id:checkConsumers",
-            "compatibility" to ":$id:checkCompatibility",
-            "examples" to ":$id:checkExamples",
-            "integration" to ":$id:integrationTest",
-            fifthTask to ":$id:$fifthTask",
-        )
-        libraryHosts.flatMap { host ->
-            lanes.map { (lane, task) ->
-                ConsumerCell(
-                    id = id,
-                    host = host.id,
-                    runner = host.runner,
-                    lane = lane,
-                    task = task,
-                    profile = entry.profile,
-                    release = entry.release,
-                )
-            }
-        }
-    }.distinctBy { it.cellKey }
-        .sortedWith(compareBy<ConsumerCell> { it.id }.thenBy { it.host }.thenBy { it.lane }.thenBy { it.task })
+    val stageModules = activeSelected.map { stageModule(catalog.getValue(it)) }
+    val consumerCells = stageModules.flatMap(::consumerCellsFor)
 
     val legacyTitle = if (legacyTokens.isEmpty()) null else legacyTokens.joinToString("") { "[$it]" } + " " + summary
     return LibrarySelectionPlan(
-        active = stageModules.isNotEmpty() || retiredSelected.isNotEmpty(),
+        // Retirements are checked by title selection. Only surviving projects enter the producer matrix.
+        active = stageModules.isNotEmpty(),
         eventKind = eventKind,
         legacyTokens = legacyTokens.distinct(),
         legacyTitle = legacyTitle,
@@ -453,6 +418,39 @@ fun evaluateLibrarySelection(
         modules = stageModules,
         consumers = consumerCells,
     )
+}
+
+/** Derives the pre-stage checks and single producer from the protected catalog [entry]. */
+fun stageModule(entry: CiCatalogEntry): StageModule {
+    val id = entry.id
+    return StageModule(
+        id, entry.profile, entry.release,
+        listOf(":$id:checkBoundaries", ":$id:check", ":$id:javadoc"),
+        ":$id:stageMaven",
+    )
+}
+
+/** Returns all required cells in stable host and lane order for one staged [module]. */
+fun consumerCellsFor(module: StageModule): List<ConsumerCell> {
+    val id = module.id
+    val profileTask = when (module.profile) {
+        "platform" -> "alignmentTest"
+        "ai-jvm" -> "aiJvmTest"
+        "native", "spring-native", "junit-native", "gradle-host" -> "nativeTest"
+        else -> throw IllegalArgumentException("Unknown library profile for $id: ${module.profile}")
+    }
+    val lanes = sortedMapOf(
+        "consumers" to "checkConsumers",
+        "compatibility" to "checkCompatibility",
+        "examples" to "checkExamples",
+        "integration" to "integrationTest",
+        profileTask to profileTask,
+    )
+    return libraryHosts.flatMap { host ->
+        lanes.map { (lane, task) ->
+            ConsumerCell(id, host.id, host.runner, lane, ":$id:$task", module.profile, module.release)
+        }
+    }
 }
 
 /** Reads changed paths and base/head registry files from a real Git repository via argv (no shell). */
@@ -498,20 +496,12 @@ fun evaluateGitRepositorySelection(
     }
     require(shaPattern.matches(startCommit)) { "Could not resolve diff base between $baseSha and $headSha" }
 
-    val baseRegistry = runGitOptional(repoRoot, "show", "$startCommit:gradle/korda-libraries.json")
-        ?.let { parseEnabledRegistry(it, catalog) }
-        ?: emptyList()
-
-    val diffBytes = runGitBytes(repoRoot, "diff", "--no-renames", "--name-only", "-z", startCommit, headSha)
-    val changed = if (diffBytes.isEmpty()) {
-        emptyList()
-    } else {
-        String(diffBytes, StandardCharsets.UTF_8)
-            .split('\u0000')
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .map { ChangedPath(it, it) }
-    }
+    val baseRegistry = parseEnabledRegistry(
+        runGitBytes(repoRoot, "show", "$startCommit:gradle/korda-libraries.json"), catalog,
+    )
+    val changed = parseGitChanges(
+        runGitBytes(repoRoot, "diff", "--name-status", "-z", "--find-renames", "--find-copies-harder", startCommit, headSha),
+    )
 
     return evaluateLibrarySelection(
         title = title,
@@ -522,12 +512,80 @@ fun evaluateGitRepositorySelection(
         catalog = catalog,
         changes = changed,
         legacyScopeNames = legacyScopeNames,
-    )
+    ).also { plan ->
+        for (id in plan.retiredLibraries) {
+            verifyPriorPublication(repoRoot, startCommit, retirements.getValue(id), catalog.getValue(id).profile)
+        }
+    }
 }
 
+/**
+ * Uses the public readback inventory already integrated at [base] for a [retirement].
+ * The removing change cannot introduce its own proof or replace the reviewed ABI in [repo].
+ * A platform [profile] has two descriptors and no Java ABI.
+ */
+private fun verifyPriorPublication(repo: Path, base: String, retirement: CiRetirementRecord, profile: String) {
+    val id = retirement.id
+    val version = retirement.lastPublicVersion
+    require(Regex("""(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}""").matches(version)) { "Invalid public version for $id" }
+    val inventory = parseStrictCiJson(runGitBytes(repo, "show", "$base:gradle/korda-public-inventory.json")) as Map<*, *>
+    val source = inventory["source"] as String
+    require(inventory["schema"] == 1L && shaPattern.matches(source)) { "Invalid public inventory for $id" }
+    runGit(repo, "merge-base", "--is-ancestor", source, base)
+    val artifact = (inventory["artifacts"] as List<*>).map { it as Map<*, *> }.singleOrNull { it["id"] == id }
+    require(artifact != null && artifact["version"] == version) { "Missing prior public readback for $id:$version" }
+    val prefix = "io/github/izuloom/korda/$id/$version/$id-$version"
+    val files = (artifact["files"] as List<*>).map { it as Map<*, *> }
+    val descriptors = listOf(".pom", ".module")
+    val payloads = if (profile == "platform") descriptors else descriptors + listOf(".jar", "-sources.jar", "-javadoc.jar")
+    for (suffix in payloads) {
+        val file = files.singleOrNull { it["path"] == prefix + suffix }
+        require(file != null && (file["bytes"] as Long) > 0 && Regex("[a-f0-9]{64}").matches(file["sha256"] as String)) {
+            "Missing prior public payload $prefix$suffix"
+        }
+    }
+    if (profile == "platform") {
+        require(files.size == 2) { "Unexpected platform payload for $id" }
+        return
+    }
+    val abi = runGit(repo, "show", "$source:modules/$id/src/test/resources/contracts/abi-baseline.abi")
+        .lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n", postfix = "\n")
+    val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(abi.toByteArray()))
+    require(abi.isNotBlank() && digest == artifact["abiSha256"]) { "Unverified public ABI for $id:$version" }
+}
+
+/**
+ * Reads NUL-terminated Git name-status [bytes], retaining both paths of copies and moves.
+ * Throws for truncated records, invalid UTF-8 and unsupported statuses before any title can pass.
+ */
+internal fun parseGitChanges(bytes: ByteArray): List<ChangedPath> {
+    if (bytes.isEmpty()) return emptyList()
+    require(bytes.last() == 0.toByte()) { "Truncated Git path list" }
+    val fields = bytes.decodeToString(endIndex = bytes.size - 1, throwOnInvalidSequence = true).split('\u0000')
+    val changes = mutableListOf<ChangedPath>()
+    var i = 0
+    while (i < fields.size) {
+        val status = fields[i++]
+        val first = requireNotNull(fields.getOrNull(i++)?.takeIf { it.isNotEmpty() }) { "Missing Git path" }
+        changes += when {
+            status == "A" -> ChangedPath(null, first)
+            status == "D" -> ChangedPath(first, null)
+            status == "M" || status == "T" -> ChangedPath(first, first)
+            status.matches(Regex("[RC][0-9]{1,3}")) -> {
+                val second = requireNotNull(fields.getOrNull(i++)?.takeIf { it.isNotEmpty() }) { "Missing Git destination" }
+                ChangedPath(first, second)
+            }
+            else -> throw IllegalArgumentException("Unsupported Git status '$status'")
+        }
+    }
+    return changes
+}
+
+/** Decodes the output of Git [args] in [repo], propagating command failures. */
 private fun runGit(repo: Path, vararg args: String): String =
     String(runGitBytes(repo, *args), StandardCharsets.UTF_8)
 
+/** Invokes Git [args] directly in [repo] and returns raw stdout, rejecting any nonzero exit. */
 private fun runGitBytes(repo: Path, vararg args: String): ByteArray {
     val pb = ProcessBuilder(listOf("git", "-C", repo.toAbsolutePath().toString()) + args)
     pb.redirectErrorStream(false)
@@ -539,12 +597,4 @@ private fun runGitBytes(repo: Path, vararg args: String): ByteArray {
         "git ${args.joinToString(" ")} failed ($exit): ${String(stderr, StandardCharsets.UTF_8).trim()}"
     }
     return stdout
-}
-
-private fun runGitOptional(repo: Path, vararg args: String): ByteArray? {
-    val pb = ProcessBuilder(listOf("git", "-C", repo.toAbsolutePath().toString()) + args)
-    val proc = pb.start()
-    val stdout = proc.inputStream.readAllBytes()
-    proc.errorStream.readAllBytes()
-    return if (proc.waitFor() == 0) stdout else null
 }

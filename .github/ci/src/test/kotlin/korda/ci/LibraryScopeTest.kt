@@ -177,19 +177,23 @@ class LibraryScopeTest {
             repoCatalog, retireChanges, legacyScopes,
         )
         assertEquals(listOf("sandbox"), retiredPlan.retiredLibraries)
+        assertFalse(retiredPlan.active)
         assertEquals(emptyList<StageModule>(), retiredPlan.modules)
+    }
+
+    /** Runs Git in [repo] and includes the diagnostic output on failure. */
+    private fun gitIn(repo: Path, args: Array<out String>): String {
+        val proc = ProcessBuilder(listOf("git", "-C", repo.toString()) + args).redirectErrorStream(true).start()
+        val output = proc.inputStream.bufferedReader().readText()
+        assertEquals(0, proc.waitFor(), "git ${args.joinToString(" ")} failed:\n$output")
+        return output.trim()
     }
 
     /** Real temporary Git repo test verifying rename, deletion, missing base failure and distinct PR vs push diffing. */
     @Test
     fun realGitRepositoryRenameDeleteAndMissingBase(@TempDir repo: Path) {
-        fun git(vararg args: String): String {
-            val pb = ProcessBuilder(listOf("git", "-C", repo.toString()) + args).redirectErrorStream(true)
-            val proc = pb.start()
-            val out = proc.inputStream.bufferedReader().readText()
-            assertEquals(0, proc.waitFor(), "git ${args.joinToString(" ")} failed:\n$out")
-            return out.trim()
-        }
+        /** Runs Git in this test's isolated repository. */
+        fun git(vararg args: String): String = gitIn(repo, args)
 
         git("init", "-q", "-b", "next")
         git("config", "user.name", "CI Test")
@@ -227,9 +231,124 @@ class LibraryScopeTest {
         val pushOk = evaluateGitRepositorySelection(repo, "[lib-all] Move alpha", "push", baseSha, headSha)
         assertEquals("push", pushOk.eventKind)
 
+        // A copy has no deletion side in a --name-only diff. Both owners must still be selected.
+        Files.createDirectories(repo.resolve("modules/workspace/src"))
+        Files.copy(repo.resolve("modules/sandbox/src/Beta.java"), repo.resolve("modules/workspace/src/Beta.java"))
+        git("add", ".")
+        git("commit", "-qm", "copy an unchanged source")
+        val copySha = git("rev-parse", "HEAD")
+        for (event in listOf("pull_request", "merged")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                evaluateGitRepositorySelection(repo, "[lib-workspace] Copy", event, headSha, copySha)
+            }
+            val copy = evaluateGitRepositorySelection(repo, "[lib-all] Copy", event, headSha, copySha)
+            assertEquals(listOf("sandbox", "workspace"), copy.requiredLibraries)
+        }
+
+        git("rm", "modules/workspace/src/Beta.java")
+        git("commit", "-qm", "delete a source")
+        val deleted = evaluateGitRepositorySelection(repo, "[lib-workspace] Delete", "merged", copySha, "HEAD")
+        assertEquals(listOf("workspace"), deleted.requiredLibraries)
+
         // Missing base commit must fail closed.
         assertThrows(IllegalArgumentException::class.java) {
             evaluateGitRepositorySelection(repo, "[lib-all] Missing base", "pull_request", "deadbeef".repeat(5), headSha)
+        }
+    }
+
+    /** A deletion must rely on an earlier reviewed public version and ABI, even alongside a surviving producer. */
+    @Test
+    fun retirementUsesBaseInventoryAndSkipsDeletedBuild(@TempDir repo: Path) {
+        /** Runs Git in this test's isolated repository. */
+        fun git(vararg args: String): String = gitIn(repo, args)
+        git("init", "-q", "-b", "next")
+        git("config", "user.name", "CI Test")
+        git("config", "user.email", "ci@example.invalid")
+        git("config", "commit.gpgsign", "false")
+        for (file in listOf("gradle/korda-library-catalog.json", ".github/ci/scopes.json")) {
+            Files.createDirectories(repo.resolve(file).parent)
+            Files.copy(Path.of("../..").resolve(file), repo.resolve(file))
+        }
+        val registry = repo.resolve("gradle/korda-libraries.json")
+        Files.writeString(registry, """{"schema":1,"enabled":["sandbox","workspace"]}""")
+        val baseline = repo.resolve("modules/sandbox/src/test/resources/contracts/abi-baseline.abi")
+        Files.createDirectories(baseline.parent)
+        val abi = "public final class Example {\n}\n"
+        Files.writeString(baseline, abi)
+        val sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(abi.toByteArray()))
+        git("add", ".")
+        git("commit", "-qm", "Review baseline")
+        val source = git("rev-parse", "HEAD")
+        val inventory = repo.resolve("gradle/korda-public-inventory.json")
+        val files = listOf("-javadoc.jar", "-sources.jar", ".jar", ".module", ".pom").joinToString(",") {
+            """{"path":"io/github/izuloom/korda/sandbox/0.1.0/sandbox-0.1.0$it","bytes":10,"sha256":"${"1".repeat(64)}"}"""
+        }
+        val public = """{"schema":1,"source":"$source","artifacts":[{"id":"sandbox","version":"0.1.0","abiSha256":"$sha","files":[$files]}]}"""
+        Files.writeString(inventory, public.replace(sha, "f".repeat(64)))
+        git("add", ".")
+        git("commit", "-qm", "Record incorrect digest")
+        val wrong = git("rev-parse", "HEAD")
+        Files.writeString(inventory, public)
+        git("commit", "-qam", "Verify public readback")
+        val base = git("rev-parse", "HEAD")
+        git("rm", "-qr", "modules/sandbox")
+        Files.writeString(registry, """{"schema":1,"enabled":["workspace"]}""")
+        val retirements = repo.resolve("gradle/korda-library-retirements.json")
+        val record = """{"schema":1,"retired":[{"id":"sandbox","lastPublicVersion":"0.1.0","reason":"Replaced"}]}"""
+        Files.writeString(retirements, record)
+        git("add", ".")
+        git("commit", "-qm", "Retire sandbox")
+        val title = "[build][lib-all] Retire sandbox"
+        for (event in listOf("pull_request", "merged")) {
+            for (unverified in listOf(source, wrong)) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    evaluateGitRepositorySelection(repo, title, event, unverified, "HEAD")
+                }
+            }
+            val mixed = evaluateGitRepositorySelection(repo, title, event, base, "HEAD")
+            assertEquals(listOf("workspace"), mixed.modules.map { it.id })
+            val single = evaluateGitRepositorySelection(repo, "[build][lib-sandbox] Retire", event, base, "HEAD")
+            assertEquals(listOf("sandbox"), single.retiredLibraries)
+            assertFalse(single.active)
+        }
+        Files.writeString(retirements, record.replace("0.1.0", "0.1.1"))
+        git("commit", "-qam", "Claim unknown version")
+        assertThrows(IllegalArgumentException::class.java) {
+            evaluateGitRepositorySelection(repo, title, "merged", base, "HEAD")
+        }
+    }
+
+    /** Rejects a truncated Git status, unpaired rename, lost terminator or suppressed status token. */
+    @Test
+    fun incompleteGitRecordsCannotHideAChangedPath() {
+        for (record in listOf("D\u0000", "R100\u0000old\u0000", "C100\u0000old\u0000new", "X\u0000old\u0000")) {
+            assertThrows(IllegalArgumentException::class.java) { parseGitChanges(record.toByteArray()) }
+        }
+        assertEquals(listOf(ChangedPath(null, "a\nb")), parseGitChanges("A\u0000a\nb\u0000".toByteArray()))
+    }
+
+    /** Exercises every catalog profile and checks that the per-module matrix preserves the full roster. */
+    @Test
+    fun fullCatalogPartitionsIntoIndependentPerModuleMatrices() {
+        val enabled = repoCatalog.keys.sorted()
+        val plan = evaluateLibrarySelection(
+            "[ci][lib-all] Adjust workflow", "merged", enabled, enabled, emptyMap(), repoCatalog,
+            listOf(ChangedPath(null, ".github/workflows/libraries.yml")), legacyScopes,
+        )
+        assertEquals(enabled, plan.requiredLibraries)
+        assertEquals(enabled, plan.modules.map { it.id })
+        assertEquals(plan.consumers, plan.modules.flatMap(::consumerCellsFor))
+        for (module in plan.modules) {
+            val cells = consumerCellsFor(module)
+            assertEquals(15, cells.size)
+            assertEquals(3, cells.map { it.host }.distinct().size)
+            assertEquals(19, buildExpectedRoster(listOf(module), cells).size)
+            val expected = when (module.profile) {
+                "platform" -> "alignmentTest"
+                "ai-jvm" -> "aiJvmTest"
+                else -> "nativeTest"
+            }
+            assertEquals(3, cells.count { it.task == ":${module.id}:$expected" })
         }
     }
 }
