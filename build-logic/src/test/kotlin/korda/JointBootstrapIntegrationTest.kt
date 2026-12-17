@@ -13,6 +13,20 @@ import java.nio.file.StandardCopyOption
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
+/** Executes one CI reader in a private temporary tree and reports cleanup failures to Gradle. */
+fun main() {
+    val candidate = Path.of(requireNotNull(System.getenv("KORDA_BOOTSTRAP_IN"))).toRealPath()
+    val digest = requireNotNull(System.getenv("KORDA_BOOTSTRAP_DIGEST"))
+    val task = requireNotNull(System.getenv("KORDA_BOOTSTRAP_TASK"))
+    val scratch = Files.createTempDirectory(candidate.parent, "e4-")
+    try {
+        JointBootstrapIntegrationTest().apply { workRoot = scratch }.verifyHost(candidate, digest, task)
+    } finally {
+        check(scratch.toFile().deleteRecursively()) { "Cannot remove E4 host work directory $scratch" }
+    }
+    Files.writeString(candidate.resolveSibling("$task.verified"), digest, java.nio.file.StandardOpenOption.CREATE_NEW)
+}
+
 /**
  * E4 joint verification suite exercising the real `korda.library` convention plugin in isolated
  * builds outside the repository: E3 contract vectors, stage-once -> parallel sealed readers,
@@ -32,6 +46,34 @@ class JointBootstrapIntegrationTest {
     private val catalogFile: Path by lazy { repoRoot.resolve("gradle/korda-library-catalog.json") }
     private val publicInvFile: Path by lazy { repoRoot.resolve("gradle/korda-public-inventory.json") }
     private val rootLicense: Path by lazy { repoRoot.resolve("LICENSE") }
+
+    /**
+     * Runs [task] against [candidate] from the same Git revision on a matching host. Only the
+     * separately supplied producer [digest] authorizes the bytes. No producer sources are retained.
+     */
+    internal fun verifyHost(candidate: Path, digest: String, task: String) {
+        require(task in setOf("checkConsumers", "checkCompatibility", "checkExamples", "integrationTest", "nativeTest"))
+        val (jdk27, graal25) = jdkPaths()
+        val sealed = openSealedCandidate(candidate, digest)
+            .requireIdentity("io.github.izuloom.korda", "workspace", "0.1.0", "native", sourceCommit)
+        val root = createWorkspaceFixtureProject(workRoot.resolve("reader"))
+        check(root.resolve("modules/workspace/src/main").toFile().deleteRecursively())
+        check(root.resolve("modules/workspace/src/test/java").toFile().deleteRecursively())
+        val lane = workRoot.resolve("results")
+        runIsolatedGradle(
+            root, workRoot.resolve("home"), workRoot.resolve("cache"), jdk27,
+            listOf(jdk27, graal25).joinToString(",") { it.absolutePath },
+            listOf(
+                "--init-script", repoRoot.resolve(".github/ci/library-tasks.init.gradle.kts").toString(),
+                ":workspace:$task", ":verifyLibraryTaskExecution",
+                "-Pkotlin.compiler.execution.strategy=in-process", "-PreleaseVersion=0.1.0",
+                "-PcandidateIn=$candidate", "-PcandidateDigest=$digest", "-PlaneOut=$lane",
+            ),
+        )
+        check(Files.isDirectory(lane)) { "Missing reader output for $task" }
+        openSealedCandidate(candidate, digest)
+        println("Verified ${sealed.releaseId} $task on ${System.getProperty("os.name")} ${System.getProperty("os.arch")} at $sourceCommit ($digest)")
+    }
 
     /** Locates the required compiler and native runtime, failing before bootstrap if either is missing. */
     private fun jdkPaths(): Pair<File, File> {
@@ -270,6 +312,7 @@ class JointBootstrapIntegrationTest {
 
         // E9 Native Image probe: spaces + non-ASCII path, runtime-only config, moved executable, stripped-resource negative.
         val wsSealed = openSealedCandidate(wsCandidateDir, wsDigest, requireOfficial = true)
+        verifyPreviousConsumer(wsRoot, jdk27)
         val wsJar = wsSealed.repositoryRoot.resolve("io/github/izuloom/korda/workspace/0.1.0/workspace-0.1.0.jar")
         val e9Dir = Files.createDirectories(workRoot.resolve("e9 käse probe"))
         val nativeConsumerSrc = e9Dir.resolve("NativeProbe.java")
@@ -547,6 +590,47 @@ class JointBootstrapIntegrationTest {
             combined, pomOnly = false,
         )
         assertResolverParity(listOf(gMod, gPom, warmRetry, coldRetry, mavenWarm, mavenCold))
+        System.getenv("KORDA_BOOTSTRAP_OUT")?.let { destination ->
+            val export = reserveExclusiveDirectory(Path.of(destination))
+            copyTree(wsCandidateDir, export)
+            openSealedCandidate(export, wsDigest)
+                .requireIdentity("io.github.izuloom.korda", "workspace", "0.1.0", "native", sourceCommit)
+        }
+    }
+
+    /**
+     * E10 runs Maven's existing consumer binary separately from a fresh javac invocation. Only
+     * the two negative controls put an intentionally changed fixture class ahead of the resolved
+     * classpath. [root] supplies the Java fixture source and [jdk] supplies both tools.
+     */
+    private fun verifyPreviousConsumer(root: Path, jdk: File) {
+        val maven = workRoot.resolve("lane-out-consumers/maven/maven-consumer")
+        val classes = maven.resolve("target/classes")
+        val client = maven.resolve("src/main/java/consumer/WorkspaceConsumer.java")
+        val runtime = Files.readString(maven.resolve("runtime-classpath.txt")).trim()
+        val original = Files.readString(
+            root.resolve("modules/workspace/src/main/java/io/github/izuloom/korda/workspace/FixtureWorkspace.java"),
+        )
+        val scratch = Files.createDirectory(workRoot.resolve("e10"))
+        val java = consumerTool(jdk, "java")
+        val javac = listOf(consumerTool(jdk, "javac"), "--release", "25", "-encoding", "UTF-8")
+        val compiled = Files.createDirectory(scratch.resolve("recompiled"))
+        consumerProcess(scratch.toFile(), javac + listOf("-cp", runtime, "-d", compiled.toString(), client.toString()))
+        for (binary in listOf(classes, compiled)) {
+            val command = listOf(java, "-cp", consumerClasspath(binary, runtime), "consumer.WorkspaceConsumer")
+            assertTrue("JAVA_CONSUMER_OK:" in consumerProcess(scratch.toFile(), command).output)
+        }
+        for ((failure, changed) in mapOf(
+            "NoSuchMethodError" to original.replace("String sha256(", "String renamed("),
+            "Hash mismatch" to original.replace("getInstance(\"SHA-256\")", "getInstance(\"SHA-512\")"),
+        )) {
+            val mutant = Files.createDirectory(scratch.resolve(failure))
+            val source = Files.writeString(mutant.resolve("FixtureWorkspace.java"), changed)
+            consumerProcess(scratch.toFile(), javac + listOf("-d", mutant.toString(), source.toString()))
+            val command = listOf(java, "-cp", consumerClasspath(classes, mutant, runtime), "consumer.WorkspaceConsumer")
+            val result = consumerProcess(scratch.toFile(), command, expected = null)
+            assertTrue(result.exit != 0 && failure in result.output, result.output)
+        }
     }
 
     /**

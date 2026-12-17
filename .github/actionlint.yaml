@@ -11,6 +11,9 @@ paths:
   ".github/workflows/libraries.yml":
     ignore:
       - 'unexpected key "cache-mode" for "workflow" section'
+  ".github/workflows/library-bootstrap.yml":
+    ignore:
+      - 'unexpected key "cache-mode" for "workflow" section'
   ".github/workflows/security.yml":
     ignore:
       - 'unexpected key "cache-mode" for "workflow" section'

@@ -1,0 +1,85 @@
+name: Shared build verification
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+cache-mode: none
+
+jobs:
+  producer:
+    name: Check conventions and seal the E4 fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      digest: ${{ steps.check.outputs.digest }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.sha }}
+          persist-credentials: false
+      - &tools
+        uses: ./.github/actions/library-tools
+        with:
+          native-image: 'true'
+      - id: check
+        name: Run the full build suite and export only the tested publication
+        env:
+          KORDA_BOOTSTRAP_OUT: ${{ runner.temp }}/bootstrap
+        run: |
+          set -euo pipefail
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-central-mirror \
+            "-Dorg.gradle.java.installations.paths=$KORDA_JDK_PATHS" -p build-logic check
+          digest=$(sha256sum "$KORDA_BOOTSTRAP_OUT/manifest.json" | cut -d' ' -f1)
+          jq -e --arg d "$digest" --arg c "$(git rev-parse HEAD)" \
+            '.candidateDigest == $d and .commit == $c and .official == true' "$KORDA_BOOTSTRAP_OUT/commit.json"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bootstrap-candidate
+          path: ${{ runner.temp }}/bootstrap/
+          if-no-files-found: error
+          retention-days: 1
+
+  reader:
+    name: E4 ${{ matrix.task }} (${{ matrix.host.os }} ${{ matrix.host.arch }})
+    needs: producer
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - {runner: ubuntu-24.04, os: Linux, arch: X64}
+          - {runner: macos-15, os: macOS, arch: ARM64}
+          - {runner: windows-2025, os: Windows, arch: X64}
+        task: [checkConsumers, checkCompatibility, checkExamples, integrationTest, nativeTest]
+    runs-on: ${{ matrix.host.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *tools
+      - uses: ./.github/actions/download-artifact
+        with:
+          name: bootstrap-candidate
+          path: ${{ runner.temp }}/bootstrap
+      - name: Verify the selected Java application against the producer digest
+        shell: pwsh
+        env:
+          EXPECTED_OS: ${{ matrix.host.os }}
+          EXPECTED_ARCH: ${{ matrix.host.arch }}
+          KORDA_BOOTSTRAP_IN: ${{ runner.temp }}/bootstrap
+          KORDA_BOOTSTRAP_DIGEST: ${{ needs.producer.outputs.digest }}
+          KORDA_BOOTSTRAP_TASK: ${{ matrix.task }}
+        run: |
+          if ($env:RUNNER_OS -cne $env:EXPECTED_OS -or $env:RUNNER_ARCH -cne $env:EXPECTED_ARCH) {
+            throw "Unexpected host $env:RUNNER_OS/$env:RUNNER_ARCH"
+          }
+          node "$env:GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-central-mirror `
+            "-Dorg.gradle.java.installations.paths=$env:KORDA_JDK_PATHS" -p build-logic verifyBootstrapHost
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $receipt = Join-Path $env:RUNNER_TEMP "$env:KORDA_BOOTSTRAP_TASK.verified"
+          if ((Get-Content -Raw -LiteralPath $receipt) -cne $env:KORDA_BOOTSTRAP_DIGEST) {
+            throw "Missing or incorrect E4 receipt for $env:KORDA_BOOTSTRAP_TASK"
+          }
