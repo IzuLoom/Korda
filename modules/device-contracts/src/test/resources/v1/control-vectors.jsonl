@@ -1,0 +1,4 @@
+{"v":1,"kind":"Resume","connectionId":"c7","epoch":"7","streams":[{"streamId":"a","through":"1"},{"streamId":"z","through":"0"}],"revision":"1"}
+{"v":1,"kind":"Snapshot","connectionId":"c7","epoch":"7","revision":"1","streams":[{"streamId":"a","through":"2"},{"streamId":"z","through":"0"}],"refreshRequired":false}
+{"v":1,"kind":"TransferOffer","connectionId":"c7","epoch":"7","direction":"up","requestId":"tr01","transferId":"f1","directionOfBytes":"UPLOAD","length":"3","digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","expiresMs":"1800000010000","grantRef":"gt"}
+{"v":1,"kind":"TransferReady","connectionId":"c7","epoch":"7","direction":"up","requestId":"tr01","transferId":"f1","directionOfBytes":"UPLOAD","length":"3","digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","expiresMs":"1800000010000","grantRef":"gt","partBytes":"4194304"}

@@ -1,0 +1,606 @@
+public final class io.github.izuloom.korda.device.Ack extends java.lang.Record {
+public io.github.izuloom.korda.device.Ack(java.lang.String, long);
+descriptor: (Ljava/lang/String;J)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String streamId();
+descriptor: ()Ljava/lang/String;
+public long through();
+descriptor: ()J
+}
+public interface io.github.izuloom.korda.device.CallHandle<O> {
+public abstract java.util.concurrent.CompletionStage<O> result();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.Flow$Publisher<io.github.izuloom.korda.device.Progress> progress();
+descriptor: ()Ljava/util/concurrent/Flow$Publisher;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.CancelAck> cancel(java.lang.String);
+descriptor: (Ljava/lang/String;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.device.CallOptions extends java.lang.Record {
+public io.github.izuloom.korda.device.CallOptions(java.lang.String, java.lang.String, long, java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String requestId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String idempotencyKey();
+descriptor: ()Ljava/lang/String;
+public long deadlineMs();
+descriptor: ()J
+public java.lang.String traceId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String grantRef();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.device.CancelAck extends java.lang.Record {
+public io.github.izuloom.korda.device.CancelAck(java.lang.String, io.github.izuloom.korda.device.CancelState);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/device/CancelState;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String requestId();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.device.CancelState state();
+descriptor: ()Lio/github/izuloom/korda/device/CancelState;
+}
+public final class io.github.izuloom.korda.device.CancelState extends java.lang.Enum<io.github.izuloom.korda.device.CancelState> {
+public static final io.github.izuloom.korda.device.CancelState REGISTERED;
+descriptor: Lio/github/izuloom/korda/device/CancelState;
+public static final io.github.izuloom.korda.device.CancelState DELIVERED;
+descriptor: Lio/github/izuloom/korda/device/CancelState;
+public static final io.github.izuloom.korda.device.CancelState STOPPED;
+descriptor: Lio/github/izuloom/korda/device/CancelState;
+public static final io.github.izuloom.korda.device.CancelState FINISHED;
+descriptor: Lio/github/izuloom/korda/device/CancelState;
+public static final io.github.izuloom.korda.device.CancelState UNKNOWN;
+descriptor: Lio/github/izuloom/korda/device/CancelState;
+public static io.github.izuloom.korda.device.CancelState[] values();
+descriptor: ()[Lio/github/izuloom/korda/device/CancelState;
+public static io.github.izuloom.korda.device.CancelState valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/device/CancelState;
+}
+public interface io.github.izuloom.korda.device.Cancellation {
+public abstract boolean requested();
+descriptor: ()Z
+}
+public final class io.github.izuloom.korda.device.Capability {
+public io.github.izuloom.korda.device.Capability(java.lang.String, java.lang.String, int, java.lang.String, int, boolean, boolean, java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;IZZLjava/lang/String;Ljava/lang/String;)V
+public java.lang.String service();
+descriptor: ()Ljava/lang/String;
+public java.lang.String methodId();
+descriptor: ()Ljava/lang/String;
+public int version();
+descriptor: ()I
+public java.lang.String scope();
+descriptor: ()Ljava/lang/String;
+public int maxParallel();
+descriptor: ()I
+public boolean progress();
+descriptor: ()Z
+public boolean cancellable();
+descriptor: ()Z
+public java.lang.String inputSchema();
+descriptor: ()Ljava/lang/String;
+public java.lang.String outputSchema();
+descriptor: ()Ljava/lang/String;
+public boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public int hashCode();
+descriptor: ()I
+public java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.device.CatalogChange extends java.lang.Record {
+public io.github.izuloom.korda.device.CatalogChange(long, io.github.izuloom.korda.device.Endpoint, boolean, java.util.Optional<io.github.izuloom.korda.device.Manifest>);
+descriptor: (JLio/github/izuloom/korda/device/Endpoint;ZLjava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public long revision();
+descriptor: ()J
+public io.github.izuloom.korda.device.Endpoint instance();
+descriptor: ()Lio/github/izuloom/korda/device/Endpoint;
+public boolean withdrawn();
+descriptor: ()Z
+public java.util.Optional<io.github.izuloom.korda.device.Manifest> current();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.device.CatalogPage extends java.lang.Record {
+public io.github.izuloom.korda.device.CatalogPage(java.util.List<io.github.izuloom.korda.device.Manifest>, java.util.Optional<java.lang.String>, java.util.Optional<java.lang.String>);
+descriptor: (Ljava/util/List;Ljava/util/Optional;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.util.List<io.github.izuloom.korda.device.Manifest> entries();
+descriptor: ()Ljava/util/List;
+public java.util.Optional<java.lang.String> next();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<java.lang.String> watchCursor();
+descriptor: ()Ljava/util/Optional;
+}
+public interface io.github.izuloom.korda.device.Codec<T> {
+public abstract java.lang.String schemaId();
+descriptor: ()Ljava/lang/String;
+public abstract byte[] encode(T);
+descriptor: (Ljava/lang/Object;)[B
+public abstract T decode(byte[]);
+descriptor: ([B)Ljava/lang/Object;
+}
+public interface io.github.izuloom.korda.device.ConnectionRegistry {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Lease> claim(java.lang.String, io.github.izuloom.korda.device.Endpoint, java.lang.String, java.lang.String, long);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/device/Endpoint;Ljava/lang/String;Ljava/lang/String;J)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Lease> renew(java.lang.String, io.github.izuloom.korda.device.Lease, long);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/device/Lease;J)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.util.Optional<io.github.izuloom.korda.device.Lease>> ownerOf(java.lang.String, io.github.izuloom.korda.device.Endpoint);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/device/Endpoint;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Boolean> releaseIfOwner(java.lang.String, io.github.izuloom.korda.device.Lease);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/device/Lease;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.device.Decision extends java.lang.Record {
+public io.github.izuloom.korda.device.Decision(io.github.izuloom.korda.device.Verdict, java.lang.String, long, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/device/Verdict;Ljava/lang/String;JLjava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.device.Verdict verdict();
+descriptor: ()Lio/github/izuloom/korda/device/Verdict;
+public java.lang.String policyVersion();
+descriptor: ()Ljava/lang/String;
+public long expiresMs();
+descriptor: ()J
+public java.lang.String decisionRef();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.device.DeviceAuthenticator {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Principal> authenticate(io.github.izuloom.korda.device.Evidence);
+descriptor: (Lio/github/izuloom/korda/device/Evidence;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Principal> resolve(java.lang.String, io.github.izuloom.korda.device.Endpoint, io.github.izuloom.korda.device.Capability);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/device/Endpoint;Lio/github/izuloom/korda/device/Capability;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> revoke(io.github.izuloom.korda.device.Principal);
+descriptor: (Lio/github/izuloom/korda/device/Principal;)Ljava/util/concurrent/CompletionStage;
+}
+public interface io.github.izuloom.korda.device.DeviceAuthorizer {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Decision> decide(io.github.izuloom.korda.device.Principal, io.github.izuloom.korda.device.Capability, io.github.izuloom.korda.device.Endpoint, io.github.izuloom.korda.device.CallOptions, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/device/Principal;Lio/github/izuloom/korda/device/Capability;Lio/github/izuloom/korda/device/Endpoint;Lio/github/izuloom/korda/device/CallOptions;Ljava/lang/String;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.CallOptions> issueDownstream(io.github.izuloom.korda.device.Dispatch, io.github.izuloom.korda.device.Lease, io.github.izuloom.korda.device.Reservation, io.github.izuloom.korda.device.Decision, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/device/Dispatch;Lio/github/izuloom/korda/device/Lease;Lio/github/izuloom/korda/device/Reservation;Lio/github/izuloom/korda/device/Decision;Ljava/lang/String;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Decision> decideCancellation(io.github.izuloom.korda.device.Dispatch, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/device/Dispatch;Ljava/lang/String;)Ljava/util/concurrent/CompletionStage;
+}
+public interface io.github.izuloom.korda.device.DeviceClient {
+public abstract <I, O> io.github.izuloom.korda.device.CallHandle<O> call(io.github.izuloom.korda.device.Endpoint, io.github.izuloom.korda.device.Method<I, O>, I, io.github.izuloom.korda.device.CallOptions);
+descriptor: (Lio/github/izuloom/korda/device/Endpoint;Lio/github/izuloom/korda/device/Method;Ljava/lang/Object;Lio/github/izuloom/korda/device/CallOptions;)Lio/github/izuloom/korda/device/CallHandle;
+}
+public final class io.github.izuloom.korda.device.DeviceException extends java.lang.RuntimeException {
+public io.github.izuloom.korda.device.DeviceException(io.github.izuloom.korda.device.Problem);
+descriptor: (Lio/github/izuloom/korda/device/Problem;)V
+public io.github.izuloom.korda.device.Problem problem();
+descriptor: ()Lio/github/izuloom/korda/device/Problem;
+}
+public final class io.github.izuloom.korda.device.Dispatch extends java.lang.Record {
+public io.github.izuloom.korda.device.Dispatch(io.github.izuloom.korda.device.Principal, io.github.izuloom.korda.device.Endpoint, io.github.izuloom.korda.device.Capability, io.github.izuloom.korda.device.CallOptions, java.lang.String, byte[], int);
+descriptor: (Lio/github/izuloom/korda/device/Principal;Lio/github/izuloom/korda/device/Endpoint;Lio/github/izuloom/korda/device/Capability;Lio/github/izuloom/korda/device/CallOptions;Ljava/lang/String;[BI)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.device.Principal caller();
+descriptor: ()Lio/github/izuloom/korda/device/Principal;
+public io.github.izuloom.korda.device.Endpoint target();
+descriptor: ()Lio/github/izuloom/korda/device/Endpoint;
+public io.github.izuloom.korda.device.Capability method();
+descriptor: ()Lio/github/izuloom/korda/device/Capability;
+public io.github.izuloom.korda.device.CallOptions options();
+descriptor: ()Lio/github/izuloom/korda/device/CallOptions;
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public byte[] input();
+descriptor: ()[B
+public int hops();
+descriptor: ()I
+}
+public interface io.github.izuloom.korda.device.DispatchJournal {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Reservation> joinDelivery(io.github.izuloom.korda.device.Lease, io.github.izuloom.korda.device.Dispatch);
+descriptor: (Lio/github/izuloom/korda/device/Lease;Lio/github/izuloom/korda/device/Dispatch;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Reservation> observe(io.github.izuloom.korda.device.Dispatch);
+descriptor: (Lio/github/izuloom/korda/device/Dispatch;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Reservation> reserve(io.github.izuloom.korda.device.Lease, io.github.izuloom.korda.device.Dispatch);
+descriptor: (Lio/github/izuloom/korda/device/Lease;Lio/github/izuloom/korda/device/Dispatch;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Boolean> consume(io.github.izuloom.korda.device.Reservation, io.github.izuloom.korda.device.Lease, io.github.izuloom.korda.device.Decision);
+descriptor: (Lio/github/izuloom/korda/device/Reservation;Lio/github/izuloom/korda/device/Lease;Lio/github/izuloom/korda/device/Decision;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> complete(io.github.izuloom.korda.device.Reservation, io.github.izuloom.korda.device.DispatchResult);
+descriptor: (Lio/github/izuloom/korda/device/Reservation;Lio/github/izuloom/korda/device/DispatchResult;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Boolean> rejectBeforeConsume(io.github.izuloom.korda.device.Reservation, io.github.izuloom.korda.device.Lease, io.github.izuloom.korda.device.Problem);
+descriptor: (Lio/github/izuloom/korda/device/Reservation;Lio/github/izuloom/korda/device/Lease;Lio/github/izuloom/korda/device/Problem;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.device.DispatchResult extends java.lang.Record {
+public io.github.izuloom.korda.device.DispatchResult(java.util.Optional<byte[]>, java.util.Optional<io.github.izuloom.korda.device.Problem>);
+descriptor: (Ljava/util/Optional;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.util.Optional<byte[]> output();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.device.Problem> failure();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.device.Endpoint {
+public io.github.izuloom.korda.device.Endpoint(java.lang.String, java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+public java.lang.String deviceId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String applicationId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String instanceId();
+descriptor: ()Ljava/lang/String;
+public boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public int hashCode();
+descriptor: ()I
+public java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.device.Evidence implements java.lang.AutoCloseable {
+public io.github.izuloom.korda.device.Evidence(java.lang.String, byte[]);
+descriptor: (Ljava/lang/String;[B)V
+public java.lang.String transportId();
+descriptor: ()Ljava/lang/String;
+public byte[] credential();
+descriptor: ()[B
+public void close();
+descriptor: ()V
+public java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.device.GatewayRelay$Forward extends io.github.izuloom.korda.device.CallHandle<io.github.izuloom.korda.device.DispatchResult> {
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> accepted();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+}
+public interface io.github.izuloom.korda.device.GatewayRelay {
+public abstract io.github.izuloom.korda.device.GatewayRelay$Forward forward(io.github.izuloom.korda.device.Lease, io.github.izuloom.korda.device.Dispatch);
+descriptor: (Lio/github/izuloom/korda/device/Lease;Lio/github/izuloom/korda/device/Dispatch;)Lio/github/izuloom/korda/device/GatewayRelay$Forward;
+}
+public final class io.github.izuloom.korda.device.InvocationContext extends java.lang.Record {
+public io.github.izuloom.korda.device.InvocationContext(io.github.izuloom.korda.device.Endpoint, io.github.izuloom.korda.device.Principal, io.github.izuloom.korda.device.CallOptions, long, io.github.izuloom.korda.device.Cancellation, io.github.izuloom.korda.device.ProgressSink);
+descriptor: (Lio/github/izuloom/korda/device/Endpoint;Lio/github/izuloom/korda/device/Principal;Lio/github/izuloom/korda/device/CallOptions;JLio/github/izuloom/korda/device/Cancellation;Lio/github/izuloom/korda/device/ProgressSink;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.device.Endpoint target();
+descriptor: ()Lio/github/izuloom/korda/device/Endpoint;
+public io.github.izuloom.korda.device.Principal principal();
+descriptor: ()Lio/github/izuloom/korda/device/Principal;
+public io.github.izuloom.korda.device.CallOptions options();
+descriptor: ()Lio/github/izuloom/korda/device/CallOptions;
+public long epoch();
+descriptor: ()J
+public io.github.izuloom.korda.device.Cancellation cancellation();
+descriptor: ()Lio/github/izuloom/korda/device/Cancellation;
+public io.github.izuloom.korda.device.ProgressSink sink();
+descriptor: ()Lio/github/izuloom/korda/device/ProgressSink;
+}
+public final class io.github.izuloom.korda.device.Lease extends java.lang.Record {
+public io.github.izuloom.korda.device.Lease(io.github.izuloom.korda.device.Endpoint, java.lang.String, java.lang.String, long, long);
+descriptor: (Lio/github/izuloom/korda/device/Endpoint;Ljava/lang/String;Ljava/lang/String;JJ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.device.Endpoint instance();
+descriptor: ()Lio/github/izuloom/korda/device/Endpoint;
+public java.lang.String node();
+descriptor: ()Ljava/lang/String;
+public java.lang.String connectionId();
+descriptor: ()Ljava/lang/String;
+public long epoch();
+descriptor: ()J
+public long expiresMs();
+descriptor: ()J
+}
+public final class io.github.izuloom.korda.device.Manifest extends java.lang.Record {
+public io.github.izuloom.korda.device.Manifest(io.github.izuloom.korda.device.Endpoint, java.util.List<io.github.izuloom.korda.device.Capability>, long);
+descriptor: (Lio/github/izuloom/korda/device/Endpoint;Ljava/util/List;J)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.device.Endpoint instance();
+descriptor: ()Lio/github/izuloom/korda/device/Endpoint;
+public java.util.List<io.github.izuloom.korda.device.Capability> methods();
+descriptor: ()Ljava/util/List;
+public long revision();
+descriptor: ()J
+}
+public final class io.github.izuloom.korda.device.Method<I, O> extends java.lang.Record {
+public io.github.izuloom.korda.device.Method(java.lang.String, java.lang.String, int, java.lang.String, int, boolean, boolean, io.github.izuloom.korda.device.Codec<I>, io.github.izuloom.korda.device.Codec<O>);
+descriptor: (Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;IZZLio/github/izuloom/korda/device/Codec;Lio/github/izuloom/korda/device/Codec;)V
+public io.github.izuloom.korda.device.Capability capability();
+descriptor: ()Lio/github/izuloom/korda/device/Capability;
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String service();
+descriptor: ()Ljava/lang/String;
+public java.lang.String methodId();
+descriptor: ()Ljava/lang/String;
+public int version();
+descriptor: ()I
+public java.lang.String scope();
+descriptor: ()Ljava/lang/String;
+public int maxParallel();
+descriptor: ()I
+public boolean progress();
+descriptor: ()Z
+public boolean cancellable();
+descriptor: ()Z
+public io.github.izuloom.korda.device.Codec<I> inputCodec();
+descriptor: ()Lio/github/izuloom/korda/device/Codec;
+public io.github.izuloom.korda.device.Codec<O> outputCodec();
+descriptor: ()Lio/github/izuloom/korda/device/Codec;
+}
+public final class io.github.izuloom.korda.device.Principal extends java.lang.Record {
+public io.github.izuloom.korda.device.Principal(java.lang.String, java.lang.String, long, long);
+descriptor: (Ljava/lang/String;Ljava/lang/String;JJ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String tenant();
+descriptor: ()Ljava/lang/String;
+public java.lang.String subject();
+descriptor: ()Ljava/lang/String;
+public long validUntilMs();
+descriptor: ()J
+public long revocationVersion();
+descriptor: ()J
+}
+public final class io.github.izuloom.korda.device.Problem {
+public io.github.izuloom.korda.device.Problem(java.lang.String, java.lang.String, boolean, long, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;ZJLjava/lang/String;)V
+public java.lang.String code();
+descriptor: ()Ljava/lang/String;
+public java.lang.String message();
+descriptor: ()Ljava/lang/String;
+public boolean retryable();
+descriptor: ()Z
+public long retryAfterMs();
+descriptor: ()J
+public java.lang.String traceId();
+descriptor: ()Ljava/lang/String;
+public boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public int hashCode();
+descriptor: ()I
+public java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.device.Progress extends java.lang.Record {
+public io.github.izuloom.korda.device.Progress(java.lang.String, long, byte[]);
+descriptor: (Ljava/lang/String;J[B)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String streamId();
+descriptor: ()Ljava/lang/String;
+public long seq();
+descriptor: ()J
+public byte[] payload();
+descriptor: ()[B
+}
+public interface io.github.izuloom.korda.device.ProgressSink {
+public abstract boolean offer(io.github.izuloom.korda.device.Progress);
+descriptor: (Lio/github/izuloom/korda/device/Progress;)Z
+}
+public final class io.github.izuloom.korda.device.Receipt extends java.lang.Record {
+public io.github.izuloom.korda.device.Receipt(java.lang.String, long, java.lang.String, long, java.lang.String, byte[]);
+descriptor: (Ljava/lang/String;JLjava/lang/String;JLjava/lang/String;[B)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String streamId();
+descriptor: ()Ljava/lang/String;
+public long seq();
+descriptor: ()J
+public java.lang.String receiptId();
+descriptor: ()Ljava/lang/String;
+public long revision();
+descriptor: ()J
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public byte[] payload();
+descriptor: ()[B
+}
+public interface io.github.izuloom.korda.device.ReceiptInbox {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Ack> accept(io.github.izuloom.korda.device.Principal, io.github.izuloom.korda.device.Lease, io.github.izuloom.korda.device.Receipt);
+descriptor: (Lio/github/izuloom/korda/device/Principal;Lio/github/izuloom/korda/device/Lease;Lio/github/izuloom/korda/device/Receipt;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.util.List<io.github.izuloom.korda.device.Ack>> positions(io.github.izuloom.korda.device.Principal, io.github.izuloom.korda.device.Lease, java.util.List<io.github.izuloom.korda.device.Ack>);
+descriptor: (Lio/github/izuloom/korda/device/Principal;Lio/github/izuloom/korda/device/Lease;Ljava/util/List;)Ljava/util/concurrent/CompletionStage;
+}
+public interface io.github.izuloom.korda.device.ReceiptReplay {
+public abstract java.util.concurrent.CompletionStage<java.util.List<io.github.izuloom.korda.device.Ack>> pending(io.github.izuloom.korda.device.Endpoint);
+descriptor: (Lio/github/izuloom/korda/device/Endpoint;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Long> prepare(io.github.izuloom.korda.device.Lease, io.github.izuloom.korda.device.Receipt);
+descriptor: (Lio/github/izuloom/korda/device/Lease;Lio/github/izuloom/korda/device/Receipt;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> reconcile(io.github.izuloom.korda.device.Lease, java.util.List<io.github.izuloom.korda.device.Ack>, boolean);
+descriptor: (Lio/github/izuloom/korda/device/Lease;Ljava/util/List;Z)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.device.Reservation$State extends java.lang.Enum<io.github.izuloom.korda.device.Reservation$State> {
+public static final io.github.izuloom.korda.device.Reservation$State NEW;
+descriptor: Lio/github/izuloom/korda/device/Reservation$State;
+public static final io.github.izuloom.korda.device.Reservation$State IN_FLIGHT;
+descriptor: Lio/github/izuloom/korda/device/Reservation$State;
+public static final io.github.izuloom.korda.device.Reservation$State COMPLETE;
+descriptor: Lio/github/izuloom/korda/device/Reservation$State;
+public static io.github.izuloom.korda.device.Reservation$State[] values();
+descriptor: ()[Lio/github/izuloom/korda/device/Reservation$State;
+public static io.github.izuloom.korda.device.Reservation$State valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/device/Reservation$State;
+}
+public final class io.github.izuloom.korda.device.Reservation extends java.lang.Record {
+public io.github.izuloom.korda.device.Reservation(java.lang.String, java.lang.String, long, io.github.izuloom.korda.device.Reservation$State, java.util.Optional<io.github.izuloom.korda.device.DispatchResult>);
+descriptor: (Ljava/lang/String;Ljava/lang/String;JLio/github/izuloom/korda/device/Reservation$State;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String key();
+descriptor: ()Ljava/lang/String;
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public long epoch();
+descriptor: ()J
+public io.github.izuloom.korda.device.Reservation$State state();
+descriptor: ()Lio/github/izuloom/korda/device/Reservation$State;
+public java.util.Optional<io.github.izuloom.korda.device.DispatchResult> previous();
+descriptor: ()Ljava/util/Optional;
+}
+public interface io.github.izuloom.korda.device.RouteResolver {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Endpoint> resolve(io.github.izuloom.korda.device.Principal, java.util.Optional<io.github.izuloom.korda.device.Lease>, io.github.izuloom.korda.device.Selection, io.github.izuloom.korda.device.Capability);
+descriptor: (Lio/github/izuloom/korda/device/Principal;Ljava/util/Optional;Lio/github/izuloom/korda/device/Selection;Lio/github/izuloom/korda/device/Capability;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.device.Selection$Mode extends java.lang.Enum<io.github.izuloom.korda.device.Selection$Mode> {
+public static final io.github.izuloom.korda.device.Selection$Mode LOCAL;
+descriptor: Lio/github/izuloom/korda/device/Selection$Mode;
+public static final io.github.izuloom.korda.device.Selection$Mode FIXED;
+descriptor: Lio/github/izuloom/korda/device/Selection$Mode;
+public static final io.github.izuloom.korda.device.Selection$Mode AUTO;
+descriptor: Lio/github/izuloom/korda/device/Selection$Mode;
+public static io.github.izuloom.korda.device.Selection$Mode[] values();
+descriptor: ()[Lio/github/izuloom/korda/device/Selection$Mode;
+public static io.github.izuloom.korda.device.Selection$Mode valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/device/Selection$Mode;
+}
+public final class io.github.izuloom.korda.device.Selection extends java.lang.Record {
+public io.github.izuloom.korda.device.Selection(io.github.izuloom.korda.device.Selection$Mode, java.util.Optional<io.github.izuloom.korda.device.Endpoint>);
+descriptor: (Lio/github/izuloom/korda/device/Selection$Mode;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.device.Selection$Mode mode();
+descriptor: ()Lio/github/izuloom/korda/device/Selection$Mode;
+public java.util.Optional<io.github.izuloom.korda.device.Endpoint> fixed();
+descriptor: ()Ljava/util/Optional;
+}
+public interface io.github.izuloom.korda.device.ServiceCatalog {
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> publish(io.github.izuloom.korda.device.Principal, io.github.izuloom.korda.device.Lease, io.github.izuloom.korda.device.Manifest);
+descriptor: (Lio/github/izuloom/korda/device/Principal;Lio/github/izuloom/korda/device/Lease;Lio/github/izuloom/korda/device/Manifest;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.CatalogPage> discover(io.github.izuloom.korda.device.Principal, java.lang.String, java.util.Optional<java.lang.String>, int);
+descriptor: (Lio/github/izuloom/korda/device/Principal;Ljava/lang/String;Ljava/util/Optional;I)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.Flow$Publisher<io.github.izuloom.korda.device.CatalogChange> watch(io.github.izuloom.korda.device.Principal, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/device/Principal;Ljava/lang/String;)Ljava/util/concurrent/Flow$Publisher;
+public abstract java.util.concurrent.CompletionStage<java.lang.Boolean> withdraw(java.lang.String, io.github.izuloom.korda.device.Lease);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/device/Lease;)Ljava/util/concurrent/CompletionStage;
+}
+public interface io.github.izuloom.korda.device.ServiceHandler<I, O> {
+public abstract java.util.concurrent.CompletionStage<O> handle(io.github.izuloom.korda.device.InvocationContext, I);
+descriptor: (Lio/github/izuloom/korda/device/InvocationContext;Ljava/lang/Object;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.device.Services {
+public io.github.izuloom.korda.device.Services();
+descriptor: ()V
+public <I, O> void register(io.github.izuloom.korda.device.Method<I, O>, io.github.izuloom.korda.device.ServiceHandler<I, O>);
+descriptor: (Lio/github/izuloom/korda/device/Method;Lio/github/izuloom/korda/device/ServiceHandler;)V
+public io.github.izuloom.korda.device.Manifest manifest(io.github.izuloom.korda.device.Endpoint, long);
+descriptor: (Lio/github/izuloom/korda/device/Endpoint;J)Lio/github/izuloom/korda/device/Manifest;
+public java.util.concurrent.CompletionStage<byte[]> invoke(io.github.izuloom.korda.device.Capability, io.github.izuloom.korda.device.InvocationContext, byte[]);
+descriptor: (Lio/github/izuloom/korda/device/Capability;Lio/github/izuloom/korda/device/InvocationContext;[B)Ljava/util/concurrent/CompletionStage;
+}
+public interface io.github.izuloom.korda.device.TransferBroker {
+public abstract java.util.concurrent.CompletionStage<java.lang.Long> ready(io.github.izuloom.korda.device.Principal, io.github.izuloom.korda.device.Lease, io.github.izuloom.korda.device.TransferOffer);
+descriptor: (Lio/github/izuloom/korda/device/Principal;Lio/github/izuloom/korda/device/Lease;Lio/github/izuloom/korda/device/TransferOffer;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.device.TransferOffer$Direction extends java.lang.Enum<io.github.izuloom.korda.device.TransferOffer$Direction> {
+public static final io.github.izuloom.korda.device.TransferOffer$Direction UPLOAD;
+descriptor: Lio/github/izuloom/korda/device/TransferOffer$Direction;
+public static final io.github.izuloom.korda.device.TransferOffer$Direction DOWNLOAD;
+descriptor: Lio/github/izuloom/korda/device/TransferOffer$Direction;
+public static io.github.izuloom.korda.device.TransferOffer$Direction[] values();
+descriptor: ()[Lio/github/izuloom/korda/device/TransferOffer$Direction;
+public static io.github.izuloom.korda.device.TransferOffer$Direction valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/device/TransferOffer$Direction;
+}
+public final class io.github.izuloom.korda.device.TransferOffer extends java.lang.Record {
+public io.github.izuloom.korda.device.TransferOffer(java.lang.String, java.lang.String, io.github.izuloom.korda.device.TransferOffer$Direction, long, java.lang.String, long, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Lio/github/izuloom/korda/device/TransferOffer$Direction;JLjava/lang/String;JLjava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String requestId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String transferId();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.device.TransferOffer$Direction directionOfBytes();
+descriptor: ()Lio/github/izuloom/korda/device/TransferOffer$Direction;
+public long length();
+descriptor: ()J
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public long expiresMs();
+descriptor: ()J
+public java.lang.String grantRef();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.device.Verdict extends java.lang.Enum<io.github.izuloom.korda.device.Verdict> {
+public static final io.github.izuloom.korda.device.Verdict ALLOW;
+descriptor: Lio/github/izuloom/korda/device/Verdict;
+public static final io.github.izuloom.korda.device.Verdict DENY;
+descriptor: Lio/github/izuloom/korda/device/Verdict;
+public static final io.github.izuloom.korda.device.Verdict APPROVAL_REQUIRED;
+descriptor: Lio/github/izuloom/korda/device/Verdict;
+public static io.github.izuloom.korda.device.Verdict[] values();
+descriptor: ()[Lio/github/izuloom/korda/device/Verdict;
+public static io.github.izuloom.korda.device.Verdict valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/device/Verdict;
+}

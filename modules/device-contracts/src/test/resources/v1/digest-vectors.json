@@ -1,0 +1,35 @@
+{
+  "frozenClockMs": "1800000000000",
+  "dispatch": {
+    "subject": "s1",
+    "deviceId": "pc-2",
+    "applicationId": "worker",
+    "instanceId": "i-4",
+    "service": "demo",
+    "methodId": "echo",
+    "version": 1,
+    "inputBase64Url": "eyJ0ZXh0Ijoib2sifQ",
+    "preimageBytes": 69,
+    "sha256": "cc5ea06e1bb774726b870973dcc6b0d14dc8f572d39f426d790be842f5293179"
+  },
+  "reservationKey": {
+    "tenant": "tenant1",
+    "subject": "s1",
+    "idempotencyKey": "k9",
+    "preimageBytes": 23,
+    "preimageHex": "0000000774656e616e7431000000027331000000026b39",
+    "sha256": "0d45d33117450740fd787cb7366ad0301250c025f8288e21cf79e20e7fb44452"
+  },
+  "transcriptSha256": {
+    "Register": "8b2c6fbbaeaf2189b6f29954b8871c6b9a9f6b86a0de6a094551c128093e22e2",
+    "Registered": "556efa7ab737b8e5297357e4ceca69d1ff868ff9b534eefeaa32730ed9706341",
+    "Invoke": "b59a4105976699501e9cbdde76921c32cd69f0db40b5456bc7b24fbae40bd4d8",
+    "Accepted": "76a6b1dd5c88e8b43a3adb1639d06533521289ca5dd2c5f2cab27832d80408d3",
+    "Result": "6c6095b2cc48888bce6f6ae2ad9629b73e1f5a888c8661f67315e146eda03d61",
+    "RegisteredExtended": "7355c11b64106625dc45bd8fb50b09a3119cd479a61a67e4a160ba16ec477e1a",
+    "Resume": "7f327bece12f0747dcdffdd17ec5814f6171d97c6629406961285427ec801146",
+    "Snapshot": "c8ddead3f22aeb7eacbea7180e93b7d41c0b1b1f40c6937a0d9662922b49875c",
+    "TransferOffer": "fc3349a00cc52f616d773eb03fb82507f667bc6d5110542fbb0c24e03b92bf8f",
+    "TransferReady": "8d9e798b8cf896abbcf27e31cab10557e5adcee70e05f0ad1949fbf0040a60b6"
+  }
+}
