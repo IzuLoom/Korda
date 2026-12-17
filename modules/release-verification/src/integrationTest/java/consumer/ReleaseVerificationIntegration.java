@@ -58,7 +58,7 @@ public final class ReleaseVerificationIntegration {
      * @throws Exception if any integration assertion fails
      */
     public static void main(String[] args) throws Exception {
-        Path work = Files.createTempDirectory("korda-rel-integration-");
+        Path work = Files.createTempDirectory("korda-rel-integration-").toRealPath();
         try {
             ScenarioKey linuxKey = new ScenarioKey("suite.core", "linux-x64");
             ScenarioKey macKey = new ScenarioKey("suite.core", "macos-arm64");

@@ -52,7 +52,7 @@ public final class SkillsIntegrationApp {
      * @throws Exception if any integration assertion fails
      */
     public static void main(String[] args) throws Exception {
-        Path tempRoot = Files.createTempDirectory("korda-skills-integration-");
+        Path tempRoot = Files.createTempDirectory("korda-skills-integration-").toRealPath();
         ExecutorService io = Executors.newFixedThreadPool(4);
         try {
             Path pkgDir = Files.createDirectories(tempRoot.resolve("math-a"));
@@ -101,12 +101,20 @@ public final class SkillsIntegrationApp {
             expectError(catalog.read(act, "SKILL.md", allowedScope), SkillError.UNSAFE_SOURCE);
             source.setDescriptorAvailable(true);
 
-            // Swap directory with symlink -> UNSAFE_SOURCE
+            // Swap directory with symlink (or non-directory fallback on Windows without symlink privilege) -> UNSAFE_SOURCE
             Path decoy = Files.createDirectories(tempRoot.resolve("decoy"));
             Files.write(decoy.resolve("SKILL.md"), skillBytes);
             Files.delete(pkgDir.resolve("SKILL.md"));
             Files.delete(pkgDir);
-            Files.createSymbolicLink(pkgDir, decoy);
+            if (tempRoot.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                Files.createSymbolicLink(pkgDir, decoy);
+            } else {
+                try {
+                    Files.createSymbolicLink(pkgDir, decoy);
+                } catch (IOException | UnsupportedOperationException noSymlinkPrivilege) {
+                    Files.writeString(pkgDir, "replaced-non-directory", StandardCharsets.UTF_8);
+                }
+            }
             expectError(catalog.read(act, "SKILL.md", allowedScope), SkillError.UNSAFE_SOURCE);
 
             // Idempotent close leaves borrowed executor alive.
@@ -203,6 +211,7 @@ public final class SkillsIntegrationApp {
         private final Path root;
         private final Manifest manifest;
         private final Object pinnedDirKey;
+        private final Path pinnedDirRealPath;
         private final AtomicBoolean descriptorAvailable = new AtomicBoolean(true);
         private final AtomicInteger opens = new AtomicInteger(0);
         private final AtomicInteger closes = new AtomicInteger(0);
@@ -217,9 +226,11 @@ public final class SkillsIntegrationApp {
         NoFollowFileSource(Path root, Manifest manifest) throws IOException {
             this.root = root;
             this.manifest = manifest;
+            Path dir = root.resolve(manifest.id().name());
             BasicFileAttributes attrs = Files.readAttributes(
-                    root.resolve(manifest.id().name()), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    dir, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             this.pinnedDirKey = attrs.fileKey();
+            this.pinnedDirRealPath = dir.toRealPath(LinkOption.NOFOLLOW_LINKS);
         }
 
         /**
@@ -259,16 +270,25 @@ public final class SkillsIntegrationApp {
             }
             Path dir = root.resolve(id.name());
             BasicFileAttributes dirAttrs = Files.readAttributes(dir, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (dirAttrs.isSymbolicLink() || !dirAttrs.isDirectory() || !pinnedDirKey.equals(dirAttrs.fileKey())) {
+            if (dirAttrs.isSymbolicLink() || dirAttrs.isOther() || !dirAttrs.isDirectory()) {
                 throw new SkillException(SkillError.UNSAFE_SOURCE, "Skill directory was replaced by symlink or alternate node");
+            }
+            if (pinnedDirKey != null) {
+                if (!pinnedDirKey.equals(dirAttrs.fileKey())) {
+                    throw new SkillException(SkillError.UNSAFE_SOURCE, "Skill directory identity changed");
+                }
+            } else if (!pinnedDirRealPath.equals(dir.toRealPath())) {
+                throw new SkillException(SkillError.UNSAFE_SOURCE, "Skill directory path changed");
             }
             Path target = dir.resolve(path);
             BasicFileAttributes fileAttrs = Files.readAttributes(target, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (fileAttrs.isSymbolicLink() || !fileAttrs.isRegularFile()) {
+            if (fileAttrs.isSymbolicLink() || fileAttrs.isOther() || !fileAttrs.isRegularFile()) {
                 throw new SkillException(SkillError.UNSAFE_SOURCE, "Skill entry is not a regular file");
             }
             opens.incrementAndGet();
-            InputStream raw = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS, StandardOpenOption.READ);
+            InputStream raw = target.getFileSystem().supportedFileAttributeViews().contains("posix")
+                    ? Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS, StandardOpenOption.READ)
+                    : Files.newInputStream(target, StandardOpenOption.READ);
             return new InputStream() {
                 /**
                  * Delegates single-byte reads to the underlying file stream.

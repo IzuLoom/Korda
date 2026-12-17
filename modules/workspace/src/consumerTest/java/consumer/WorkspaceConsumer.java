@@ -79,7 +79,7 @@ public final class WorkspaceConsumer {
                 "WorkspaceException sanitization failed");
 
         // 2. Real end-to-end host lifecycle on a private temp directory
-        Path base = Files.createTempDirectory("korda-ws-consumer-");
+        Path base = Files.createTempDirectory("korda-ws-consumer-").toRealPath();
         if (base.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.setPosixFilePermissions(base, PosixFilePermissions.fromString("rwx------"));
         }
@@ -228,10 +228,7 @@ public final class WorkspaceConsumer {
                     throw new IllegalStateException("symlink forbidden");
                 }
                 Object fk = attrs.fileKey();
-                if (fk == null) {
-                    throw new IllegalStateException("missing fileKey");
-                }
-                return "fk:" + fk;
+                return fk != null ? "fk:" + fk : "path:" + path.toRealPath(LinkOption.NOFOLLOW_LINKS);
             } catch (IOException ex) {
                 throw new IllegalStateException("identity failed", ex);
             }
@@ -251,9 +248,12 @@ public final class WorkspaceConsumer {
             return true;
         }
 
-        /** Forces directory metadata via a read-only {@link FileChannel}. */
+        /** Forces directory metadata via a read-only {@link FileChannel} on POSIX filesystems. */
         @Override
         public void persist(Path directory) {
+            if (!directory.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                return;
+            }
             try (FileChannel ch = FileChannel.open(directory, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
                 ch.force(true);
             } catch (IOException ex) {

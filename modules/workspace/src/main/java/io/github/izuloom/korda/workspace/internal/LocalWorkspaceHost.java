@@ -208,11 +208,9 @@ public final class LocalWorkspaceHost implements WorkspaceHost {
                 throw WorkspaceException.of("UNSAFE_PATH", OPEN_TRACE);
             }
             try {
-                lockChannel = FileChannel.open(
+                lockChannel = JobTree.openNoFollow(
                         lockFile,
-                        StandardOpenOption.CREATE,
-                        StandardOpenOption.WRITE,
-                        LinkOption.NOFOLLOW_LINKS);
+                        Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE));
                 lock = lockChannel.tryLock();
             } catch (OverlappingFileLockException ex) {
                 throw WorkspaceException.of("BUSY", OPEN_TRACE);

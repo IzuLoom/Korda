@@ -399,8 +399,8 @@ public final class SlotRegistry {
      * @param traceId correlation trace ID
      */
     static void appendAndForce(Path file, byte[] frame, String traceId) {
-        try (FileChannel ch = FileChannel.open(
-                file, StandardOpenOption.WRITE, StandardOpenOption.APPEND, LinkOption.NOFOLLOW_LINKS)) {
+        try (FileChannel ch = JobTree.openNoFollow(
+                file, java.util.Set.of(StandardOpenOption.WRITE, StandardOpenOption.APPEND))) {
             writeFully(ch, frame);
             ch.force(true);
         } catch (Exception ex) {

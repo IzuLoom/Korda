@@ -55,7 +55,7 @@ public final class WorkspaceConsumer {
      * @throws Exception if any example step fails
      */
     public static void main(String[] args) throws Exception {
-        Path base = Files.createTempDirectory("korda-ws-example-");
+        Path base = Files.createTempDirectory("korda-ws-example-").toRealPath();
         if (base.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.setPosixFilePermissions(base, PosixFilePermissions.fromString("rwx------"));
         }
@@ -133,7 +133,8 @@ public final class WorkspaceConsumer {
         public String identity(Path path) {
             try {
                 BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                return "ex:" + attrs.fileKey();
+                Object fk = attrs.fileKey();
+                return fk != null ? "ex:" + fk : "ex-path:" + path.toRealPath(LinkOption.NOFOLLOW_LINKS);
             } catch (IOException ex) {
                 throw new IllegalStateException("identity failed", ex);
             }
@@ -152,9 +153,12 @@ public final class WorkspaceConsumer {
             return true;
         }
 
-        /** Forces directory metadata via {@link FileChannel#force(boolean)}. */
+        /** Forces directory metadata via {@link FileChannel#force(boolean)} on POSIX filesystems. */
         @Override
         public void persist(Path directory) {
+            if (!directory.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                return;
+            }
             try (FileChannel ch = FileChannel.open(directory, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
                 ch.force(true);
             } catch (IOException ex) {

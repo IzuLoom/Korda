@@ -57,8 +57,8 @@ public final class WorkspaceIntegration {
      * @throws Exception if any integration assertion fails
      */
     public static void main(String[] args) throws Exception {
-        Path base = Files.createTempDirectory("korda-ws-int-");
-        Path outside = Files.createTempDirectory("korda-ws-sentinel-");
+        Path base = Files.createTempDirectory("korda-ws-int-").toRealPath();
+        Path outside = Files.createTempDirectory("korda-ws-sentinel-").toRealPath();
         if (base.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.setPosixFilePermissions(base, PosixFilePermissions.fromString("rwx------"));
             Files.setPosixFilePermissions(outside, PosixFilePermissions.fromString("rwx------"));
@@ -124,14 +124,27 @@ public final class WorkspaceIntegration {
                         require("ACCESS_DENIED".equals(denied.code()), "Expected ACCESS_DENIED on ro subtree");
                     }
 
-                    Files.createSymbolicLink(workDir.resolve("escape"), sentinel);
-                    try {
-                        pin.read(new FileRef(ref1, Area.WORKSPACE, List.of("escape")), Access.READ);
-                        throw new AssertionError("Symlink escape allowed read");
-                    } catch (WorkspaceException unsafe) {
-                        require("UNSAFE_PATH".equals(unsafe.code()), "Expected UNSAFE_PATH on symlink");
+                    boolean symlinkCreated = false;
+                    if (workDir.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                        Files.createSymbolicLink(workDir.resolve("escape"), sentinel);
+                        symlinkCreated = true;
+                    } else {
+                        try {
+                            Files.createSymbolicLink(workDir.resolve("escape"), sentinel);
+                            symlinkCreated = true;
+                        } catch (IOException | UnsupportedOperationException noSymlinkPrivilege) {
+                            // Windows runners without SeCreateSymbolicLinkPrivilege cannot create symlinks.
+                        }
                     }
-                    Files.delete(workDir.resolve("escape"));
+                    if (symlinkCreated) {
+                        try {
+                            pin.read(new FileRef(ref1, Area.WORKSPACE, List.of("escape")), Access.READ);
+                            throw new AssertionError("Symlink escape allowed read");
+                        } catch (WorkspaceException unsafe) {
+                            require("UNSAFE_PATH".equals(unsafe.code()), "Expected UNSAFE_PATH on symlink");
+                        }
+                        Files.delete(workDir.resolve("escape"));
+                    }
 
                     try (SeekableByteChannel out = pin.create(new FileRef(ref1, Area.WORKSPACE, List.of("ok.txt")))) {
                         out.write(ByteBuffer.wrap("integration".getBytes(StandardCharsets.UTF_8)));
@@ -206,7 +219,8 @@ public final class WorkspaceIntegration {
                 if (attrs.isSymbolicLink()) {
                     throw new IllegalStateException("symlink forbidden");
                 }
-                return "int:" + attrs.fileKey();
+                Object fk = attrs.fileKey();
+                return fk != null ? "int:" + fk : "int-path:" + path.toRealPath(LinkOption.NOFOLLOW_LINKS);
             } catch (IOException ex) {
                 throw new IllegalStateException("identity failed", ex);
             }
@@ -225,9 +239,12 @@ public final class WorkspaceIntegration {
             return quiescent.get();
         }
 
-        /** Forces directory metadata via {@link FileChannel#force(boolean)}. */
+        /** Forces directory metadata via {@link FileChannel#force(boolean)} on POSIX filesystems. */
         @Override
         public void persist(Path directory) {
+            if (!directory.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                return;
+            }
             try (FileChannel ch = FileChannel.open(directory, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
                 ch.force(true);
             } catch (IOException ex) {

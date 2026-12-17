@@ -64,7 +64,7 @@ public final class ReleaseVerificationConsumer {
      * @throws Exception if any verification assertion or I/O operation fails
      */
     public static void main(String[] args) throws Exception {
-        Path work = Files.createTempDirectory("korda-rel-consumer-");
+        Path work = Files.createTempDirectory("korda-rel-consumer-").toRealPath();
         try {
             ScenarioKey key = new ScenarioKey("bytes.roundtrip", "linux-x64");
             Settings defaults = new Settings(

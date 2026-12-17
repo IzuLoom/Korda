@@ -51,7 +51,7 @@ public final class ReleaseVerificationConsumer {
      * @throws IOException if creating temporary workspace or writing reports fails
      */
     public static void main(String[] args) throws IOException {
-        Path work = Files.createTempDirectory("korda-rel-example-");
+        Path work = Files.createTempDirectory("korda-rel-example-").toRealPath();
         try {
             ScenarioKey key = new ScenarioKey("bytes.roundtrip", "linux-x64");
             Settings defaults = new Settings(

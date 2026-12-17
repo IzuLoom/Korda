@@ -408,9 +408,11 @@ final class FilesystemTest {
 
     /** Test channel wrapper simulating one short write of {@code firstWriteMax} bytes on the first write call. */
     private static final class ShortWriteOnceChannel implements SeekableByteChannel {
+        private static final long VIRTUAL_SEEK_THRESHOLD = 1L << 40;
         private final SeekableByteChannel delegate;
         private final int firstWriteMax;
         private boolean didShortWrite;
+        private long virtualPosition = -1L;
 
         /** Wraps {@code delegate} to cap its first non-empty write to {@code firstWriteMax} bytes. */
         private ShortWriteOnceChannel(SeekableByteChannel delegate, int firstWriteMax) {
@@ -440,15 +442,23 @@ final class FilesystemTest {
             return delegate.write(src);
         }
 
-        /** Delegates position query. */
+        /** Returns the virtual seek offset when positioned beyond filesystem limits, else delegates. */
         @Override
         public long position() throws IOException {
-            return delegate.position();
+            return virtualPosition >= 0L ? virtualPosition : delegate.position();
         }
 
-        /** Delegates seek. */
+        /** Delegates seek, keeping offsets above {@link #VIRTUAL_SEEK_THRESHOLD} virtual for overflow tests. */
         @Override
         public SeekableByteChannel position(long newPosition) throws IOException {
+            if (newPosition < 0L) {
+                throw new IllegalArgumentException("negative position");
+            }
+            if (newPosition >= VIRTUAL_SEEK_THRESHOLD) {
+                virtualPosition = newPosition;
+                return this;
+            }
+            virtualPosition = -1L;
             delegate.position(newPosition);
             return this;
         }

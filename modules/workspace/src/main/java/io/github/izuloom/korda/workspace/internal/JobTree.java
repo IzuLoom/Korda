@@ -134,6 +134,35 @@ public final class JobTree {
     }
 
     /**
+     * Opens a {@link FileChannel} with {@code NOFOLLOW_LINKS} on POSIX filesystems, or validates
+     * non-symlink attributes immediately before opening on non-POSIX filesystems (such as Windows)
+     * that reject {@code LinkOption.NOFOLLOW_LINKS} on channel open.
+     *
+     * @param file target file path
+     * @param options requested open options (without {@code NOFOLLOW_LINKS})
+     * @param attrs optional file attributes for creation
+     * @return opened {@link FileChannel}
+     * @throws IOException if opening fails or the target is a symbolic link or reparse point
+     */
+    public static FileChannel openNoFollow(
+            Path file,
+            Set<java.nio.file.OpenOption> options,
+            FileAttribute<?>... attrs) throws IOException {
+        if (supportsPosix(file.getFileSystem())) {
+            java.util.Set<java.nio.file.OpenOption> posixOpts = new java.util.LinkedHashSet<>(options);
+            posixOpts.add(LinkOption.NOFOLLOW_LINKS);
+            return FileChannel.open(file, posixOpts, attrs);
+        }
+        if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            BasicFileAttributes existing = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (existing.isSymbolicLink() || existing.isOther()) {
+                throw new IOException("Symbolic link or reparse point forbidden: " + file);
+            }
+        }
+        return FileChannel.open(file, options, attrs);
+    }
+
+    /**
      * Opens a brand-new private file with {@code CREATE_NEW}, {@code WRITE}, and
      * {@code NOFOLLOW_LINKS} and owner-only permissions on POSIX filesystems.
      *
@@ -144,13 +173,12 @@ public final class JobTree {
     public static FileChannel openNewPrivateFile(Path file) throws IOException {
         Set<java.nio.file.OpenOption> opts = Set.of(
                 StandardOpenOption.CREATE_NEW,
-                StandardOpenOption.WRITE,
-                LinkOption.NOFOLLOW_LINKS);
+                StandardOpenOption.WRITE);
         if (supportsPosix(file.getFileSystem())) {
             FileAttribute<Set<PosixFilePermission>> attr = PosixFilePermissions.asFileAttribute(OWNER_FILE_PERMS);
-            return FileChannel.open(file, opts, attr);
+            return openNoFollow(file, opts, attr);
         }
-        return FileChannel.open(file, opts);
+        return openNoFollow(file, opts);
     }
 
     /**
@@ -375,8 +403,10 @@ public final class JobTree {
                 if (!isQuiescent(guard, ref)) {
                     throw WorkspaceException.of("UNSAFE_PATH", traceId);
                 }
-                SeekableByteChannel ch = Files.newByteChannel(
-                        leafPath, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS));
+                Set<java.nio.file.OpenOption> readOpts = supportsPosix(leafPath.getFileSystem())
+                        ? Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+                        : Set.of(StandardOpenOption.READ);
+                SeekableByteChannel ch = Files.newByteChannel(leafPath, readOpts);
                 try {
                     String afterId = requireIdentity(guard, leafPath, traceId);
                     if (!beforeId.equals(afterId)
