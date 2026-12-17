@@ -1,0 +1,16 @@
+{
+  "resources": [
+    {
+      "glob": "draft/2020-12/**"
+    },
+    {
+      "bundle": "jsv-messages"
+    },
+    {
+      "glob": "META-INF/services/org.slf4j.spi.SLF4JServiceProvider"
+    },
+    {
+      "glob": "org/slf4j/impl/StaticLoggerBinder.class"
+    }
+  ]
+}

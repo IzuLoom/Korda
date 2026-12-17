@@ -2,6 +2,7 @@
   "schema": 1,
   "enabled": [
     "device-contracts",
-    "harness-api"
+    "harness-api",
+    "mcp-core"
   ]
 }
