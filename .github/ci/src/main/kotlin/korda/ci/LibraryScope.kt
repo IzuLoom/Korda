@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 
 private val titleGrammar = Regex("""^((?:\[[a-z][a-z0-9-]*\])+)[ ]+([^\s\[].*)$""")
 private val idPattern = Regex("[a-z][a-z0-9-]*")
@@ -404,7 +406,8 @@ fun evaluateLibrarySelection(
 
     val legacyTitle = if (legacyTokens.isEmpty()) null else legacyTokens.joinToString("") { "[$it]" } + " " + summary
     return LibrarySelectionPlan(
-        active = stageModules.isNotEmpty() || retiredSelected.isNotEmpty(),
+        // Retirements are checked by title selection. Only surviving projects enter the producer matrix.
+        active = stageModules.isNotEmpty(),
         eventKind = eventKind,
         legacyTokens = legacyTokens.distinct(),
         legacyTitle = legacyTitle,
@@ -509,7 +512,46 @@ fun evaluateGitRepositorySelection(
         catalog = catalog,
         changes = changed,
         legacyScopeNames = legacyScopeNames,
-    )
+    ).also { plan ->
+        for (id in plan.retiredLibraries) {
+            verifyPriorPublication(repoRoot, startCommit, retirements.getValue(id), catalog.getValue(id).profile)
+        }
+    }
+}
+
+/**
+ * Uses the public readback inventory already integrated at [base] for a [retirement].
+ * The removing change cannot introduce its own proof or replace the reviewed ABI in [repo].
+ * A platform [profile] has two descriptors and no Java ABI.
+ */
+private fun verifyPriorPublication(repo: Path, base: String, retirement: CiRetirementRecord, profile: String) {
+    val id = retirement.id
+    val version = retirement.lastPublicVersion
+    require(Regex("""(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}""").matches(version)) { "Invalid public version for $id" }
+    val inventory = parseStrictCiJson(runGitBytes(repo, "show", "$base:gradle/korda-public-inventory.json")) as Map<*, *>
+    val source = inventory["source"] as String
+    require(inventory["schema"] == 1L && shaPattern.matches(source)) { "Invalid public inventory for $id" }
+    runGit(repo, "merge-base", "--is-ancestor", source, base)
+    val artifact = (inventory["artifacts"] as List<*>).map { it as Map<*, *> }.singleOrNull { it["id"] == id }
+    require(artifact != null && artifact["version"] == version) { "Missing prior public readback for $id:$version" }
+    val prefix = "io/github/izuloom/korda/$id/$version/$id-$version"
+    val files = (artifact["files"] as List<*>).map { it as Map<*, *> }
+    val descriptors = listOf(".pom", ".module")
+    val payloads = if (profile == "platform") descriptors else descriptors + listOf(".jar", "-sources.jar", "-javadoc.jar")
+    for (suffix in payloads) {
+        val file = files.singleOrNull { it["path"] == prefix + suffix }
+        require(file != null && (file["bytes"] as Long) > 0 && Regex("[a-f0-9]{64}").matches(file["sha256"] as String)) {
+            "Missing prior public payload $prefix$suffix"
+        }
+    }
+    if (profile == "platform") {
+        require(files.size == 2) { "Unexpected platform payload for $id" }
+        return
+    }
+    val abi = runGit(repo, "show", "$source:modules/$id/src/test/resources/contracts/abi-baseline.abi")
+        .lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n", postfix = "\n")
+    val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(abi.toByteArray()))
+    require(abi.isNotBlank() && digest == artifact["abiSha256"]) { "Unverified public ABI for $id:$version" }
 }
 
 /**
