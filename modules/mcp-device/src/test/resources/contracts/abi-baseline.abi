@@ -1,0 +1,90 @@
+public interface io.github.izuloom.korda.mcp.device.BridgeAuthority {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.mcp.device.DeviceGrant> issue(io.github.izuloom.korda.mcp.Invocation, io.github.izuloom.korda.mcp.device.DeviceRoute, java.lang.String, java.lang.String, long);
+descriptor: (Lio/github/izuloom/korda/mcp/Invocation;Lio/github/izuloom/korda/mcp/device/DeviceRoute;Ljava/lang/String;Ljava/lang/String;J)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.mcp.Identity> receive(io.github.izuloom.korda.device.InvocationContext, io.github.izuloom.korda.mcp.device.DeviceRoute, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/device/InvocationContext;Lio/github/izuloom/korda/mcp/device/DeviceRoute;Ljava/lang/String;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Boolean> disclosure(io.github.izuloom.korda.mcp.Identity, io.github.izuloom.korda.mcp.device.DeviceRoute);
+descriptor: (Lio/github/izuloom/korda/mcp/Identity;Lio/github/izuloom/korda/mcp/device/DeviceRoute;)Ljava/util/concurrent/CompletionStage;
+}
+public interface io.github.izuloom.korda.mcp.device.Correlations {
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> append(io.github.izuloom.korda.mcp.Identity, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.util.Optional<java.lang.String>, java.util.Optional<java.lang.String>);
+descriptor: (Lio/github/izuloom/korda/mcp/Identity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Optional;Ljava/util/Optional;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.mcp.device.DeviceGrant extends java.lang.Record {
+public io.github.izuloom.korda.mcp.device.DeviceGrant(java.lang.String, java.time.Instant);
+descriptor: (Ljava/lang/String;Ljava/time/Instant;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String grantRef();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+}
+public final class io.github.izuloom.korda.mcp.device.DeviceInput extends java.lang.Record {
+public io.github.izuloom.korda.mcp.device.DeviceInput(java.lang.String, java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String route();
+descriptor: ()Ljava/lang/String;
+public java.lang.String version();
+descriptor: ()Ljava/lang/String;
+public java.lang.String argumentsJson();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.mcp.device.DeviceOutput extends java.lang.Record {
+public io.github.izuloom.korda.mcp.device.DeviceOutput(io.github.izuloom.korda.mcp.Outcome, java.util.List<io.github.izuloom.korda.mcp.Block>, java.util.Optional<java.lang.String>, java.util.Optional<java.lang.String>);
+descriptor: (Lio/github/izuloom/korda/mcp/Outcome;Ljava/util/List;Ljava/util/Optional;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.mcp.Outcome outcome();
+descriptor: ()Lio/github/izuloom/korda/mcp/Outcome;
+public java.util.List<io.github.izuloom.korda.mcp.Block> content();
+descriptor: ()Ljava/util/List;
+public java.util.Optional<java.lang.String> structuredJson();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<java.lang.String> receiptId();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.mcp.device.DeviceRoute extends java.lang.Record {
+public io.github.izuloom.korda.mcp.device.DeviceRoute(java.lang.String, io.github.izuloom.korda.mcp.ToolDef, io.github.izuloom.korda.device.Endpoint);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/mcp/ToolDef;Lio/github/izuloom/korda/device/Endpoint;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String route();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.mcp.ToolDef definition();
+descriptor: ()Lio/github/izuloom/korda/mcp/ToolDef;
+public io.github.izuloom.korda.device.Endpoint target();
+descriptor: ()Lio/github/izuloom/korda/device/Endpoint;
+}
+public final class io.github.izuloom.korda.mcp.device.McpDeviceBridge implements java.lang.AutoCloseable {
+public io.github.izuloom.korda.mcp.device.McpDeviceBridge(io.github.izuloom.korda.device.DeviceClient, io.github.izuloom.korda.mcp.device.BridgeAuthority, io.github.izuloom.korda.mcp.device.Correlations, io.github.izuloom.korda.mcp.ToolPolicy, java.util.concurrent.ScheduledExecutorService, java.util.concurrent.Executor, java.time.Clock);
+descriptor: (Lio/github/izuloom/korda/device/DeviceClient;Lio/github/izuloom/korda/mcp/device/BridgeAuthority;Lio/github/izuloom/korda/mcp/device/Correlations;Lio/github/izuloom/korda/mcp/ToolPolicy;Ljava/util/concurrent/ScheduledExecutorService;Ljava/util/concurrent/Executor;Ljava/time/Clock;)V
+public static io.github.izuloom.korda.device.Method<io.github.izuloom.korda.mcp.device.DeviceInput, io.github.izuloom.korda.mcp.device.DeviceOutput> method();
+descriptor: ()Lio/github/izuloom/korda/device/Method;
+public io.github.izuloom.korda.mcp.ToolHandler expose(io.github.izuloom.korda.mcp.device.DeviceRoute);
+descriptor: (Lio/github/izuloom/korda/mcp/device/DeviceRoute;)Lio/github/izuloom/korda/mcp/ToolHandler;
+public io.github.izuloom.korda.device.ServiceHandler<io.github.izuloom.korda.mcp.device.DeviceInput, io.github.izuloom.korda.mcp.device.DeviceOutput> receiver(java.util.Map<io.github.izuloom.korda.mcp.device.DeviceRoute, io.github.izuloom.korda.mcp.ToolHandler>);
+descriptor: (Ljava/util/Map;)Lio/github/izuloom/korda/device/ServiceHandler;
+public java.util.concurrent.CompletionStage<java.lang.Void> drain(java.time.Instant);
+descriptor: (Ljava/time/Instant;)Ljava/util/concurrent/CompletionStage;
+public void close();
+descriptor: ()V
+}

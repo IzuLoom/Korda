@@ -1,0 +1,18 @@
+{
+  "inputJson": "{\"route\":\"r1\",\"version\":\"v1\",\"argumentsJson\":\"{\\\"text\\\":\\\"ok\\\"}\"}",
+  "inputBytes": 65,
+  "inputSha256": "0a8569b41ec15ed062431c9680c6242f808ddcdd0b48a5f01c7e84d60338b3a4",
+  "inputBase64Url": "eyJyb3V0ZSI6InIxIiwidmVyc2lvbiI6InYxIiwiYXJndW1lbnRzSnNvbiI6IntcInRleHRcIjpcIm9rXCJ9In0",
+  "dispatchFramedBytes": 122,
+  "dispatchDigestSha256": "95f915d75b111bbd58b864da5ee89ca26d208ef6d691dbb59c49e30b101f7142",
+  "outputJson": "{\"outcome\":\"SUCCESS\",\"content\":[{\"type\":\"text\",\"json\":\"{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"ok\\\"}\"}]}",
+  "outputBytes": 94,
+  "outputSha256": "c6caf81e80f4a0e61b8dae74e934bf918b541156df56a13e63567eb35267ec67",
+  "outputBase64Url": "eyJvdXRjb21lIjoiU1VDQ0VTUyIsImNvbnRlbnQiOlt7InR5cGUiOiJ0ZXh0IiwianNvbiI6IntcInR5cGVcIjpcInRleHRcIixcInRleHRcIjpcIm9rXCJ9In1dfQ",
+  "progressJson": "{\"value\":\"2\",\"total\":\"5\"}",
+  "progressBytes": 25,
+  "progressSha256": "7d6ff68a4a4cc33c54d4bf8f82d0359d910cefb7b8d420b24b1863fd77ea194b",
+  "progressBase64Url": "eyJ2YWx1ZSI6IjIiLCJ0b3RhbCI6IjUifQ",
+  "boundary32768InputSha256": "382dbefd5d711207611dcf1804c8cf237573e3d5b4a1e73a7f34a8e7575a8e7a",
+  "boundary32768OutputSha256": "9c4e7392e60464b1ffdc4bc4a6787837dd7df789b1cdc89ccac8cd3b5d495764"
+}
