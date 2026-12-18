@@ -122,23 +122,52 @@ internal fun extractJarAbi(
         val cmd = listOf(javapExecutable.absolutePath, "-J-Xmx160m", "-public", "-constants", "-s") +
             publicClassFiles.map { it.toString() }
         val result = consumerProcess(unpackDir.toFile(), cmd, timeout = 120)
-        val lines = result.output.lineSequence()
+        val rawLines = result.output.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("Compiled from") }
             .toList()
+        val (lines, publicClassCount) = filterPublicJavapBlocks(rawLines)
+        require(publicClassCount > 0) { "No public classes found in $jarPath" }
         val normalized = lines.joinToString("\n", postfix = "\n")
         val sha = librarySha256(normalized.toByteArray(StandardCharsets.UTF_8))
         val parsed = parseNormalizedJavap(lines)
         return AbiSnapshot(
             normalizedText = normalized,
             abiSha256 = sha,
-            classCount = publicClassFiles.size,
+            classCount = publicClassCount,
             members = parsed.first,
             topLevelTypes = parsed.second,
         )
     } finally {
         unpackDir.toFile().deleteRecursively()
     }
+}
+
+/**
+ * Retains only `public` class/interface/enum/record/annotation blocks from trimmed `javap -public`
+ * output, omitting package-private, private nested, and anonymous helper classes.
+ */
+internal fun filterPublicJavapBlocks(rawLines: List<String>): Pair<List<String>, Int> {
+    val kept = mutableListOf<String>()
+    var classCount = 0
+    var keeping = false
+    for (line in rawLines) {
+        when {
+            line.endsWith(" {") -> {
+                keeping = line.startsWith("public ")
+                if (keeping) {
+                    classCount++
+                    kept += line
+                }
+            }
+            line == "}" -> {
+                if (keeping) kept += line
+                keeping = false
+            }
+            keeping -> kept += line
+        }
+    }
+    return kept to classCount
 }
 
 /** Parses normalized `javap -public -constants -s` lines into member records and outer top-level type names. */

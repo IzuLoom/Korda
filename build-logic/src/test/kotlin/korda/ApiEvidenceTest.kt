@@ -181,4 +181,35 @@ class ApiEvidenceTest {
         assertTrue(ex.message.orEmpty().contains("Unsupported downgrade"))
         assertEquals(beforeSha, streamHashRegularFile(journal).second)
     }
+
+    /** Excludes package-private and private nested class blocks while preserving all public ABI types. */
+    @Test
+    fun filtersNonPublicClassesFromJavapOutput() {
+        val raw = listOf(
+            "public final class io.github.izuloom.korda.demo.PublicApi {",
+            "public java.lang.String id();",
+            "descriptor: ()Ljava/lang/String;",
+            "}",
+            "final class io.github.izuloom.korda.demo.PackagePrivateProps extends java.lang.Record {",
+            "public java.lang.String path();",
+            "descriptor: ()Ljava/lang/String;",
+            "}",
+            "final class io.github.izuloom.korda.demo.PublicApi\$PrivateHelper {",
+            "public void close();",
+            "descriptor: ()V",
+            "}",
+            "public final class io.github.izuloom.korda.demo.PublicApi\$PublicNested {",
+            "public int code();",
+            "descriptor: ()I",
+            "}",
+        )
+        val (filtered, count) = filterPublicJavapBlocks(raw)
+        assertEquals(2, count)
+        val (members, topLevels) = parseNormalizedJavap(filtered)
+        assertEquals(setOf("io.github.izuloom.korda.demo.PublicApi"), topLevels)
+        assertEquals(
+            listOf("io.github.izuloom.korda.demo.PublicApi", "io.github.izuloom.korda.demo.PublicApi\$PublicNested"),
+            members.map { it.owner },
+        )
+    }
 }
