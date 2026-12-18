@@ -1,0 +1,30 @@
+{
+  "resources": [
+    {
+      "glob": "META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports"
+    },
+    {
+      "glob": "META-INF/spring/aot.factories"
+    },
+    {
+      "glob": "META-INF/services/java.net.spi.InetAddressResolverProvider"
+    }
+  ],
+  "reflection": [
+    {
+      "type": "io.github.izuloom.korda.device.spring.DeviceGatewayAutoConfiguration",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "io.github.izuloom.korda.device.spring.GatewayProperties",
+      "allDeclaredConstructors": true,
+      "allDeclaredMethods": true,
+      "allDeclaredFields": true
+    },
+    {
+      "type": "io.github.izuloom.korda.device.spring.DeviceGateway",
+      "allDeclaredMethods": true
+    }
+  ]
+}

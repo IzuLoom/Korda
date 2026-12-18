@@ -1,0 +1,16 @@
+public interface io.github.izuloom.korda.device.spring.DeviceGateway extends io.github.izuloom.korda.device.DeviceClient {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Principal> accept(io.github.izuloom.korda.device.Evidence);
+descriptor: (Lio/github/izuloom/korda/device/Evidence;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Lease> register(io.github.izuloom.korda.device.Principal, io.github.izuloom.korda.device.Manifest, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/device/Principal;Lio/github/izuloom/korda/device/Manifest;Ljava/lang/String;)Ljava/util/concurrent/CompletionStage;
+public abstract io.github.izuloom.korda.device.GatewayRelay$Forward receiveRelay(io.github.izuloom.korda.device.Lease, io.github.izuloom.korda.device.Dispatch);
+descriptor: (Lio/github/izuloom/korda/device/Lease;Lio/github/izuloom/korda/device/Dispatch;)Lio/github/izuloom/korda/device/GatewayRelay$Forward;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> disconnect(java.lang.String);
+descriptor: (Ljava/lang/String;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> drain(java.time.Duration);
+descriptor: (Ljava/time/Duration;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.device.spring.DeviceGatewayAutoConfiguration {
+public io.github.izuloom.korda.device.spring.DeviceGatewayAutoConfiguration();
+descriptor: ()V
+}
