@@ -176,6 +176,13 @@ final class MatrixPermutationTest {
                 new Counts(2, 2, 2, 0, 0, 0, 0, 0, 1, List.of(full)), List.of()));
         assertEquals(Verdict.PASS, decide(count, Verdict.PASS,
                 new Counts(2, 2, 2, 0, 0, 0, 0, 0, 1_000_000_000, List.of(full)), List.of()));
+        Settings both = new Settings(Mode.BOTH, Level.NORMAL, OptionalLong.of(2),
+                Optional.of(Duration.ofMillis(100)), 1, OptionalInt.of(2), 0,
+                Duration.ofSeconds(2), Duration.ofMinutes(5), 0L, Set.of());
+        assertEquals(Verdict.FAIL, decide(both, Verdict.PASS,
+                new Counts(2, 2, 2, 0, 0, 0, 0, 0, 100_000_000, List.of(full)), List.of()));
+        assertEquals(Verdict.PASS, decide(both, Verdict.PASS,
+                new Counts(2, 2, 2, 0, 0, 0, 0, 0, 500_000_000, List.of(full)), List.of()));
         assertEquals(Verdict.PASS, decide(duration, Verdict.PASS,
                 new Counts(3, 3, 3, 0, 0, 0, 0, 0, 1_500_000_000, List.of(full, partial)), List.of()));
         assertEquals(Verdict.FAIL, decide(duration, Verdict.PASS,

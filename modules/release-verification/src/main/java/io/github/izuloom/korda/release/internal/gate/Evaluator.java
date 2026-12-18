@@ -477,10 +477,13 @@ public final class Evaluator {
             remaining -= due;
             outstanding -= bucket.completed();
         }
-        // Only compute a slot offset after the contiguous bucket list has bounded the count.
-        return remaining == 0 && (settings.mode() == Mode.DURATION || outstanding == 0)
-                && (settings.mode() != Mode.COUNT
-                        || counts.activeNanos() >= BucketClock.slotStartNanos(counts.scheduled(), rate));
+        // Compute offsets only after the contiguous bucket list has bounded the slot count.
+        if (remaining != 0 || counts.scheduled() == 0 || (settings.mode() != Mode.DURATION && outstanding != 0)) {
+            return false;
+        }
+        // COUNT earns the entire last slot. BOTH may finish on its last start if time is satisfied.
+        long boundary = settings.mode() == Mode.COUNT ? counts.scheduled() : counts.scheduled() - 1;
+        return counts.activeNanos() >= BucketClock.slotStartNanos(boundary, rate);
     }
 
     /**
