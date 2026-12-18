@@ -13,9 +13,13 @@ import java.util.regex.Pattern;
  * Distinguishes host role, profile, PID, loopback URI and challenge echo so a substituted server fails closed.
  */
 public final class RoleChallenge {
+    /** Shared entropy source for independent peer challenges. */
     private static final SecureRandom RANDOM = new SecureRandom();
+    /** Encoding shared by generated tokens and the readiness protocol. */
     private static final HexFormat LOWER_HEX = HexFormat.of();
+    /** Exact wire representation of a 128-bit challenge. */
     private static final Pattern CHALLENGE_HEX = Pattern.compile("^[0-9a-f]{32}$");
+    /** Closed set of fields accepted on the peer control stream. */
     private static final Set<String> REQUIRED_KEYS = Set.of(
         "runNonce", "pid", "role", "profile", "uri", "challenge", "runtimeVersions", "libraryHashes"
     );
@@ -133,11 +137,17 @@ public final class RoleChallenge {
         Map<String, String> runtimeVersions = requireStringMap(obj, "runtimeVersions");
         Map<String, String> libraryHashes = requireStringMap(obj, "libraryHashes");
 
-        URI uri = URI.create(uriStr);
+        URI uri;
+        try {
+            uri = URI.create(uriStr);
+        } catch (IllegalArgumentException invalidUri) {
+            // The URI parser's diagnostic may contain credentials or a query string.
+            throw new IllegalArgumentException("Malformed readiness URI");
+        }
         validateLoopbackUri(uri);
 
         if (!expectedNonce.equals(runNonce)) {
-            throw new IllegalStateException("Readiness nonce mismatch: expected '" + expectedNonce + "', got '" + runNonce + "'");
+            throw new IllegalStateException("Readiness nonce mismatch");
         }
         if (expectedPid != pid) {
             throw new IllegalStateException("Readiness PID mismatch: expected " + expectedPid + ", got " + pid);
@@ -174,21 +184,25 @@ public final class RoleChallenge {
     }
 
     /**
-     * Verifies that the peer's advertised URI uses HTTP or HTTPS on a loopback host with an explicit positive port.
+     * Requires HTTP or HTTPS on loopback with an explicit positive port and no embedded credentials or query.
      *
      * @param uri candidate URI
+     * @throws IllegalStateException if the URI is not a private peer address
      */
     private static void validateLoopbackUri(URI uri) {
         String scheme = uri.getScheme();
         if (!"http".equals(scheme) && !"https".equals(scheme)) {
-            throw new IllegalStateException("Readiness URI must use http or https scheme: " + uri);
+            throw new IllegalStateException("Readiness URI must use http or https");
+        }
+        if (uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new IllegalStateException("Readiness URI cannot carry credentials, a query or a fragment");
         }
         String host = uri.getHost();
         if (!"127.0.0.1".equals(host) && !"localhost".equals(host) && !"[::1]".equals(host) && !"::1".equals(host)) {
-            throw new IllegalStateException("Readiness URI must bind strictly to loopback: " + uri);
+            throw new IllegalStateException("Readiness URI must bind strictly to loopback");
         }
         if (uri.getPort() <= 0 || uri.getPort() > 65535) {
-            throw new IllegalStateException("Readiness URI must include an explicit OS-assigned port: " + uri);
+            throw new IllegalStateException("Readiness URI must include an explicit OS-assigned port");
         }
     }
 

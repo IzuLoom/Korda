@@ -18,20 +18,21 @@ public final class PrepareRunCli {
     private PrepareRunCli() {}
 
     /**
-     * Dispatches subcommands ({@code preflight}, {@code seal}, {@code verify-manifest}, {@code verify-run})
-     * for {@code :signalr-lab} lifecycle tasks.
+     * Dispatches producer, manifest, reader lifecycle and receipt verification commands for {@code :signalr-lab}.
      *
      * @param args subcommand followed by positional arguments
      * @throws Exception if validation or I/O fails
      */
     public static void main(String[] args) throws Exception {
         if (args.length < 1) {
-            throw new IllegalArgumentException("Expected subcommand: preflight | seal | verify-manifest | verify-run");
+            throw new IllegalArgumentException(
+                "Expected subcommand: preflight | seal | verify-manifest | start-reader | finish-reader | verify-run");
         }
         switch (args[0]) {
             case "preflight" -> runPreflight(args);
             case "seal" -> runSeal(args);
             case "verify-manifest" -> runVerifyManifest(args);
+            case "start-reader", "finish-reader" -> runReader(args);
             case "verify-run" -> runVerifyRun(args);
             default -> throw new IllegalArgumentException("Unknown subcommand: " + args[0]);
         }
@@ -64,6 +65,7 @@ public final class PrepareRunCli {
         int coreClasses = JvmIdentity.verifyJarBytecode(coreJar, true);
         int springClasses = JvmIdentity.verifyJarBytecode(springJar, true);
         Path manifestPath = WorkRoots.validateRunManifestPath(rawSrRun, kordaRoot);
+        QualificationTools.verify();
         Path runDir = WorkRoots.acquireExclusiveRunDirectory(manifestPath, kordaRoot);
         System.out.printf(Locale.ROOT,
             "Preflight OK: head=%s coreClasses=%d springClasses=%d runDir=%s%n",
@@ -96,6 +98,7 @@ public final class PrepareRunCli {
         List<RunManifest.StagedFile> files = RunManifest.inventoryRepository(runDir);
         String fixtures = DigestSets.computeFixturesDigest(kordaRoot);
         String locks = DigestSets.computeLocksDigest(kordaRoot);
+        QualificationTools.verify();
 
         RunManifest manifest = new RunManifest(
             1,
@@ -130,8 +133,67 @@ public final class PrepareRunCli {
             throw new IllegalArgumentException("Usage: verify-manifest <srRun> <kordaRoot>");
         }
         Path kordaRoot = Path.of(args[2]).toAbsolutePath().normalize();
-        RunManifest manifest = RunManifest.readAndVerify(Path.of(args[1]), kordaRoot);
+        verifyCandidate(Path.of(args[1]), kordaRoot);
+    }
+
+    /**
+     * Checks the complete input set against the current checkout before and after each independent consumer.
+     *
+     * @param manifestPath absolute sealed run file
+     * @param kordaRoot checkout used to execute the reader
+     * @return verified manifest binding the checkout, reference tree, staged artifacts and executing JVM
+     * @throws IOException if a required file or Git object cannot be read
+     * @throws IllegalStateException if a checkout, digest or publication no longer matches the producer
+     */
+    private static RunManifest verifyCandidate(Path manifestPath, Path kordaRoot) throws IOException {
+        RunManifest manifest = RunManifest.readAndVerify(manifestPath, kordaRoot);
         JvmIdentity.validateCurrent(manifest.tools().java());
+        if (!manifest.korda().equals(requireCleanGitHead(kordaRoot))) {
+            throw new IllegalStateException("Korda HEAD mismatch with sealed manifest");
+        }
+        if (!manifest.fixtures().equals(DigestSets.computeFixturesDigest(kordaRoot))) {
+            throw new IllegalStateException("Fixture digest mismatch with sealed manifest");
+        }
+        if (!manifest.locks().equals(DigestSets.computeLocksDigest(kordaRoot))) {
+            throw new IllegalStateException("Lock digest mismatch with sealed manifest");
+        }
+        verifyUpstreamCheckout(manifest.upstreamRoot());
+        StagingVerifier.verifyStagedPublications(manifestPath.getParent(), manifest.version());
+        return manifest;
+    }
+
+    /**
+     * Creates a fresh reader directory before execution or verifies its receipt after execution.
+     * The runner passes the same selector, canonical UUID and original file digest to both commands
+     * and to the test JVM as {@code sr.selector}, {@code sr.attemptId} and {@code sr.manifestSha256}.
+     *
+     * @param args command followed by manifest path, checkout, selector, attempt UUID and manifest SHA-256
+     * @throws IOException if a candidate or receipt cannot be read or an attempt directory cannot be created
+     * @throws IllegalArgumentException on an unknown selector, malformed UUID or invalid command shape
+     * @throws IllegalStateException on candidate drift or missing or invalid reader evidence
+     */
+    private static void runReader(String[] args) throws IOException {
+        if (args.length != 6) {
+            throw new IllegalArgumentException(
+                "Usage: start-reader|finish-reader <srRun> <kordaRoot> <selector> <attemptId> <manifestSha256>");
+        }
+        Path manifestPath = Path.of(args[1]);
+        String selector = args[3];
+        if (!StagingVerifier.REQUIRED_READERS.contains(selector) && !"nativeTest".equals(selector)) {
+            throw new IllegalArgumentException("Unknown reader selector: " + selector);
+        }
+        UUID attempt = WorkRoots.parseId(args[4]);
+        String digest = args[5];
+        RunManifest manifest = verifyCandidate(manifestPath, Path.of(args[2]));
+        if (!digest.equals(DigestSets.sha256Hex(manifestPath))) {
+            throw new IllegalStateException("Manifest SHA-256 changed for " + selector);
+        }
+        Path runDir = manifestPath.getParent();
+        if ("start-reader".equals(args[0])) {
+            WorkRoots.allocateAttemptDirectory(runDir, selector, attempt);
+        } else {
+            StagingVerifier.finishReader(runDir, manifest, selector, attempt, digest);
+        }
     }
 
     /**
@@ -147,8 +209,7 @@ public final class PrepareRunCli {
         }
         Path kordaRoot = Path.of(args[2]).toAbsolutePath().normalize();
         Path manifestPath = Path.of(args[1]);
-        RunManifest manifest = RunManifest.readAndVerify(manifestPath, kordaRoot);
-        JvmIdentity.validateCurrent(manifest.tools().java());
+        RunManifest manifest = verifyCandidate(manifestPath, kordaRoot);
         StagingVerifier.verifyAllReaderReceipts(manifestPath.getParent(), manifest);
         System.out.printf(Locale.ROOT, "Verified run %s across all %d mandatory readers.%n",
             manifest.runId(), StagingVerifier.REQUIRED_READERS.size());
@@ -162,9 +223,9 @@ public final class PrepareRunCli {
      * @throws IOException if Git inspection fails or the working tree is dirty
      */
     private static String requireCleanGitHead(Path kordaRoot) throws IOException {
-        String porcelain = runGitText(kordaRoot, "status", "--porcelain");
+        String porcelain = runGitText(kordaRoot, "status", "--porcelain", "--untracked-files=all");
         if (!porcelain.isEmpty()) {
-            throw new IllegalStateException("Korda checkout must be clean before prepareRun; found dirty paths");
+            throw new IllegalStateException("Korda checkout must be clean when preparing or reading a run");
         }
         String head = runGitText(kordaRoot, "rev-parse", "HEAD");
         if (!head.matches("^[0-9a-f]{40}$")) {
@@ -189,7 +250,7 @@ public final class PrepareRunCli {
         if (!upstream.isAbsolute()) {
             throw new IllegalStateException("UPSTREAM must be an absolute path: " + upstreamRaw);
         }
-        WorkRoots.rejectSymlinkComponents(upstream);
+        WorkRoots.rejectSymlinkComponents(upstream.resolve("src/SignalR"));
         if (!Files.isDirectory(upstream, LinkOption.NOFOLLOW_LINKS)
                 || !Files.isDirectory(upstream.resolve("src/SignalR"), LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalStateException("UPSTREAM is missing src/SignalR directory: " + upstream);
@@ -198,6 +259,9 @@ public final class PrepareRunCli {
         if (!RunManifest.EXPECTED_UPSTREAM_SHA.equals(head)) {
             throw new IllegalStateException(
                 "UPSTREAM HEAD mismatch: expected " + RunManifest.EXPECTED_UPSTREAM_SHA + ", got " + head);
+        }
+        if (!runGitText(upstream, "status", "--porcelain", "--untracked-files=all", "--", "src/SignalR").isEmpty()) {
+            throw new IllegalStateException("UPSTREAM src/SignalR differs from the pinned reference");
         }
         return upstream.toRealPath();
     }

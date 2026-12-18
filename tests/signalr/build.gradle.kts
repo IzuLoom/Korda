@@ -2,10 +2,14 @@ import com.sun.management.OperatingSystemMXBean
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
+import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
 
 plugins {
     java
@@ -23,6 +27,7 @@ java {
 
 dependencyLocking {
     lockAllConfigurations()
+    lockMode.set(LockMode.STRICT)
 }
 
 dependencies {
@@ -75,12 +80,22 @@ fun validateGa27Jvm(
     }
 }
 
-val srRunProvider = providers.gradleProperty("srRun").map { it.trim() }
+val srRunProvider = providers.gradleProperty("srRun")
 val upstreamProvider = providers.environmentVariable("UPSTREAM").map { it.trim() }
+val isPrepareRunInvocation = gradle.startParameter.taskNames.any {
+    it == ":signalr-lab:prepareRun" || it == "signalr-lab:prepareRun" || it == "prepareRun"
+}
+if (isPrepareRunInvocation) {
+    require(gradle.startParameter.taskNames.size == 1 && gradle.startParameter.excludedTaskNames.isEmpty()) {
+        "Run :signalr-lab:prepareRun alone, without task exclusions or readers"
+    }
+    require(gradle.startParameter.isOffline) { "Warm inputs first and invoke :signalr-lab:prepareRun --offline" }
+}
 
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
     options.release.set(feature)
+    options.release.disallowChanges()
     options.compilerArgs.addAll(listOf("-parameters", "-Xlint:all", "-Werror"))
     doFirst {
         val meta = javaCompiler.get().metadata
@@ -171,8 +186,8 @@ val bootstrapSelfCheck = tasks.register<JavaExec>("bootstrapSelfCheck") {
 }
 
 tasks.named<Test>("test") {
-    useJUnitPlatform()
-    // Base :signalr-lab:test is only executed when test sources exist; focused selectors own SR-B02 suites.
+    // Qualification and optional native tests require an explicit selector, even when test sources exist.
+    useJUnitPlatform { excludeTags(*readerSpecs.map { it.name }.toTypedArray()) }
     onlyIf { fileTree("src/test/java") { include("**/*.java") }.files.isNotEmpty() }
     failOnNoDiscoveredTests.set(true)
     val workDir = layout.buildDirectory.dir("test-work/$name")
@@ -228,7 +243,9 @@ val preflightPrepareRun = tasks.register<JavaExec>("preflightPrepareRun") {
     mainClass.set("lab.bootstrap.PrepareRunCli")
     val coreJar = project(":signalr").tasks.named<Jar>("jar").flatMap { it.archiveFile }
     val springJar = project(":signalr-spring").tasks.named<Jar>("jar").flatMap { it.archiveFile }
+    inputs.files(coreJar, springJar)
     doFirst {
+        check(isPrepareRunInvocation) { "Only an explicit :signalr-lab:prepareRun may acquire a run directory" }
         val srRun = srRunProvider.orNull
         if (srRun.isNullOrBlank()) {
             throw GradleException("Missing required -PsrRun=<absolute-path-to-run.json> for :signalr-lab:prepareRun")
@@ -256,10 +273,6 @@ val preflightPrepareRun = tasks.register<JavaExec>("preflightPrepareRun") {
     }
 }
 
-val isPrepareRunInvocation = gradle.startParameter.taskNames.any {
-    it == ":signalr-lab:prepareRun" || it == "prepareRun"
-}
-
 tasks.register<JavaExec>("prepareRun") {
     group = "verification"
     description = "Stage both SignalR publications into an exclusive local repository and atomically seal run.json."
@@ -276,6 +289,7 @@ tasks.register<JavaExec>("prepareRun") {
     mainClass.set("lab.bootstrap.PrepareRunCli")
     val gradleVer = gradle.gradleVersion
     doFirst {
+        check(isPrepareRunInvocation) { "Use the full :signalr-lab:prepareRun selector to seal a candidate" }
         val srRun = srRunProvider.orNull
         if (srRun.isNullOrBlank()) {
             throw GradleException("Missing required -PsrRun=<absolute-path-to-run.json> for :signalr-lab:prepareRun")
@@ -315,14 +329,30 @@ val readerSpecs = listOf(
     ReaderSpec("nativeTest", "Explicit optional GraalVM Native Image trial (SR-S03); never wired into JVM lifecycle tasks.", "lab.nativecheck.*", requiresManifest = true, optional = true)
 )
 
+interface ReaderServices {
+    @get:Inject val exec: ExecOperations
+}
+
+val readerServices = objects.newInstance<ReaderServices>()
+
 fun registerReaderTask(spec: ReaderSpec): TaskProvider<Test> {
+    val bootstrapClasspath = sourceSets.main.get().runtimeClasspath
+    val launcher = javaToolchains.launcherFor(java.toolchain)
+    val checkout = rootDir.absolutePath
+    fun runBootstrap(vararg arguments: String) {
+        readerServices.exec.javaexec {
+            executable = launcher.get().executablePath.asFile.absolutePath
+            classpath = bootstrapClasspath
+            mainClass.set("lab.bootstrap.PrepareRunCli")
+            args(*arguments)
+        }
+    }
     val preflight = tasks.register("preflight${spec.name.replaceFirstChar { it.uppercase() }}") {
         group = "verification"
         description = "Validate GA JDK 27, required -PsrRun manifest, and non-empty test runner for :signalr-lab:${spec.name}."
         dependsOn(tasks.compileJava, tasks.compileTestJava)
-        val launcher = javaToolchains.launcherFor(java.toolchain)
-        val bootstrapClasspath = sourceSets.main.get().runtimeClasspath
         val testClassesDir = tasks.compileTestJava.flatMap { it.destinationDirectory }
+        inputs.files(bootstrapClasspath, testClassesDir)
         doLast {
             val tool = launcher.get()
             validateGa27Jvm(
@@ -333,22 +363,13 @@ fun registerReaderTask(spec: ReaderSpec): TaskProvider<Test> {
                 emptyList()
             )
             val srRun = srRunProvider.orNull
-            if (spec.requiresManifest) {
+            if (spec.requiresManifest || srRun != null) {
                 if (srRun.isNullOrBlank()) {
                     throw GradleException(
                         "Reader task :signalr-lab:${spec.name} requires an existing sealed manifest via -PsrRun=<absolute-path-to-run.json>"
                     )
                 }
-                val proc = ProcessBuilder(
-                    tool.executablePath.asFile.absolutePath,
-                    "-cp", bootstrapClasspath.asPath,
-                    "lab.bootstrap.PrepareRunCli",
-                    "verify-manifest", srRun, rootDir.absolutePath
-                ).redirectErrorStream(true).start()
-                val out = proc.inputStream.bufferedReader().readText()
-                if (proc.waitFor() != 0) {
-                    throw GradleException("Manifest verification failed for ${spec.name}:\n$out")
-                }
+                runBootstrap("verify-manifest", srRun, checkout)
             }
             val pkgRel = spec.packageFilter.removeSuffix(".*").replace('.', '/')
             val pkgDir = testClassesDir.get().asFile.toPath().resolve(pkgRel)
@@ -367,19 +388,39 @@ fun registerReaderTask(spec: ReaderSpec): TaskProvider<Test> {
         description = spec.description
         usesService(resourceBudget)
         dependsOn(preflight)
+        // Custom Gradle Test tasks have no default test source set. Without this wiring
+        // Gradle skips execution as NO-SOURCE before JUnit or the no-match guard can run.
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().runtimeClasspath
+        javaLauncher.set(launcher)
+        doNotTrackState("Each invocation must run against current inputs and produce fresh evidence")
+        inputs.property("selector", spec.name)
+        inputs.file(srRunProvider).optional()
         useJUnitPlatform {
             includeTags(spec.name)
+            excludeTags(*readerSpecs.filterNot { it == spec }.map { it.name }.toTypedArray())
         }
         filter {
             includeTestsMatching(spec.packageFilter)
             isFailOnNoMatchingTests = true
         }
         failOnNoDiscoveredTests.set(true)
+        addTestListener(object : TestListener {
+            /** Block completion if JUnit skipped a required test or the filter matched nothing. */
+            override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+                if (suite.parent == null && (result.testCount == 0L || result.skippedTestCount != 0L)) {
+                    throw GradleException("${spec.name} ran ${result.testCount} tests with ${result.skippedTestCount} skipped")
+                }
+            }
+        })
         val workDir = layout.buildDirectory.dir("test-work/${spec.name}")
         workingDir = workDir.get().asFile
-        val launcher = javaToolchains.launcherFor(java.toolchain)
+        val attempt = UUID.randomUUID().toString()
+        var digest = ""
         doFirst {
-            workingDir.mkdirs()
+            check(!dryRun.get() && gradle.startParameter.taskNames.none { it == "--tests" || it.startsWith("--tests=") }) {
+                "Qualification requires a complete execution without test filters"
+            }
             val tool = launcher.get()
             validateGa27Jvm(
                 "Reader(${spec.name})",
@@ -389,17 +430,72 @@ fun registerReaderTask(spec: ReaderSpec): TaskProvider<Test> {
                 jvmArgs + allJvmArgs
             )
             val srRun = srRunProvider.orNull
-            if (!srRun.isNullOrBlank()) {
+            if (srRun != null) {
+                digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(Path.of(srRun))))
+                runBootstrap("start-reader", srRun, checkout, spec.name, attempt, digest)
+                val dir = Path.of(srRun).parent.resolve("results").resolve(spec.name).resolve(attempt)
+                workingDir = dir.toFile()
+                val privatePaths = mapOf(
+                    "HOME" to "home", "GRADLE_USER_HOME" to "gradle", "NUGET_PACKAGES" to "nuget",
+                    "DOTNET_CLI_HOME" to "dotnet", "npm_config_cache" to "npm", "TMPDIR" to "tmp"
+                ).mapValues { (_, child) -> Files.createDirectory(dir.resolve(child)).toString() }
+                environment(privatePaths)
+                systemProperty("java.io.tmpdir", privatePaths.getValue("TMPDIR"))
+                systemProperty("user.home", privatePaths.getValue("HOME"))
+                systemProperty("maven.repo.local", dir.resolve("m2").toString())
                 systemProperty("sr.run", srRun)
+                systemProperty("sr.attemptId", attempt)
+                systemProperty("sr.manifestSha256", digest)
+            } else {
+                check(!spec.requiresManifest) { "Missing -PsrRun for ${spec.name}" }
+                workingDir.mkdirs()
             }
             systemProperty("sr.selector", spec.name)
             systemProperty("sr.budget.maxParallel", budgetMaxParallel.toString())
+        }
+        doLast {
+            srRunProvider.orNull?.let { runBootstrap("finish-reader", it, checkout, spec.name, attempt, digest) }
         }
     }
 }
 
 val registeredReaders = readerSpecs.associate { it.name to registerReaderTask(it) }
 val mandatoryReaders = readerSpecs.filterNot { it.optional }.map { registeredReaders.getValue(it.name) }
+
+// A focused replay can use an already audited roster. When both run, a failed audit blocks replay.
+val vectors = registeredReaders.getValue("verifyVectors")
+registeredReaders.getValue("protocolTest").configure {
+    mustRunAfter(vectors)
+    doFirst {
+        val audit = vectors.get().state
+        if (audit.executed) audit.rethrowFailure()
+        check(!audit.executed || (audit.didWork && !audit.skipped)) {
+            "Cannot replay protocol cases after an unsuccessful vector audit"
+        }
+    }
+}
+
+// Exercise the actual Gradle task model during bootstrap before the individual suites land.
+val checkReaderWiring = tasks.register("checkReaderWiring") {
+    group = "verification"
+    description = "Check each lab selector's source set, JUnit package and tag, and isolation from fast tests."
+    val testSources = sourceSets.test.get()
+    val fast = tasks.test
+    doLast {
+        val excluded = (fast.get().options as JUnitPlatformOptions).excludeTags
+        for (spec in readerSpecs) {
+            val reader = registeredReaders.getValue(spec.name).get()
+            check(reader.testClassesDirs.files == testSources.output.classesDirs.files &&
+                reader.classpath.files == testSources.runtimeClasspath.files &&
+                reader.filter.includePatterns == setOf(spec.packageFilter) &&
+                (reader.options as JUnitPlatformOptions).includeTags == setOf(spec.name) &&
+                (reader.options as JUnitPlatformOptions).excludeTags == registeredReaders.keys - spec.name &&
+                spec.name in excluded) { "Incomplete or overlapping JUnit wiring for ${spec.name}" }
+        }
+    }
+}
+
+tasks.check { dependsOn(checkReaderWiring) }
 
 val verifyRun = tasks.register<JavaExec>("verifyRun") {
     group = "verification"
@@ -468,4 +564,13 @@ tasks.register("checkAll") {
     dependsOn(requireSealedManifestForCheckAll)
     dependsOn(mandatoryReaders)
     dependsOn(verifyRun)
+    doLast {
+        for (required in mandatoryReaders + requireSealedManifestForCheckAll + verifyRun) {
+            val status = required.get().state
+            status.rethrowFailure()
+            check(status.didWork && !status.skipped) {
+                "Missing successful execution of :signalr-lab:${required.name} in this invocation"
+            }
+        }
+    }
 }

@@ -144,7 +144,9 @@ public final class JsonStrict {
 
     /** Recursive-descent RFC 8259 parser with strict duplicate-key and syntax checks. */
     private static final class Parser {
+        /** Complete JSON document owned by this parser. */
         private final String input;
+        /** Index of the first unread UTF-16 code unit. */
         private int pos;
 
         /**
@@ -310,8 +312,8 @@ public final class JsonStrict {
                             String hex = input.substring(pos, pos + 4);
                             pos += 4;
                             try {
-                                sb.append((char) Integer.parseInt(hex, 16));
-                            } catch (NumberFormatException ex) {
+                                sb.append((char) java.util.HexFormat.fromHexDigits(hex));
+                            } catch (IllegalArgumentException ex) {
                                 throw new IllegalArgumentException("Invalid \\u escape: " + hex, ex);
                             }
                         }

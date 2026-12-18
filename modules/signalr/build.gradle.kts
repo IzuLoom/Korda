@@ -277,6 +277,9 @@ tasks.register("checkAll") {
     group = "verification"
     description = "Run all SignalR core checks (tests, Javadoc, method docs, and 71.0 bytecode verification)."
     dependsOn(tasks.check, tasks.javadoc, checkMethodDocs, verifyBytecode)
+    doFirst {
+        check(gradle.startParameter.excludedTaskNames.isEmpty()) { "$path requires all checks without task exclusions" }
+    }
 }
 
 publishing {
@@ -354,7 +357,8 @@ tasks.withType<PublishToMavenRepository>().configureEach {
             ":signalr-spring:verifyBytecode"
         )
         doFirst {
-            require(preflight.state.didWork && !preflight.state.skipped && preflight.state.failure == null) {
+            preflight.state.rethrowFailure()
+            require(preflight.state.didWork && !preflight.state.skipped) {
                 "Qualification publication requires a successful preflight in this invocation"
             }
             require(repository.url.scheme == "file" && Path.of(repository.url) == expectedRepo &&

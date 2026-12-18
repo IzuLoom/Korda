@@ -1,13 +1,26 @@
 package lab.bootstrap;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.xpath.XPathExpressionException;
+import javax.xml.xpath.XPathFactory;
+import javax.xml.xpath.XPathNodes;
+import org.w3c.dom.Node;
+import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
 
 /**
  * Verifies staged Maven POMs, Gradle Module Metadata ({@code .module}) files, and mandatory lab reader receipts.
@@ -24,9 +37,10 @@ public final class StagingVerifier {
         "stressTest"
     );
 
+    /** Schema-1 reader evidence, including the original manifest digest. */
     private static final Set<String> RECEIPT_KEYS = Set.of(
         "schema", "selector", "runId", "attemptId", "korda", "version",
-        "toolsJava", "fixtures", "locks", "status"
+        "toolsJava", "fixtures", "locks", "manifestSha256", "status"
     );
 
     /** Prevents instantiation of this utility class. */
@@ -34,18 +48,32 @@ public final class StagingVerifier {
 
     /**
      * Verifies a staged Gradle {@code .module} descriptor declares {@code org.gradle.jvm.version=27} on both
-     * {@code apiElements} and {@code runtimeElements}, and optionally checks an exact external dependency on core.
+     * {@code apiElements} and {@code runtimeElements}, with exactly the dependencies expected for each.
      *
      * @param moduleJson UTF-8 contents of the {@code .module} file
      * @param artifactId artifact identifier being verified
      * @param expectedVersion expected exact version string
      * @param requireExternalCoreDep when true, requires an external {@code io.github.izuloom.korda:signalr} dependency at {@code expectedVersion}
      */
-    @SuppressWarnings("unchecked")
     public static void verifyGradleModuleMetadata(
             String moduleJson,
             String artifactId,
             String expectedVersion,
+            boolean requireExternalCoreDep) {
+        verifiedVariants(moduleJson, artifactId, expectedVersion, requireExternalCoreDep);
+    }
+
+    /**
+     * Validates component and dependency identities before reading the referenced JARs.
+     *
+     * @param moduleJson Gradle module descriptor
+     * @param artifactId expected module name
+     * @param expectedVersion exact version of the module and its core dependency
+     * @param requireExternalCoreDep whether this is the adapter
+     * @return parsed variants for subsequent file verification
+     * @throws IllegalStateException if required variants, coordinates or dependencies differ
+     */
+    private static List<?> verifiedVariants(String moduleJson, String artifactId, String expectedVersion,
             boolean requireExternalCoreDep) {
         Map<String, Object> root = JsonStrict.parseObject(moduleJson);
         Object compRaw = root.get("component");
@@ -63,17 +91,17 @@ public final class StagingVerifier {
         if (!(variantsRaw instanceof List<?> variants)) {
             throw new IllegalStateException(artifactId + ".module missing variants array");
         }
-        boolean foundApi = false;
-        boolean foundRuntime = false;
-        boolean apiHasCoreDep = false;
-        boolean runtimeHasCoreDep = false;
+        Set<String> remaining = new HashSet<>(List.of("apiElements", "runtimeElements"));
         for (Object item : variants) {
             if (!(item instanceof Map<?, ?> variant)) {
                 continue;
             }
-            Object nameObj = variant.get("name");
-            if (!"apiElements".equals(nameObj) && !"runtimeElements".equals(nameObj)) {
+            if (!(variant.get("name") instanceof String nameObj)
+                    || !("apiElements".equals(nameObj) || "runtimeElements".equals(nameObj))) {
                 continue;
+            }
+            if (!remaining.remove(nameObj)) {
+                throw new IllegalStateException("Duplicate variant " + nameObj + " in " + artifactId);
             }
             Object attrsRaw = variant.get("attributes");
             if (!(attrsRaw instanceof Map<?, ?> attrs)) {
@@ -85,57 +113,81 @@ public final class StagingVerifier {
                     artifactId + ".module variant " + nameObj + " requires org.gradle.jvm.version="
                         + JvmIdentity.REQUIRED_FEATURE + ", got " + jvmVer);
             }
-            if ("apiElements".equals(nameObj)) {
-                foundApi = true;
-                apiHasCoreDep = hasExternalCoreDependency((List<Object>) variant.get("dependencies"), expectedVersion);
-            } else {
-                foundRuntime = true;
-                runtimeHasCoreDep = hasExternalCoreDependency((List<Object>) variant.get("dependencies"), expectedVersion);
+            Map<String, String> expected = !requireExternalCoreDep && "apiElements".equals(nameObj)
+                ? Map.of() : expectedDependencies(requireExternalCoreDep, expectedVersion);
+            Object raw = variant.containsKey("dependencies") ? variant.get("dependencies") : List.of();
+            if (!(raw instanceof List<?> deps) || deps.size() != expected.size()) {
+                throw new IllegalStateException("Unexpected dependencies on " + artifactId + " " + nameObj);
+            }
+            Set<String> seen = new HashSet<>();
+            for (Object entry : deps) {
+                if (!(entry instanceof Map<?, ?> dep)) {
+                    throw new IllegalStateException("Malformed dependency in " + artifactId);
+                }
+                String key = dep.get("group") + ":" + dep.get("module");
+                if (!seen.add(key) || !expected.containsKey(key)
+                        || !Map.of("requires", expected.get(key)).equals(dep.get("version"))) {
+                    throw new IllegalStateException("Unexpected dependency " + key + " on " + artifactId + " " + nameObj);
+                }
             }
         }
-        if (!foundApi || !foundRuntime) {
-            throw new IllegalStateException(
-                artifactId + ".module must declare both apiElements and runtimeElements");
+        if (!remaining.isEmpty()) {
+            throw new IllegalStateException(artifactId + ".module missing variants " + remaining);
         }
-        if (requireExternalCoreDep && (!apiHasCoreDep || !runtimeHasCoreDep)) {
-            throw new IllegalStateException(
-                artifactId + ".module must declare external io.github.izuloom.korda:signalr:"
-                    + expectedVersion + " on both apiElements and runtimeElements");
-        }
+        return variants;
     }
 
     /**
-     * Verifies the staged adapter POM declares an exact external compile dependency on {@code io.github.izuloom.korda:signalr}
-     * and contains no snapshot or local file references.
+     * Checks that both the core publication and Spring MVC are direct compile dependencies.
      *
      * @param pomXml UTF-8 POM XML content
      * @param expectedVersion expected exact version string
+     * @throws IllegalStateException if the adapter POM cannot be parsed or has incorrect coordinates or dependencies
      */
     public static void verifyAdapterPom(String pomXml, String expectedVersion) {
-        if (pomXml == null || pomXml.isBlank()) {
-            throw new IllegalStateException("Adapter POM must not be blank");
-        }
-        if (pomXml.contains("0-SNAPSHOT") && !expectedVersion.equals("0-SNAPSHOT")) {
-            throw new IllegalStateException("Sealed adapter POM must not reference 0-SNAPSHOT");
-        }
-        if (pomXml.contains("<systemPath>") || pomXml.contains("file://")) {
-            throw new IllegalStateException("Adapter POM must not contain file or systemPath dependencies");
-        }
-        String compact = pomXml.replaceAll("\\s+", "");
-        String expectedCoreDep = "<dependency>"
-            + "<groupId>io.github.izuloom.korda</groupId>"
-            + "<artifactId>signalr</artifactId>"
-            + "<version>" + expectedVersion + "</version>"
-            + "<scope>compile</scope>"
-            + "</dependency>";
-        if (!compact.contains(expectedCoreDep)) {
-            throw new IllegalStateException(
-                "Adapter POM missing exact external compile dependency on io.github.izuloom.korda:signalr:"
-                    + expectedVersion);
-        }
-        String expectedSpringDep = "<groupId>org.springframework</groupId><artifactId>spring-webmvc</artifactId>";
-        if (!compact.contains(expectedSpringDep)) {
-            throw new IllegalStateException("Adapter POM missing spring-webmvc compile dependency");
+        verifyPom(pomXml, "signalr-spring", expectedVersion);
+    }
+
+    /**
+     * Verifies the generated POM's project coordinates and direct dependencies without resolving external XML.
+     * Comments, dependency management and optional references cannot stand in for a transitive dependency.
+     *
+     * @param pomXml descriptor read from the staging repository
+     * @param artifactId expected module name
+     * @param version sealed project version
+     * @throws IllegalStateException if the XML or any publication identity or scope is invalid
+     */
+    private static void verifyPom(String pomXml, String artifactId, String version) {
+        boolean adapter = "signalr-spring".equals(artifactId);
+        Map<String, String> expected = expectedDependencies(adapter, version);
+        try {
+            var factory = DocumentBuilderFactory.newDefaultInstance();
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+            var doc = factory.newDocumentBuilder().parse(new InputSource(new StringReader(pomXml)));
+            var xpath = XPathFactory.newDefaultInstance().newXPath();
+            if (!"io.github.izuloom.korda".equals(xpath.evaluate("/project/groupId", doc))
+                    || !artifactId.equals(xpath.evaluate("/project/artifactId", doc))
+                    || !version.equals(xpath.evaluate("/project/version", doc))) {
+                throw new IllegalStateException("Incorrect POM coordinates for " + artifactId);
+            }
+            XPathNodes dependencies = xpath.evaluateExpression("/project/dependencies/dependency", doc, XPathNodes.class);
+            if (dependencies.size() != expected.size()) {
+                throw new IllegalStateException("Unexpected POM dependencies for " + artifactId);
+            }
+            Set<String> seen = new HashSet<>();
+            for (Node dep : dependencies) {
+                String key = xpath.evaluate("groupId", dep) + ":" + xpath.evaluate("artifactId", dep);
+                if (!seen.add(key) || !expected.containsKey(key)
+                        || !expected.get(key).equals(xpath.evaluate("version", dep))
+                        || !(adapter ? "compile" : "runtime").equals(xpath.evaluate("scope", dep))
+                        || xpath.evaluateExpression("count(*)", dep, Integer.class) != 4) {
+                    throw new IllegalStateException("Unexpected POM dependency " + key + " in " + artifactId);
+                }
+            }
+        } catch (ParserConfigurationException | SAXException | IOException | XPathExpressionException ex) {
+            throw new IllegalStateException("Cannot verify staged POM for " + artifactId, ex);
         }
     }
 
@@ -147,137 +199,170 @@ public final class StagingVerifier {
      * @throws IOException if reading staged files fails
      */
     public static void verifyStagedPublications(Path runDir, String version) throws IOException {
-        Path repo = runDir.resolve("repo");
-        Path coreDir = repo.resolve("io/github/izuloom/korda/signalr").resolve(version);
-        Path springDir = repo.resolve("io/github/izuloom/korda/signalr-spring").resolve(version);
-
-        List<Path> requiredFiles = List.of(
-            coreDir.resolve("signalr-" + version + ".jar"),
-            coreDir.resolve("signalr-" + version + "-sources.jar"),
-            coreDir.resolve("signalr-" + version + "-javadoc.jar"),
-            coreDir.resolve("signalr-" + version + ".pom"),
-            coreDir.resolve("signalr-" + version + ".module"),
-            springDir.resolve("signalr-spring-" + version + ".jar"),
-            springDir.resolve("signalr-spring-" + version + "-sources.jar"),
-            springDir.resolve("signalr-spring-" + version + "-javadoc.jar"),
-            springDir.resolve("signalr-spring-" + version + ".pom"),
-            springDir.resolve("signalr-spring-" + version + ".module")
-        );
-        for (Path required : requiredFiles) {
-            if (!Files.isRegularFile(required, LinkOption.NOFOLLOW_LINKS)) {
-                throw new IllegalStateException("Missing required staged publication artifact: " + required);
+        for (String artifact : List.of("signalr", "signalr-spring")) {
+            Path dir = runDir.resolve("repo/io/github/izuloom/korda").resolve(artifact).resolve(version);
+            WorkRoots.rejectSymlinkComponents(dir);
+            String stem = artifact + "-" + version;
+            for (String suffix : List.of(".jar", "-sources.jar", "-javadoc.jar", ".pom", ".module")) {
+                Path required = dir.resolve(stem + suffix);
+                if (!Files.isRegularFile(required, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IllegalStateException("Missing required staged publication artifact: " + required);
+                }
             }
+            JvmIdentity.verifyJarBytecode(dir.resolve(stem + ".jar"), true);
+            verifyPom(Files.readString(dir.resolve(stem + ".pom")), artifact, version);
+            String metadata = Files.readString(dir.resolve(stem + ".module"));
+            List<?> variants = verifiedVariants(metadata, artifact, version, "signalr-spring".equals(artifact));
+            verifyVariantFiles(dir, stem, variants);
         }
-        JvmIdentity.verifyJarBytecode(coreDir.resolve("signalr-" + version + ".jar"), true);
-        JvmIdentity.verifyJarBytecode(springDir.resolve("signalr-spring-" + version + ".jar"), true);
-
-        verifyGradleModuleMetadata(
-            Files.readString(coreDir.resolve("signalr-" + version + ".module"), StandardCharsets.UTF_8),
-            "signalr",
-            version,
-            false
-        );
-        verifyGradleModuleMetadata(
-            Files.readString(springDir.resolve("signalr-spring-" + version + ".module"), StandardCharsets.UTF_8),
-            "signalr-spring",
-            version,
-            true
-        );
-        verifyAdapterPom(
-            Files.readString(springDir.resolve("signalr-spring-" + version + ".pom"), StandardCharsets.UTF_8),
-            version
-        );
     }
 
     /**
-     * Verifies that all seven mandatory reader selectors produced valid passing receipts bound to the exact manifest.
-     * Fails closed if any selector directory or receipt is missing, malformed, non-passing, or mismatched.
+     * Matches each Gradle variant to one staged JAR and verifies its relative URL, size and SHA-256.
      *
-     * @param runDir run root directory
-     * @param manifest verified {@link RunManifest}
-     * @throws IOException if scanning or reading receipts fails
+     * @param dir version directory containing the publication
+     * @param stem artifact ID and exact version separated by a dash
+     * @param variants parsed Gradle module variants
+     * @throws IOException if a staged JAR cannot be read
+     * @throws IllegalStateException if a variant or JAR differs from the expected publication
+     */
+    static void verifyVariantFiles(Path dir, String stem, List<?> variants) throws IOException {
+        Map<String, String> suffixes = Map.of("apiElements", ".jar", "runtimeElements", ".jar",
+            "sourcesElements", "-sources.jar", "javadocElements", "-javadoc.jar");
+        Set<String> remaining = new HashSet<>(suffixes.keySet());
+        for (Object item : variants) {
+            if (!(item instanceof Map<?, ?> variant) || !(variant.get("name") instanceof String name)
+                    || !remaining.remove(name) || !(variant.get("files") instanceof List<?> files)
+                    || files.size() != 1 || !(files.getFirst() instanceof Map<?, ?> file)) {
+                throw new IllegalStateException("Unexpected Gradle publication variant for " + stem);
+            }
+            String jar = stem + suffixes.get(name);
+            Path staged = dir.resolve(jar);
+            if (!jar.equals(file.get("name")) || !jar.equals(file.get("url"))
+                    || !Long.valueOf(Files.size(staged)).equals(file.get("size"))
+                    || !DigestSets.sha256Hex(staged).equals(file.get("sha256"))) {
+                throw new IllegalStateException("Gradle artifact mismatch for " + jar + " in " + name);
+            }
+        }
+        if (!remaining.isEmpty()) {
+            throw new IllegalStateException("Missing Gradle publication variants for " + stem + ": " + remaining);
+        }
+    }
+
+    /**
+     * Requires one complete, distinct attempt per mandatory selector. An incomplete retry cannot be
+     * hidden by an earlier passing receipt. Optional native results have no effect on this check.
+     *
+     * @param runDir verified run root containing the sealed manifest
+     * @param manifest verified manifest for this run
+     * @throws IOException if scanning an attempt or reading its receipt fails
+     * @throws IllegalStateException if a selector has missing, duplicated or inconsistent evidence
      */
     public static void verifyAllReaderReceipts(Path runDir, RunManifest manifest) throws IOException {
         Path resultsDir = runDir.resolve("results");
-        if (!Files.isDirectory(resultsDir, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalStateException("Missing results directory for verifyRun: " + resultsDir);
-        }
+        String digest = DigestSets.sha256Hex(runDir.resolve("run.json"));
+        Set<UUID> ids = new HashSet<>();
         for (String selector : REQUIRED_READERS) {
             Path selectorDir = resultsDir.resolve(selector);
+            WorkRoots.rejectSymlinkComponents(selectorDir);
             if (!Files.isDirectory(selectorDir, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IllegalStateException("Missing required child reader result directory for '" + selector + "'");
             }
-            List<Path> receiptFiles;
+            UUID attempt;
             try (var attempts = Files.list(selectorDir)) {
-                receiptFiles = attempts
-                    .filter(p -> Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS))
-                    .map(p -> p.resolve("receipt.json"))
-                    .filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS))
-                    .sorted()
-                    .toList();
+                List<Path> entries = attempts.limit(2).toList();
+                if (entries.size() != 1 || !Files.isDirectory(entries.getFirst(), LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IllegalStateException("Expected exactly one attempt for " + selector);
+                }
+                attempt = WorkRoots.parseId(entries.getFirst().getFileName().toString());
             }
-            if (receiptFiles.isEmpty()) {
-                throw new IllegalStateException("Missing child reader receipt.json for selector '" + selector + "'");
+            if (!ids.add(attempt)) {
+                throw new IllegalStateException("Repeated reader attempt UUID: " + attempt);
             }
-            boolean passed = false;
-            for (Path receiptPath : receiptFiles) {
-                Map<String, Object> receipt = JsonStrict.parseObject(
-                    Files.readString(receiptPath, StandardCharsets.UTF_8));
-                for (String key : RECEIPT_KEYS) {
-                    if (!receipt.containsKey(key)) {
-                        throw new IllegalStateException("Receipt " + receiptPath + " missing field '" + key + "'");
-                    }
-                }
-                for (String key : receipt.keySet()) {
-                    if (!RECEIPT_KEYS.contains(key)) {
-                        throw new IllegalStateException("Receipt " + receiptPath + " has unknown field '" + key + "'");
-                    }
-                }
-                if (!Long.valueOf(1L).equals(receipt.get("schema"))
-                        || !selector.equals(receipt.get("selector"))
-                        || !manifest.runId().equals(receipt.get("runId"))
-                        || !manifest.korda().equals(receipt.get("korda"))
-                        || !manifest.version().equals(receipt.get("version"))
-                        || !manifest.tools().java().equals(receipt.get("toolsJava"))
-                        || !manifest.fixtures().equals(receipt.get("fixtures"))
-                        || !manifest.locks().equals(receipt.get("locks"))) {
-                    throw new IllegalStateException("Receipt identity mismatch in " + receiptPath);
-                }
-                if ("PASS".equals(receipt.get("status"))) {
-                    passed = true;
-                } else {
-                    throw new IllegalStateException(
-                        "Child reader '" + selector + "' did not pass (" + receipt.get("status") + ") in " + receiptPath);
-                }
+            Path dir = selectorDir.resolve(attempt.toString());
+            String verified = verifyReceipt(dir, manifest, selector, attempt, digest);
+            Path marker = dir.resolve("receipt.sha256");
+            if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IllegalStateException("Missing reader completion for " + selector);
             }
-            if (!passed) {
-                throw new IllegalStateException("No passing receipt found for selector '" + selector + "'");
+            if (!Files.readString(marker).equals(verified)) {
+                throw new IllegalStateException("Reader completion mismatch for " + selector);
             }
         }
     }
 
     /**
-     * Checks whether a Gradle variant dependency list declares an exact external dependency on {@code io.github.izuloom.korda:signalr}.
+     * Records the digest of the validated receipt once Gradle finishes the complete JUnit suite.
+     * The test worker writes only receipt.json. A failed or skipped suite never reaches this step.
      *
-     * @param deps parsed dependency list from a variant
-     * @param expectedVersion required exact version
-     * @return true if matching external dependency is present
+     * @param runDir verified run directory
+     * @param manifest validated producer manifest
+     * @param selector registered reader name
+     * @param attempt UUID assigned before starting the reader
+     * @param digest original manifest SHA-256
+     * @throws IOException if reading evidence fails or a completion marker already exists
+     * @throws IllegalStateException if the receipt is missing or inconsistent
      */
-    private static boolean hasExternalCoreDependency(List<Object> deps, String expectedVersion) {
-        if (deps == null) {
-            return false;
+    static void finishReader(Path runDir, RunManifest manifest, String selector, UUID attempt, String digest)
+            throws IOException {
+        Path dir = runDir.resolve("results").resolve(selector).resolve(attempt.toString());
+        String verified = verifyReceipt(dir, manifest, selector, attempt, digest);
+        Files.writeString(dir.resolve("receipt.sha256"), verified, StandardOpenOption.CREATE_NEW);
+    }
+
+    /**
+     * Verifies the schema-1 JSON receipt at {@code results/<selector>/<attemptId>/receipt.json}.
+     * The fields are {@code schema}, {@code selector}, {@code runId}, {@code attemptId}, {@code korda},
+     * {@code version}, {@code toolsJava}, {@code fixtures}, {@code locks}, {@code manifestSha256} and
+     * {@code status}. The digest covers the exact UTF-8 bytes of run.json, including its final newline.
+     *
+     * @param dir directory for this attempt
+     * @param manifest validated producer manifest
+     * @param selector registered reader name
+     * @param attempt UUID assigned before starting the reader
+     * @param digest original manifest SHA-256 observed before starting the reader
+     * @return lowercase SHA-256 of the exact receipt bytes
+     * @throws IOException if the receipt cannot be read
+     * @throws IllegalStateException if any field is missing, unexpected or disagrees with the execution
+     */
+    private static String verifyReceipt(Path dir, RunManifest manifest, String selector, UUID attempt, String digest)
+            throws IOException {
+        Path path = dir.resolve("receipt.json");
+        WorkRoots.rejectSymlinkComponents(path);
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("Missing child reader receipt: " + path);
         }
-        for (Object item : deps) {
-            if (!(item instanceof Map<?, ?> dep)) {
-                continue;
-            }
-            if ("io.github.izuloom.korda".equals(dep.get("group"))
-                    && "signalr".equals(dep.get("module"))
-                    && dep.get("version") instanceof Map<?, ?> ver
-                    && expectedVersion.equals(ver.get("requires"))) {
-                return true;
-            }
+        String content = Files.readString(path, StandardCharsets.UTF_8);
+        Map<String, Object> receipt = JsonStrict.parseObject(content);
+        if (!RECEIPT_KEYS.equals(receipt.keySet())
+                || !Long.valueOf(1L).equals(receipt.get("schema"))
+                || !selector.equals(receipt.get("selector"))
+                || !attempt.toString().equals(receipt.get("attemptId"))
+                || !digest.equals(receipt.get("manifestSha256"))
+                || !manifest.runId().equals(receipt.get("runId"))
+                || !manifest.korda().equals(receipt.get("korda"))
+                || !manifest.version().equals(receipt.get("version"))
+                || !manifest.tools().java().equals(receipt.get("toolsJava"))
+                || !manifest.fixtures().equals(receipt.get("fixtures"))
+                || !manifest.locks().equals(receipt.get("locks"))) {
+            throw new IllegalStateException("Receipt identity mismatch in " + path);
         }
-        return false;
+        if (!"PASS".equals(receipt.get("status"))) {
+            throw new IllegalStateException("Child reader '" + selector + "' did not pass in " + path);
+        }
+        return DigestSets.sha256Hex(content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Supplies the exact SR-ARCH and SR-SPRING dependencies shared by the published metadata formats.
+     *
+     * @param adapter whether the current publication is the adapter
+     * @param version immutable core version for the adapter's API dependency
+     * @return group and artifact names mapped to their required versions
+     */
+    private static Map<String, String> expectedDependencies(boolean adapter, String version) {
+        return adapter
+            ? Map.of("io.github.izuloom.korda:signalr", version, "org.springframework:spring-webmvc", "7.1.0")
+            : Map.of("tools.jackson.core:jackson-core", "3.1.8", "org.msgpack:msgpack-core", "0.9.12");
     }
 }
