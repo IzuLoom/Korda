@@ -18,3 +18,9 @@ dependencyResolutionManagement {
 rootProject.name = "korda"
 include(":mxc")
 project(":mxc").projectDir = file("modules/mxc")
+include(":signalr")
+project(":signalr").projectDir = file("modules/signalr")
+include(":signalr-spring")
+project(":signalr-spring").projectDir = file("modules/signalr-spring")
+include(":signalr-lab")
+project(":signalr-lab").projectDir = file("tests/signalr")
