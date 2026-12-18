@@ -182,7 +182,9 @@ public final class VerifyVectorsAuditTest {
         Path dotnetDir = kordaRoot.resolve("tests/signalr/dotnet");
         Path vectorsDir = kordaRoot.resolve("tests/signalr/vectors");
 
-        // Ensure Codec is built before running --no-build tamper checks
+        // Ensure Codec is restored in locked mode and built independently of JUnit test order
+        ProcessOutcome restore = runProcess(dotnetDir, List.of("dotnet", "restore", "Codec/Codec.csproj", "--locked-mode"));
+        assertEquals(0, restore.exitCode(), "Codec locked restore failed:\n" + restore.output());
         ProcessOutcome build = runProcess(dotnetDir, List.of("dotnet", "build", "Codec/Codec.csproj", "--no-restore"));
         assertEquals(0, build.exitCode(), "Codec build failed:\n" + build.output());
 
