@@ -662,6 +662,33 @@ final class ExecutionAndPacingTest {
     }
 
     /**
+     * BOTH with its count satisfied stops at a partial final interval before the next slot.
+     *
+     * @param tempDir isolated fixture and report parent
+     * @throws IOException if the test roots cannot be created
+     */
+    @Test
+    void bothStopsAtPartialWindowBeforeDeadline(@TempDir Path tempDir) throws IOException {
+        ScenarioKey key = new ScenarioKey("both.partial", "linux-x64");
+        Settings settings = new Settings(Mode.BOTH, Level.NORMAL, OptionalLong.of(1),
+                Optional.of(Duration.ofMillis(1500)), 1, OptionalInt.of(1), 0,
+                Duration.ofSeconds(1), Duration.ofMillis(1750), 0L, Set.of());
+        TestBundle tb = bundle(key, settings, 1);
+        InstantJumpClock clock = new InstantJumpClock();
+        List<Evidence> evidence = new ArrayList<>();
+        WorkerInput input = new WorkerInput(Files.createDirectory(tempDir.resolve("fixtures")),
+                Files.createDirectory(tempDir.resolve("output")), SHA_E, "1");
+        try (Coordinator runner = Coordinator.createWithClock(tb.policy, tb.plan, tb.id, input, evidence::add, clock);
+                ReleaseContext context = runner.open(key)) {
+            clock.bind(runner);
+            context.verifyEach(op -> clock.advanceBy(1_000_000L));
+        }
+        assertEquals(Verdict.PASS, evidence.getFirst().verdict());
+        assertEquals(2L, evidence.getFirst().counts().succeeded());
+        assertEquals(1_500_000_000L, evidence.getFirst().counts().activeNanos());
+    }
+
+    /**
      * A cancelled paced callback must not create a spurious process failure or rate shortfall.
      *
      * @param tempDir isolated fixture and report parent

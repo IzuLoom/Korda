@@ -728,10 +728,16 @@ public final class Coordinator implements ScenarioRunner {
                     if (now >= totalDeadlineNanos) {
                         stateLock.lock();
                         try {
-                            // The last COUNT interval can end at the deadline. Only callbacks
-                            // completed strictly before their own deadline contribute to succeeded.
-                            if (paced && mode == Mode.COUNT && succeeded == targetCount
-                                    && reservation == null && activeWorkersInFlight == 0) {
+                            // Waiting out a fully earned interval may reach the deadline. Only
+                            // callbacks completed strictly before their own deadline count.
+                            boolean earned = switch (mode) {
+                                case COUNT -> paced && succeeded == targetCount
+                                        && BucketClock.slotStartNanos(nextSlot, rate) <= totalDeadlineNanos - t0;
+                                case DURATION -> succeeded > 0 && durationCutoffNanos <= totalDeadlineNanos;
+                                case BOTH -> succeeded >= targetCount && durationCutoffNanos <= totalDeadlineNanos;
+                                case ONCE -> false;
+                            };
+                            if (earned && reservation == null && activeWorkersInFlight == 0) {
                                 break;
                             }
                             timedOutRun = true;
@@ -829,13 +835,15 @@ public final class Coordinator implements ScenarioRunner {
 
                     // 3. Handle pacing slots if rate-limited.
                     long slotForThisLaunch = -1L;
+                    boolean stopAtDuration = mode == Mode.DURATION
+                            || (mode == Mode.BOTH && curSucceeded + curOutstanding >= targetCount);
                     if (paced) {
                         long elapsed = Math.max(0L, now - t0);
                         long eligibleSlot = bucketClock.firstNonExpiredSlot(nextSlot, elapsed);
                         if (eligibleSlot > nextSlot) {
-                            // Cap skipped slots at duration cutoff in DURATION mode.
+                            // Once the count is covered, BOTH has the same remaining demand as DURATION.
                             long cappedEligible = eligibleSlot;
-                            if (mode == Mode.DURATION) {
+                            if (stopAtDuration) {
                                 long maxDurSlots = Validation.ceilDurationCount(settings.duration().get(), rate);
                                 cappedEligible = Math.min(cappedEligible, maxDurSlots);
                             }
@@ -850,14 +858,14 @@ public final class Coordinator implements ScenarioRunner {
                                 }
                                 nextSlot = cappedEligible;
                             }
-                            if (mode == Mode.DURATION && now >= durationCutoffNanos) {
+                            if (stopAtDuration && now >= durationCutoffNanos) {
                                 continue;
                             }
                         }
 
                         long slotStartOffset = BucketClock.slotStartNanos(nextSlot, rate);
                         long slotStartAbs = t0 + slotStartOffset;
-                        if (mode == Mode.DURATION && slotStartOffset >= durationNanos) {
+                        if (stopAtDuration && slotStartOffset >= durationNanos) {
                             // No more slots due before duration cutoff.
                             long wakeAt = Math.min(durationCutoffNanos, totalDeadlineNanos);
                             if (curOutstanding > 0) {
@@ -898,9 +906,7 @@ public final class Coordinator implements ScenarioRunner {
                     }
 
                     // The worker checks the slot again immediately before issuing the index.
-                    long cutoff = mode == Mode.DURATION || (mode == Mode.BOTH
-                            && curSucceeded + curOutstanding >= targetCount)
-                            ? durationCutoffNanos : Long.MAX_VALUE;
+                    long cutoff = stopAtDuration ? durationCutoffNanos : Long.MAX_VALUE;
                     submitOperation(nextIndex, Optional.empty(), check, opTimeoutNanos, t0,
                             slotForThisLaunch, bucketClock, cutoff);
                 }
@@ -918,7 +924,7 @@ public final class Coordinator implements ScenarioRunner {
                 try {
                     activeNanos = elapsedActive;
                     if (paced) {
-                        if (mode == Mode.DURATION) {
+                        if (mode == Mode.DURATION || mode == Mode.BOTH) {
                             // Account any trailing skipped slots up to duration cutoff if run did not fail early.
                             if (!failed && !cancelledRun && !timedOutRun) {
                                 long totalDurSlots = Validation.ceilDurationCount(settings.duration().get(), rate);
