@@ -303,7 +303,7 @@ internal fun validateDeclaredBoundaries(
                 "Sibling Gradle project dependency '${dep.name}' is forbidden in :$artifactId (${config.name})"
             }
             if (dep is FileCollectionDependency) {
-                require(spec.profile == "gradle-host" && isGradleHostBuiltinFileDependency(project, dep)) {
+                require(spec.profile == "gradle-host" && isGradleHostBuiltinFileDependency(project, config.name, dep)) {
                     "File/FileTree/bare-JAR dependency is forbidden in :$artifactId (${config.name}): $dep"
                 }
                 continue
@@ -359,12 +359,24 @@ internal fun validateDeclaredBoundaries(
 /**
  * Permits Gradle's built-in `gradleApi()` and `gradleTestKit()` file collections on `gradle-host`
  * projects only when every resolved file is a JAR strictly inside Gradle's own installation
- * (`gradleHomeDir`) or generated Gradle API jar directory (`caches/<version>/generated-gradle-jars`).
+ * (`gradleHomeDir`) or generated Gradle API jar directory (`caches/<version>/generated-gradle-jars`),
+ * plus `java-gradle-plugin`'s auto-wired `pluginUnderTestMetadata` directory on `testRuntimeOnly`.
  * Rejects empty collections, symlinks escaping those roots, and any user `files(...)` outside them.
  */
-internal fun isGradleHostBuiltinFileDependency(project: Project, dep: FileCollectionDependency): Boolean {
+internal fun isGradleHostBuiltinFileDependency(
+    project: Project,
+    configName: String,
+    dep: FileCollectionDependency,
+): Boolean {
     val files = dep.files.files
     if (files.isEmpty()) return false
+    if (configName == "testRuntimeOnly") {
+        val metadataDir = project.layout.buildDirectory.dir("pluginUnderTestMetadata").get().asFile
+            .toPath().toAbsolutePath().normalize()
+        if (files.size == 1 && files.single().toPath().toAbsolutePath().normalize() == metadataDir) {
+            return true
+        }
+    }
     val allowedRoots = buildList {
         project.gradle.gradleHomeDir?.takeIf { it.isDirectory }?.toPath()?.toRealPath()?.let(::add)
         val genJars = project.gradle.gradleUserHomeDir.toPath()
