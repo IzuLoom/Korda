@@ -137,9 +137,9 @@ public final class ReleaseVerificationConsumer {
             require(ReleaseGate.evaluate(changed, plan, set, Set.of(id), collected,
                     ev.end()).verdict() == Verdict.FAIL, "Changed policy accepted");
             Path rejected = Files.createDirectory(work.resolve("untrusted"));
-            try (ScenarioRunner ignored = ScenarioRunner.create(changed, plan, id,
+            try (ScenarioRunner accepted = ScenarioRunner.create(changed, plan, id,
                     new WorkerInput(fixRoot, rejected, envSha, "consumer-1.0"), collected::add)) {
-                throw new AssertionError("Runner accepted a policy with a stale digest");
+                throw new AssertionError(accepted.getClass().getName() + " accepted a stale policy digest");
             } catch (IllegalArgumentException expected) {
                 require(expected.getMessage().contains("digest"), "Unexpected runner rejection");
             }

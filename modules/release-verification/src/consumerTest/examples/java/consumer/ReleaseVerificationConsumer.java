@@ -37,6 +37,8 @@ import java.util.Set;
  * Runnable external example demonstrating minimal setup of a protected {@link Policy},
  * {@link ReleasePlan#resolve}, {@link CandidateSet#manifest}, {@link ScenarioRunner},
  * {@link ReleaseGate#evaluate}, and {@link ReportWriter#standard()}.
+ * The target name, environment digest and three-byte candidate are synthetic. Production
+ * evidence must identify the actual host, authenticated policy and tested candidate.
  */
 public final class ReleaseVerificationConsumer {
 
@@ -55,7 +57,7 @@ public final class ReleaseVerificationConsumer {
 
     /**
      * Executes the minimal release verification walkthrough and asserts a {@link Verdict#PASS}
-     * decision with durable JSON and summary outputs.
+     * decision with JSON and summary outputs in a temporary directory.
      *
      * @param args unused command-line arguments
      * @throws IOException if creating temporary workspace or writing reports fails
@@ -80,11 +82,11 @@ public final class ReleaseVerificationConsumer {
                     policy, defaults, Map.of(), Map.of(key, Map.of("iterations", "8")), Map.of());
 
             Path candDir = Files.createDirectories(work.resolve("cand"));
-            Path artifact = candDir.resolve("x/a/1/a-1.jar");
+            Path artifact = candDir.resolve("x/a/1/a-1.txt");
             Files.createDirectories(artifact.getParent());
             Files.write(artifact, new byte[] {0x61, 0x62, 0x63});
             CandidateSet candidate = CandidateSet.manifest(
-                    "rel1", COMMIT, candDir, List.of(new FileEntry("x/a/1/a-1.jar", "x:a:1", "", 3L, ABC_SHA)));
+                    "rel1", COMMIT, candDir, List.of(new FileEntry("x/a/1/a-1.txt", "x:a:1", "", 3L, ABC_SHA)));
 
             Identity id = new Identity(
                     "rel1", COMMIT, "tag1", "p1", "j1", 1, candidate.digest(), policy.digest(), plan.planDigest());
@@ -101,9 +103,8 @@ public final class ReleaseVerificationConsumer {
                     evidence::add);
                     ReleaseContext ctx = runner.open(key)) {
                 ctx.verifyEach(op -> {
-                    long parsed = Long.parseLong(Long.toString(op.seed()));
-                    if (parsed != op.seed()) {
-                        throw new AssertionError("Seed round-trip mismatch");
+                    if (!"abc".equals(Files.readString(artifact, StandardCharsets.UTF_8))) {
+                        throw new AssertionError("Candidate round-trip mismatch");
                     }
                 });
             }
