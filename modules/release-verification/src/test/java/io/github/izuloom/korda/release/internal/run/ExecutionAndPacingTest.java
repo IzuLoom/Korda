@@ -661,6 +661,32 @@ final class ExecutionAndPacingTest {
         assertEquals(List.of(new Bucket(0, 3, 3, 3, 0, 0)), evidence.getFirst().counts().buckets());
     }
 
+    /**
+     * A cancelled paced callback must not create a spurious process failure or rate shortfall.
+     *
+     * @param tempDir isolated fixture and report parent
+     * @throws IOException if the test roots cannot be created
+     */
+    @Test
+    void cancellationAloneIsIncomplete(@TempDir Path tempDir) throws IOException {
+        ScenarioKey key = new ScenarioKey("cancelled", "linux-x64");
+        Settings settings = new Settings(Mode.COUNT, Level.NORMAL, OptionalLong.of(2), Optional.empty(),
+                1, OptionalInt.of(1), 0, Duration.ofSeconds(5), Duration.ofSeconds(10), 0L, Set.of());
+        TestBundle tb = bundle(key, settings, 1);
+        List<Evidence> evidence = new ArrayList<>();
+        WorkerInput input = new WorkerInput(Files.createDirectory(tempDir.resolve("fixtures")),
+                Files.createDirectory(tempDir.resolve("output")), SHA_E, "1");
+        assertThrows(AssertionError.class, () -> {
+            try (ScenarioRunner runner = ScenarioRunner.create(tb.policy, tb.plan, tb.id, input, evidence::add);
+                    ReleaseContext context = runner.open(key)) {
+                context.verifyEach(op -> { throw new InterruptedException(); });
+            }
+        });
+        assertEquals(Verdict.INCOMPLETE, evidence.getFirst().verdict());
+        assertEquals(0, evidence.getFirst().exit());
+        assertEquals(1, evidence.getFirst().counts().cancelled());
+    }
+
     /** Verifies R22 explicit fail(), caller interrupt preservation, and deterministic timeout-vs-completion race. */
     @Test
     void verifiesR22ExplicitFailInterruptAndTimeoutRace(@TempDir Path tempDir) throws Exception {

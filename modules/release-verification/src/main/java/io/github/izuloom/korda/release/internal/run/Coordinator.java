@@ -617,7 +617,8 @@ public final class Coordinator implements ScenarioRunner {
                 endInstant = startInstant;
             }
             String cleanupRef = CanonicalDigest.cleanupRef(identity, resolved.key());
-            int exitCode = finalVerdict == Verdict.PASS ? 0 : 1;
+            // A clean cancellation is incomplete. Only a confirmed failure supplies a nonzero exit.
+            int exitCode = finalVerdict == Verdict.FAIL ? 1 : 0;
             Evidence evidence = new Evidence(
                     identity,
                     resolved.key(),
@@ -932,7 +933,7 @@ public final class Coordinator implements ScenarioRunner {
                             bucketClock.ensureBucket((int) (lastAdmittedSlot / rate));
                         }
                         List<Finding> rateFindings = new ArrayList<>();
-                        if (!bucketClock.checkTolerances(settings.tolerancePpm(), rateFindings)) {
+                        if (!cancelledRun && !bucketClock.checkTolerances(settings.tolerancePpm(), rateFindings)) {
                             failed = true;
                             for (Finding f : rateFindings) {
                                 addFindingLocked(f);

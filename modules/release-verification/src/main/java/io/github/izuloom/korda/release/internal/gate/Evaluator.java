@@ -17,6 +17,7 @@ import io.github.izuloom.korda.release.Verdict;
 import io.github.izuloom.korda.release.internal.Validation;
 import io.github.izuloom.korda.release.internal.integrity.CanonicalDigest;
 import io.github.izuloom.korda.release.internal.plan.FloorValidator;
+import io.github.izuloom.korda.release.internal.run.BucketClock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -476,7 +477,10 @@ public final class Evaluator {
             remaining -= due;
             outstanding -= bucket.completed();
         }
-        return remaining == 0 && (settings.mode() == Mode.DURATION || outstanding == 0);
+        // Only compute a slot offset after the contiguous bucket list has bounded the count.
+        return remaining == 0 && (settings.mode() == Mode.DURATION || outstanding == 0)
+                && (settings.mode() != Mode.COUNT
+                        || counts.activeNanos() >= BucketClock.slotStartNanos(counts.scheduled(), rate));
     }
 
     /**

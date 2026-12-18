@@ -169,6 +169,13 @@ final class MatrixPermutationTest {
                 Duration.ofSeconds(2), Duration.ofMinutes(5), 0L, Set.of());
         Bucket full = new Bucket(0, 2, 2, 2, 0, 0);
         Bucket partial = new Bucket(1, 1, 1, 1, 0, 0);
+        Settings count = new Settings(Mode.COUNT, Level.NORMAL, OptionalLong.of(2),
+                Optional.empty(), 1, OptionalInt.of(2), 0,
+                Duration.ofSeconds(2), Duration.ofMinutes(5), 0L, Set.of());
+        assertEquals(Verdict.FAIL, decide(count, Verdict.PASS,
+                new Counts(2, 2, 2, 0, 0, 0, 0, 0, 1, List.of(full)), List.of()));
+        assertEquals(Verdict.PASS, decide(count, Verdict.PASS,
+                new Counts(2, 2, 2, 0, 0, 0, 0, 0, 1_000_000_000, List.of(full)), List.of()));
         assertEquals(Verdict.PASS, decide(duration, Verdict.PASS,
                 new Counts(3, 3, 3, 0, 0, 0, 0, 0, 1_500_000_000, List.of(full, partial)), List.of()));
         assertEquals(Verdict.FAIL, decide(duration, Verdict.PASS,
