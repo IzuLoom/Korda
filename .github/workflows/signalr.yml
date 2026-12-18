@@ -1,0 +1,113 @@
+name: SignalR checks
+
+on:
+  workflow_call:
+    inputs:
+      selected:
+        description: SignalR lanes selected by the PR title
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: SignalR core (ubuntu-24.04)
+    if: fromJSON(inputs.selected).srCore
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.sha }}
+          persist-credentials: false
+      - &jdk
+        uses: ./.github/actions/setup-jdk
+        with:
+          signalr: 'true'
+      - name: Run SignalR core checks
+        run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-build-cache --rerun-tasks :signalr:checkAll
+
+  spring:
+    name: SignalR Spring adapter (ubuntu-24.04)
+    if: fromJSON(inputs.selected).srSpring
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *jdk
+      - name: Run SignalR Spring adapter checks
+        run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-build-cache --rerun-tasks :signalr-spring:checkAll
+
+  lab:
+    name: SignalR qualification lab (ubuntu-24.04)
+    if: fromJSON(inputs.selected).srLab
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - *checkout
+      - *jdk
+      - name: Provision pinned .NET 11.0.101 and Node 24.23.0
+        run: |
+          set -eu
+          dotnet_archive="$RUNNER_TEMP/dotnet-sdk-11.0.101-linux-x64.tar.gz"
+          dotnet_dir="$RUNNER_TEMP/dotnet-11.0.101"
+          curl -fsSL --retry 2 --retry-delay 120 --retry-connrefused --max-time 180 \
+            https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-linux-x64.tar.gz \
+            -o "$dotnet_archive"
+          echo "295c0ef8402bc44557afca3ec502aae5cff0fd3b0311e3aa617b15b04d5346bec039012c109fc27f116ab4db2b96f3af0846d72b38dfc5fd7d1aa2c0fc2d6c06  $dotnet_archive" | sha512sum -c -
+          mkdir -p "$dotnet_dir"
+          tar -xzf "$dotnet_archive" -C "$dotnet_dir"
+          test "$("$dotnet_dir/dotnet" --version)" = 11.0.101
+
+          node_archive="$RUNNER_TEMP/node-v24.23.0-linux-x64.tar.xz"
+          node_root="$RUNNER_TEMP/node-24.23.0"
+          curl -fsSL --retry 2 --retry-delay 120 --retry-connrefused --max-time 180 \
+            https://nodejs.org/dist/v24.23.0/node-v24.23.0-linux-x64.tar.xz \
+            -o "$node_archive"
+          echo "2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369  $node_archive" | sha256sum -c -
+          mkdir -p "$node_root"
+          tar -xJf "$node_archive" -C "$node_root" --strip-components=1
+          test "$("$node_root/bin/node" -v)" = v24.23.0
+
+          printf 'DOTNET_ROOT=%s\nDOTNET_MULTILEVEL_LOOKUP=0\nDOTNET_CLI_TELEMETRY_OPTOUT=1\nDOTNET_NOLOGO=1\n' \
+            "$dotnet_dir" >> "$GITHUB_ENV"
+          printf '%s\n%s\n' "$dotnet_dir" "$node_root/bin" >> "$GITHUB_PATH"
+      - name: Check out pinned Microsoft ASP.NET Core 11.0.1 reference source
+        run: |
+          set -eu
+          upstream="$RUNNER_TEMP/signalr-upstream"
+          rm -rf "$upstream"
+          git clone --depth 1 --branch v11.0.1 --filter=blob:none --sparse \
+            https://github.com/dotnet/aspnetcore.git "$upstream"
+          git -C "$upstream" sparse-checkout set src/SignalR
+          test "$(git -C "$upstream" rev-parse HEAD)" = eaa350d1b3433cb72cdc1c80529274914e73374e
+          echo "UPSTREAM=$upstream" >> "$GITHUB_ENV"
+      - name: Warm producer inputs with download retries
+        run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon :signalr-lab:warmInputs
+      - name: Seal immutable candidate and run qualification readers
+        run: |
+          set -eu
+          test -z "$(git status --porcelain)"
+          root=$(mktemp -d "$RUNNER_TEMP/signalr.XXXXXXXX")
+          RUN="$root/candidate/run.json"
+          ./gradlew --no-daemon --offline :signalr-lab:prepareRun "-PsrRun=$RUN" --no-build-cache --rerun-tasks
+          ./gradlew --no-daemon :signalr-lab:checkAll "-PsrRun=$RUN" --parallel --continue --no-build-cache --rerun-tasks
+
+  signalr-gate:
+    name: SignalR gate
+    needs: [core, spring, lab]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every selected SignalR lane to succeed
+        env:
+          PASS: >-
+            ${{ needs.core.result == (fromJSON(inputs.selected).srCore && 'success' || 'skipped') &&
+                needs.spring.result == (fromJSON(inputs.selected).srSpring && 'success' || 'skipped') &&
+                needs.lab.result == (fromJSON(inputs.selected).srLab && 'success' || 'skipped') }}
+        run: test "$PASS" = true
