@@ -1,0 +1,23 @@
+{
+  "name": "korda-signalr-ts-driver",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Independent official TypeScript SignalR client interoperability driver for Korda SR-LAB.",
+  "main": "dist/index.js",
+  "engines": {
+    "node": "24.23.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@microsoft/signalr": "11.0.0",
+    "@microsoft/signalr-protocol-msgpack": "11.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "5.8.3"
+  }
+}
