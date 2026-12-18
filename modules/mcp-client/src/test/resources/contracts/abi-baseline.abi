@@ -1,0 +1,112 @@
+public final class io.github.izuloom.korda.mcp.client.Capabilities extends java.lang.Record {
+public io.github.izuloom.korda.mcp.client.Capabilities(io.github.izuloom.korda.mcp.Profile, java.util.Set<java.lang.String>);
+descriptor: (Lio/github/izuloom/korda/mcp/Profile;Ljava/util/Set;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.mcp.Profile profile();
+descriptor: ()Lio/github/izuloom/korda/mcp/Profile;
+public java.util.Set<java.lang.String> methods();
+descriptor: ()Ljava/util/Set;
+}
+public interface io.github.izuloom.korda.mcp.client.Child extends java.lang.AutoCloseable {
+public abstract java.io.InputStream stdout();
+descriptor: ()Ljava/io/InputStream;
+public abstract java.io.OutputStream stdin();
+descriptor: ()Ljava/io/OutputStream;
+public abstract java.util.concurrent.CompletionStage<java.lang.Integer> exit();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Boolean> stop(java.time.Instant);
+descriptor: (Ljava/time/Instant;)Ljava/util/concurrent/CompletionStage;
+public abstract void close();
+descriptor: ()V
+}
+public final class io.github.izuloom.korda.mcp.client.ChildTarget extends java.lang.Record implements io.github.izuloom.korda.mcp.client.Transport {
+public io.github.izuloom.korda.mcp.client.ChildTarget(java.lang.String);
+descriptor: (Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String approvedSpecId();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.mcp.client.CredentialSource {
+public abstract java.util.concurrent.CompletionStage<java.lang.String> bearer(io.github.izuloom.korda.mcp.Identity, java.net.URI, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/mcp/Identity;Ljava/net/URI;Ljava/lang/String;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.mcp.client.HttpTarget extends java.lang.Record implements io.github.izuloom.korda.mcp.client.Transport {
+public io.github.izuloom.korda.mcp.client.HttpTarget(java.net.URI, java.lang.String);
+descriptor: (Ljava/net/URI;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.net.URI endpoint();
+descriptor: ()Ljava/net/URI;
+public java.lang.String credentialRef();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.mcp.client.McpClientFactory {
+public io.github.izuloom.korda.mcp.client.McpClientFactory(io.github.izuloom.korda.mcp.client.CredentialSource, java.util.Optional<io.github.izuloom.korda.mcp.client.McpProcessSupervisor>, io.github.izuloom.korda.mcp.ToolPolicy, java.util.concurrent.Executor, java.time.Clock);
+descriptor: (Lio/github/izuloom/korda/mcp/client/CredentialSource;Ljava/util/Optional;Lio/github/izuloom/korda/mcp/ToolPolicy;Ljava/util/concurrent/Executor;Ljava/time/Clock;)V
+public java.util.concurrent.CompletionStage<io.github.izuloom.korda.mcp.client.McpPeer> connect(io.github.izuloom.korda.mcp.client.ServerSpec);
+descriptor: (Lio/github/izuloom/korda/mcp/client/ServerSpec;)Ljava/util/concurrent/CompletionStage;
+}
+public interface io.github.izuloom.korda.mcp.client.McpPeer extends java.lang.AutoCloseable {
+public abstract io.github.izuloom.korda.mcp.client.Capabilities capabilities();
+descriptor: ()Lio/github/izuloom/korda/mcp/client/Capabilities;
+public abstract java.lang.String directoryRevision();
+descriptor: ()Ljava/lang/String;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.mcp.Page<io.github.izuloom.korda.mcp.ToolDef>> listTools(java.util.Optional<java.lang.String>);
+descriptor: (Ljava/util/Optional;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.mcp.Page<java.net.URI>> listResources(java.util.Optional<java.lang.String>);
+descriptor: (Ljava/util/Optional;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.util.List<io.github.izuloom.korda.mcp.Block>> readResource(java.net.URI);
+descriptor: (Ljava/net/URI;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.mcp.Page<java.lang.String>> listPrompts(java.util.Optional<java.lang.String>);
+descriptor: (Ljava/util/Optional;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.util.List<io.github.izuloom.korda.mcp.Block>> getPrompt(java.lang.String, java.util.Map<java.lang.String, java.lang.String>);
+descriptor: (Ljava/lang/String;Ljava/util/Map;)Ljava/util/concurrent/CompletionStage;
+public abstract io.github.izuloom.korda.mcp.ToolCall call(io.github.izuloom.korda.mcp.ToolRequest);
+descriptor: (Lio/github/izuloom/korda/mcp/ToolRequest;)Lio/github/izuloom/korda/mcp/ToolCall;
+public abstract io.github.izuloom.korda.mcp.ToolCall call(io.github.izuloom.korda.mcp.ToolRequest, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/mcp/ToolRequest;Ljava/lang/String;)Lio/github/izuloom/korda/mcp/ToolCall;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> drain(java.time.Instant);
+descriptor: (Ljava/time/Instant;)Ljava/util/concurrent/CompletionStage;
+public abstract void close();
+descriptor: ()V
+}
+public interface io.github.izuloom.korda.mcp.client.McpProcessSupervisor {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.mcp.client.Child> start(io.github.izuloom.korda.mcp.Identity, java.lang.String, java.time.Instant);
+descriptor: (Lio/github/izuloom/korda/mcp/Identity;Ljava/lang/String;Ljava/time/Instant;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.mcp.client.ServerSpec extends java.lang.Record {
+public io.github.izuloom.korda.mcp.client.ServerSpec(java.lang.String, io.github.izuloom.korda.mcp.Profile, io.github.izuloom.korda.mcp.client.Transport, io.github.izuloom.korda.mcp.Identity, java.time.Duration);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/mcp/Profile;Lio/github/izuloom/korda/mcp/client/Transport;Lio/github/izuloom/korda/mcp/Identity;Ljava/time/Duration;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String origin();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.mcp.Profile profile();
+descriptor: ()Lio/github/izuloom/korda/mcp/Profile;
+public io.github.izuloom.korda.mcp.client.Transport transport();
+descriptor: ()Lio/github/izuloom/korda/mcp/client/Transport;
+public io.github.izuloom.korda.mcp.Identity identity();
+descriptor: ()Lio/github/izuloom/korda/mcp/Identity;
+public java.time.Duration timeout();
+descriptor: ()Ljava/time/Duration;
+}
+public interface io.github.izuloom.korda.mcp.client.Transport {
+}
