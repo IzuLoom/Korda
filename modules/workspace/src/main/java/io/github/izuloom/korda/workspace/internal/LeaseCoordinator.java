@@ -254,7 +254,7 @@ public final class LeaseCoordinator {
                             // Duplicate unexpired replay key across slots blocks admission!
                             throw WorkspaceException.of("STORE_UNAVAILABLE", traceId);
                         }
-                        recoveredKeys.put(keyHex, new KeyReservation(slotHex, re.opDigest(), false, null));
+                        recoveredKeys.put(keyHex, new KeyReservation(slotHex, re.opDigest(), re.retainedUntilMillis(), null));
                     }
                 }
             }
@@ -385,7 +385,7 @@ public final class LeaseCoordinator {
         // authorization. Enqueue on the slot mailbox so backpressure (64/slot, 4096/host) applies
         // synchronously at submission time.
         CompletableFuture<WorkspaceLease> master = new CompletableFuture<>();
-        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, () ->
+        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, master, traceId, () ->
                 executeAcquire(slotHex, slotDigest, authority, request, requestBytes, requestDigest, keyDigest, keyHex, ctx, master));
         if (!enqueued) {
             WorkspaceException err = lifecycle.checkOpenError(traceId);
@@ -422,7 +422,7 @@ public final class LeaseCoordinator {
         byte[] slotDigest = MappingCodec.slotDigest(target, ref.workspaceId());
         String slotHex = MappingCodec.toHex(slotDigest);
         CompletableFuture<WorkspaceView> master = new CompletableFuture<>();
-        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, () ->
+        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, master, traceId, () ->
                 executeDescribe(slotHex, authority, ref, ctx, master));
         if (!enqueued) {
             WorkspaceException err = lifecycle.checkOpenError(traceId);
@@ -466,7 +466,7 @@ public final class LeaseCoordinator {
 
         byte[] slotDigest = MappingCodec.fromHex64(slotHex);
         CompletableFuture<WorkspaceLease> master = new CompletableFuture<>();
-        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, () ->
+        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, master, traceId, () ->
                 executeRenew(slotHex, authority, id, ttl, ctx, master));
         if (!enqueued) {
             WorkspaceException err = lifecycle.checkOpenError(traceId);
@@ -504,7 +504,7 @@ public final class LeaseCoordinator {
 
         byte[] slotDigest = MappingCodec.fromHex64(slotHex);
         CompletableFuture<ReleaseResult> master = new CompletableFuture<>();
-        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, () ->
+        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, master, traceId, () ->
                 executeRelease(slotHex, authority, id, mode, master));
         if (!enqueued) {
             WorkspaceException err = lifecycle.checkOpenError(traceId);
@@ -541,13 +541,23 @@ public final class LeaseCoordinator {
 
         byte[] slotDigest = MappingCodec.fromHex64(slotHex);
         CompletableFuture<RootPin> master = new CompletableFuture<>();
-        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, () ->
+        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, master, traceId, () ->
                 executePin(slotHex, lease, ctx, master));
         if (!enqueued) {
             WorkspaceException err = lifecycle.checkOpenError(traceId);
             return CompletableFuture.failedFuture(err != null ? err : WorkspaceException.of("BUSY", traceId));
         }
-        return isolatedObserver(master);
+        // A pin has exactly one owner. Cancellation or timeout can win between admission and
+        // delivery, leaving nobody to close the pin. Preserve the underlying lease either way.
+        CompletableFuture<RootPin> observer = new CompletableFuture<>();
+        master.whenComplete((pin, error) -> {
+            if (error != null) {
+                observer.completeExceptionally(error);
+            } else if (!observer.complete(pin)) {
+                pin.close();
+            }
+        });
+        return observer;
     }
 
     /**
@@ -609,7 +619,7 @@ public final class LeaseCoordinator {
         byte[] slotDigest = MappingCodec.slotDigest(target, workspaceId);
         String slotHex = MappingCodec.toHex(slotDigest);
         CompletableFuture<Void> done = new CompletableFuture<>();
-        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, () -> {
+        boolean enqueued = enqueueSlotTask(slotHex, slotDigest, done, traceId, () -> {
             try {
                 SlotActor actor = getActor(slotHex);
                 if (actor != null && actor.registered) {
@@ -704,29 +714,14 @@ public final class LeaseCoordinator {
                 return;
             }
 
-            // Check global cross-slot key index under hostMutex before touching the slot.
-            hostMutex.lock();
-            try {
-                KeyReservation existing = keyIndex.get(keyHex);
-                if (existing != null) {
-                    if (!existing.slotHex.equals(slotHex) || !Arrays.equals(existing.opDigest, requestDigest)) {
-                        result.completeExceptionally(WorkspaceException.of("IDEMPOTENCY_CONFLICT", traceId));
-                        return;
-                    }
-                } else {
-                    keyIndex.put(keyHex, new KeyReservation(slotHex, requestDigest, true, result));
-                    reservedGlobalKey = true;
-                }
-            } finally {
-                hostMutex.unlock();
-            }
+            reservedGlobalKey = reserveKey(keyHex, slotHex, requestDigest, nowMillis, result, traceId);
 
             // Check committed replay table in this slot.
             RecoveredState.SlotSnapshot head = actor.log.headSnapshot();
             int headTag = actor.log.headTag();
             if (head != null) {
                 for (RecoveredState.ReplayEntry re : head.replayEntries()) {
-                    if (Arrays.equals(re.keyDigest(), keyDigest)) {
+                    if (re.retainedUntilMillis() > nowMillis && Arrays.equals(re.keyDigest(), keyDigest)) {
                         if (!Arrays.equals(re.opDigest(), requestDigest)) {
                             result.completeExceptionally(WorkspaceException.of("IDEMPOTENCY_CONFLICT", traceId));
                             return;
@@ -757,7 +752,7 @@ public final class LeaseCoordinator {
                 }
             }
 
-            // Prepare replay and release tables, pruning expired terminal entries only at capacity.
+            // Remove expired keys before reusing one in this slot's next complete snapshot.
             List<RecoveredState.ReplayEntry> replays = head == null
                     ? new ArrayList<>()
                     : new ArrayList<>(head.replayEntries());
@@ -765,12 +760,10 @@ public final class LeaseCoordinator {
                     ? new ArrayList<>()
                     : new ArrayList<>(head.releaseEntries());
 
+            replays.removeIf(e -> e.retainedUntilMillis() <= nowMillis);
             if (replays.size() >= MappingCodec.MAX_REPLAY_ENTRIES) {
-                replays.removeIf(e -> e.retainedUntilMillis() <= nowMillis);
-                if (replays.size() >= MappingCodec.MAX_REPLAY_ENTRIES) {
-                    result.completeExceptionally(WorkspaceException.of("BUSY", traceId));
-                    return;
-                }
+                result.completeExceptionally(WorkspaceException.of("BUSY", traceId));
+                return;
             }
             // Reserve one free release entry slot at admission so cleanup can never be blocked!
             if (releases.size() >= MappingCodec.MAX_RELEASE_ENTRIES) {
@@ -822,14 +815,16 @@ public final class LeaseCoordinator {
                     0L,
                     replays,
                     releases);
-            actor.log.append(MappingCodec.TAG_PREPARING, preparing, traceId);
+            // A failed force may still have written the complete record. Keep its key fenced
+            // until recovery can determine the durable state.
             committedOrReservedInLog = true;
+            actor.log.append(MappingCodec.TAG_PREPARING, preparing, traceId);
 
             // Publish lease -> slot immediately so subsequent checks see this lease ID.
             hostMutex.lock();
             try {
                 leaseToSlot.put(leaseIdHex, slotHex);
-                keyIndex.put(keyHex, new KeyReservation(slotHex, requestDigest, false, null));
+                keyIndex.put(keyHex, new KeyReservation(slotHex, requestDigest, retainedUntil, null));
                 reservedGlobalKey = false;
             } finally {
                 hostMutex.unlock();
@@ -914,16 +909,8 @@ public final class LeaseCoordinator {
             }
             result.completeExceptionally(WorkspaceException.of("STORE_UNAVAILABLE", traceId));
         } finally {
-            if (reservedGlobalKey) {
-                hostMutex.lock();
-                try {
-                    KeyReservation cur = keyIndex.get(keyHex);
-                    if (cur != null && cur.inFlight && cur.future == result) {
-                        keyIndex.remove(keyHex);
-                    }
-                } finally {
-                    hostMutex.unlock();
-                }
+            if (reservedGlobalKey && !committedOrReservedInLog) {
+                abandonKey(keyHex, result);
             }
         }
     }
@@ -1041,6 +1028,8 @@ public final class LeaseCoordinator {
             CallContext ctx,
             CompletableFuture<WorkspaceLease> result) {
         String traceId = ctx.traceId();
+        String reservedKey = null;
+        boolean appendStarted = false;
         try {
             WorkspaceException stateErr = lifecycle.checkOpenError(traceId);
             if (stateErr != null) {
@@ -1070,7 +1059,8 @@ public final class LeaseCoordinator {
                 return;
             }
             if (actor.live != null && actor.live.leaseId.equals(id)) {
-                if (!GrantIndex.isAttenuation(actor.live.originalAuthority, ctx)) {
+                if (!GrantIndex.isAttenuation(actor.live.originalAuthority, ctx)
+                        || !permitsQuiet(actor.live.originalAuthority, ctx, origReq.ref(), origReq.grants())) {
                     result.completeExceptionally(WorkspaceException.of("ACCESS_DENIED", traceId));
                     return;
                 }
@@ -1092,22 +1082,13 @@ public final class LeaseCoordinator {
             String keyHex = MappingCodec.toHex(keyDigest);
             byte[] opDigest = MappingCodec.sha256(MappingCodec.encodeRenewPreimage(id, ttl));
 
-            // Check cross-slot replay key conflicts.
-            hostMutex.lock();
-            try {
-                KeyReservation existing = keyIndex.get(keyHex);
-                if (existing != null
-                        && (!existing.slotHex.equals(slotHex) || !Arrays.equals(existing.opDigest, opDigest))) {
-                    result.completeExceptionally(WorkspaceException.of("IDEMPOTENCY_CONFLICT", traceId));
-                    return;
-                }
-            } finally {
-                hostMutex.unlock();
+            if (reserveKey(keyHex, slotHex, opDigest, nowMillis, result, traceId)) {
+                reservedKey = keyHex;
             }
 
             // Check slot replay table.
             for (RecoveredState.ReplayEntry re : head.replayEntries()) {
-                if (Arrays.equals(re.keyDigest(), keyDigest)) {
+                if (re.retainedUntilMillis() > nowMillis && Arrays.equals(re.keyDigest(), keyDigest)) {
                     if (!Arrays.equals(re.opDigest(), opDigest)) {
                         result.completeExceptionally(WorkspaceException.of("IDEMPOTENCY_CONFLICT", traceId));
                         return;
@@ -1148,15 +1129,14 @@ public final class LeaseCoordinator {
             long budgetNanos = millisToNanosChecked(newExpiryMillis - nowMillis);
 
             List<RecoveredState.ReplayEntry> replays = new ArrayList<>(head.replayEntries());
+            replays.removeIf(e -> e.retainedUntilMillis() <= nowMillis);
             if (replays.size() >= MappingCodec.MAX_REPLAY_ENTRIES) {
-                replays.removeIf(e -> e.retainedUntilMillis() <= nowMillis);
-                if (replays.size() >= MappingCodec.MAX_REPLAY_ENTRIES) {
-                    result.completeExceptionally(WorkspaceException.of("BUSY", traceId));
-                    return;
-                }
+                result.completeExceptionally(WorkspaceException.of("BUSY", traceId));
+                return;
             }
+            long retainedUntil = safeAddMillis(nowMillis, RETENTION_MILLIS);
             replays.add(new RecoveredState.ReplayEntry(
-                    keyDigest, opDigest, safeAddMillis(nowMillis, RETENTION_MILLIS), id.value(), newExpiryMillis));
+                    keyDigest, opDigest, retainedUntil, id.value(), newExpiryMillis));
 
             long charged;
             actor.ioLock.lock();
@@ -1178,6 +1158,7 @@ public final class LeaseCoordinator {
                     charged,
                     replays,
                     head.releaseEntries());
+            appendStarted = true;
             actor.log.append(MappingCodec.TAG_ACTIVE, updated, traceId);
 
             actor.ioLock.lock();
@@ -1191,7 +1172,7 @@ public final class LeaseCoordinator {
 
             hostMutex.lock();
             try {
-                keyIndex.put(keyHex, new KeyReservation(slotHex, opDigest, false, null));
+                keyIndex.put(keyHex, new KeyReservation(slotHex, opDigest, retainedUntil, null));
             } finally {
                 hostMutex.unlock();
             }
@@ -1202,9 +1183,67 @@ public final class LeaseCoordinator {
                     live.mappingDigest,
                     Instant.ofEpochMilli(newExpiryMillis)));
         } catch (WorkspaceException ex) {
+            if (appendStarted) {
+                getActor(slotHex).sealed = true;
+            }
             result.completeExceptionally(ex);
         } catch (Exception ex) {
+            if (appendStarted) {
+                getActor(slotHex).sealed = true;
+            }
             result.completeExceptionally(WorkspaceException.of("STORE_UNAVAILABLE", traceId));
+        } finally {
+            if (reservedKey != null && !appendStarted) {
+                abandonKey(reservedKey, result);
+            }
+        }
+    }
+
+    /**
+     * Claims an operation key atomically across slot mailboxes before either journal is written.
+     *
+     * @param keyHex scoped operation key digest
+     * @param slotHex slot processing this request
+     * @param digest canonical operation digest
+     * @param nowMillis current UTC epoch milliseconds
+     * @param owner operation owning the provisional reservation
+     * @param traceId caller trace identifier
+     * @return true for a new reservation, false for a replay in the same serial mailbox
+     * @throws WorkspaceException if the key is bound to different inputs within the replay window
+     */
+    private boolean reserveKey(String keyHex, String slotHex, byte[] digest, long nowMillis,
+            CompletableFuture<?> owner, String traceId) {
+        hostMutex.lock();
+        try {
+            KeyReservation existing = keyIndex.get(keyHex);
+            if (existing != null && (existing.future != null || existing.retainedUntilMillis > nowMillis)) {
+                if (!existing.slotHex.equals(slotHex) || !Arrays.equals(existing.opDigest, digest)) {
+                    throw WorkspaceException.of("IDEMPOTENCY_CONFLICT", traceId);
+                }
+                return false;
+            }
+            keyIndex.put(keyHex, new KeyReservation(slotHex, digest, 0L, owner));
+            return true;
+        } finally {
+            hostMutex.unlock();
+        }
+    }
+
+    /**
+     * Drops a provisional reservation only when its owner failed before attempting a journal append.
+     *
+     * @param keyHex scoped operation key digest
+     * @param owner operation abandoning this key
+     */
+    private void abandonKey(String keyHex, CompletableFuture<?> owner) {
+        hostMutex.lock();
+        try {
+            KeyReservation reservation = keyIndex.get(keyHex);
+            if (reservation != null && reservation.future == owner) {
+                keyIndex.remove(keyHex);
+            }
+        } finally {
+            hostMutex.unlock();
         }
     }
 
@@ -1594,10 +1633,13 @@ public final class LeaseCoordinator {
      *
      * @param slotHex hex slot digest
      * @param slotDigest raw 32-byte slot digest
+     * @param result operation to fail if scheduling is rejected
+     * @param traceId trace identifier to report on scheduling failure
      * @param task runnable to execute serially on this slot
      * @return {@code true} if accepted, {@code false} if host is not open, full, or executor rejected
      */
-    private boolean enqueueSlotTask(String slotHex, byte[] slotDigest, Runnable task) {
+    private boolean enqueueSlotTask(String slotHex, byte[] slotDigest, CompletableFuture<?> result,
+            String traceId, Runnable task) {
         SlotActor actor;
         boolean startRunner = false;
         hostMutex.lock();
@@ -1611,7 +1653,7 @@ public final class LeaseCoordinator {
             if (actor.queue.size() >= MAX_SLOT_QUEUE || totalQueued >= MAX_HOST_QUEUE) {
                 return false;
             }
-            actor.queue.addLast(task);
+            actor.queue.addLast(new MailboxEntry(task, result, traceId));
             totalQueued++;
             if (!actor.running) {
                 actor.running = true;
@@ -1626,16 +1668,22 @@ public final class LeaseCoordinator {
             try {
                 io.execute(() -> drainMailbox(actor));
             } catch (RejectedExecutionException ex) {
+                List<MailboxEntry> rejected;
                 hostMutex.lock();
                 try {
-                    if (actor.queue.removeLastOccurrence(task)) {
-                        totalQueued--;
-                    }
+                    // Other callers may have joined this mailbox while execute was in progress.
+                    // No runner owns their work after rejection, so fail every waiting operation.
+                    rejected = List.copyOf(actor.queue);
+                    totalQueued -= rejected.size();
+                    actor.queue.clear();
                     actor.running = false;
                     activeActors--;
                     idleCondition.signalAll();
                 } finally {
                     hostMutex.unlock();
+                }
+                for (MailboxEntry entry : rejected) {
+                    entry.result.completeExceptionally(WorkspaceException.of("BUSY", entry.traceId));
                 }
                 return false;
             }
@@ -1650,7 +1698,7 @@ public final class LeaseCoordinator {
      */
     private void drainMailbox(SlotActor actor) {
         while (true) {
-            Runnable next;
+            MailboxEntry next;
             hostMutex.lock();
             try {
                 next = actor.queue.pollFirst();
@@ -1664,7 +1712,7 @@ public final class LeaseCoordinator {
             } finally {
                 hostMutex.unlock();
             }
-            next.run();
+            next.task.run();
         }
     }
 
@@ -1978,15 +2026,18 @@ public final class LeaseCoordinator {
     private record KeyReservation(
             String slotHex,
             byte[] opDigest,
-            boolean inFlight,
+            long retainedUntilMillis,
             CompletableFuture<?> future) {}
+
+    /** One pending operation and the completion and trace to use on executor rejection. */
+    private record MailboxEntry(Runnable task, CompletableFuture<?> result, String traceId) {}
 
     /** Per-slot serial actor owning its mailbox queue, slot log, live lease, and I/O lock. */
     private static final class SlotActor {
         private final String slotHex;
         private final byte[] slotDigest;
         private final SlotLog log;
-        private final Deque<Runnable> queue = new ArrayDeque<>();
+        private final Deque<MailboxEntry> queue = new ArrayDeque<>();
         private final ReentrantLock ioLock = new ReentrantLock();
         private final Condition pinClosedCondition = ioLock.newCondition();
 

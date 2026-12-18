@@ -28,6 +28,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -373,6 +374,185 @@ final class LeaseRaceTest {
                     () -> host.sessions(foreignAuth).release(lease12.id(), ReleaseMode.DISCARD).toCompletableFuture().join()).getCause()).code());
         } finally {
             io.shutdownNow();
+        }
+    }
+
+    /**
+     * Cancelling the sole observer while the resolver checks the fence must leave the same
+     * lease pinnable without administrative recovery.
+     *
+     * @param tmp private test root
+     * @throws Exception if filesystem setup, synchronization or delivery fails
+     */
+    @Test
+    void cancelledPinDoesNotStrandTheExclusiveFence(@TempDir Path tmp) throws Exception {
+        Path base = createPrivateDir(tmp.resolve("cancel-pin"));
+        LinuxHostGuard guard = new LinuxHostGuard();
+        CallContext call = new CallContext("u1", Set.of("ws"), "t1", "r1",
+                Instant.ofEpochMilli(System.currentTimeMillis() + 60_000), "pin");
+        WorkspaceRef ref = new WorkspaceRef(TARGET, "pin-slot", 1);
+        try (var io = Executors.newSingleThreadExecutor();
+                WorkspaceHost host = LocalWorkspaces.open(base, TARGET, guard, Clock.systemUTC(), System::nanoTime, io)) {
+            host.recover().toCompletableFuture().join();
+            Workspaces sessions = host.sessions(call);
+            WorkspaceLease lease = sessions.acquire(simpleRequest(ref, 4096), call).toCompletableFuture().join();
+            CompletableFuture<Void> entered = new CompletableFuture<>();
+            CompletableFuture<Void> proceed = new CompletableFuture<>();
+            guard.setQuiescentPredicate(ignored -> {
+                entered.complete(null);
+                proceed.orTimeout(10, TimeUnit.SECONDS).join();
+                return true;
+            });
+            CompletableFuture<RootPin> pending = host.resolver().pin(lease, call).toCompletableFuture();
+            try {
+                entered.get(5, TimeUnit.SECONDS);
+                assertTrue(pending.cancel(false));
+            } finally {
+                proceed.complete(null);
+            }
+            try (RootPin pin = host.resolver().pin(lease, call).toCompletableFuture().get(5, TimeUnit.SECONDS)) {
+                assertTrue(Files.isDirectory(pin.directory(new FileRef(ref, Area.WORKSPACE, List.of()), Access.READ)));
+            }
+            assertEquals(ReleaseResult.RELEASED, sessions.release(lease.id(), ReleaseMode.DISCARD).toCompletableFuture().join());
+        }
+    }
+
+    /**
+     * Holds the first renewal after key admission and attempts to commit the same key for a
+     * different slot. Only one journal may contain a live receipt after restart.
+     *
+     * @param tmp private test root
+     * @throws Exception if setup, barrier coordination or recovery fails
+     */
+    @Test
+    void renewClaimsItsKeyAcrossSlotsBeforeWriting(@TempDir Path tmp) throws Exception {
+        Path base = createPrivateDir(tmp.resolve("renew-race"));
+        LinuxHostGuard guard = new LinuxHostGuard();
+        Instant deadline = Instant.ofEpochMilli(System.currentTimeMillis() + 120_000);
+        CallContext first = new CallContext("u1", Set.of("ws"), "t1", "r1", deadline, "first");
+        CallContext second = new CallContext("u1", Set.of("ws"), "t2", "r2", deadline, "second");
+        AtomicBoolean pause = new AtomicBoolean();
+        CompletableFuture<Void> entered = new CompletableFuture<>();
+        CompletableFuture<Void> proceed = new CompletableFuture<>();
+        try (var io = Executors.newFixedThreadPool(2)) {
+            try (WorkspaceHost host = LocalWorkspaces.open(base, TARGET, guard, Clock.systemUTC(), () -> {
+                if (pause.compareAndSet(true, false)) {
+                    entered.complete(null);
+                    proceed.orTimeout(10, TimeUnit.SECONDS).join();
+                }
+                return System.nanoTime();
+            }, io)) {
+                host.recover().toCompletableFuture().join();
+                Workspaces sessions = host.sessions(first);
+                WorkspaceLease a = sessions.acquire(simpleRequest(new WorkspaceRef(TARGET, "a", 1), 4096), first)
+                        .toCompletableFuture().join();
+                WorkspaceLease b = sessions.acquire(simpleRequest(new WorkspaceRef(TARGET, "b", 1), 4096), second)
+                        .toCompletableFuture().join();
+                guard.setPolicy((authority, call, ref, grants) -> !authority.equals(first));
+                CompletionException denied = assertThrows(CompletionException.class, () ->
+                        host.sessions(second).renew(a.id(), Duration.ofSeconds(30), second).toCompletableFuture().join());
+                assertEquals("ACCESS_DENIED", assertWorkspace(denied.getCause()).code());
+                guard.setPolicy((authority, call, ref, grants) -> authority.subject().equals(call.subject()));
+                pause.set(true);
+                var winner = sessions.renew(a.id(), Duration.ofSeconds(30), first);
+                try {
+                    entered.get(5, TimeUnit.SECONDS);
+                    CompletionException conflict = assertThrows(CompletionException.class, () ->
+                            sessions.renew(b.id(), Duration.ofSeconds(30), first).toCompletableFuture().join());
+                    assertEquals("IDEMPOTENCY_CONFLICT", assertWorkspace(conflict.getCause()).code());
+                } finally {
+                    proceed.complete(null);
+                }
+                assertEquals(a.id(), winner.toCompletableFuture().join().id());
+            }
+            try (WorkspaceHost reopened = LocalWorkspaces.open(base, TARGET, guard, Clock.systemUTC(), System::nanoTime, io)) {
+                reopened.recover().toCompletableFuture().join();
+                Workspaces sessions = reopened.sessions(first);
+                assertEquals("STALE_WORKSPACE", assertWorkspace(assertThrows(CompletionException.class, () ->
+                        sessions.acquire(simpleRequest(new WorkspaceRef(TARGET, "a", 1), 4096), first)
+                                .toCompletableFuture().join()).getCause()).code());
+            }
+        }
+    }
+
+    /**
+     * Reuses acquisition and renewal keys exactly at their 24-hour boundary without resetting
+     * the generation high-water mark.
+     *
+     * @param tmp private test root
+     * @throws IOException if the test directory cannot be created
+     */
+    @Test
+    void expiredReceiptsDoNotBlockLaterGenerations(@TempDir Path tmp) throws IOException {
+        Path base = createPrivateDir(tmp.resolve("expiry"));
+        long now = 1_800_000_000_000L;
+        MutableClock clock = new MutableClock(now);
+        CallContext call = new CallContext("u1", Set.of("ws"), "t1", "r1",
+                Instant.ofEpochMilli(now).plus(Duration.ofDays(2)), "key");
+        WorkspaceRef first = new WorkspaceRef(TARGET, "expiry", 1);
+        WorkspaceRequest next = simpleRequest(new WorkspaceRef(TARGET, "expiry", 2), 4096);
+        try (var io = Executors.newSingleThreadExecutor();
+                WorkspaceHost host = LocalWorkspaces.open(base, TARGET, new LinuxHostGuard(), clock, System::nanoTime, io)) {
+            host.recover().toCompletableFuture().join();
+            Workspaces sessions = host.sessions(call);
+            WorkspaceLease lease = sessions.acquire(simpleRequest(first, 4096), call).toCompletableFuture().join();
+            sessions.renew(lease.id(), Duration.ofSeconds(10), call).toCompletableFuture().join();
+            assertEquals(ReleaseResult.RELEASED, sessions.release(lease.id(), ReleaseMode.DISCARD).toCompletableFuture().join());
+            clock.setMillis(now + 86_399_999L);
+            assertEquals("IDEMPOTENCY_CONFLICT", assertWorkspace(assertThrows(CompletionException.class,
+                    () -> sessions.acquire(next, call).toCompletableFuture().join()).getCause()).code());
+            clock.setMillis(now + 86_400_000L);
+            assertEquals("STALE_WORKSPACE", assertWorkspace(assertThrows(CompletionException.class,
+                    () -> sessions.acquire(simpleRequest(first, 4096), call).toCompletableFuture().join()).getCause()).code());
+            WorkspaceLease renewed = sessions.acquire(next, call).toCompletableFuture().join();
+            assertEquals(next.ref(), sessions.renew(renewed.id(), Duration.ofSeconds(15), call)
+                    .toCompletableFuture().join().ref());
+        }
+    }
+
+    /**
+     * A rejected worker must fail all requests that joined its queue during scheduling. The next
+     * submission must be able to start a fresh worker and close the host without orphaned work.
+     *
+     * @param tmp private test root
+     * @throws Exception if setup or the controlled scheduling race fails
+     */
+    @Test
+    void rejectionFailsConcurrentWaitersWithTheirOwnTrace(@TempDir Path tmp) throws Exception {
+        Path base = createPrivateDir(tmp.resolve("rejected"));
+        Instant deadline = Instant.ofEpochMilli(System.currentTimeMillis() + 120_000);
+        CallContext first = new CallContext("u1", Set.of("ws"), "t1", "r1", deadline, "key");
+        CallContext second = new CallContext("u1", Set.of("ws"), "t2", "r2", deadline, "key");
+        WorkspaceRequest request = simpleRequest(new WorkspaceRef(TARGET, "retry", 1), 4096);
+        CompletableFuture<Void> scheduling = new CompletableFuture<>();
+        CompletableFuture<Void> reject = new CompletableFuture<>();
+        AtomicBoolean armed = new AtomicBoolean();
+        try (var io = Executors.newFixedThreadPool(2);
+                WorkspaceHost host = LocalWorkspaces.open(base, TARGET, new LinuxHostGuard(),
+                        Clock.systemUTC(), System::nanoTime, task -> {
+                            if (armed.compareAndSet(true, false)) {
+                                scheduling.complete(null);
+                                reject.orTimeout(10, TimeUnit.SECONDS).join();
+                                throw new RejectedExecutionException();
+                            }
+                            io.execute(task);
+                        })) {
+            host.recover().toCompletableFuture().join();
+            Workspaces sessions = host.sessions(first);
+            armed.set(true);
+            var initial = CompletableFuture.supplyAsync(() -> sessions.acquire(request, first), io);
+            scheduling.get(5, TimeUnit.SECONDS);
+            var queued = sessions.acquire(request, second).toCompletableFuture();
+            reject.complete(null);
+            var rejected = initial.get(5, TimeUnit.SECONDS).toCompletableFuture();
+            boolean waiterFinished = queued.isDone();
+            WorkspaceLease lease = sessions.acquire(request, first).toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(ReleaseResult.RELEASED, sessions.release(lease.id(), ReleaseMode.DISCARD).toCompletableFuture().join());
+            assertTrue(waiterFinished);
+            assertEquals("BUSY", assertWorkspace(assertThrows(CompletionException.class, rejected::join).getCause()).code());
+            WorkspaceException error = assertWorkspace(assertThrows(CompletionException.class, queued::join).getCause());
+            assertEquals("BUSY", error.code());
+            assertEquals(second.traceId(), error.traceId());
         }
     }
 
