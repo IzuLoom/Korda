@@ -543,20 +543,22 @@ class LibraryPlugin : Plugin<Project> {
                                 emptyList()
                             }
                             runIsolatedSpringAotNativeImageConsumer(
-                                graalHome, resolved.runtimeClasspath, sources, enabledMain, floor,
+                                graalHome, resolved.compileClasspath, sources, enabledMain, floor,
                                 catalog.group, "${spec.id}-enabled",
                                 Files.createDirectories(laneDir.resolve("native-enabled")),
                                 aotArgs = enabledArgs,
                                 runArgs = enabledArgs,
                                 extraResourceDirs = resourceDirs,
+                                runtimeClasspath = resolved.runtimeClasspath,
                             )
                             runIsolatedSpringAotNativeImageConsumer(
-                                graalHome, resolved.runtimeClasspath, sources, disabledMain, floor,
+                                graalHome, resolved.compileClasspath, sources, disabledMain, floor,
                                 catalog.group, "${spec.id}-disabled",
                                 Files.createDirectories(laneDir.resolve("native-disabled")),
                                 aotArgs = disabledArgs,
                                 runArgs = disabledArgs,
                                 extraResourceDirs = resourceDirs,
+                                runtimeClasspath = resolved.runtimeClasspath,
                             )
                         }
                         else -> {
@@ -574,9 +576,10 @@ class LibraryPlugin : Plugin<Project> {
                                 extraRuntimeDeps = extraRuntimeDeps,
                             )
                             runIsolatedNativeImageConsumer(
-                                project.consumerJavaHome(), resolved.runtimeClasspath, sources, main, floor,
+                                project.consumerJavaHome(), resolved.compileClasspath, sources, main, floor,
                                 Files.createDirectories(laneDir.resolve("native-work")),
                                 extraResourceDirs = resourceDirs,
+                                runtimeClasspath = resolved.runtimeClasspath,
                             )
                             if (spec.profile == "junit-native") {
                                 val negDir = project.file("src/consumerTest/nativeNegative")
@@ -587,10 +590,11 @@ class LibraryPlugin : Plugin<Project> {
                                         .filter { it.isDirectory }
                                         .map { it.toPath() }
                                     runIsolatedNativeImageConsumer(
-                                        project.consumerJavaHome(), resolved.runtimeClasspath, negSources, negMain, floor,
+                                        project.consumerJavaHome(), resolved.compileClasspath, negSources, negMain, floor,
                                         Files.createDirectories(laneDir.resolve("native-negative")),
                                         expectRunFailure = true,
                                         extraResourceDirs = negResources,
+                                        runtimeClasspath = resolved.runtimeClasspath,
                                     )
                                 }
                             }

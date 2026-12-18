@@ -32,6 +32,7 @@ internal data class ConsumerResolutionReport(
     val resolver: String,
     val runtimeClasspath: List<Path>,
     val tuples: List<ResolvedArtifactTuple>,
+    val compileClasspath: List<Path> = runtimeClasspath,
 )
 
 /** Disposable signed bundle + verified readback repository produced by [signAndReadbackCandidate]. */
@@ -237,12 +238,13 @@ internal fun runIsolatedMavenConsumer(
         )
     }
     val runtime = paths.getValue("runtime")
+    val compile = paths.getValue("compile")
     if (!isPlatform) {
         requireCandidateClasspath(tuples, group, artifactId, version)
         requireRuntimeClosure(tuples, group, artifactId, inventories.availableIds())
         runJavaProbe(mavenProject, mavenProject.resolve("target/classes"), runtime, javaHomes, floor, mainClass)
     }
-    return ConsumerResolutionReport("maven", runtime, tuples.sorted())
+    return ConsumerResolutionReport("maven", runtime, tuples.sorted(), compile)
 }
 
 /**
@@ -754,6 +756,7 @@ $includes
     }
 
     val resolvedLines = Files.readAllLines(reportFile, StandardCharsets.UTF_8).filter { it.isNotBlank() }
+    val compileCpEntries = mutableListOf<Path>()
     val cpEntries = mutableListOf<Path>()
     val tuples = mutableListOf<ResolvedArtifactTuple>()
     val candidateByName = candidate.entries.associateBy { it.path.substringAfterLast('/') }
@@ -769,6 +772,7 @@ $includes
         val sha = cols[5]
         val filePath = cols[6]
         val scope = cols[7]
+        if (scope == "compile") compileCpEntries.add(Path.of(filePath))
         if (scope == "runtime") cpEntries.add(Path.of(filePath))
         val origin = when {
             g == group && a == artifactId -> {
@@ -817,7 +821,7 @@ $includes
         )
     }
 
-    return ConsumerResolutionReport(laneName, cpEntries, tuples.sorted())
+    return ConsumerResolutionReport(laneName, cpEntries, tuples.sorted(), compileCpEntries)
 }
 
 /**
@@ -932,11 +936,13 @@ internal fun runIsolatedNativeImageConsumer(
     expectRunFailure: Boolean = false,
     extraBuildArgs: List<String> = emptyList(),
     extraResourceDirs: List<Path> = emptyList(),
+    runtimeClasspath: List<Path> = compileClasspath,
 ): ConsumerProcess {
     val nativeImage = File(consumerTool(graalHome, "native-image"))
     require(nativeImage.isFile) { "GraalVM Native Image executable not found: $nativeImage" }
     val classesDir = Files.createDirectories(workRoot.resolve("native-classes"))
     val cp = compileClasspath.joinToString(File.pathSeparator) { it.toAbsolutePath().toString() }
+    val runCp = runtimeClasspath.joinToString(File.pathSeparator) { it.toAbsolutePath().toString() }
     consumerProcess(
         workRoot.toFile(),
         listOf(
@@ -953,7 +959,7 @@ internal fun runIsolatedNativeImageConsumer(
         timeout = 120,
     )
     copyResourceTrees(extraResourceDirs, classesDir)
-    val fullCp = consumerClasspath(classesDir.toAbsolutePath(), cp)
+    val fullCp = consumerClasspath(classesDir.toAbsolutePath(), runCp)
     val outBase = workRoot.resolve("probe")
     consumerProcess(
         workRoot.toFile(),
@@ -1001,6 +1007,7 @@ internal fun runIsolatedSpringAotNativeImageConsumer(
     expectRunFailure: Boolean = false,
     extraBuildArgs: List<String> = emptyList(),
     extraResourceDirs: List<Path> = emptyList(),
+    runtimeClasspath: List<Path> = compileClasspath,
 ): ConsumerProcess {
     val nativeImage = File(consumerTool(graalHome, "native-image"))
     require(nativeImage.isFile) { "GraalVM Native Image executable not found: $nativeImage" }
@@ -1009,6 +1016,7 @@ internal fun runIsolatedSpringAotNativeImageConsumer(
     val aotResources = Files.createDirectories(workRoot.resolve("aot-resources"))
     val aotClasses = Files.createDirectories(workRoot.resolve("aot-classes"))
     val cp = compileClasspath.joinToString(File.pathSeparator) { it.toAbsolutePath().toString() }
+    val runCp = runtimeClasspath.joinToString(File.pathSeparator) { it.toAbsolutePath().toString() }
     consumerProcess(
         workRoot.toFile(),
         listOf(
@@ -1026,7 +1034,7 @@ internal fun runIsolatedSpringAotNativeImageConsumer(
         timeout = 120,
     )
     copyResourceTrees(extraResourceDirs, appClasses)
-    val aotCp = consumerClasspath(appClasses.toAbsolutePath(), cp)
+    val aotCp = consumerClasspath(appClasses.toAbsolutePath(), runCp)
     consumerProcess(
         workRoot.toFile(),
         listOf(
@@ -1045,7 +1053,7 @@ internal fun runIsolatedSpringAotNativeImageConsumer(
     )
     val generatedJava = aotSources.toFile().walkTopDown().filter { it.isFile && it.extension == "java" }.sorted().toList()
     if (generatedJava.isNotEmpty()) {
-        val genCp = listOf(aotClasses.toAbsolutePath().toString(), appClasses.toAbsolutePath().toString(), cp)
+        val genCp = listOf(aotClasses.toAbsolutePath().toString(), appClasses.toAbsolutePath().toString(), cp, runCp)
             .joinToString(File.pathSeparator)
         consumerProcess(
             workRoot.toFile(),
@@ -1066,7 +1074,7 @@ internal fun runIsolatedSpringAotNativeImageConsumer(
         aotClasses.toAbsolutePath().toString(),
         aotResources.toAbsolutePath().toString(),
         appClasses.toAbsolutePath().toString(),
-        cp,
+        runCp,
     ).joinToString(File.pathSeparator)
     val outBase = workRoot.resolve("probe")
     consumerProcess(
