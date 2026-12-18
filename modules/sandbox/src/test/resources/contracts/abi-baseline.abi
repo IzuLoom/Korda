@@ -1,0 +1,422 @@
+public final class io.github.izuloom.korda.sandbox.Admission {
+public static io.github.izuloom.korda.sandbox.PolicyDecision decide(io.github.izuloom.korda.sandbox.SandboxSpec, io.github.izuloom.korda.workspace.WorkspaceLease, io.github.izuloom.korda.sandbox.CapabilityReport, java.time.Instant);
+descriptor: (Lio/github/izuloom/korda/sandbox/SandboxSpec;Lio/github/izuloom/korda/workspace/WorkspaceLease;Lio/github/izuloom/korda/sandbox/CapabilityReport;Ljava/time/Instant;)Lio/github/izuloom/korda/sandbox/PolicyDecision;
+}
+public final class io.github.izuloom.korda.sandbox.Assurance extends java.lang.Enum<io.github.izuloom.korda.sandbox.Assurance> {
+public static final io.github.izuloom.korda.sandbox.Assurance ENFORCED;
+descriptor: Lio/github/izuloom/korda/sandbox/Assurance;
+public static final io.github.izuloom.korda.sandbox.Assurance OBSERVE_ONLY;
+descriptor: Lio/github/izuloom/korda/sandbox/Assurance;
+public static final io.github.izuloom.korda.sandbox.Assurance UNSUPPORTED;
+descriptor: Lio/github/izuloom/korda/sandbox/Assurance;
+public static final io.github.izuloom.korda.sandbox.Assurance UNKNOWN;
+descriptor: Lio/github/izuloom/korda/sandbox/Assurance;
+public static io.github.izuloom.korda.sandbox.Assurance[] values();
+descriptor: ()[Lio/github/izuloom/korda/sandbox/Assurance;
+public static io.github.izuloom.korda.sandbox.Assurance valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/sandbox/Assurance;
+}
+public final class io.github.izuloom.korda.sandbox.CapabilityReport extends java.lang.Record {
+public io.github.izuloom.korda.sandbox.CapabilityReport(io.github.izuloom.korda.workspace.TargetRef, java.lang.String, java.lang.String, java.time.Instant, java.time.Instant, java.util.List<io.github.izuloom.korda.sandbox.Evidence>);
+descriptor: (Lio/github/izuloom/korda/workspace/TargetRef;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/time/Instant;Ljava/util/List;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.workspace.TargetRef target();
+descriptor: ()Lio/github/izuloom/korda/workspace/TargetRef;
+public java.lang.String backend();
+descriptor: ()Ljava/lang/String;
+public java.lang.String hostBuild();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant observedAt();
+descriptor: ()Ljava/time/Instant;
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+public java.util.List<io.github.izuloom.korda.sandbox.Evidence> evidence();
+descriptor: ()Ljava/util/List;
+}
+public final class io.github.izuloom.korda.sandbox.Cleanup extends java.lang.Enum<io.github.izuloom.korda.sandbox.Cleanup> {
+public static final io.github.izuloom.korda.sandbox.Cleanup CLEAN;
+descriptor: Lio/github/izuloom/korda/sandbox/Cleanup;
+public static final io.github.izuloom.korda.sandbox.Cleanup CLEANUP_PENDING;
+descriptor: Lio/github/izuloom/korda/sandbox/Cleanup;
+public static io.github.izuloom.korda.sandbox.Cleanup[] values();
+descriptor: ()[Lio/github/izuloom/korda/sandbox/Cleanup;
+public static io.github.izuloom.korda.sandbox.Cleanup valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/sandbox/Cleanup;
+}
+public final class io.github.izuloom.korda.sandbox.CleanupReceipt extends java.lang.Record {
+public io.github.izuloom.korda.sandbox.CleanupReceipt(java.lang.String, long, io.github.izuloom.korda.sandbox.Cleanup, java.time.Instant, java.util.List<java.lang.String>, java.lang.String);
+descriptor: (Ljava/lang/String;JLio/github/izuloom/korda/sandbox/Cleanup;Ljava/time/Instant;Ljava/util/List;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String sandboxId();
+descriptor: ()Ljava/lang/String;
+public long revision();
+descriptor: ()J
+public io.github.izuloom.korda.sandbox.Cleanup disposition();
+descriptor: ()Lio/github/izuloom/korda/sandbox/Cleanup;
+public java.time.Instant observedAt();
+descriptor: ()Ljava/time/Instant;
+public java.util.List<java.lang.String> outstanding();
+descriptor: ()Ljava/util/List;
+public java.lang.String evidenceDigest();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.sandbox.Evidence extends java.lang.Record {
+public io.github.izuloom.korda.sandbox.Evidence(io.github.izuloom.korda.sandbox.Feature, java.lang.String, io.github.izuloom.korda.sandbox.Assurance, java.lang.String, java.lang.String, java.time.Instant, java.time.Instant);
+descriptor: (Lio/github/izuloom/korda/sandbox/Feature;Ljava/lang/String;Lio/github/izuloom/korda/sandbox/Assurance;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/time/Instant;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.sandbox.Feature feature();
+descriptor: ()Lio/github/izuloom/korda/sandbox/Feature;
+public java.lang.String value();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.sandbox.Assurance assurance();
+descriptor: ()Lio/github/izuloom/korda/sandbox/Assurance;
+public java.lang.String source();
+descriptor: ()Ljava/lang/String;
+public java.lang.String proofDigest();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant observedAt();
+descriptor: ()Ljava/time/Instant;
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+}
+public final class io.github.izuloom.korda.sandbox.Exit extends java.lang.Record {
+public io.github.izuloom.korda.sandbox.Exit(int, java.lang.String, boolean);
+descriptor: (ILjava/lang/String;Z)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public int value();
+descriptor: ()I
+public java.lang.String reason();
+descriptor: ()Ljava/lang/String;
+public boolean timedOut();
+descriptor: ()Z
+}
+public final class io.github.izuloom.korda.sandbox.Feature extends java.lang.Enum<io.github.izuloom.korda.sandbox.Feature> {
+public static final io.github.izuloom.korda.sandbox.Feature FILESYSTEM;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature TOOL_IDENTITY;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature EXEC_ALLOWLIST;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature ENVIRONMENT;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature NETWORK;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature CPU;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature MEMORY;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature PIDS;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature DISK;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature GPU;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature VRAM;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature WALL;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature PROCESS_TREE;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static final io.github.izuloom.korda.sandbox.Feature REUSE;
+descriptor: Lio/github/izuloom/korda/sandbox/Feature;
+public static io.github.izuloom.korda.sandbox.Feature[] values();
+descriptor: ()[Lio/github/izuloom/korda/sandbox/Feature;
+public static io.github.izuloom.korda.sandbox.Feature valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/sandbox/Feature;
+}
+public interface io.github.izuloom.korda.sandbox.HostControls {
+public abstract io.github.izuloom.korda.sandbox.CapabilityReport verify(io.github.izuloom.korda.workspace.TargetRef, java.util.Optional<io.github.izuloom.korda.sandbox.SandboxSpec>);
+descriptor: (Lio/github/izuloom/korda/workspace/TargetRef;Ljava/util/Optional;)Lio/github/izuloom/korda/sandbox/CapabilityReport;
+public abstract java.lang.String reserve(java.lang.String, io.github.izuloom.korda.sandbox.SandboxSpec, java.time.Instant);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/sandbox/SandboxSpec;Ljava/time/Instant;)Ljava/lang/String;
+public abstract boolean authorize(io.github.izuloom.korda.sandbox.SandboxSpec, io.github.izuloom.korda.workspace.WorkspaceLease);
+descriptor: (Lio/github/izuloom/korda/sandbox/SandboxSpec;Lio/github/izuloom/korda/workspace/WorkspaceLease;)Z
+public abstract boolean empty(io.github.izuloom.korda.sandbox.LeaseEntry);
+descriptor: (Lio/github/izuloom/korda/sandbox/LeaseEntry;)Z
+public abstract void terminate(io.github.izuloom.korda.sandbox.LeaseEntry);
+descriptor: (Lio/github/izuloom/korda/sandbox/LeaseEntry;)V
+public abstract void revoke(io.github.izuloom.korda.sandbox.LeaseEntry);
+descriptor: (Lio/github/izuloom/korda/sandbox/LeaseEntry;)V
+public abstract void quarantine(io.github.izuloom.korda.sandbox.LeaseEntry, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/sandbox/LeaseEntry;Ljava/lang/String;)V
+}
+public final class io.github.izuloom.korda.sandbox.Launch extends java.lang.Record {
+public io.github.izuloom.korda.sandbox.Launch(java.lang.String, java.lang.String, io.github.izuloom.korda.workspace.FileRef, java.util.List<java.lang.String>, java.util.Map<java.lang.String, java.lang.String>, java.util.Optional<io.github.izuloom.korda.workspace.BlobRef>, java.time.Duration);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Lio/github/izuloom/korda/workspace/FileRef;Ljava/util/List;Ljava/util/Map;Ljava/util/Optional;Ljava/time/Duration;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String toolId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String toolDigest();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.workspace.FileRef cwd();
+descriptor: ()Lio/github/izuloom/korda/workspace/FileRef;
+public java.util.List<java.lang.String> argv();
+descriptor: ()Ljava/util/List;
+public java.util.Map<java.lang.String, java.lang.String> environmentRefs();
+descriptor: ()Ljava/util/Map;
+public java.util.Optional<io.github.izuloom.korda.workspace.BlobRef> script();
+descriptor: ()Ljava/util/Optional;
+public java.time.Duration timeout();
+descriptor: ()Ljava/time/Duration;
+}
+public final class io.github.izuloom.korda.sandbox.LeaseEntry extends java.lang.Record {
+public io.github.izuloom.korda.sandbox.LeaseEntry(java.lang.String, long, io.github.izuloom.korda.sandbox.Status, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.util.Optional<java.lang.String>, java.time.Instant, java.util.Optional<io.github.izuloom.korda.sandbox.CleanupReceipt>);
+descriptor: (Ljava/lang/String;JLio/github/izuloom/korda/sandbox/Status;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Optional;Ljava/time/Instant;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String id();
+descriptor: ()Ljava/lang/String;
+public long revision();
+descriptor: ()J
+public io.github.izuloom.korda.sandbox.Status status();
+descriptor: ()Lio/github/izuloom/korda/sandbox/Status;
+public java.lang.String hostBuild();
+descriptor: ()Ljava/lang/String;
+public java.lang.String decisionDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String owner();
+descriptor: ()Ljava/lang/String;
+public java.lang.String groupIdentity();
+descriptor: ()Ljava/lang/String;
+public java.lang.String creationFingerprint();
+descriptor: ()Ljava/lang/String;
+public java.util.Optional<java.lang.String> launchIntentDigest();
+descriptor: ()Ljava/util/Optional;
+public java.time.Instant heartbeat();
+descriptor: ()Ljava/time/Instant;
+public java.util.Optional<io.github.izuloom.korda.sandbox.CleanupReceipt> receipt();
+descriptor: ()Ljava/util/Optional;
+}
+public interface io.github.izuloom.korda.sandbox.LeaseJournal {
+public abstract boolean record(long, io.github.izuloom.korda.sandbox.LeaseEntry);
+descriptor: (JLio/github/izuloom/korda/sandbox/LeaseEntry;)Z
+public abstract java.util.Optional<io.github.izuloom.korda.sandbox.LeaseEntry> get(java.lang.String);
+descriptor: (Ljava/lang/String;)Ljava/util/Optional;
+public abstract java.util.List<io.github.izuloom.korda.sandbox.LeaseEntry> listExpired(java.time.Instant, int);
+descriptor: (Ljava/time/Instant;I)Ljava/util/List;
+public abstract java.util.Optional<io.github.izuloom.korda.sandbox.LeaseEntry> claimExpired(io.github.izuloom.korda.sandbox.LeaseEntry, java.lang.String, java.time.Instant);
+descriptor: (Lio/github/izuloom/korda/sandbox/LeaseEntry;Ljava/lang/String;Ljava/time/Instant;)Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.sandbox.Mode extends java.lang.Enum<io.github.izuloom.korda.sandbox.Mode> {
+public static final io.github.izuloom.korda.sandbox.Mode ONE_SHOT;
+descriptor: Lio/github/izuloom/korda/sandbox/Mode;
+public static final io.github.izuloom.korda.sandbox.Mode REUSABLE;
+descriptor: Lio/github/izuloom/korda/sandbox/Mode;
+public static io.github.izuloom.korda.sandbox.Mode[] values();
+descriptor: ()[Lio/github/izuloom/korda/sandbox/Mode;
+public static io.github.izuloom.korda.sandbox.Mode valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/sandbox/Mode;
+}
+public final class io.github.izuloom.korda.sandbox.Phase extends java.lang.Enum<io.github.izuloom.korda.sandbox.Phase> {
+public static final io.github.izuloom.korda.sandbox.Phase PLANNED;
+descriptor: Lio/github/izuloom/korda/sandbox/Phase;
+public static final io.github.izuloom.korda.sandbox.Phase CREATED;
+descriptor: Lio/github/izuloom/korda/sandbox/Phase;
+public static final io.github.izuloom.korda.sandbox.Phase READY;
+descriptor: Lio/github/izuloom/korda/sandbox/Phase;
+public static final io.github.izuloom.korda.sandbox.Phase ACTIVE;
+descriptor: Lio/github/izuloom/korda/sandbox/Phase;
+public static final io.github.izuloom.korda.sandbox.Phase STOPPING;
+descriptor: Lio/github/izuloom/korda/sandbox/Phase;
+public static final io.github.izuloom.korda.sandbox.Phase STOPPED;
+descriptor: Lio/github/izuloom/korda/sandbox/Phase;
+public static final io.github.izuloom.korda.sandbox.Phase DESTROYED;
+descriptor: Lio/github/izuloom/korda/sandbox/Phase;
+public static io.github.izuloom.korda.sandbox.Phase[] values();
+descriptor: ()[Lio/github/izuloom/korda/sandbox/Phase;
+public static io.github.izuloom.korda.sandbox.Phase valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/sandbox/Phase;
+}
+public final class io.github.izuloom.korda.sandbox.PolicyDecision extends java.lang.Record {
+public io.github.izuloom.korda.sandbox.PolicyDecision(java.lang.String, java.lang.String, java.lang.String, java.lang.String, io.github.izuloom.korda.sandbox.CapabilityReport, java.util.List<io.github.izuloom.korda.sandbox.Requirement>, java.util.List<io.github.izuloom.korda.sandbox.Feature>, java.util.Optional<java.lang.String>, java.time.Instant);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/github/izuloom/korda/sandbox/CapabilityReport;Ljava/util/List;Ljava/util/List;Ljava/util/Optional;Ljava/time/Instant;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String id();
+descriptor: ()Ljava/lang/String;
+public java.lang.String specDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String mappingDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String policyDigest();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.sandbox.CapabilityReport report();
+descriptor: ()Lio/github/izuloom/korda/sandbox/CapabilityReport;
+public java.util.List<io.github.izuloom.korda.sandbox.Requirement> effective();
+descriptor: ()Ljava/util/List;
+public java.util.List<io.github.izuloom.korda.sandbox.Feature> gaps();
+descriptor: ()Ljava/util/List;
+public java.util.Optional<java.lang.String> denial();
+descriptor: ()Ljava/util/Optional;
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+}
+public final class io.github.izuloom.korda.sandbox.Reaper {
+public io.github.izuloom.korda.sandbox.Reaper(io.github.izuloom.korda.sandbox.LeaseJournal, io.github.izuloom.korda.sandbox.HostControls, java.time.Clock, java.util.concurrent.Executor);
+descriptor: (Lio/github/izuloom/korda/sandbox/LeaseJournal;Lio/github/izuloom/korda/sandbox/HostControls;Ljava/time/Clock;Ljava/util/concurrent/Executor;)V
+public java.util.concurrent.CompletionStage<io.github.izuloom.korda.sandbox.CleanupReceipt> reconcile(java.lang.String);
+descriptor: (Ljava/lang/String;)Ljava/util/concurrent/CompletionStage;
+public java.util.concurrent.CompletionStage<java.util.List<io.github.izuloom.korda.sandbox.CleanupReceipt>> sweep(int);
+descriptor: (I)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.sandbox.Requirement extends java.lang.Record {
+public io.github.izuloom.korda.sandbox.Requirement(io.github.izuloom.korda.sandbox.Feature, java.lang.String, boolean);
+descriptor: (Lio/github/izuloom/korda/sandbox/Feature;Ljava/lang/String;Z)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.sandbox.Feature feature();
+descriptor: ()Lio/github/izuloom/korda/sandbox/Feature;
+public java.lang.String value();
+descriptor: ()Ljava/lang/String;
+public boolean required();
+descriptor: ()Z
+}
+public final class io.github.izuloom.korda.sandbox.SandboxDigests {
+public static java.lang.String launch(io.github.izuloom.korda.sandbox.Launch);
+descriptor: (Lio/github/izuloom/korda/sandbox/Launch;)Ljava/lang/String;
+public static java.lang.String spec(io.github.izuloom.korda.sandbox.SandboxSpec);
+descriptor: (Lio/github/izuloom/korda/sandbox/SandboxSpec;)Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.sandbox.SandboxException extends java.lang.RuntimeException {
+public static io.github.izuloom.korda.sandbox.SandboxException of(java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;)Lio/github/izuloom/korda/sandbox/SandboxException;
+public java.lang.String code();
+descriptor: ()Ljava/lang/String;
+public java.lang.String traceId();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.sandbox.SandboxLease {
+public abstract java.lang.String id();
+descriptor: ()Ljava/lang/String;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> start();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.sandbox.SandboxedProcess> execute(io.github.izuloom.korda.sandbox.Launch);
+descriptor: (Lio/github/izuloom/korda/sandbox/Launch;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.sandbox.Status> inspect();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.sandbox.Status> stop(java.time.Duration);
+descriptor: (Ljava/time/Duration;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.sandbox.CleanupReceipt> destroy();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+}
+public interface io.github.izuloom.korda.sandbox.SandboxProvider extends java.lang.AutoCloseable {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.sandbox.CapabilityReport> probe(io.github.izuloom.korda.workspace.TargetRef);
+descriptor: (Lio/github/izuloom/korda/workspace/TargetRef;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.sandbox.PolicyDecision> evaluate(io.github.izuloom.korda.sandbox.SandboxSpec, io.github.izuloom.korda.workspace.WorkspaceLease);
+descriptor: (Lio/github/izuloom/korda/sandbox/SandboxSpec;Lio/github/izuloom/korda/workspace/WorkspaceLease;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.sandbox.SandboxLease> create(io.github.izuloom.korda.sandbox.SandboxSpec, io.github.izuloom.korda.sandbox.PolicyDecision);
+descriptor: (Lio/github/izuloom/korda/sandbox/SandboxSpec;Lio/github/izuloom/korda/sandbox/PolicyDecision;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> closeAsync();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+public abstract void close();
+descriptor: ()V
+}
+public final class io.github.izuloom.korda.sandbox.SandboxSpec extends java.lang.Record {
+public io.github.izuloom.korda.sandbox.SandboxSpec(io.github.izuloom.korda.workspace.WorkspaceRef, java.util.List<io.github.izuloom.korda.workspace.Grant>, java.lang.String, java.lang.String, java.util.Set<java.lang.String>, java.util.List<io.github.izuloom.korda.sandbox.Requirement>, io.github.izuloom.korda.sandbox.Mode, java.time.Duration, java.lang.String, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/workspace/WorkspaceRef;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Lio/github/izuloom/korda/sandbox/Mode;Ljava/time/Duration;Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.workspace.WorkspaceRef workspace();
+descriptor: ()Lio/github/izuloom/korda/workspace/WorkspaceRef;
+public java.util.List<io.github.izuloom.korda.workspace.Grant> grants();
+descriptor: ()Ljava/util/List;
+public java.lang.String toolId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String toolDigest();
+descriptor: ()Ljava/lang/String;
+public java.util.Set<java.lang.String> environmentKeys();
+descriptor: ()Ljava/util/Set;
+public java.util.List<io.github.izuloom.korda.sandbox.Requirement> requirements();
+descriptor: ()Ljava/util/List;
+public io.github.izuloom.korda.sandbox.Mode mode();
+descriptor: ()Lio/github/izuloom/korda/sandbox/Mode;
+public java.time.Duration ttl();
+descriptor: ()Ljava/time/Duration;
+public java.lang.String policyDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String launchDigest();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.sandbox.SandboxedProcess {
+public abstract java.lang.String processRef();
+descriptor: ()Ljava/lang/String;
+public abstract java.io.OutputStream stdin();
+descriptor: ()Ljava/io/OutputStream;
+public abstract java.io.InputStream stdout();
+descriptor: ()Ljava/io/InputStream;
+public abstract java.io.InputStream stderr();
+descriptor: ()Ljava/io/InputStream;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.sandbox.Exit> awaitExit();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> requestStop();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> forceStop();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.sandbox.CleanupReceipt> closeAsync();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.sandbox.Status extends java.lang.Record {
+public io.github.izuloom.korda.sandbox.Status(java.lang.String, io.github.izuloom.korda.sandbox.Phase, io.github.izuloom.korda.workspace.WorkspaceRef, java.time.Instant, java.util.Optional<java.lang.String>, java.util.Optional<io.github.izuloom.korda.sandbox.Exit>, java.util.List<java.lang.String>);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/sandbox/Phase;Lio/github/izuloom/korda/workspace/WorkspaceRef;Ljava/time/Instant;Ljava/util/Optional;Ljava/util/Optional;Ljava/util/List;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String sandboxId();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.sandbox.Phase phase();
+descriptor: ()Lio/github/izuloom/korda/sandbox/Phase;
+public io.github.izuloom.korda.workspace.WorkspaceRef workspace();
+descriptor: ()Lio/github/izuloom/korda/workspace/WorkspaceRef;
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+public java.util.Optional<java.lang.String> processRef();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.sandbox.Exit> exit();
+descriptor: ()Ljava/util/Optional;
+public java.util.List<java.lang.String> warnings();
+descriptor: ()Ljava/util/List;
+}
