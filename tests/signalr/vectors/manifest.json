@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "upstreamCommit": "eaa350d1b3433cb72cdc1c80529274914e73374e",
+  "designCommit": "d16fe4fe38708b95a9270cee854c8828fc9cceea",
+  "seed": 114514,
+  "pinnedPackages": {
+    "Microsoft.AspNetCore.SignalR.Common": {
+      "version": "11.0.1",
+      "nupkgSha256": "305ef52d01badda66d8a9e53ef86e55d4b78cb431b84e5a0f37f892fe7da1f6f",
+      "originalRepoCommitHash": "eaa350d1b3433cb72cdc1c80529274914e73374e"
+    },
+    "Microsoft.AspNetCore.SignalR.Protocols.Json": {
+      "version": "11.0.1",
+      "nupkgSha256": "63d2f72122d4c069367ca7031dc4de0b1bafdf5a9f8212e316e6628367c2c66b",
+      "originalRepoCommitHash": "eaa350d1b3433cb72cdc1c80529274914e73374e"
+    },
+    "Microsoft.AspNetCore.SignalR.Protocols.MessagePack": {
+      "version": "11.0.1",
+      "nupkgSha256": "80d4e928ca080f4556496b3f72ef84e940829635c0aeae6ed2bf1d2e360cf7bd",
+      "originalRepoCommitHash": "eaa350d1b3433cb72cdc1c80529274914e73374e"
+    }
+  },
+  "sourceBlobs": {
+    "docs/specs/HubProtocol.md": "0ac92cb6a41d745019f468aaddf3f66929a40a6c",
+    "docs/specs/TransportProtocols.md": "b9fe30ee692836032e38913496f5ca668c9c57cd",
+    "common/SignalR.Common/test/Internal/Formatters/TextMessageFormatterTests.cs": "1d2945f112769ef9d669f3fc548bc85977fd7f80",
+    "common/SignalR.Common/test/Internal/Formatters/TextMessageParserTests.cs": "7e6f202f1a1b89edde3c8f184096001cfcaab9d2",
+    "common/SignalR.Common/test/Internal/Formatters/BinaryMessageFormatterTests.cs": "b0cca520f71811604aa1b1b15a460c7bccb28931",
+    "common/SignalR.Common/test/Internal/Formatters/BinaryMessageParserTests.cs": "477a3db972a09039ea502c640cc26737463e2113",
+    "common/SignalR.Common/test/Internal/Protocol/HandshakeProtocolTests.cs": "4650fe6571564e3e27fad711c74aca7080ee748a",
+    "common/SignalR.Common/test/Internal/Protocol/JsonHubProtocolTestsBase.cs": "8381affb10527d5832acff050571294a41434040",
+    "common/SignalR.Common/test/Internal/Protocol/JsonHubProtocolTests.cs": "aa12769a7f2d836ee5c57a22ae1155d6303b70e4",
+    "common/SignalR.Common/test/Internal/Protocol/MessagePackHubProtocolTestBase.cs": "b748980724eba28dc1bf1239a928f1682814584d",
+    "common/SignalR.Common/test/Internal/Protocol/MessagePackHubProtocolTests.cs": "29fe23facd510488d5efc7a61c39cede9a6dfbda",
+    "common/SignalR.Common/test/Internal/Protocol/TestBinder.cs": "8944b72a62e89436d9bb22187a4c2b3e46b390cd",
+    "common/SignalR.Common/test/Internal/Protocol/CustomObject.cs": "98cac3dfc3856043f27644d6f0300751e78b0f3b",
+    "common/SignalR.Common/test/Internal/Protocol/TestHubMessageEqualityComparer.cs": "9210f10395a501e72091b9564742532612eb77b6",
+    "common/Http.Connections/test/NegotiateProtocolTests.cs": "ec6baad9953bdc54cd945e7a3af0fe468903c2a4",
+    "common/Http.Connections/test/HttpConnectionDispatcherTests.cs": "bc481a58338fca058ae9c60a337183c41f9065a8",
+    "common/Http.Connections/test/HttpConnectionDispatcherTests.AuthenticationRefresh.cs": "617ee755aeb4c7b8d5d845b5a2e5ec4e19ae7222",
+    "common/Http.Connections/test/WebSocketsTests.cs": "684aaf386cd7227edf2d6f97db61279d85f4dd80",
+    "common/Http.Connections/test/LongPollingTests.cs": "a4066cfaec7281c3e8b60178fb182f0d3ff77674",
+    "common/Http.Connections/test/ServerSentEventsTests.cs": "d836d2e57a72d5c6765363afa1813ce29e72a4cb",
+    "common/Http.Connections/test/ServerSentEventsMessageFormatterTests.cs": "2f05c5a9fea1cb4bdb3a2bb6871acf6e582a68fc",
+    "server/SignalR/test/Microsoft.AspNetCore.SignalR.Tests/HubConnectionHandlerTests.cs": "6fe265df7af5729cba0eb30bb3bc342dcba8a5ba",
+    "server/SignalR/test/Microsoft.AspNetCore.SignalR.Tests/Internal/MessageBufferTests.cs": "a900e908a8fd0e6d9f93096f4a794b2aca9c22c7",
+    "common/Shared/MessageBuffer.cs": "1486e38ec94f277876c547ca03128b4ba9643b52",
+    "clients/csharp/Client/test/FunctionalTests/Hubs.cs": "5841317ea411bfda8da45951a714ee6eb2e0d9fb",
+    "clients/csharp/Client/test/FunctionalTests/Startup.cs": "63a04aefd7b762e8736def1ed038d4ca7ae73c4f",
+    "clients/ts/FunctionalTests/TestHub.cs": "69f00dd84f23afd9c2cc6dc1c946d71bda8c711d",
+    "clients/ts/FunctionalTests/Startup.cs": "466e83b416b6cb8ff93e96d8a8b095daf3e48812"
+  },
+  "inventoryFiles": [
+    {
+      "file": "fixture-deviations.json",
+      "bytes": 4714,
+      "sha256": "eddea1ef7125a8cf68877ddfdaf8db15590d0a7aed0481b94a2c766e8c49ee66"
+    },
+    {
+      "file": "sr-wire-gates.json",
+      "bytes": 8506,
+      "sha256": "166160aa7d184604e3399deddfa6dee27ff0ef81efddd83b2fd3e6ad4915118b"
+    },
+    {
+      "file": "upstream-roster.jsonl",
+      "bytes": 785250,
+      "sha256": "846b4fbc48e02b7ad842c787030bb28de5755b92fb3a82934d6805cf7ad54a9e"
+    },
+    {
+      "file": "wire-f-cases.json",
+      "bytes": 54953,
+      "sha256": "71f251226032cfce55de23b5b54148424ea9dd6f307ee9c1c2f9113b63ef41ab"
+    }
+  ],
+  "inventoryDigest": "43b1e28fc03735590b68a3c7bc2c47b65f0436d83183de08180fed7567edc908",
+  "familyCounts": {
+    "wire_f_vectors": 32,
+    "wire_f_json_proper_prefixes": 666,
+    "wire_f_binary_proper_prefixes": 141,
+    "wire_type99_probes": 2,
+    "wire_handshake_probes": 11,
+    "wire_edge_probes": 14,
+    "sr_wire_gates": 12,
+    "fixture_deviations": 7,
+    "http_dispatcher": 175,
+    "http_transports": 36,
+    "http_negotiate": 29,
+    "formatters": 36,
+    "handshake": 31,
+    "json_protocol": 146,
+    "messagepack_protocol": 126,
+    "upstream_roster_total": 579
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "upstreamCommit": "eaa350d1b3433cb72cdc1c80529274914e73374e",
+  "designCommit": "d16fe4fe38708b95a9270cee854c8828fc9cceea",
+  "count": 7,
+  "deviations": [
+    {
+      "id": "DEV-01",
+      "route": "/testhub",
+      "upstreamSource": "clients/ts/FunctionalTests/Startup.cs",
+      "upstreamBlobId": "466e83b416b6cb8ff93e96d8a8b095daf3e48812",
+      "upstreamLine": "236",
+      "disposition": "local-policy",
+      "upstreamBehavior": "Maps /testhub without AllowStatefulReconnects enabled.",
+      "labBehavior": "Explicitly enables stateful reconnect on /testhub on both ReferenceHost and Java hosts for SR-I11 stateful WS trials while keeping JSON PascalCase Name/Value on CustomObject."
+    },
+    {
+      "id": "DEV-02",
+      "route": "/default,/testhub,/lab,/lab2,/authRefreshHub,/default-nowebsockets",
+      "upstreamSource": "clients/csharp/Client/test/FunctionalTests/Startup.cs",
+      "upstreamBlobId": "63a04aefd7b762e8736def1ed038d4ca7ae73c4f",
+      "upstreamLine": "33",
+      "disposition": "local-policy",
+      "upstreamBehavior": "Upstream functional test Startup enables EnableDetailedErrors = true.",
+      "labBehavior": "Disables EnableDetailedErrors (false) on all hosts so internal exception details never leak; registers SafeFailure() throwing HubException(\"test-denied\") to test deliberate safe public errors."
+    },
+    {
+      "id": "DEV-03",
+      "route": "/default-nowebsockets",
+      "upstreamSource": "clients/csharp/Client/test/FunctionalTests/Startup.cs",
+      "upstreamBlobId": "63a04aefd7b762e8736def1ed038d4ca7ae73c4f",
+      "upstreamLine": "120",
+      "disposition": "local-policy",
+      "upstreamBehavior": "Upstream disables WebSockets on /default-nowebsockets at endpoint registration.",
+      "labBehavior": "Keeps replay OFF; supports CLI flags to disable individual transports for SR-P07 omission tests while preserving normal advertisement by default so SR-I02 tests automatic fallback via LoopbackRelay WS-upgrade rejection."
+    },
+    {
+      "id": "DEV-04",
+      "route": "/authRefreshHub",
+      "upstreamSource": "clients/csharp/Client/test/FunctionalTests/Startup.cs",
+      "upstreamBlobId": "63a04aefd7b762e8736def1ed038d4ca7ae73c4f",
+      "upstreamLine": "113-118",
+      "disposition": "local-policy",
+      "upstreamBehavior": "Upstream uses JwtBearer with scope 'signalr:invoke' and default CloseOnAuthenticationExpiration=false.",
+      "labBehavior": "Uses controlled ephemeral test token auth with subjects userA/userB/userC, tenants tenant1/tenant2, scopes protected/chat, CloseOnAuthenticationExpiration=true, EnableAuthenticationRefresh=true, AllowStatefulReconnects=true, and lab-controlled refresh veto hook."
+    },
+    {
+      "id": "DEV-05",
+      "route": "/lab,/lab2",
+      "upstreamSource": "clients/csharp/Client/test/FunctionalTests/Hubs.cs",
+      "upstreamBlobId": "5841317ea411bfda8da45951a714ee6eb2e0d9fb",
+      "upstreamLine": "18-138",
+      "disposition": "local-policy",
+      "upstreamBehavior": "Not present in upstream functional test Startup.",
+      "labBehavior": "Dedicated deterministic lab hubs on ReferenceHost and Java hosts: /lab (replay ON: Echo, GetCallerConnectionId, Abort, barrier-aware Counted, barrier-aware Gate, 5s-deadline AskClient->Calculate, Join/Leave/Publish->GroupValue) and /lab2 (replay OFF, separate Hub class for path isolation)."
+    },
+    {
+      "id": "DEV-06",
+      "route": "/chat,/anonymous",
+      "upstreamSource": "docs/specs/TransportProtocols.md",
+      "upstreamBlobId": "b9fe30ee692836032e38913496f5ca668c9c57cd",
+      "upstreamLine": "1-1",
+      "disposition": "local-policy",
+      "upstreamBehavior": "Java-only SR-API and HTTP policy fixtures.",
+      "labBehavior": "Excluded from differential ReferenceHost denominator per SR-I01; tested exclusively on Java MVC and Boot hosts."
+    },
+    {
+      "id": "DEV-07",
+      "route": "protocol/handshake-and-framing",
+      "upstreamSource": "common/SignalR.Common/test/Internal/Protocol/HandshakeProtocolTests.cs",
+      "upstreamBlobId": "4650fe6571564e3e27fad711c74aca7080ee748a",
+      "upstreamLine": "18-21",
+      "disposition": "local-policy",
+      "upstreamBehavior": "Microsoft codecs accept duplicate JSON keys (last wins), trailing second JSON root, nonpositive handshake versions <= 2, redundant binary varint groups (82 00 91 06), extra root bytes (03 91 06 00), and extra void-completion slots (07 95 03 80 a1 69 02 c0).",
+      "labBehavior": "Java strict profile intentionally rejects parser ambiguities while preserving compatibility for out-of-order JSON properties, bounded extension fields (04 93 06 c3 01), and legacy 5-slot invocations / 2-slot Close frames."
+    }
+  ]
+}

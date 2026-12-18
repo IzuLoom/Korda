@@ -1,0 +1,200 @@
+{
+  "schema": 1,
+  "upstreamCommit": "eaa350d1b3433cb72cdc1c80529274914e73374e",
+  "designCommit": "d16fe4fe38708b95a9270cee854c8828fc9cceea",
+  "count": 12,
+  "gates": [
+    {
+      "gateId": "W01",
+      "testEntry": "HandshakeTest.fragmentAndCoalesce",
+      "disposition": "execute",
+      "sourceRefs": [
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/HandshakeProtocolTests.cs",
+          "blobId": "4650fe6571564e3e27fad711c74aca7080ee748a"
+        },
+        {
+          "sourcePath": "server/SignalR/test/Microsoft.AspNetCore.SignalR.Tests/HubConnectionHandlerTests.cs",
+          "blobId": "6fe265df7af5729cba0eb30bb3bc342dcba8a5ba"
+        }
+      ],
+      "requirement": "Cross protocol and versions 1/2, split at every byte, combine with F01 and F12; exact reply 7b7d1e first, one invocation, one Ping."
+    },
+    {
+      "gateId": "W02",
+      "testEntry": "HandshakeTest.rejectAndExpire",
+      "disposition": "negative",
+      "sourceRefs": [
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/HandshakeProtocolTests.cs",
+          "blobId": "4650fe6571564e3e27fad711c74aca7080ee748a"
+        }
+      ],
+      "requirement": "Missing/escaped/reordered/duplicated keys, unknown name, versions -1/0/3, string version, trailing root, partial EOF, deadline boundary."
+    },
+    {
+      "gateId": "W03",
+      "testEntry": "HandshakeTest.transportMatrix",
+      "disposition": "execute",
+      "sourceRefs": [
+        {
+          "sourcePath": "common/Http.Connections/test/NegotiateProtocolTests.cs",
+          "blobId": "ec6baad9953bdc54cd945e7a3af0fe468903c2a4"
+        },
+        {
+          "sourcePath": "server/SignalR/test/Microsoft.AspNetCore.SignalR.Tests/HubConnectionHandlerTests.cs",
+          "blobId": "6fe265df7af5729cba0eb30bb3bc342dcba8a5ba"
+        }
+      ],
+      "requirement": "Both codecs on WS and LP; JSON on SSE; binary SSE exact handshake error; negotiate v1 + hub v1 and direct WS + hub v2 do not activate replay."
+    },
+    {
+      "gateId": "W04",
+      "testEntry": "FramingTest.recordSeparator",
+      "disposition": "execute",
+      "sourceRefs": [
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Formatters/TextMessageFormatterTests.cs",
+          "blobId": "1d2945f112769ef9d669f3fc548bc85977fd7f80"
+        },
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Formatters/TextMessageParserTests.cs",
+          "blobId": "7e6f202f1a1b89edde3c8f184096001cfcaab9d2"
+        }
+      ],
+      "requirement": "UTF-8 split inside 4-byte scalar, escaped RS, surrogate pair, literal RS in string, truncated UTF-8, BOM, unpaired surrogate, empty record, direct/readonly slices."
+    },
+    {
+      "gateId": "W05",
+      "testEntry": "FramingTest.binaryPrefix",
+      "disposition": "execute",
+      "sourceRefs": [
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Formatters/BinaryMessageFormatterTests.cs",
+          "blobId": "b0cca520f71811604aa1b1b15a460c7bccb28931"
+        },
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Formatters/BinaryMessageParserTests.cs",
+          "blobId": "477a3db972a09039ea502c640cc26737463e2113"
+        }
+      ],
+      "requirement": "All length boundaries (0,1,127,128,16383,16384,32765,2^21,2^28), prefix cuts, redundant groups, continued/oversized 5th byte, empty body, literal 1E in bin."
+    },
+    {
+      "gateId": "W06",
+      "testEntry": "FramingTest.limitsAndBatch",
+      "disposition": "execute",
+      "sourceRefs": [
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/JsonHubProtocolTestsBase.cs",
+          "blobId": "8381affb10527d5832acff050571294a41434040"
+        },
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/MessagePackHubProtocolTestBase.cs",
+          "blobId": "b748980724eba28dc1bf1239a928f1682814584d"
+        }
+      ],
+      "requirement": "Exact framed size 32767/32768/32769 for both codecs, handshake and output; multi-frame batch exceeding one frame cap with bad middle frame."
+    },
+    {
+      "gateId": "W07",
+      "testEntry": "EnvelopeTest.referenceVectors",
+      "disposition": "execute",
+      "sourceRefs": [
+        {
+          "sourcePath": "docs/specs/HubProtocol.md",
+          "blobId": "0ac92cb6a41d745019f468aaddf3f66929a40a6c"
+        }
+      ],
+      "requirement": "Read and write F01-F16 in both formats with exact byte match, all 666 JSON and 141 binary proper prefixes -> NeedMore, appended F12 -> two reads + clean EOF."
+    },
+    {
+      "gateId": "W08",
+      "testEntry": "EnvelopeTest.compatibility",
+      "disposition": "execute",
+      "sourceRefs": [
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/JsonHubProtocolTestsBase.cs",
+          "blobId": "8381affb10527d5832acff050571294a41434040"
+        },
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/MessagePackHubProtocolTestBase.cs",
+          "blobId": "b748980724eba28dc1bf1239a928f1682814584d"
+        }
+      ],
+      "requirement": "Out-of-order JSON fields, omitted optional arrays, binary 5-slot calls & 2-slot Close, bounded trailing fields, type 99 skipped before F12, nil/empty/absent IDs."
+    },
+    {
+      "gateId": "W09",
+      "testEntry": "EnvelopeTest.invalidFields",
+      "disposition": "negative",
+      "sourceRefs": [
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/JsonHubProtocolTestsBase.cs",
+          "blobId": "8381affb10527d5832acff050571294a41434040"
+        },
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/JsonHubProtocolTests.cs",
+          "blobId": "aa12769a7f2d836ee5c57a22ae1155d6303b70e4"
+        },
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/MessagePackHubProtocolTestBase.cs",
+          "blobId": "b748980724eba28dc1bf1239a928f1682814584d"
+        }
+      ],
+      "requirement": "Missing required members/positional slots, wrong token kinds, duplicate escaped keys, illegal headers, int64 overflow, empty mandatory IDs, error+result, invalid resultKind."
+    },
+    {
+      "gateId": "W10",
+      "testEntry": "ValueTest.boundaries",
+      "disposition": "execute",
+      "sourceRefs": [
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/JsonHubProtocolTestsBase.cs",
+          "blobId": "8381affb10527d5832acff050571294a41434040"
+        },
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/MessagePackHubProtocolTests.cs",
+          "blobId": "29fe23facd510488d5efc7a61c39cede9a6dfbda"
+        }
+      ],
+      "requirement": "Nested depth 63/64/65, numeric token length 999/1000/1001, scale +-10000/10001, signed/unsigned 64-bit extrema, NaN/Inf, malformed Base64, unsupported extension, huge declared counts."
+    },
+    {
+      "gateId": "W11",
+      "testEntry": "BindingTest.duplex",
+      "disposition": "execute",
+      "sourceRefs": [
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/JsonHubProtocolTestsBase.cs",
+          "blobId": "8381affb10527d5832acff050571294a41434040"
+        },
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Protocol/MessagePackHubProtocolTestBase.cs",
+          "blobId": "b748980724eba28dc1bf1239a928f1682814584d"
+        },
+        {
+          "sourcePath": "server/SignalR/test/Microsoft.AspNetCore.SignalR.Tests/HubConnectionHandlerTests.cs",
+          "blobId": "6fe265df7af5729cba0eb30bb3bc342dcba8a5ba"
+        }
+      ],
+      "requirement": "Notification, unary, streaming with 2 uploads, cancellation, error after items, reverse result with same ID spelling, absent/null/false/zero/empty results, Ack/Sequence."
+    },
+    {
+      "gateId": "W12",
+      "testEntry": "FramingTest.disconnectAndFuzz",
+      "disposition": "execute",
+      "sourceRefs": [
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Formatters/TextMessageParserTests.cs",
+          "blobId": "7e6f202f1a1b89edde3c8f184096001cfcaab9d2"
+        },
+        {
+          "sourcePath": "common/SignalR.Common/test/Internal/Formatters/BinaryMessageParserTests.cs",
+          "blobId": "477a3db972a09039ea502c640cc26737463e2113"
+        }
+      ],
+      "requirement": "Deterministic split/mutation/disconnect at every offset (seed 114514), bounded progress/NeedMore, no infinite loop, no stale suffix on reattachment."
+    }
+  ]
+}
