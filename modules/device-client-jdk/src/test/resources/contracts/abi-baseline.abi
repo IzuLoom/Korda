@@ -1,0 +1,84 @@
+public final class io.github.izuloom.korda.device.jdk.Connection$Status extends java.lang.Enum<io.github.izuloom.korda.device.jdk.Connection$Status> {
+public static final io.github.izuloom.korda.device.jdk.Connection$Status OFFLINE;
+descriptor: Lio/github/izuloom/korda/device/jdk/Connection$Status;
+public static final io.github.izuloom.korda.device.jdk.Connection$Status CONNECTING;
+descriptor: Lio/github/izuloom/korda/device/jdk/Connection$Status;
+public static final io.github.izuloom.korda.device.jdk.Connection$Status AUTHENTICATING;
+descriptor: Lio/github/izuloom/korda/device/jdk/Connection$Status;
+public static final io.github.izuloom.korda.device.jdk.Connection$Status REGISTERING;
+descriptor: Lio/github/izuloom/korda/device/jdk/Connection$Status;
+public static final io.github.izuloom.korda.device.jdk.Connection$Status ONLINE;
+descriptor: Lio/github/izuloom/korda/device/jdk/Connection$Status;
+public static final io.github.izuloom.korda.device.jdk.Connection$Status SUSPECT;
+descriptor: Lio/github/izuloom/korda/device/jdk/Connection$Status;
+public static final io.github.izuloom.korda.device.jdk.Connection$Status DRAINING;
+descriptor: Lio/github/izuloom/korda/device/jdk/Connection$Status;
+public static final io.github.izuloom.korda.device.jdk.Connection$Status CLOSED;
+descriptor: Lio/github/izuloom/korda/device/jdk/Connection$Status;
+public static io.github.izuloom.korda.device.jdk.Connection$Status[] values();
+descriptor: ()[Lio/github/izuloom/korda/device/jdk/Connection$Status;
+public static io.github.izuloom.korda.device.jdk.Connection$Status valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/device/jdk/Connection$Status;
+}
+public interface io.github.izuloom.korda.device.jdk.Connection extends io.github.izuloom.korda.device.DeviceClient {
+public abstract long leaseEpoch();
+descriptor: ()J
+public abstract io.github.izuloom.korda.device.jdk.Connection$Status status();
+descriptor: ()Lio/github/izuloom/korda/device/jdk/Connection$Status;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Ack> sendReceipt(io.github.izuloom.korda.device.Receipt);
+descriptor: (Lio/github/izuloom/korda/device/Receipt;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Long> offer(io.github.izuloom.korda.device.TransferOffer);
+descriptor: (Lio/github/izuloom/korda/device/TransferOffer;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.device.jdk.ConnectionEvent extends java.lang.Record {
+public io.github.izuloom.korda.device.jdk.ConnectionEvent(io.github.izuloom.korda.device.jdk.Connection$Status, long, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/device/jdk/Connection$Status;JLjava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.device.jdk.Connection$Status status();
+descriptor: ()Lio/github/izuloom/korda/device/jdk/Connection$Status;
+public long epoch();
+descriptor: ()J
+public java.lang.String code();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.device.jdk.CredentialProvider {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.Evidence> renew(io.github.izuloom.korda.device.Endpoint);
+descriptor: (Lio/github/izuloom/korda/device/Endpoint;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.device.jdk.DeviceConnector implements java.lang.AutoCloseable {
+public io.github.izuloom.korda.device.jdk.DeviceConnector(java.net.http.HttpClient, io.github.izuloom.korda.device.jdk.CredentialProvider, io.github.izuloom.korda.device.DeviceAuthenticator, io.github.izuloom.korda.device.DeviceAuthorizer, io.github.izuloom.korda.device.DispatchJournal, io.github.izuloom.korda.device.ReceiptReplay, java.util.concurrent.ScheduledExecutorService, java.util.concurrent.Executor, java.time.Clock);
+descriptor: (Ljava/net/http/HttpClient;Lio/github/izuloom/korda/device/jdk/CredentialProvider;Lio/github/izuloom/korda/device/DeviceAuthenticator;Lio/github/izuloom/korda/device/DeviceAuthorizer;Lio/github/izuloom/korda/device/DispatchJournal;Lio/github/izuloom/korda/device/ReceiptReplay;Ljava/util/concurrent/ScheduledExecutorService;Ljava/util/concurrent/Executor;Ljava/time/Clock;)V
+public void register(io.github.izuloom.korda.device.Services);
+descriptor: (Lio/github/izuloom/korda/device/Services;)V
+public java.util.concurrent.CompletionStage<io.github.izuloom.korda.device.jdk.Connection> connect(io.github.izuloom.korda.device.jdk.Profile);
+descriptor: (Lio/github/izuloom/korda/device/jdk/Profile;)Ljava/util/concurrent/CompletionStage;
+public java.util.concurrent.Flow$Publisher<io.github.izuloom.korda.device.jdk.ConnectionEvent> events();
+descriptor: ()Ljava/util/concurrent/Flow$Publisher;
+public java.util.concurrent.CompletionStage<java.lang.Void> drain(java.time.Duration);
+descriptor: (Ljava/time/Duration;)Ljava/util/concurrent/CompletionStage;
+public void close();
+descriptor: ()V
+}
+public final class io.github.izuloom.korda.device.jdk.Profile extends java.lang.Record {
+public io.github.izuloom.korda.device.jdk.Profile(java.net.URI, io.github.izuloom.korda.device.Endpoint, int, int);
+descriptor: (Ljava/net/URI;Lio/github/izuloom/korda/device/Endpoint;II)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.net.URI uri();
+descriptor: ()Ljava/net/URI;
+public io.github.izuloom.korda.device.Endpoint instance();
+descriptor: ()Lio/github/izuloom/korda/device/Endpoint;
+public int maxBytes();
+descriptor: ()I
+public int maxCalls();
+descriptor: ()I
+}

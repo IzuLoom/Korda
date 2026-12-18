@@ -1,0 +1,6 @@
+{"kind":"Register","min":1,"max":1,"instance":{"deviceId":"pc-2","applicationId":"worker","instanceId":"i-4"},"maxBytes":65536,"revision":"1","methods":[{"service":"demo","methodId":"echo","version":1,"scope":"demo.read","maxParallel":4,"progress":false,"cancellable":false,"inputSchema":"demo.input","outputSchema":"demo.output"}],"resume":[]}
+{"v":1,"kind":"Registered","connectionId":"c7","epoch":"7","maxBytes":65536,"heartbeatMs":"10000","ttlMs":"30000","revision":"1"}
+{"v":1,"kind":"Invoke","connectionId":"c7","epoch":"7","direction":"down","requestId":"r9","target":{"deviceId":"pc-2","applicationId":"worker","instanceId":"i-4"},"service":"demo","methodId":"echo","version":1,"deadlineMs":"1800000010000","idempotencyKey":"k9","traceId":"t9","grantRef":"g9","payload":"eyJ0ZXh0Ijoib2sifQ"}
+{"v":1,"kind":"Accepted","connectionId":"c7","epoch":"7","direction":"down","requestId":"r9","stage":"RESERVED"}
+{"v":1,"kind":"Result","connectionId":"c7","epoch":"7","direction":"down","requestId":"r9","payload":"eyJlY2hvIjoib2sifQ"}
+{"v":1,"kind":"Registered","connectionId":"c7","epoch":"7","maxBytes":65536,"heartbeatMs":"10000","ttlMs":"30000","revision":"1","ownerNode":"n1","ownerExpiresMs":"1800000030000"}
