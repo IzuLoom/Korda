@@ -42,8 +42,10 @@ public final class McpCoreConsumer {
     private static final String ECHO_SCHEMA =
             "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\",\"maxLength\":4}},"
                     + "\"required\":[\"text\"],\"additionalProperties\":false}";
-    private static final String ECHO_VERSION =
+    private static final String INPUT_ONLY_VERSION =
             "5bf0ba72773bd5e1403e1a2d68e233b249ee2c26191605f1477727621f2c3115";
+    private static final String ECHO_VERSION =
+            "f3794504b98ce9a525afc4935e84ae7fb7975ea2f6390f06bda2ff62157feac3";
     private static final String NUMBER_SCHEMA =
             "{\"type\":\"object\",\"properties\":{\"v\":{\"type\":\"number\"}},"
                     + "\"required\":[\"v\"],\"additionalProperties\":false}";
@@ -105,8 +107,14 @@ public final class McpCoreConsumer {
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         sha.update(new byte[] {0, 0, 0, (byte) schemaBytes.length});
         sha.update(schemaBytes);
-        sha.update(new byte[] {0, 0, 0, 0});
-        require(ECHO_VERSION.equals(HexFormat.of().formatHex(sha.digest())), "Framed schema digest");
+        MessageDigest inputOnly = MessageDigest.getInstance("SHA-256");
+        inputOnly.update(new byte[] {0, 0, 0, (byte) schemaBytes.length});
+        inputOnly.update(schemaBytes);
+        inputOnly.update(new byte[4]);
+        require(INPUT_ONLY_VERSION.equals(HexFormat.of().formatHex(inputOnly.digest())), "Input-only schema digest");
+        sha.update(new byte[] {0, 0, 0, (byte) schemaBytes.length});
+        sha.update(schemaBytes);
+        require(ECHO_VERSION.equals(HexFormat.of().formatHex(sha.digest())), "Input and output schema digest");
 
         Progress progress = new Progress(1L, 0.5d, Optional.of(1.0d), Optional.of("halfway"));
         require(progress.sequence() == 1L && "Progress".equals(progress.toString()), "Progress contract");
@@ -121,10 +129,13 @@ public final class McpCoreConsumer {
                 echoDef.key(), "{\"text\":\"ok\"}", "call-1", "idem-1", Instant.parse("2027-01-01T00:00:00Z"));
         McpValidation.arguments(echoDef, okReq);
 
-        ToolKey wrongKey = new ToolKey("origin-a", "echo", "v2");
+        ToolKey wrongKey = new ToolKey("origin-a", "echo", INPUT_ONLY_VERSION);
         ToolRequest wrongVersionReq = new ToolRequest(
                 wrongKey, "{\"text\":\"ok\"}", "call-2", "idem-2", Instant.parse("2027-01-01T00:00:00Z"));
         expectFailure("VERSION", () -> McpValidation.arguments(echoDef, wrongVersionReq));
+        String padded = new String(okReq.argumentsJson().getBytes(StandardCharsets.UTF_16LE), StandardCharsets.UTF_8);
+        expectFailure("BAD_INPUT", () -> McpValidation.arguments(echoDef,
+                new ToolRequest(echoDef.key(), padded, "call-nul", "idem-nul", okReq.deadline())));
 
         String redactedProbe = "redacted-probe-value-12345";
         ToolRequest badInputReq = new ToolRequest(

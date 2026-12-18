@@ -73,6 +73,6 @@ public final class DefaultRunHandle implements RunHandle {
      */
     @Override
     public CompletionStage<RunSnapshot> completion() {
-        return completionFuture.minimalCompletionStage();
+        return completionFuture.minimalCompletionStage().thenCompose(ignored -> snapshot());
     }
 }

@@ -203,6 +203,10 @@ public final class ToolDispatcher {
                                 scope, caller, binding, existing, validated.typedArguments(),
                                 leaseSupplier, cancellationStage, nextEventSeq, effectiveDeadline);
                     }
+                    if (!request.toolTarget().equals(rawCall.target()) || !request.workspace().equals(rawCall.workspace())) {
+                        return ScopeChecks.failedStage(
+                                "DENIED", "Tool binding differs from the admitted run", false, caller.traceId());
+                    }
                     return commitReceivedAndAdvance(
                             scope, caller, binding, rawCall, validated,
                             leaseSupplier, cancellationStage, nextEventSeq, effectiveDeadline);
@@ -264,19 +268,13 @@ public final class ToolDispatcher {
             Instant now = clock.instant();
             List<Row> writes = List.of(row);
 
-            return nextEventSeq.commitWithSeq(seq -> {
-                RunEvent requestedEv = new RunEvent.ToolRequested(
+            return nextEventSeq.commitWithSeq(lease, expected, writes, seq ->
+                    new RunEvent.ToolRequested(
                         new EventHeader(StoreCodec.SCHEMA_VERSION, rawCall.runId(), seq,
                                 "ev_" + Validation.randomId128(), now, caller.traceId(), Optional.empty(), new Cursor("")),
                         rawCall.toolCallId(),
                         rawCall.key(),
-                        validated.argumentsDigest());
-                List<RunEvent> events = List.of(requestedEv);
-                String mutId = "tl_r_" + Validation.randomId128();
-                String mutDigest = StoreCodec.computeMutationDigest(expected, writes, events);
-                Mutation mutation = new Mutation(mutId, mutDigest, expected, Optional.of(lease), writes, events);
-                return store.transact(scope, mutation);
-            }).handle((commit, err) -> {
+                        validated.argumentsDigest())).handle((commit, err) -> {
                 if (err != null) {
                     Throwable cause = ScopeChecks.unwrap(err);
                     if (cause instanceof io.github.izuloom.korda.harness.HarnessException he
@@ -441,16 +439,11 @@ public final class ToolDispatcher {
                             Optional.of(StoreCodec.encodeToolRow(waiting))),
                     new Row(ak, 1L, StoreCodec.SCHEMA_VERSION,
                             Optional.of(StoreCodec.encodeApprovalRow(storedApr))));
-            return nextEventSeq.commitWithSeq(seq -> {
-                RunEvent pendingEv = new RunEvent.ApprovalPending(
+            return nextEventSeq.commitWithSeq(lease, expected, writes, seq ->
+                    new RunEvent.ApprovalPending(
                         new EventHeader(StoreCodec.SCHEMA_VERSION, st.runId(), seq,
                                 "ev_" + Validation.randomId128(), now, caller.traceId(), Optional.empty(), new Cursor("")),
-                        aprView);
-                List<RunEvent> events = List.of(pendingEv);
-                String mutId = "tl_w_" + Validation.randomId128();
-                String mutDigest = StoreCodec.computeMutationDigest(expected, writes, events);
-                return store.transact(scope, new Mutation(mutId, mutDigest, expected, Optional.of(lease), writes, events));
-            }).thenApply(c -> new ToolGate(st.toolCallId(), Optional.of(aprView), Optional.empty()));
+                        aprView)).thenApply(c -> new ToolGate(st.toolCallId(), Optional.of(aprView), Optional.empty()));
         }));
     }
 
@@ -523,24 +516,22 @@ public final class ToolDispatcher {
             RunEventCommitter nextEventSeq,
             String traceId) {
         Validation.requireNonNull(approvalId, "approvalId");
-        return approvals.awaitDecision(scope, approvalId, traceId).thenCompose(receipt -> {
+        return approvals.awaitDecision(scope, runId, approvalId, traceId).thenCompose(receipt -> {
             String dedupKey = ScopeChecks.partitionDigest(scope) + ":"
                     + approvalId.value() + ":" + receipt.revision();
             if (!emittedApprovalDecisions.add(dedupKey)) {
                 return CompletableFuture.completedFuture(receipt);
             }
-            return leaseSupplier.get().thenCompose(lease -> nextEventSeq.commitWithSeq(seq -> {
-                RunEvent decidedEv = new RunEvent.ApprovalDecided(
+            return leaseSupplier.get().thenCompose(lease -> nextEventSeq.commitWithSeq(lease, Map.of(), List.of(), seq ->
+                    new RunEvent.ApprovalDecided(
                         new EventHeader(StoreCodec.SCHEMA_VERSION, runId, seq,
                                 "ev_" + Validation.randomId128(), clock.instant(), traceId,
                                 Optional.empty(), new Cursor("")),
-                        receipt);
-                List<RunEvent> events = List.of(decidedEv);
-                String mutId = "apr_ev_" + Validation.randomId128();
-                String mutDigest = StoreCodec.computeMutationDigest(Map.of(), List.of(), events);
-                return store.transact(scope, new Mutation(
-                        mutId, mutDigest, Map.of(), Optional.of(lease), List.of(), events));
-            })).thenApply(c -> receipt);
+                        receipt))).whenComplete((commit, error) -> {
+                            if (error != null) {
+                                emittedApprovalDecisions.remove(dedupKey);
+                            }
+                        }).thenApply(c -> receipt);
         });
     }
 
@@ -671,9 +662,14 @@ public final class ToolDispatcher {
                     slots.releaseOnPreDispatchFailure();
                     return ScopeChecks.failedStage("APPROVAL_CONFLICT", "Approval grant has expired", false, caller.traceId());
                 }
-                if (sa.grantRevision() != caller.grantRevision()
+                if (!req.runId().equals(st.runId())
+                        || !req.toolCallId().equals(st.toolCallId())
+                        || !req.tool().equals(def.key())
+                        || !req.scopes().equals(caller.scopes())
+                        || sa.grantRevision() != caller.grantRevision()
                         || !req.argumentsDigest().equals(st.argumentsDigest())
                         || !req.target().equals(st.target())
+                        || !request.toolTarget().equals(req.target())
                         || !req.workspace().equals(st.workspace())
                         || !request.workspace().equals(req.workspace())) {
                     slots.releaseOnPreDispatchFailure();
@@ -699,18 +695,12 @@ public final class ToolDispatcher {
             writes.add(new Row(tk, intentRowRev, StoreCodec.SCHEMA_VERSION,
                     Optional.of(StoreCodec.encodeToolRow(intentTool))));
 
-            return nextEventSeq.commitWithSeq(startSeq -> {
-                RunEvent startedEv = new RunEvent.ToolStarted(
+            return nextEventSeq.commitWithSeq(lease, expected, writes, startSeq ->
+                    new RunEvent.ToolStarted(
                         new EventHeader(StoreCodec.SCHEMA_VERSION, st.runId(), startSeq,
                                 "ev_" + Validation.randomId128(), now, caller.traceId(), Optional.empty(), new Cursor("")),
                         st.toolCallId(),
-                        st.winningIdempotencyKey());
-                List<RunEvent> events = List.of(startedEv);
-                String mutId = "tl_i_" + Validation.randomId128();
-                String mutDigest = StoreCodec.computeMutationDigest(expected, writes, events);
-                Mutation intentMutation = new Mutation(mutId, mutDigest, expected, Optional.of(lease), writes, events);
-                return store.transact(scope, intentMutation);
-            }).handle((commit, err) -> {
+                        st.winningIdempotencyKey())).handle((commit, err) -> {
                 if (err != null) {
                     slots.releaseOnPreDispatchFailure();
                     Throwable cause = ScopeChecks.unwrap(err);
@@ -848,18 +838,13 @@ public final class ToolDispatcher {
             List<Row> writes = List.of(new Row(
                     tk, Math.addExact(intentRowRev, 1L), StoreCodec.SCHEMA_VERSION,
                     Optional.of(StoreCodec.encodeToolRow(updated))));
-            return nextEventSeq.commitWithSeq(finSeq -> {
-                RunEvent finEv = new RunEvent.ToolFinished(
+            return nextEventSeq.commitWithSeq(lease, expected, writes, finSeq ->
+                    new RunEvent.ToolFinished(
                         new EventHeader(StoreCodec.SCHEMA_VERSION, intentTool.runId(), finSeq,
                                 "ev_" + Validation.randomId128(), clock.instant(), traceId, Optional.empty(), new Cursor("")),
                         intentTool.toolCallId(),
                         result.status(),
-                        result.receiptId());
-                List<RunEvent> events = List.of(finEv);
-                String mutId = "tl_f_" + Validation.randomId128();
-                String mutDigest = StoreCodec.computeMutationDigest(expected, writes, events);
-                return store.transact(scope, new Mutation(mutId, mutDigest, expected, Optional.of(lease), writes, events));
-            }).thenApply(c -> {
+                        result.receiptId())).thenApply(c -> {
                         resultCache.put(cacheKey(scope, intentTool.runId(), intentTool.toolCallId()), result);
                         return (ToolResult<?>) result;
                     });
@@ -1091,10 +1076,14 @@ public final class ToolDispatcher {
          * Allocates the next contiguous sequence number and commits the resulting mutation in strict
          * FIFO order on the run stream, advancing the sequence counter only when the commit succeeds.
          *
-         * @param task function receiving the next positive sequence number and returning the store commit stage
+         * @param lease writer lease checked atomically with the run row
+         * @param expected revisions of related tool and approval rows
+         * @param writes related rows to persist with the event and the run snapshot
+         * @param event factory receiving the next positive sequence number
          * @return stage resolving to the committed {@link Commit}
          */
-        CompletionStage<Commit> commitWithSeq(LongFunction<CompletionStage<Commit>> task);
+        CompletionStage<Commit> commitWithSeq(
+                Lease lease, Map<RowKey, Long> expected, List<Row> writes, LongFunction<RunEvent> event);
     }
 
     /** Coordinates total tool call and concurrent tool execution limits for a run. */

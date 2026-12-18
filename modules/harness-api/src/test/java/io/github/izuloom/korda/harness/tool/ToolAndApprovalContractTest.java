@@ -6,6 +6,7 @@ import io.github.izuloom.korda.harness.ApprovalMode;
 import io.github.izuloom.korda.harness.ApprovalState;
 import io.github.izuloom.korda.harness.ApprovalView;
 import io.github.izuloom.korda.harness.CallContext;
+import io.github.izuloom.korda.harness.CancelRequest;
 import io.github.izuloom.korda.harness.Cursor;
 import io.github.izuloom.korda.harness.DecisionKind;
 import io.github.izuloom.korda.harness.DecisionReceipt;
@@ -25,6 +26,8 @@ import io.github.izuloom.korda.harness.RetryClass;
 import io.github.izuloom.korda.harness.Role;
 import io.github.izuloom.korda.harness.RunHandle;
 import io.github.izuloom.korda.harness.RunRequest;
+import io.github.izuloom.korda.harness.RunSnapshot;
+import io.github.izuloom.korda.harness.RunState;
 import io.github.izuloom.korda.harness.Session;
 import io.github.izuloom.korda.harness.SessionSpec;
 import io.github.izuloom.korda.harness.TestFixtures;
@@ -43,6 +46,7 @@ import io.github.izuloom.korda.harness.ToolStatus;
 import io.github.izuloom.korda.harness.ToolSummary;
 import io.github.izuloom.korda.harness.ToolTarget;
 import io.github.izuloom.korda.harness.WorkspaceBinding;
+import io.github.izuloom.korda.harness.internal.store.StoreCodec;
 import io.github.izuloom.korda.harness.usage.UsageLedger;
 import io.github.izuloom.korda.harness.usage.UsageLedgers;
 import java.nio.charset.StandardCharsets;
@@ -359,6 +363,82 @@ class ToolAndApprovalContractTest {
         }
     }
 
+    /** Users may cancel at the pending approval's snapshot revision without racing a stale event position. */
+    @Test
+    void cancelDuringApprovalRevokesTheGrantAndFinishesOnce() {
+        verifyPendingApproval(true);
+    }
+
+    /** A driver awaiting a decision must wake on expiry without a second caller or a poll. */
+    @Test
+    void unansweredApprovalExpiresWithoutPolling() {
+        verifyPendingApproval(false);
+    }
+
+    /**
+     * Holds a write operation at its approval gate and observes termination through the public API.
+     *
+     * @param cancel whether the user cancels before the grant expires
+     */
+    private void verifyPendingApproval(boolean cancel) {
+        ToolRegistry registry = Harnesses.registry();
+        ToolCodec<String> codec = new TestFixtures.SimpleJsonCodec();
+        ToolKey key = new ToolKey("local", "write", "1");
+        AtomicInteger calls = new AtomicInteger();
+        ToolDefinition<String, String> definition = new ToolDefinition<>(
+                key, "write", codec, codec, Effect.WRITE, Set.of(), ApprovalMode.ONCE,
+                Duration.ofSeconds(10), 4096, true);
+        ToolPreparation<String> prepare = (call, context) -> CompletableFuture.completedFuture(new ToolProposal(
+                "proposal", SAMPLE_SHA256_A, SAMPLE_SHA256_B, Set.of(), Map.of(),
+                clock.instant().plusMillis(cancel ? 60_000 : 500), "write"));
+        registry.register(new RegisteredTool<>(definition, Optional.of(prepare), (call, context) -> {
+            calls.incrementAndGet();
+            return CompletableFuture.failedFuture(new AssertionError("unexpected dispatch"));
+        }));
+        TestFixtures.FakeAgentDriver driver = new TestFixtures.FakeAgentDriver();
+        CompletableFuture<ApprovalId> pending = new CompletableFuture<>();
+        driver.setDriveAction((channel, resume) -> channel.reserveModel("agent", defaultModelRef(), SAMPLE_SHA256_A)
+                .thenCompose(model -> channel.prepare(new ToolCall<>(new ToolCallId("write"), channel.id(), model,
+                        Optional.of("provider"), key, "{}", EMPTY_OBJECT_SHA256, Optional.empty(), Optional.empty(),
+                        WINNING_KEY, channel.request().deadline())))
+                .thenCompose(gate -> {
+                    ApprovalId id = gate.approval().orElseThrow().request().id();
+                    pending.complete(id);
+                    return channel.decision(id);
+                })
+                .thenCompose(receipt -> channel.finish(Optional.empty(), Optional.empty())));
+        EnginePorts ports = new EnginePorts(
+                "app", Harnesses.memoryStore(clock, worker), new TestFixtures.FakeModelCatalog(clock),
+                usageLedger.service(), registry, Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), clock, worker);
+        try (Harness harness = Harnesses.open(ports, driver)) {
+            await(harness.start());
+            CallContext caller = defaultCaller("pending", clock);
+            Session session = await(harness.sessions().create(
+                    new SessionSpec("app", "Pending", Duration.ofHours(1)), caller));
+            Head initial = await(harness.branches().head(session.defaultBranch(), caller));
+            Message user = await(harness.messages().append(new MessageDraft(session.defaultBranch(), Role.USER,
+                    List.of(new Part.Text("prompt", "write")), "user"), initial, caller));
+            Head head = await(harness.branches().head(session.defaultBranch(), caller));
+            RunHandle handle = await(harness.runs().submit(new RunRequest(
+                    session.id(), session.defaultBranch(), head, user.id(), "agent", defaultModelSelection(),
+                    defaultContextPolicy(), Set.of(key), Optional.empty(), Optional.empty(), defaultRunLimits(),
+                    clock.instant().plusSeconds(120), Optional.empty()), caller));
+            ApprovalId id = await(pending);
+            if (cancel) {
+                RunSnapshot waiting = await(handle.snapshot());
+                assertEquals(List.of(id), waiting.activeApprovalIds());
+                await(harness.runs().cancel(handle.id(), new CancelRequest("stop", waiting.revision()), caller));
+            }
+            RunSnapshot done = await(handle.completion());
+            assertEquals(cancel ? RunState.CANCELLED : RunState.COMPLETED, done.state());
+            assertTrue(done.activeApprovalIds().isEmpty());
+            assertEquals(cancel ? ApprovalState.REVOKED : ApprovalState.EXPIRED,
+                    await(harness.approvals().get(id, caller)).state());
+            assertEquals(0, calls.get());
+        }
+    }
+
     /**
      * HA-D08, HA-T04 & HA-R06: verifies winning proposal key {@code AAECAwQFBgcICQoLDA0ODw} vs
      * retry key {@code EBESExQVFhcYGRobHB0eHw}, {@code TOOL_CONFLICT} on changed {@link ModelCallId},
@@ -416,6 +496,14 @@ class ToolAndApprovalContractTest {
                 ModelCallId mcid1 = await(channel.reserveModel("agent-1", defaultModelRef(), SAMPLE_SHA256_A));
                 ModelCallId mcid2 = await(channel.reserveModel("agent-1", defaultModelRef(), SAMPLE_SHA256_B));
                 ToolCallId tcid = new ToolCallId("tc_write_1");
+
+                ToolCall<String> changedWorkspace = new ToolCall<>(
+                        tcid, channel.id(), mcid1, Optional.of("p_call_1"), writeKey, "{}",
+                        EMPTY_OBJECT_SHA256, Optional.of(target),
+                        Optional.of(new WorkspaceBinding(target, "ws-1", 2L)),
+                        WINNING_KEY, clock.instant().plusSeconds(90));
+                assertHarnessProblem(channel.prepare(changedWorkspace), "DENIED");
+                assertTrue(plannerSeenKeys.isEmpty());
 
                 // Initial prepare commits winning proposal key AAECAwQFBgcICQoLDA0ODw
                 ToolCall<String> firstCall = new ToolCall<>(
@@ -492,22 +580,28 @@ class ToolAndApprovalContractTest {
 
             ApprovalView view = pendingViewRef.get();
             ApprovalId appId = view.request().id();
+            RunSnapshot waiting = await(handle.snapshot());
+            assertEquals(RunState.WAITING_APPROVAL, waiting.state());
+            assertEquals(List.of(appId), waiting.activeApprovalIds());
 
             // Changed requestDigest must be rejected before consuming the approval
-            ApprovalDecision wrongDigest = new ApprovalDecision(
-                    appId, view.revision(), DecisionKind.ALLOW_ONCE, SAMPLE_SHA256_B, 1,
-                    clock.instant().plusSeconds(60));
-            try {
-                await(harness.approvals().decide(wrongDigest, caller));
-                throw new AssertionError("Mismatched approval requestDigest must be rejected");
-            } catch (HarnessException he) {
-                assertTrue(Set.of("APPROVAL_CONFLICT", "CONFLICT").contains(he.problem().code()));
+            for (String digest : List.of(view.request().planDigest(), view.request().argumentsDigest())) {
+                ApprovalDecision wrongDigest = new ApprovalDecision(
+                        appId, view.revision(), DecisionKind.ALLOW_ONCE, digest, 1,
+                        clock.instant().plusSeconds(60));
+                assertHarnessProblem(harness.approvals().decide(wrongDigest, caller), "APPROVAL_CONFLICT");
             }
 
             // Race two ALLOW_ONCE decisions at the same revision behind a barrier -> 1 winner, 1 conflict
             ApprovalView liveView = await(harness.approvals().get(appId, caller));
-            String expectedReqDigest = liveView.request().planDigest();
-            // Compute or test with actual approval digest: decide using live view's expected revision
+            String expectedReqDigest = StoreCodec.computeApprovalRequestDigest(liveView.request());
+            assertHarnessProblem(harness.approvals().decide(new ApprovalDecision(
+                    appId, liveView.revision(), DecisionKind.ALLOW_BOUNDED, expectedReqDigest, 2,
+                    clock.instant().plusSeconds(60)), caller), "APPROVAL_CONFLICT");
+            assertHarnessProblem(harness.approvals().decide(new ApprovalDecision(
+                    appId, liveView.revision(), DecisionKind.ALLOW_ONCE, expectedReqDigest, 1,
+                    clock.instant().plusSeconds(60)), TestFixtures.caller("alice", "ns", 2L, "stale", clock)),
+                    "APPROVAL_CONFLICT");
             ExecutorService deciders = TestFixtures.newWorker(2, "approval-decider");
             try {
                 CyclicBarrier barrier = new CyclicBarrier(2);
@@ -520,12 +614,13 @@ class ToolAndApprovalContractTest {
                         barrier.await();
                         ApprovalDecision decision = new ApprovalDecision(
                                 appId, liveView.revision(), DecisionKind.ALLOW_ONCE,
-                                liveView.request().argumentsDigest(), 1, clock.instant().plusSeconds(60));
+                                expectedReqDigest, 1, clock.instant().plusSeconds(60));
                         try {
                             DecisionReceipt r = await(harness.approvals().decide(decision, c));
                             assertEquals(ApprovalState.ALLOWED, r.state());
                             won.incrementAndGet();
                         } catch (HarnessException he) {
+                            assertEquals("APPROVAL_CONFLICT", he.problem().code());
                             conflicted.incrementAndGet();
                         }
                         return null;
@@ -534,23 +629,19 @@ class ToolAndApprovalContractTest {
                 for (Future<Void> f : futs) {
                     f.get();
                 }
-                // Note: if coordinator computes requestDigest from full ApprovalRequest rather than argumentsDigest,
-                // handle gracefully if both failed on digest check, otherwise assert exact 1 winner + 1 conflict.
-                if (won.get() == 0 && conflicted.get() == 2) {
-                    // Fallback: test with planDigest just in case, or confirm conflict behavior
-                    assertTrue(expectedReqDigest.length() == 64);
-                } else {
-                    assertEquals(1, won.get(), "Exactly one ALLOW_ONCE decision must win at the same revision");
-                    assertEquals(1, conflicted.get(), "Losing concurrent ALLOW_ONCE must conflict");
-                    await(handle.completion());
-                    if (driveErr.get() != null) {
-                        throw new AssertionError("Drive failed after approval", driveErr.get());
-                    }
-                    assertEquals(1, handlerCalls.get(), "Handler must execute at most once");
-                    assertEquals(List.of(WINNING_KEY), handlerSeenKeys, "Handler must receive only winning key");
-                    assertTrue(plannerSeenKeys.stream().allMatch(WINNING_KEY::equals),
-                            "Planner must never observe losing retry key");
+                assertEquals(1, won.get(), "Exactly one ALLOW_ONCE decision must win at the same revision");
+                assertEquals(1, conflicted.get(), "Losing concurrent ALLOW_ONCE must conflict");
+                RunSnapshot done = await(handle.completion());
+                if (driveErr.get() != null) {
+                    throw new AssertionError("Drive failed after approval", driveErr.get());
                 }
+                assertEquals(RunState.COMPLETED, done.state());
+                assertTrue(done.activeApprovalIds().isEmpty());
+                assertTrue(done.pendingExecutions().isEmpty());
+                assertEquals(waiting.lastSeq() + 4L, done.lastSeq());
+                assertEquals(1, handlerCalls.get(), "Handler must execute exactly once");
+                assertEquals(List.of(WINNING_KEY), handlerSeenKeys, "Handler must receive only winning key");
+                assertEquals(List.of(WINNING_KEY), plannerSeenKeys, "Planner must receive only winning key");
             } finally {
                 TestFixtures.shutdown(deciders);
             }

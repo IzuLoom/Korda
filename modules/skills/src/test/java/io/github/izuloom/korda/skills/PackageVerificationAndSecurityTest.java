@@ -2,10 +2,13 @@ package io.github.izuloom.korda.skills;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.izuloom.korda.skills.internal.SkillValidation;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -311,10 +314,67 @@ final class PackageVerificationAndSecurityTest {
 
                 Scope newerGrant = new Scope("alice", "ns", Set.of(), 2L);
                 SkillFixtures.expectSkillError(catalog.read(act, "SKILL.md", newerGrant), SkillError.DENIED);
+                SkillHeader inactive = SkillFixtures.await(catalog.inspect(act.id(), newerGrant));
+                assertFalse(inactive.active());
+                assertEquals(act.revision(), inactive.revision());
+                Scope differentPermissions = new Scope("alice", "ns", Set.of("extra"), 1L);
+                assertFalse(SkillFixtures.await(catalog.discover(differentPermissions)).getFirst().active());
+                SkillFixtures.expectSkillError(catalog.read(act, "SKILL.md", differentPermissions), SkillError.DENIED);
+                Activation next = SkillFixtures.await(catalog.activate(resolved, act.revision(), SkillFixtures.DEFAULT_SCOPE));
+                assertNotEquals(act.scopeDigest(), next.scopeDigest());
                 matchSrc.assertEveryStreamClosedOnce();
             }
         } finally {
             io.shutdownNow();
+        }
+    }
+
+    /** Checks the activation array with sorted permissions and a lossless 64-bit grant revision. */
+    @Test
+    void hashesCanonicalActivationArray() {
+        Scope scope = new Scope("alice", "ns", Set.of("z", "a"), Long.MAX_VALUE);
+        assertEquals("6a6b5e763716af54398eeebdb6fbbf3bcfe68fd62a2016a62ceb0449b906f400",
+                SkillValidation.computeScopeDigest(scope, SkillFixtures.SK_D01_LF_MANIFEST_SHA, new byte[16]));
+    }
+
+    /** A source retaining the buffer passed to read cannot alter bytes after verification. */
+    @Test
+    void keepsVerifiedBytesPrivateAcrossStreamClose() {
+        byte[] bytes = SkillFixtures.skD01SkillMdBytes(false);
+        var files = Map.of("SKILL.md", bytes);
+        Manifest manifest = SkillFixtures.buildManifest(
+                SkillFixtures.MATH_A_ID, files, Set.of(), Optional.empty(), "sig-private");
+        var source = new SkillFixtures.MemorySkillSource(manifest, files);
+        Scope scope = SkillFixtures.DEFAULT_SCOPE;
+        try (var io = Executors.newSingleThreadExecutor();
+                SkillCatalog catalog = SkillCatalogs.open(source, SkillFixtures.ALLOW_ALL, io)) {
+            ResolvedSkill resolved = SkillFixtures.await(catalog.resolve(manifest.id(), manifest.digest(), scope));
+            Activation handle = SkillFixtures.await(catalog.activate(resolved, 0L, scope));
+            source.setCustomStreamFactory(path -> new ByteArrayInputStream(bytes) {
+                private byte[] retained;
+
+                /**
+                 * Remembers the caller's buffer while serving the original bytes.
+                 *
+                 * @param target destination buffer
+                 * @param offset first destination index
+                 * @param length maximum transfer size
+                 * @return transferred count or -1 at end of stream
+                 */
+                @Override
+                public int read(byte[] target, int offset, int length) {
+                    retained = target;
+                    return super.read(target, offset, length);
+                }
+
+                /** Overwrites the retained buffer after the final digest check. */
+                @Override
+                public void close() {
+                    java.util.Arrays.fill(retained, (byte) 0);
+                }
+            });
+            assertEquals(ByteBuffer.wrap(bytes), SkillFixtures.await(catalog.read(handle, "SKILL.md", scope)));
+            source.assertEveryStreamClosedOnce();
         }
     }
 }

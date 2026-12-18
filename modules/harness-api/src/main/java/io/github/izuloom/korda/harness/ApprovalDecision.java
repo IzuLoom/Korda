@@ -6,6 +6,13 @@ import java.time.Instant;
 /**
  * Caller decision submitted against a pending {@link ApprovalRequest}.
  *
+ * <p>Read the current request through {@link Approvals#get}. Hash the canonical UTF-8
+ * representation of the whole request except the display-only {@code safeDiff}. Use
+ * component names as sorted JSON keys, omit absent optionals, encode IDs as strings,
+ * sort sets by unsigned UTF-8 bytes, quote decimal long values and use UTC timestamps
+ * with nine fractional digits. The plan and argument digests alone cannot bind a
+ * decision to the displayed target, policy and resource limits.</p>
+ *
  * <p>Validates revision, digest format, and use-count invariants synchronously: {@link DecisionKind#DENY}
  * requires {@code 0} uses, {@link DecisionKind#ALLOW_ONCE} requires {@code 1} use, and
  * {@link DecisionKind#ALLOW_BOUNDED} requires a positive use count.</p>

@@ -129,6 +129,20 @@ public final class ReleaseVerificationConsumer {
             Decision decision = ReleaseGate.evaluate(
                     policy, plan, set, Set.of(id), collected, ev.end().plusSeconds(10));
             require(decision.verdict() == Verdict.PASS, "Expected PASS gate decision");
+            require(ReleaseGate.evaluate(policy, plan, set, Set.of(id), replayEvs,
+                    replayEvs.get(0).end()).verdict() == Verdict.FAIL,
+                    "A successful one-operation replay must not qualify the eight-operation plan");
+            Policy changed = new Policy(policy.digest(), policy.required(), policy.floors(),
+                    policy.requiredProducers(), Duration.ofHours(1), policy.maxWorkers());
+            require(ReleaseGate.evaluate(changed, plan, set, Set.of(id), collected,
+                    ev.end()).verdict() == Verdict.FAIL, "Changed policy accepted");
+            Path rejected = Files.createDirectory(work.resolve("untrusted"));
+            try (ScenarioRunner accepted = ScenarioRunner.create(changed, plan, id,
+                    new WorkerInput(fixRoot, rejected, envSha, "consumer-1.0"), collected::add)) {
+                throw new AssertionError(accepted.getClass().getName() + " accepted a stale policy digest");
+            } catch (IllegalArgumentException expected) {
+                require(expected.getMessage().contains("digest"), "Unexpected runner rejection");
+            }
 
             Path reports = Files.createDirectories(work.resolve("reports"));
             Path jsonReport = reports.resolve("decision.json");

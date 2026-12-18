@@ -14,6 +14,7 @@ import tools.jackson.core.JsonToken;
 import tools.jackson.core.ObjectReadContext;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.TokenStreamFactory;
 import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
@@ -51,6 +52,8 @@ public final class JsonLimits {
                     .maxNameLength(MAX_STRING_BYTES)
                     .build())
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            // The UTF-8 preflight is authoritative, including when raw NULs resemble UTF-16 or UTF-32.
+            .disable(TokenStreamFactory.Feature.CHARSET_DETECTION)
             .build();
 
     private static final JsonNodeFactory NODE_FACTORY = JsonNodeFactory.instance;

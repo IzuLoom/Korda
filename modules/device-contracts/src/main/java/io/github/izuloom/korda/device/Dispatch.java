@@ -14,6 +14,13 @@ import java.util.Objects;
  * authenticated gateway relay. Byte arrays are defensively copied on entry and access and compared
  * by content.
  *
+ * <p>Compute {@code digest} with SHA-256 over the following fields in order. Encode the caller's
+ * subject, target device ID, application ID, instance ID, service, method ID and decimal method
+ * version as UTF-8. Append the exact input bytes as field eight. Prefix each of the eight fields
+ * with its own four-byte big-endian byte count. Encode the digest as lowercase hex.
+ * Preserve the original input bytes when observing or forwarding the same operation, since even
+ * a whitespace change in JSON changes the digest. Delivery options and epoch are excluded.
+ *
  * @param caller verified invoking principal
  * @param target resolved fixed target endpoint
  * @param method exact authorized capability

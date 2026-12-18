@@ -32,6 +32,7 @@ import io.github.izuloom.korda.harness.RunLimits;
 import io.github.izuloom.korda.harness.RunRequest;
 import io.github.izuloom.korda.harness.RunSnapshot;
 import io.github.izuloom.korda.harness.RunState;
+import io.github.izuloom.korda.harness.RunStore;
 import io.github.izuloom.korda.harness.SkillSelection;
 import io.github.izuloom.korda.harness.StoreScope;
 import io.github.izuloom.korda.harness.Table;
@@ -39,6 +40,7 @@ import io.github.izuloom.korda.harness.ToolCall;
 import io.github.izuloom.korda.harness.ToolCallId;
 import io.github.izuloom.korda.harness.ToolGate;
 import io.github.izuloom.korda.harness.ToolResult;
+import io.github.izuloom.korda.harness.ToolStatus;
 import io.github.izuloom.korda.harness.internal.CanonicalJson;
 import io.github.izuloom.korda.harness.internal.Validation;
 import io.github.izuloom.korda.harness.internal.data.MemoryService;
@@ -50,6 +52,7 @@ import io.github.izuloom.korda.harness.internal.store.StoreCodec;
 import io.github.izuloom.korda.harness.internal.tool.ToolDispatcher;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -60,9 +63,11 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
@@ -92,6 +97,7 @@ public final class DefaultRunChannel implements RunChannel {
     private final Clock clock;
     private final String app;
     private final Instant effectiveDeadline;
+    private final long deadlineNanos;
     private final CompletableFuture<Void> cancelledFuture = new CompletableFuture<>();
     private final CompletableFuture<RunSnapshot> completionFuture;
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -166,6 +172,10 @@ public final class DefaultRunChannel implements RunChannel {
         this.latestSnapshot = Validation.requireNonNull(initialSnapshot, "initialSnapshot");
         this.runRowRevision = initialRowRevision;
         this.effectiveDeadline = Validation.requireNonNull(effectiveDeadline, "effectiveDeadline");
+        Duration remaining = Duration.between(clock.instant(), effectiveDeadline);
+        long budget = remaining.isNegative() ? 0L
+                : remaining.getSeconds() >= Long.MAX_VALUE / 1_000_000_000L ? Long.MAX_VALUE : remaining.toNanos();
+        this.deadlineNanos = System.nanoTime() + budget;
         this.completionFuture = Validation.requireNonNull(completionFuture, "completionFuture");
         this.storePort = Validation.requireNonNull(storePort, "storePort");
         this.branches = Validation.requireNonNull(branches, "branches");
@@ -253,6 +263,78 @@ public final class DefaultRunChannel implements RunChannel {
     }
 
     /**
+     * Keeps the original epoch alive while the driver waits for an external answer or approval.
+     * Each renewal must finish before another is scheduled. Expiry or a failed renewal fences
+     * the driver without taking ownership of the borrowed store or acquiring another epoch.
+     *
+     * @param store original provider that granted the writer lease
+     * @param active whether the coordinator is still accepting work
+     */
+    void monitorOwnership(RunStore store, BooleanSupplier active) {
+        if (closed.get()) {
+            return;
+        }
+        if (!active.getAsBoolean()) {
+            markFenced();
+            return;
+        }
+        long remaining = deadlineNanos - System.nanoTime();
+        if (remaining <= 0L || !clock.instant().isBefore(effectiveDeadline)) {
+            expireRun();
+            return;
+        }
+        long delay = Math.min(remaining, TimeUnit.SECONDS.toNanos(10L));
+        CompletableFuture.delayedExecutor(delay, TimeUnit.NANOSECONDS).execute(() -> {
+            if (closed.get()) {
+                return;
+            }
+            if (!active.getAsBoolean()) {
+                markFenced();
+                return;
+            }
+            if (deadlineElapsed()) {
+                expireRun();
+                return;
+            }
+            Lease held = currentLease;
+            try {
+                store.renew(scope, held).whenComplete((renewed, failure) -> {
+                    if (closed.get()) {
+                        return;
+                    }
+                    if (failure != null || renewed == null || !held.runId().equals(renewed.runId())
+                            || !held.owner().equals(renewed.owner()) || held.epoch() != renewed.epoch()) {
+                        markFenced();
+                        return;
+                    }
+                    currentLease = renewed;
+                    monitorOwnership(store, active);
+                });
+            } catch (RuntimeException failure) {
+                markFenced();
+            }
+        });
+    }
+
+    /**
+     * Checks the monotonic timeout and the original host deadline without extending either.
+     *
+     * @return whether dispatch must stop
+     */
+    private boolean deadlineElapsed() {
+        return deadlineNanos - System.nanoTime() <= 0L || !clock.instant().isBefore(effectiveDeadline);
+    }
+
+    /** Stops the driver and records one failure only if the run is still live and owned. */
+    private void expireRun() {
+        if (closed.compareAndSet(false, true)) {
+            cancelledFuture.complete(null);
+            Problem timeout = ScopeChecks.problem("DEADLINE_EXCEEDED", "Run deadline elapsed", false, caller.traceId());
+            commitTerminal(Optional.empty(), Optional.of(timeout));
+        }
+    }
+
+    /**
      * {@inheritDoc}
      */
     @Override
@@ -260,22 +342,14 @@ public final class DefaultRunChannel implements RunChannel {
         if (fenced.get() || closed.get()) {
             return ScopeChecks.failedStage("FENCED", "Run channel is closed or fenced", false, caller.traceId());
         }
-        Lease lease = currentLease;
-        Instant now = clock.instant();
-        if (!now.isBefore(lease.expiresAt())) {
-            markFenced();
-            return ScopeChecks.failedStage("FENCED", "Writer lease has expired", false, caller.traceId());
+        if (cancelledFuture.isDone()) {
+            return ScopeChecks.failedStage("CANCELLED", "Run cancelled", false, caller.traceId());
         }
-        return storePort.currentLease(scope, runId).thenApply(opt -> {
-            if (opt.isEmpty()
-                    || !opt.get().owner().equals(lease.owner())
-                    || opt.get().epoch() != lease.epoch()
-                    || !clock.instant().isBefore(opt.get().expiresAt())) {
-                markFenced();
-                throw ScopeChecks.exception("FENCED", "Writer lease was superseded or expired", false, caller.traceId());
-            }
-            return opt.get();
-        });
+        if (deadlineElapsed()) {
+            expireRun();
+            return ScopeChecks.failedStage("DEADLINE_EXCEEDED", "Run deadline elapsed", false, caller.traceId());
+        }
+        return writerForce();
     }
 
     /**
@@ -607,10 +681,14 @@ public final class DefaultRunChannel implements RunChannel {
         if (output.isPresent() && failure.isPresent()) {
             throw new IllegalArgumentException("RunChannel.finish cannot accept both output and failure");
         }
+        if (deadlineElapsed()) {
+            expireRun();
+            return ScopeChecks.failedStage("DEADLINE_EXCEEDED", "Run deadline elapsed", false, caller.traceId());
+        }
         if (!closed.compareAndSet(false, true)) {
             return CompletableFuture.completedFuture(null);
         }
-        return commitTerminal(output, failure, false);
+        return commitTerminal(output, failure);
     }
 
     /**
@@ -625,7 +703,10 @@ public final class DefaultRunChannel implements RunChannel {
      */
     public void markFenced() {
         fenced.set(true);
+        closed.set(true);
         cancelledFuture.complete(null);
+        completionFuture.completeExceptionally(
+                ScopeChecks.exception("FENCED", "Writer lease lost", false, caller.traceId()));
     }
 
     /**
@@ -649,7 +730,7 @@ public final class DefaultRunChannel implements RunChannel {
         Problem prob = ScopeChecks.problem(
                 "DRIVER_INCOMPLETE", "AgentDriver.drive returned without calling finish or suspend",
                 false, caller.traceId());
-        return commitTerminal(Optional.empty(), Optional.of(prob), true);
+        return commitTerminal(Optional.empty(), Optional.of(prob));
     }
 
     /**
@@ -666,7 +747,7 @@ public final class DefaultRunChannel implements RunChannel {
         Problem prob = (cause instanceof io.github.izuloom.korda.harness.HarnessException he)
                 ? he.problem()
                 : ScopeChecks.problem("INTERNAL", "AgentDriver execution failed", false, caller.traceId());
-        return commitTerminal(Optional.empty(), Optional.of(prob), true);
+        return commitTerminal(Optional.empty(), Optional.of(prob));
     }
 
     /**
@@ -675,26 +756,12 @@ public final class DefaultRunChannel implements RunChannel {
      *
      * @param output optional final assistant message draft
      * @param failure optional failure problem
-     * @param allowUnleasedFallback whether to commit without lease if lease was lost during failure unwind
-     * @return stage completing once committed
+     * @return stage completing once committed, or failing on loss of ownership or a store error
      */
     private CompletionStage<Void> commitTerminal(
             Optional<MessageDraft> output,
-            Optional<Problem> failure,
-            boolean allowUnleasedFallback) {
-        return writerForce().handle((lease, err) -> {
-            if (err != null) {
-                if (allowUnleasedFallback) {
-                    return (Lease) null;
-                }
-                Throwable cause = ScopeChecks.unwrap(err);
-                if (cause instanceof RuntimeException re) {
-                    throw re;
-                }
-                throw ScopeChecks.exception("FENCED", "Writer lease lost before terminal commit", false, caller.traceId());
-            }
-            return lease;
-        }).thenCompose(lease -> serializeEventWrite(() -> branches.loadBranch(scope, request.branchId(), caller.traceId())
+            Optional<Problem> failure) {
+        return writerForce().thenCompose(lease -> this.<Void>serializeEventWrite(() -> branches.loadBranch(scope, request.branchId(), caller.traceId())
                 .thenCompose(optBr -> {
                     if (optBr.isEmpty()) {
                         return ScopeChecks.failedStage("STORE_CORRUPT", "Reserved branch missing on finish", false, caller.traceId());
@@ -716,13 +783,14 @@ public final class DefaultRunChannel implements RunChannel {
                             return CompletableFuture.completedFuture(null);
                         }
 
-                        boolean isCancelled = curSnap.state() == RunState.CANCEL_REQUESTED || cancelledFuture.isDone();
+                        boolean isCancelled = curSnap.state() == RunState.CANCEL_REQUESTED;
                         RunState terminalState;
                         Optional<MessageDraft> effectiveOutput = output;
                         Optional<Problem> effectiveProblem = failure;
-                        if (isCancelled && failure.isEmpty()) {
+                        if (isCancelled) {
                             terminalState = RunState.CANCELLED;
                             effectiveOutput = Optional.empty();
+                            effectiveProblem = Optional.empty();
                         } else if (failure.isPresent()) {
                             terminalState = RunState.FAILED;
                         } else {
@@ -799,7 +867,7 @@ public final class DefaultRunChannel implements RunChannel {
                         StoreCodec.StoredRun nextStored = new StoreCodec.StoredRun(
                                 terminalSnap, storedRun.request(),
                                 modelCallsUsed.get(), toolCallsUsed.get(), 0, outputBytesUsed.get(),
-                                lease != null ? lease.epoch() : storedRun.ownerEpoch(),
+                                lease.epoch(),
                                 storedRun.effectiveDeadline(), storedRun.checkpointId(),
                                 storedRun.contextSnapshotId(), storedRun.grantRevision());
                         expected.put(runKey, existingRunRow.revision());
@@ -808,7 +876,7 @@ public final class DefaultRunChannel implements RunChannel {
 
                         String mutId = "run_f_" + Validation.randomId128();
                         String mutDigest = StoreCodec.computeMutationDigest(expected, writes, events);
-                        Mutation mut = new Mutation(mutId, mutDigest, expected, Optional.ofNullable(lease), writes, events);
+                        Mutation mut = new Mutation(mutId, mutDigest, expected, Optional.of(lease), writes, events);
                         long finalSeq = nextSeq;
                         return storePort.transact(scope, mut).thenApply(c -> {
                             synchronized (stateLock) {
@@ -820,7 +888,11 @@ public final class DefaultRunChannel implements RunChannel {
                             return null;
                         });
                     });
-                })));
+                }))).whenComplete((ignored, error) -> {
+                    if (error != null) {
+                        completionFuture.completeExceptionally(ScopeChecks.unwrap(error));
+                    }
+                });
     }
 
     /**
@@ -861,16 +933,23 @@ public final class DefaultRunChannel implements RunChannel {
     }
 
     /**
-     * Serializes one tool event commit on this run's event stream, advancing {@link #seqCounter}
-     * only when the store transaction succeeds.
+     * Commits a tool event, its associated rows and the updated run snapshot together so
+     * readers can use the snapshot's cursor and revision immediately for replay or cancellation.
      *
-     * @param task function receiving the next contiguous sequence number and returning the store commit stage
+     * @param lease writer lease to fence
+     * @param expected expected tool and approval revisions
+     * @param writes proposed tool and approval rows
+     * @param event factory for the next event on this run
      * @return stage resolving to the committed {@link Commit}
      */
-    private CompletionStage<Commit> commitToolEvent(LongFunction<CompletionStage<Commit>> task) {
+    private CompletionStage<Commit> commitToolEvent(
+            Lease lease, Map<RowKey, Long> expected, List<Row> writes, LongFunction<RunEvent> event) {
         return serializeEventWrite(() -> {
+            if (closed.get() || cancelledFuture.isDone()) {
+                return ScopeChecks.failedStage("CANCELLED", "Run no longer accepts tool work", false, caller.traceId());
+            }
             long nextSeq = Math.addExact(seqCounter.get(), 1L);
-            return task.apply(nextSeq).thenApply(commit -> {
+            return commitRunEventOnly(lease, List.of(event.apply(nextSeq)), expected, writes).thenApply(commit -> {
                 seqCounter.set(nextSeq);
                 return commit;
             });
@@ -893,12 +972,11 @@ public final class DefaultRunChannel implements RunChannel {
             List<Row> extraWrites) {
         long expectedRunRev;
         RunSnapshot curSnap;
-        long newSeq = events.isEmpty() ? seqCounter.get() : events.get(events.size() - 1).header().seq();
         synchronized (stateLock) {
             expectedRunRev = runRowRevision;
             curSnap = latestSnapshot;
         }
-        RunSnapshot nextSnap = withSeq(curSnap, newSeq, curSnap.revision());
+        RunSnapshot nextSnap = snapshotAfterEvent(curSnap, events.getLast());
         StoreCodec.StoredRun nextRun = buildStoredRun(nextSnap, outputBytesUsed.get(), lease.epoch(), Optional.empty());
         RowKey runKey = new RowKey(Table.RUN, runId.value());
         Map<RowKey, Long> expected = new LinkedHashMap<>(extraExpected);
@@ -916,6 +994,36 @@ public final class DefaultRunChannel implements RunChannel {
                     }
                     return c;
                 });
+    }
+
+    /**
+     * Projects one serialized event onto the run row. A pending approval takes priority over
+     * tool waits. An ambiguous execution stays visible until a definitive receipt arrives.
+     *
+     * @param current snapshot preceding the event
+     * @param event model or tool event committed alongside the resulting snapshot
+     * @return immutable snapshot with the event watermark and updated waiting state
+     */
+    private static RunSnapshot snapshotAfterEvent(RunSnapshot current, RunEvent event) {
+        List<ApprovalId> approvals = new ArrayList<>(current.activeApprovalIds());
+        List<String> pending = new ArrayList<>(current.pendingExecutions());
+        if (event instanceof RunEvent.ApprovalPending opened) {
+            approvals.add(opened.approval().request().id());
+        } else if (event instanceof RunEvent.ApprovalDecided resolved) {
+            approvals.remove(resolved.decision().id());
+        } else if (event instanceof RunEvent.ToolStarted started) {
+            pending.add(started.toolCallId().value());
+        } else if (event instanceof RunEvent.ToolFinished finished && finished.status() != ToolStatus.UNKNOWN) {
+            pending.remove(finished.toolCallId().value());
+        } else {
+            return withSeq(current, event.header().seq(), current.revision());
+        }
+        RunState state = !approvals.isEmpty() ? RunState.WAITING_APPROVAL
+                : !pending.isEmpty() ? RunState.WAITING_TOOL : RunState.RUNNING;
+        return new RunSnapshot(
+                current.id(), current.sessionId(), current.branchId(), state, Math.addExact(current.revision(), 1L),
+                current.head(), event.header().seq(), current.cursor(), approvals, pending,
+                current.usageRevision(), current.usageCompleteness(), current.problem(), current.finalMessageId());
     }
 
     /**

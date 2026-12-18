@@ -237,6 +237,7 @@ class JointBootstrapIntegrationTest {
         val apiPage = module.resolve("build/docs/javadoc/io/github/izuloom/korda/workspace/FixtureWorkspace.html")
         val javadoc = Files.readString(apiPage)
         assertTrue("sha256(java.lang.String)" in javadoc && "readBundledMarker()" in javadoc)
+        assertTrue("JAVA_CONSUMER_OK" in javadoc, "Javadoc must embed the runnable Java example")
 
         // EB-10 live Gradle guard: requesting a producer task (`jar`) together with `-PcandidateIn` MUST fail before execution!
         val eb10Fail = runIsolatedGradle(
@@ -917,7 +918,10 @@ class JointBootstrapIntegrationTest {
             import java.util.HexFormat;
             import java.util.Objects;
 
-            /** Controlled bootstrap fixture verifying shared Korda Java 27/25 library conventions. */
+            /**
+             * Controlled bootstrap fixture verifying shared Korda Java 27/25 library conventions.
+             * {@snippet file="consumer/WorkspaceConsumer.java"}
+             */
             public final class FixtureWorkspace {
                 /** Prevents instantiation of this stateless utility class. */
                 private FixtureWorkspace() {}
@@ -1024,6 +1028,11 @@ class JointBootstrapIntegrationTest {
                 }
             }
             """.trimIndent() + "\n",
+        )
+        val examples = Files.createDirectories(root.resolve("modules/workspace/src/consumerTest/examples/java/consumer"))
+        Files.copy(
+            root.resolve("modules/workspace/src/consumerTest/java/consumer/WorkspaceConsumer.java"),
+            examples.resolve("WorkspaceConsumer.java"),
         )
         Files.writeString(
             root.resolve("modules/workspace/src/integrationTest/java/consumer/WorkspaceIntegration.java"),

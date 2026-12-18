@@ -65,7 +65,8 @@ public final class ReleaseVerificationIntegration {
             Settings floor = new Settings(
                     Mode.COUNT, Level.NORMAL, OptionalLong.of(16), Optional.empty(),
                     2, OptionalInt.empty(), 0, Duration.ofSeconds(10), Duration.ofMinutes(5), 7L, Set.of());
-            String policyDigest = "d".repeat(64);
+            // SHA-256 of the independently encoded, sorted two-target policy payload.
+            String policyDigest = "011fa201a767507b2d676bd4619b81560b276a847428d127da8e63084f42e218";
             Policy policy = new Policy(
                     policyDigest,
                     Set.of(linuxKey, macKey),
@@ -138,6 +139,13 @@ public final class ReleaseVerificationIntegration {
             // 3. Complete fresh matrix passes; omitting a cell yields INCOMPLETE; expired yields INCOMPLETE; forged XML yields FAIL.
             Decision pass = ReleaseGate.evaluate(policy, plan, set, roster, all, end.plusSeconds(30));
             require(pass.verdict() == Verdict.PASS && pass.findings().isEmpty(), "Expected clean PASS");
+
+            Policy altered = new Policy(policy.digest(), policy.required(), policy.floors(),
+                    policy.requiredProducers(), Duration.ofHours(1), policy.maxWorkers());
+            Decision changed = ReleaseGate.evaluate(altered, plan, set, roster, all, end.plusSeconds(61));
+            require(changed.verdict() == Verdict.FAIL
+                    && changed.findings().stream().anyMatch(f -> f.code().equals("PAYLOAD_CHANGED")),
+                    "A worker cannot extend the approved evidence lifetime");
 
             Decision incompleteMissing = ReleaseGate.evaluate(
                     policy, plan, set, roster, all.subList(0, all.size() - 1), end.plusSeconds(30));

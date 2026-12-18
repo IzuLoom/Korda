@@ -2,6 +2,7 @@ package consumer;
 
 import io.github.izuloom.korda.device.CallOptions;
 import io.github.izuloom.korda.device.Codec;
+import io.github.izuloom.korda.device.DeviceException;
 import io.github.izuloom.korda.device.Endpoint;
 import io.github.izuloom.korda.device.InvocationContext;
 import io.github.izuloom.korda.device.Manifest;
@@ -10,6 +11,8 @@ import io.github.izuloom.korda.device.Principal;
 import io.github.izuloom.korda.device.Services;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.regex.Pattern;
 
 /**
  * Standalone runnable example demonstrating the DEV-C01 echo service registration, manifest freeze
@@ -20,9 +23,11 @@ public final class DeviceContractsConsumer {
     private DeviceContractsConsumer() {}
 
     /**
-     * Registers {@code demo/echo} v1, freezes its manifest and executes one typed invocation.
+     * Registers {@code demo/echo} v1 and invokes it with two synthetic, already consumed requests.
+     * A real receiver must authenticate, authorize and consume each request before this bridge.
      *
      * @param args unused CLI arguments
+     * @throws AssertionError if the service fails to echo a valid token or accepts an extra field
      */
     public static void main(String[] args) {
         Endpoint endpoint = new Endpoint("pc-2", "worker", "i-4");
@@ -40,33 +45,51 @@ public final class DeviceContractsConsumer {
         InvocationContext context = new InvocationContext(
                 endpoint, caller, options, 7L, () -> false, progress -> false);
 
-        byte[] input = inputCodec.encode("ok");
-        byte[] output = services.invoke(manifest.methods().get(0), context, input)
-                .toCompletableFuture()
-                .join();
-        String echoed = outputCodec.decode(output);
+        var capability = manifest.methods().get(0);
+        String echoed = services.invoke(capability, context, inputCodec.encode("ok"))
+                .thenApply(outputCodec::decode).toCompletableFuture().join();
         if (!"ok".equals(echoed)) {
-            throw new AssertionError("Expected ok, saw " + echoed);
+            throw new AssertionError("Unexpected echo response");
+        }
+
+        var second = new InvocationContext(endpoint, caller,
+                new CallOptions("r10", "k10", 1_800_000_010_000L, "t10", "g10"), 7L,
+                () -> false, progress -> false);
+        byte[] invalid = "{\"text\":\"ok\",\"extra\":\"x\"}".getBytes(StandardCharsets.UTF_8);
+        try {
+            services.invoke(capability, second, invalid).toCompletableFuture().join();
+            throw new AssertionError("Unexpected extra field accepted");
+        } catch (CompletionException failure) {
+            if (!(failure.getCause() instanceof DeviceException error)
+                    || !"INVALID_ARGUMENT".equals(error.problem().code())) {
+                throw failure;
+            }
         }
         System.out.println("DEVICE_CONTRACTS_EXAMPLE_OK:" + echoed);
     }
 
     /**
-     * Example single-field UTF-8 JSON object codec for the DEV-C01 echo service.
+     * Canonical single-field codec for a small ASCII token. This schema deliberately excludes
+     * free text, escapes and unknown fields so it can be implemented with the JDK alone.
      */
     private static final class EchoJsonCodec implements Codec<String> {
+        private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
         private final String schemaId;
-        private final String field;
+        private final String prefix;
 
         /**
          * Creates an example codec.
          *
          * @param schemaId opaque dotted schema identifier
-         * @param field single JSON property name
+         * @param field fixed JSON property name
+         * @throws IllegalArgumentException if the property name is outside the token alphabet
          */
         EchoJsonCodec(String schemaId, String field) {
             this.schemaId = schemaId;
-            this.field = field;
+            if (!TOKEN.matcher(field).matches()) {
+                throw new IllegalArgumentException("Invalid property name");
+            }
+            this.prefix = "{\"" + field + "\":\"";
         }
 
         /**
@@ -82,28 +105,39 @@ public final class DeviceContractsConsumer {
         /**
          * Encodes a simple string value into compact UTF-8 JSON.
          *
-         * @param value non-null string value
+         * @param value non-null token
          * @return compact UTF-8 JSON bytes
+         * @throws IllegalArgumentException if the token violates the schema
          */
         @Override
         public byte[] encode(String value) {
-            return ("{\"" + field + "\":\"" + value + "\"}").getBytes(StandardCharsets.UTF_8);
+            if (!TOKEN.matcher(value).matches()) {
+                throw new IllegalArgumentException("Expected a short ASCII token");
+            }
+            return (prefix + value + "\"}").getBytes(StandardCharsets.UTF_8);
         }
 
         /**
          * Decodes a simple single-field JSON object.
          *
          * @param payload UTF-8 JSON bytes
-         * @return decoded string value
+         * @return the single ASCII token
+         * @throws IllegalArgumentException if the bytes are outside the canonical token schema
          */
         @Override
         public String decode(byte[] payload) {
-            String raw = new String(payload, StandardCharsets.UTF_8).trim();
-            String prefix = "{\"" + field + "\":\"";
-            if (!raw.startsWith(prefix) || !raw.endsWith("\"}")) {
+            if (payload.length > prefix.length() + 64 + 2) {
+                throw new IllegalArgumentException("Oversized echo token");
+            }
+            String raw = new String(payload, StandardCharsets.UTF_8);
+            if (raw.length() < prefix.length() + 3 || !raw.startsWith(prefix) || !raw.endsWith("\"}")) {
                 throw new IllegalArgumentException("Unexpected JSON shape");
             }
-            return raw.substring(prefix.length(), raw.length() - 2);
+            String token = raw.substring(prefix.length(), raw.length() - 2);
+            if (!TOKEN.matcher(token).matches()) {
+                throw new IllegalArgumentException("Expected a short ASCII token");
+            }
+            return token;
         }
     }
 }

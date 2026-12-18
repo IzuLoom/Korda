@@ -35,7 +35,7 @@ import java.util.function.Function;
  * issuer-bound activation identity tables, reauthorization at delivery, and close-once owned I/O.
  */
 public final class Catalog implements SkillCatalog {
-    private static final int NONCE_BYTES = 32;
+    private static final int NONCE_BYTES = 16;
 
     private static final Comparator<SkillHeader> HEADER_ORDER = Comparator
             .comparing((SkillHeader h) -> h.id().origin())
@@ -45,7 +45,7 @@ public final class Catalog implements SkillCatalog {
     private final SkillSource source;
     private final TrustPolicy trust;
     private final Executor io;
-    private final byte[] issuerNonce;
+    private final SecureRandom random = new SecureRandom();
     private final SnapshotReader reader;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final ConcurrentHashMap<EntryKey, EntryState> entries = new ConcurrentHashMap<>();
@@ -76,7 +76,7 @@ public final class Catalog implements SkillCatalog {
         private boolean active;
         private String digest;
         private Manifest manifest;
-        private long grantRevision;
+        private Scope issuedScope;
         private Activation currentActivation;
 
         /** Initializes an inactive entry at revision zero. */
@@ -133,23 +133,16 @@ public final class Catalog implements SkillCatalog {
      * @param entry owning per-scope state entry
      * @param manifest verified immutable manifest active under this handle
      * @param revision exact activation revision at issuance
-     * @param namespace authenticated namespace bound at activation
-     * @param subject authenticated subject bound at activation
-     * @param grantRevision grant revision bound at activation
-     * @param scopeDigest issuer-bound scope digest
+     * @param scope complete immutable authorization snapshot at issuance
      */
     private record LiveActivation(
             EntryState entry,
             Manifest manifest,
             long revision,
-            String namespace,
-            String subject,
-            long grantRevision,
-            String scopeDigest) {}
+            Scope scope) {}
 
     /**
-     * Constructs an open {@code Catalog} borrowing {@code source}, {@code trust}, and {@code io},
-     * initialized with a fresh unpredictable 256-bit issuer nonce.
+     * Constructs an open {@code Catalog} borrowing {@code source}, {@code trust}, and {@code io}.
      *
      * @param source borrowed host-supplied skill snapshot source
      * @param trust borrowed host-supplied trust policy
@@ -159,8 +152,6 @@ public final class Catalog implements SkillCatalog {
         this.source = Objects.requireNonNull(source, "source");
         this.trust = Objects.requireNonNull(trust, "trust");
         this.io = Objects.requireNonNull(io, "io");
-        this.issuerNonce = new byte[NONCE_BYTES];
-        new SecureRandom().nextBytes(this.issuerNonce);
         this.reader = new SnapshotReader();
     }
 
@@ -324,7 +315,9 @@ public final class Catalog implements SkillCatalog {
             }
             requireTrusted(manifest, scope, SkillOperation.ACTIVATE);
 
-            String scopeDigest = SkillValidation.computeScopeDigest(scope, issuerNonce);
+            byte[] issuerNonce = new byte[NONCE_BYTES];
+            random.nextBytes(issuerNonce);
+            String scopeDigest = SkillValidation.computeScopeDigest(scope, manifest.digest(), issuerNonce);
             EntryKey key = new EntryKey(scope.namespace(), scope.subject(), id);
             EntryState entry = entries.computeIfAbsent(key, ignored -> new EntryState());
 
@@ -354,11 +347,11 @@ public final class Catalog implements SkillCatalog {
                 entry.active = true;
                 entry.digest = manifest.digest();
                 entry.manifest = manifest;
-                entry.grantRevision = scope.grantRevision();
+                entry.issuedScope = scope;
                 entry.currentActivation = issued;
                 liveActivations.put(
                         new IdentityKey(issued),
-                        new LiveActivation(entry, manifest, nextRevision, scope.namespace(), scope.subject(), scope.grantRevision(), scopeDigest));
+                        new LiveActivation(entry, manifest, nextRevision, scope));
                 return issued;
             }
         });
@@ -415,6 +408,7 @@ public final class Catalog implements SkillCatalog {
                 entry.revision = nextRevision;
                 entry.active = false;
                 entry.currentActivation = null;
+                entry.issuedScope = null;
                 return nextRevision;
             }
         });
@@ -466,7 +460,7 @@ public final class Catalog implements SkillCatalog {
                     if (!entry.active
                             || entry.currentActivation != activation
                             || entry.revision != live.revision()
-                            || entry.grantRevision != scope.grantRevision()) {
+                            || !scope.equals(entry.issuedScope)) {
                         throw new SkillException(
                                 SkillError.DENIED,
                                 SkillValidation.safeDiagnostic(SkillError.DENIED, id, "Activation revoked before delivery"));
@@ -578,18 +572,10 @@ public final class Catalog implements SkillCatalog {
                     SkillError.DENIED,
                     SkillValidation.safeDiagnostic(SkillError.DENIED, id, "Unknown, forged, or revoked activation"));
         }
-        if (!live.namespace().equals(scope.namespace())
-                || !live.subject().equals(scope.subject())
-                || live.grantRevision() != scope.grantRevision()) {
+        if (!live.scope().equals(scope)) {
             throw new SkillException(
                     SkillError.DENIED,
                     SkillValidation.safeDiagnostic(SkillError.DENIED, id, "Activation scope mismatch"));
-        }
-        String expectedScopeDigest = SkillValidation.computeScopeDigest(scope, issuerNonce);
-        if (!live.scopeDigest().equals(expectedScopeDigest) || !activation.scopeDigest().equals(expectedScopeDigest)) {
-            throw new SkillException(
-                    SkillError.DENIED,
-                    SkillValidation.safeDiagnostic(SkillError.DENIED, id, "Activation scope digest mismatch"));
         }
         EntryState entry = live.entry();
         synchronized (entry) {
@@ -597,7 +583,7 @@ public final class Catalog implements SkillCatalog {
             if (!entry.active
                     || entry.currentActivation != activation
                     || entry.revision != live.revision()
-                    || entry.grantRevision != scope.grantRevision()) {
+                    || !scope.equals(entry.issuedScope)) {
                 throw new SkillException(
                         SkillError.DENIED,
                         SkillValidation.safeDiagnostic(SkillError.DENIED, id, "Activation is no longer active"));
@@ -732,7 +718,7 @@ public final class Catalog implements SkillCatalog {
             return new StateSnapshot(0L, false);
         }
         synchronized (entry) {
-            boolean activeForDigest = entry.active && digest.equals(entry.digest);
+            boolean activeForDigest = entry.active && digest.equals(entry.digest) && scope.equals(entry.issuedScope);
             return new StateSnapshot(entry.revision, activeForDigest);
         }
     }

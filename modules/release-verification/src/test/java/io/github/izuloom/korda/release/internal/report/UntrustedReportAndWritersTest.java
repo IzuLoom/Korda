@@ -131,6 +131,20 @@ final class UntrustedReportAndWritersTest {
                 .read(jmhPass, ID, "jmh", "jmh-json/1");
         assertEquals(Verdict.PASS, ePass.verdict());
 
+        Path wrongEncoding = Files.writeString(tempDir.resolve("utf16.json"),
+                Files.readString(jmhPass), StandardCharsets.UTF_16LE);
+        assertThrows(IOException.class, () -> EvidenceReader.jmh(
+                factsFor(wrongEncoding, 0), "b", Map.of(), "avgt", "ms/op", new BigDecimal("2.5"), Direction.LOWER)
+                .read(wrongEncoding, ID, "jmh", "jmh-json/1"));
+
+        Path exponent = Files.writeString(tempDir.resolve("score.json"),
+                Files.readString(jmhPass).replace("2.500", "1e70000"));
+        Evidence large = EvidenceReader.jmh(
+                factsFor(exponent, 0), "b", Map.of(), "avgt", "ms/op", new BigDecimal("2.5"), Direction.LOWER)
+                .read(exponent, ID, "jmh", "jmh-json/1");
+        assertEquals(Verdict.FAIL, large.verdict());
+        assertTrue(large.findings().getFirst().actual().contains("1E+70000"));
+
         Path jmhFail = Files.writeString(tempDir.resolve("jmh-fail.json"),
                 "[{\"benchmark\":\"b\",\"mode\":\"avgt\",\"primaryMetric\":{\"score\":2.501,\"scoreUnit\":\"ms/op\"}}]",
                 StandardCharsets.UTF_8);

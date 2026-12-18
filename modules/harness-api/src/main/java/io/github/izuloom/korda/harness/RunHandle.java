@@ -34,9 +34,11 @@ public interface RunHandle {
     Flow.Publisher<RunEvent> events(Cursor after);
 
     /**
-     * Returns a stage that completes with the single terminal {@link RunSnapshot} once the run terminates.
+     * Reauthorizes the captured caller on terminal delivery and issues an exclusive replay cursor.
+     * Cancelling the returned stage never cancels the run.
      *
-     * @return stage completing with the terminal {@link RunSnapshot}
+     * @return stage completing with the terminal {@link RunSnapshot}, or failing with
+     *     {@link HarnessException} if access expired, was revoked or the driver lost ownership
      */
     CompletionStage<RunSnapshot> completion();
 }

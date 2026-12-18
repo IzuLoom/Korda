@@ -72,38 +72,41 @@ public final class SkillsConsumerApp {
              * @param path canonical relative path
              * @param scope caller scope
              * @return input stream over the pinned bytes
-             * @throws IOException if another path is requested
+             * @throws IOException if the catalog requests a different snapshot or file
              */
             @Override
             public InputStream open(SkillId requestedId, String digest, String path, Scope scope) throws IOException {
-                if (!"SKILL.md".equals(path)) {
-                    throw new IOException("Unexpected path");
+                if (!id.equals(requestedId) || !manifest.digest().equals(digest) || !"SKILL.md".equals(path)) {
+                    throw new IOException("Unknown snapshot or file");
                 }
                 return new ByteArrayInputStream(skillMd);
             }
         };
 
-        TrustPolicy trust = (m, scope, op) -> "example-trust-ref".equals(m.trustRef());
         Scope caller = new Scope("example-user", "workspace", Set.of(), 1L);
-        ExecutorService io = Executors.newFixedThreadPool(2);
-        try (SkillCatalog catalog = SkillCatalogs.open(source, trust, io)) {
+        // Pin the entire host-provided manifest independently of the source's claims.
+        TrustPolicy trust = (m, scope, op) -> manifest.equals(m) && caller.equals(scope);
+        try (ExecutorService io = Executors.newFixedThreadPool(2);
+                SkillCatalog catalog = SkillCatalogs.open(source, trust, io)) {
             List<SkillHeader> discovered = catalog.discover(caller).toCompletableFuture().get(10, TimeUnit.SECONDS);
             if (discovered.size() != 1 || !"Add".equals(discovered.get(0).description())) {
                 throw new AssertionError("Unexpected discovery header");
             }
-            ResolvedSkill resolved = catalog.resolve(id, LF_MANIFEST_SHA, caller).toCompletableFuture().get(10, TimeUnit.SECONDS);
-            Activation activation = catalog.activate(resolved, 0L, caller).toCompletableFuture().get(10, TimeUnit.SECONDS);
+            SkillHeader chosen = discovered.getFirst();
+            ResolvedSkill resolved = catalog.resolve(chosen.id(), chosen.digest(), caller)
+                    .toCompletableFuture().get(10, TimeUnit.SECONDS);
+            Activation activation = catalog.activate(resolved, resolved.header().revision(), caller)
+                    .toCompletableFuture().get(10, TimeUnit.SECONDS);
             ByteBuffer bytes = catalog.read(activation, "SKILL.md", caller).toCompletableFuture().get(10, TimeUnit.SECONDS);
-            if (!bytes.isReadOnly() || bytes.remaining() != 63) {
+            if (!bytes.isReadOnly() || !bytes.equals(ByteBuffer.wrap(skillMd))) {
                 throw new AssertionError("Unexpected read buffer");
             }
-            long disabledRevision = catalog.disable(id, 1L, caller).toCompletableFuture().get(10, TimeUnit.SECONDS);
-            if (disabledRevision != 2L) {
-                throw new AssertionError("Expected revision 2 after disable");
+            long disabledRevision = catalog.disable(activation.id(), activation.revision(), caller)
+                    .toCompletableFuture().get(10, TimeUnit.SECONDS);
+            if (disabledRevision != activation.revision() + 1) {
+                throw new AssertionError("Disable failed to advance the revision");
             }
             System.out.println("KORDA_SKILLS_EXAMPLE_OK");
-        } finally {
-            io.shutdownNow();
         }
     }
 }

@@ -34,6 +34,8 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -41,6 +43,11 @@ import java.util.concurrent.Executors;
  * Self-contained standalone example demonstrating how a host opens {@link LocalWorkspaces},
  * recovers, acquires a workspace lease, pins it to create and export an artifact, renews, and
  * discards it cleanly.
+ *
+ * <p>This demonstration runs a single trusted writer against a fresh, disposable directory.
+ * For a real host supply a platform guard with durable object IDs, mount and ACL checks,
+ * an external mutation fence and a verified directory flush. Keep the control store on disk
+ * across restarts and retain pending cleanup for reconciliation.
  */
 public final class WorkspaceConsumer {
     private static final String EXAMPLE_POLICY = "2".repeat(64);
@@ -59,8 +66,7 @@ public final class WorkspaceConsumer {
         if (base.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.setPosixFilePermissions(base, PosixFilePermissions.fromString("rwx------"));
         }
-        ExecutorService io = Executors.newFixedThreadPool(2);
-        try {
+        try (ExecutorService io = Executors.newFixedThreadPool(2)) {
             TargetRef target = new TargetRef("example-dev", "example-app", "inst-1");
             WorkspaceRef ref = new WorkspaceRef(target, "demo-ws", 1L);
             Clock utc = Clock.systemUTC();
@@ -73,40 +79,34 @@ public final class WorkspaceConsumer {
             WorkspaceRequest request = new WorkspaceRequest(
                     ref, List.of(artifactsGrant), Duration.ofSeconds(120), 1024L, EXAMPLE_POLICY);
 
-            try (WorkspaceHost host = LocalWorkspaces.open(base, target, new ExampleGuard(), utc, System::nanoTime, io)) {
+            HostGuard guard = new ExampleGuard(authority, request);
+            try (WorkspaceHost host = LocalWorkspaces.open(base, target, guard, utc, System::nanoTime, io)) {
                 host.recover().toCompletableFuture().join();
                 Workspaces sessions = host.sessions(authority);
 
                 CallContext acq = new CallContext("example-user", Set.of("workspace:use"), "ex-t2", "ex-r2", deadline, "ex-acq-1");
                 WorkspaceLease lease = sessions.acquire(request, acq).toCompletableFuture().join();
-                WorkspaceView view = sessions.describe(ref, acq).toCompletableFuture().join();
-                if (!view.mappingDigest().equals(lease.mappingDigest())) {
-                    throw new AssertionError("Example mapping digest mismatch");
-                }
-
-                FileRef report = new FileRef(ref, Area.ARTIFACTS, List.of("result.txt"));
-                try (RootPin pin = host.resolver().pin(lease, acq).toCompletableFuture().join()) {
-                    try (SeekableByteChannel out = pin.create(report)) {
-                        out.write(ByteBuffer.wrap("example-ok".getBytes(StandardCharsets.UTF_8)));
+                try {
+                    CallContext renew = new CallContext(authority.subject(), authority.scopes(),
+                            "ex-t3", "ex-r3", deadline, "ex-renew-1");
+                    WorkspaceLease current = sessions.renew(lease.id(), Duration.ofSeconds(180), renew)
+                            .toCompletableFuture().join();
+                    WorkspaceView view = sessions.describe(ref, renew).toCompletableFuture().join();
+                    if (!view.mappingDigest().equals(lease.mappingDigest()) || !view.expiresAt().equals(current.expiresAt())) {
+                        throw new AssertionError("Inconsistent lease view");
                     }
-                    try (SeekableByteChannel in = pin.read(report, Access.EXPORT)) {
-                        ByteBuffer buf = ByteBuffer.allocate(32);
-                        int n = in.read(buf);
-                        String text = new String(buf.array(), 0, n, StandardCharsets.UTF_8);
-                        if (!"example-ok".equals(text)) {
-                            throw new AssertionError("Unexpected exported payload: " + text);
-                        }
+                    try (RootPin pin = host.resolver().pin(current, renew).toCompletableFuture().join()) {
+                        writeAndExport(pin, new FileRef(ref, Area.ARTIFACTS, List.of("result.txt")));
                     }
-                }
-
-                ReleaseResult result = sessions.release(lease.id(), ReleaseMode.DISCARD).toCompletableFuture().join();
-                if (result != ReleaseResult.RELEASED) {
-                    throw new AssertionError("Expected RELEASED, saw " + result);
+                } finally {
+                    ReleaseResult result = sessions.release(lease.id(), ReleaseMode.DISCARD).toCompletableFuture().join();
+                    if (result != ReleaseResult.RELEASED) {
+                        throw new IllegalStateException("Workspace requires reconciliation");
+                    }
                 }
                 System.out.println("WORKSPACE_EXAMPLE_OK:" + lease.mappingDigest());
             }
         } finally {
-            io.shutdownNow();
             if (Files.exists(base)) {
                 try (var walk = Files.walk(base)) {
                     for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
@@ -117,24 +117,67 @@ public final class WorkspaceConsumer {
         }
     }
 
-    /** HostGuard implementation illustrating required identity, safety, quiescence, and persist callbacks. */
-    private static final class ExampleGuard implements HostGuard {
-        /** Creates an example guard. */
-        private ExampleGuard() {}
+    /**
+     * Writes and verifies the complete payload, accounting for partial channel transfers.
+     *
+     * @param pin caller-owned live pin
+     * @param report new file under the authorized artifacts subtree
+     * @throws IOException if the channel fails or the export does not match
+     */
+    private static void writeAndExport(RootPin pin, FileRef report) throws IOException {
+        ByteBuffer payload = StandardCharsets.UTF_8.encode("example-ok");
+        try (SeekableByteChannel out = pin.create(report)) {
+            while (payload.hasRemaining()) {
+                out.write(payload);
+            }
+        }
+        payload.rewind();
+        try (SeekableByteChannel in = pin.read(report, Access.EXPORT)) {
+            ByteBuffer exported = ByteBuffer.allocate(payload.remaining() + 1);
+            while (exported.hasRemaining() && in.read(exported) != -1) {
+                // Read one byte past the expected length to detect trailing data.
+            }
+            if (!payload.equals(exported.flip())) {
+                throw new IOException("Unexpected export content");
+            }
+        }
+    }
 
-        /** Authorizes matching subjects with non-empty scopes. */
-        @Override
-        public boolean permits(CallContext authority, CallContext call, WorkspaceRef ref, List<Grant> grants) {
-            return authority.subject().equals(call.subject()) && !call.scopes().isEmpty();
+    /** Fixture scoped to the one known request, with no external process or untrusted writer. */
+    private static final class ExampleGuard implements HostGuard {
+        private final CallContext session;
+        private final WorkspaceRequest request;
+        private final ConcurrentHashMap<Path, UUID> disposableIds = new ConcurrentHashMap<>();
+
+        /**
+         * Restricts the fixture to the caller and grants authorized by the application.
+         *
+         * @param session authenticated session
+         * @param request approved workspace and grants
+         */
+        private ExampleGuard(CallContext session, WorkspaceRequest request) {
+            this.session = session;
+            this.request = request;
         }
 
-        /** Returns the filesystem object key without exposing paths. */
+        /** Permits lookups and exact grant checks for the authorized example session. */
+        @Override
+        public boolean permits(CallContext authority, CallContext call, WorkspaceRef ref, List<Grant> grants) {
+            return session.equals(authority) && session.subject().equals(call.subject())
+                    && session.scopes().equals(call.scopes()) && request.ref().equals(ref)
+                    && (grants.isEmpty() || request.grants().equals(grants));
+        }
+
+        /**
+         * Uses the provider's object key when available. The synthetic IDs for providers lacking
+         * keys are confined to this single-use fixture and cannot support recovery or replacement.
+         */
         @Override
         public String identity(Path path) {
             try {
                 BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 Object fk = attrs.fileKey();
-                return fk != null ? "ex:" + fk : "ex-path:" + path.toRealPath(LinkOption.NOFOLLOW_LINKS);
+                return fk != null ? "ex:" + fk : "demo:" + disposableIds.computeIfAbsent(path, p -> UUID.randomUUID());
             } catch (IOException ex) {
                 throw new IllegalStateException("identity failed", ex);
             }
@@ -150,10 +193,10 @@ public final class WorkspaceConsumer {
         /** Reports exclusive host fence held for the example process. */
         @Override
         public boolean quiescent(WorkspaceRef ref) {
-            return true;
+            return request.ref().equals(ref);
         }
 
-        /** Forces directory metadata via {@link FileChannel#force(boolean)} on POSIX filesystems. */
+        /** Forces POSIX directory metadata. This disposable run makes no durability claim elsewhere. */
         @Override
         public void persist(Path directory) {
             if (!directory.getFileSystem().supportedFileAttributeViews().contains("posix")) {

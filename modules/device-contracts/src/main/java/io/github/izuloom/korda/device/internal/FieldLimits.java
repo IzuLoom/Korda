@@ -339,6 +339,9 @@ public final class FieldLimits {
      */
     public static byte[] copyAndValidateJsonPayload(byte[] payload, String field) {
         Objects.requireNonNull(payload, field);
+        if (payload.length > MAX_PAYLOAD_BYTES) {
+            throw new IllegalArgumentException(field + " length must be in 1.." + MAX_PAYLOAD_BYTES);
+        }
         byte[] copy = payload.clone();
         validateJsonObjectBytes(copy, MAX_PAYLOAD_BYTES, field);
         return copy;
@@ -754,7 +757,7 @@ public final class FieldLimits {
             int code = 0;
             for (int i = 0; i < 4; i++) {
                 char h = text.charAt(pos++);
-                int digit = Character.digit(h, 16);
+                int digit = h <= 0x7f ? Character.digit(h, 16) : -1;
                 if (digit < 0) {
                     throw new IllegalArgumentException(field + " invalid hex digit in unicode escape");
                 }

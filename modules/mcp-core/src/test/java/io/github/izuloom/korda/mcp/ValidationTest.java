@@ -37,6 +37,26 @@ final class ValidationTest {
             "5bf0ba72773bd5e1403e1a2d68e233b249ee2c26191605f1477727621f2c3115";
     private static final Instant DEADLINE = Instant.parse("2027-01-01T00:00:00Z");
 
+    /** Ensures every validation entry point interprets bytes exclusively as UTF-8 JSON. */
+    @Test
+    void rejectsRawNulPaddingWithoutReinterpretingTheDocument() {
+        ToolKey key = new ToolKey("origin-a", "echo", "1");
+        ToolDef def = new ToolDef(key, "Echo", ECHO_SCHEMA, Optional.of(ECHO_SCHEMA), true);
+        String json = "{\"text\":\"ok\"}";
+        for (var charset : List.of(StandardCharsets.UTF_16LE, StandardCharsets.UTF_16BE,
+                StandardCharsets.UTF_32LE, StandardCharsets.UTF_32BE)) {
+            String padded = new String(json.getBytes(charset), StandardCharsets.UTF_8);
+            String schema = new String(ECHO_SCHEMA.getBytes(charset), StandardCharsets.UTF_8);
+            ToolDef invalid = new ToolDef(key, "Echo", schema, Optional.empty(), true);
+            ToolRequest request = new ToolRequest(key, padded, "call", "op", DEADLINE);
+            ToolResult result = new ToolResult(Outcome.SUCCESS, List.of(), Optional.of(padded), Optional.empty());
+            assertEquals("BAD_SCHEMA", assertThrows(McpFailure.class, () -> McpValidation.definition(invalid)).code());
+            assertEquals("BAD_INPUT", assertThrows(McpFailure.class, () -> McpValidation.arguments(def, request)).code());
+            assertEquals("BAD_OUTPUT", assertThrows(McpFailure.class, () -> McpValidation.result(def, result)).code());
+        }
+        McpValidation.arguments(def, new ToolRequest(key, "{\"text\":\"\\u0000\"}", "call", "op", DEADLINE));
+    }
+
     /**
      * Executes MC02: accepts {@code {"text":"ok"}} and rejects empty object, literal null, five
      * letters, undeclared field, duplicate text keys, and trailing input with {@code BAD_INPUT},
