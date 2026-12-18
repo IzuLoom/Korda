@@ -1,0 +1,1160 @@
+public interface io.github.izuloom.korda.execution.AdmissionPolicy {
+public abstract io.github.izuloom.korda.execution.PlanDecision evaluate(io.github.izuloom.korda.execution.ExecutionSpec, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionSpec;Lio/github/izuloom/korda/execution/CallContext;)Lio/github/izuloom/korda/execution/PlanDecision;
+public abstract io.github.izuloom.korda.execution.ExecutionSpec resolve(io.github.izuloom.korda.execution.ApprovedPlan, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ApprovedPlan;Lio/github/izuloom/korda/execution/CallContext;)Lio/github/izuloom/korda/execution/ExecutionSpec;
+public abstract io.github.izuloom.korda.execution.CallContext reauthorizeQueued(io.github.izuloom.korda.execution.RuntimeRow);
+descriptor: (Lio/github/izuloom/korda/execution/RuntimeRow;)Lio/github/izuloom/korda/execution/CallContext;
+public abstract void require(io.github.izuloom.korda.execution.ExecutionId, java.lang.String, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Ljava/lang/String;Lio/github/izuloom/korda/execution/CallContext;)V
+}
+public interface io.github.izuloom.korda.execution.ApprovalPort {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.ApprovedPlan> approve(java.lang.String, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.execution.ApprovedPlan extends java.lang.Record {
+public io.github.izuloom.korda.execution.ApprovedPlan(java.lang.String, java.lang.String, io.github.izuloom.korda.workspace.WorkspaceRef, java.lang.String, java.lang.String, java.lang.String, java.time.Instant);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Lio/github/izuloom/korda/workspace/WorkspaceRef;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String planId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String specDigest();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.workspace.WorkspaceRef workspace();
+descriptor: ()Lio/github/izuloom/korda/workspace/WorkspaceRef;
+public java.lang.String policyDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String evidenceDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String authorizationRef();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+}
+public final class io.github.izuloom.korda.execution.ArtifactManifest extends java.lang.Record {
+public io.github.izuloom.korda.execution.ArtifactManifest(java.lang.String, long, io.github.izuloom.korda.execution.ExecutionId, java.lang.String, java.lang.String, io.github.izuloom.korda.workspace.BlobRef, java.lang.String, java.lang.String, java.time.Instant, boolean);
+descriptor: (Ljava/lang/String;JLio/github/izuloom/korda/execution/ExecutionId;Ljava/lang/String;Ljava/lang/String;Lio/github/izuloom/korda/workspace/BlobRef;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Z)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String artifactId();
+descriptor: ()Ljava/lang/String;
+public long version();
+descriptor: ()J
+public io.github.izuloom.korda.execution.ExecutionId executionId();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionId;
+public java.lang.String name();
+descriptor: ()Ljava/lang/String;
+public java.lang.String mediaType();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.workspace.BlobRef blob();
+descriptor: ()Lio/github/izuloom/korda/workspace/BlobRef;
+public java.lang.String origin();
+descriptor: ()Ljava/lang/String;
+public java.lang.String authorizationRef();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+public boolean available();
+descriptor: ()Z
+}
+public final class io.github.izuloom.korda.execution.ArtifactSpec extends java.lang.Record {
+public io.github.izuloom.korda.execution.ArtifactSpec(java.lang.String, io.github.izuloom.korda.workspace.FileRef, java.lang.String, long, boolean);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/workspace/FileRef;Ljava/lang/String;JZ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String name();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.workspace.FileRef source();
+descriptor: ()Lio/github/izuloom/korda/workspace/FileRef;
+public java.lang.String mediaType();
+descriptor: ()Ljava/lang/String;
+public long maxBytes();
+descriptor: ()J
+public boolean required();
+descriptor: ()Z
+}
+public interface io.github.izuloom.korda.execution.ArtifactStore {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.ArtifactManifest> collect(io.github.izuloom.korda.execution.ExecutionId, io.github.izuloom.korda.execution.ArtifactSpec, io.github.izuloom.korda.workspace.WorkspaceLease, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Lio/github/izuloom/korda/execution/ArtifactSpec;Lio/github/izuloom/korda/workspace/WorkspaceLease;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.util.List<io.github.izuloom.korda.execution.ArtifactManifest>> list(io.github.izuloom.korda.execution.ExecutionId, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.io.InputStream> open(java.lang.String, long, long, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;JJLio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.workspace.BlobRef> export(java.lang.String, long, io.github.izuloom.korda.workspace.FileRef, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;JLio/github/izuloom/korda/workspace/FileRef;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> expire(java.lang.String, long, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;JLio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.execution.Bound extends java.lang.Record {
+public io.github.izuloom.korda.execution.Bound(java.lang.String, boolean);
+descriptor: (Ljava/lang/String;Z)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String value();
+descriptor: ()Ljava/lang/String;
+public boolean required();
+descriptor: ()Z
+}
+public final class io.github.izuloom.korda.execution.CallContext extends java.lang.Record {
+public io.github.izuloom.korda.execution.CallContext(java.lang.String, java.util.Set<java.lang.String>, java.lang.String, java.lang.String, java.time.Instant, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/util/Set;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String subject();
+descriptor: ()Ljava/lang/String;
+public java.util.Set<java.lang.String> scopes();
+descriptor: ()Ljava/util/Set;
+public java.lang.String traceId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String requestId();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant deadline();
+descriptor: ()Ljava/time/Instant;
+public java.lang.String idempotencyKey();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.execution.CancelAck extends java.lang.Record {
+public io.github.izuloom.korda.execution.CancelAck(io.github.izuloom.korda.execution.Cancellation, long);
+descriptor: (Lio/github/izuloom/korda/execution/Cancellation;J)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.Cancellation status();
+descriptor: ()Lio/github/izuloom/korda/execution/Cancellation;
+public long revision();
+descriptor: ()J
+}
+public final class io.github.izuloom.korda.execution.CancelRequest extends java.lang.Record {
+public io.github.izuloom.korda.execution.CancelRequest(java.lang.String, java.time.Duration);
+descriptor: (Ljava/lang/String;Ljava/time/Duration;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String reason();
+descriptor: ()Ljava/lang/String;
+public java.time.Duration grace();
+descriptor: ()Ljava/time/Duration;
+}
+public final class io.github.izuloom.korda.execution.Cancellation extends java.lang.Enum<io.github.izuloom.korda.execution.Cancellation> {
+public static final io.github.izuloom.korda.execution.Cancellation REGISTERED;
+descriptor: Lio/github/izuloom/korda/execution/Cancellation;
+public static final io.github.izuloom.korda.execution.Cancellation RECEIVED;
+descriptor: Lio/github/izuloom/korda/execution/Cancellation;
+public static final io.github.izuloom.korda.execution.Cancellation STOPPED;
+descriptor: Lio/github/izuloom/korda/execution/Cancellation;
+public static final io.github.izuloom.korda.execution.Cancellation ALREADY_FINISHED;
+descriptor: Lio/github/izuloom/korda/execution/Cancellation;
+public static final io.github.izuloom.korda.execution.Cancellation UNKNOWN;
+descriptor: Lio/github/izuloom/korda/execution/Cancellation;
+public static io.github.izuloom.korda.execution.Cancellation[] values();
+descriptor: ()[Lio/github/izuloom/korda/execution/Cancellation;
+public static io.github.izuloom.korda.execution.Cancellation valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/execution/Cancellation;
+}
+public final class io.github.izuloom.korda.execution.Changed extends java.lang.Record implements io.github.izuloom.korda.execution.Detail {
+public io.github.izuloom.korda.execution.Changed(io.github.izuloom.korda.execution.Phase);
+descriptor: (Lio/github/izuloom/korda/execution/Phase;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.Phase phase();
+descriptor: ()Lio/github/izuloom/korda/execution/Phase;
+}
+public final class io.github.izuloom.korda.execution.Channel extends java.lang.Enum<io.github.izuloom.korda.execution.Channel> {
+public static final io.github.izuloom.korda.execution.Channel STDOUT;
+descriptor: Lio/github/izuloom/korda/execution/Channel;
+public static final io.github.izuloom.korda.execution.Channel STDERR;
+descriptor: Lio/github/izuloom/korda/execution/Channel;
+public static io.github.izuloom.korda.execution.Channel[] values();
+descriptor: ()[Lio/github/izuloom/korda/execution/Channel;
+public static io.github.izuloom.korda.execution.Channel valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/execution/Channel;
+}
+public final class io.github.izuloom.korda.execution.ChannelEnd extends java.lang.Record {
+public io.github.izuloom.korda.execution.ChannelEnd(long, long, boolean, boolean, java.lang.String, java.lang.String);
+descriptor: (JJZZLjava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public long observed();
+descriptor: ()J
+public long retained();
+descriptor: ()J
+public boolean truncated();
+descriptor: ()Z
+public boolean eof();
+descriptor: ()Z
+public java.lang.String observedDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String retainedDigest();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.execution.Cleanup extends java.lang.Enum<io.github.izuloom.korda.execution.Cleanup> {
+public static final io.github.izuloom.korda.execution.Cleanup CLEAN;
+descriptor: Lio/github/izuloom/korda/execution/Cleanup;
+public static final io.github.izuloom.korda.execution.Cleanup CLEANUP_PENDING;
+descriptor: Lio/github/izuloom/korda/execution/Cleanup;
+public static io.github.izuloom.korda.execution.Cleanup[] values();
+descriptor: ()[Lio/github/izuloom/korda/execution/Cleanup;
+public static io.github.izuloom.korda.execution.Cleanup valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/execution/Cleanup;
+}
+public final class io.github.izuloom.korda.execution.Command extends java.lang.Record {
+public io.github.izuloom.korda.execution.Command(io.github.izuloom.korda.execution.ToolRef, java.util.List<java.lang.String>, io.github.izuloom.korda.workspace.FileRef, java.util.Map<java.lang.String, java.lang.String>, io.github.izuloom.korda.execution.InputMode, java.util.Optional<io.github.izuloom.korda.workspace.BlobRef>);
+descriptor: (Lio/github/izuloom/korda/execution/ToolRef;Ljava/util/List;Lio/github/izuloom/korda/workspace/FileRef;Ljava/util/Map;Lio/github/izuloom/korda/execution/InputMode;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.ToolRef tool();
+descriptor: ()Lio/github/izuloom/korda/execution/ToolRef;
+public java.util.List<java.lang.String> argv();
+descriptor: ()Ljava/util/List;
+public io.github.izuloom.korda.workspace.FileRef cwd();
+descriptor: ()Lio/github/izuloom/korda/workspace/FileRef;
+public java.util.Map<java.lang.String, java.lang.String> environmentRefs();
+descriptor: ()Ljava/util/Map;
+public io.github.izuloom.korda.execution.InputMode stdin();
+descriptor: ()Lio/github/izuloom/korda/execution/InputMode;
+public java.util.Optional<io.github.izuloom.korda.workspace.BlobRef> script();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.execution.Cursor extends java.lang.Record {
+public io.github.izuloom.korda.execution.Cursor(java.lang.String);
+descriptor: (Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String value();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.execution.Detail {
+}
+public final class io.github.izuloom.korda.execution.Direction extends java.lang.Enum<io.github.izuloom.korda.execution.Direction> {
+public static final io.github.izuloom.korda.execution.Direction UPLOAD;
+descriptor: Lio/github/izuloom/korda/execution/Direction;
+public static final io.github.izuloom.korda.execution.Direction DOWNLOAD;
+descriptor: Lio/github/izuloom/korda/execution/Direction;
+public static io.github.izuloom.korda.execution.Direction[] values();
+descriptor: ()[Lio/github/izuloom/korda/execution/Direction;
+public static io.github.izuloom.korda.execution.Direction valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/execution/Direction;
+}
+public final class io.github.izuloom.korda.execution.EventPage extends java.lang.Record {
+public io.github.izuloom.korda.execution.EventPage(long, java.util.List<io.github.izuloom.korda.execution.ExecutionEvent>, io.github.izuloom.korda.execution.Cursor, boolean, boolean);
+descriptor: (JLjava/util/List;Lio/github/izuloom/korda/execution/Cursor;ZZ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public long resolved();
+descriptor: ()J
+public java.util.List<io.github.izuloom.korda.execution.ExecutionEvent> events();
+descriptor: ()Ljava/util/List;
+public io.github.izuloom.korda.execution.Cursor next();
+descriptor: ()Lio/github/izuloom/korda/execution/Cursor;
+public boolean more();
+descriptor: ()Z
+public boolean complete();
+descriptor: ()Z
+}
+public interface io.github.izuloom.korda.execution.EvidenceStore {
+public abstract void append(io.github.izuloom.korda.execution.ExecutionId, long, io.github.izuloom.korda.execution.Channel, long, byte[]);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;JLio/github/izuloom/korda/execution/Channel;J[B)V
+public abstract io.github.izuloom.korda.execution.OutputChunk read(io.github.izuloom.korda.execution.ExecutionId, io.github.izuloom.korda.execution.Channel, long, int, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Lio/github/izuloom/korda/execution/Channel;JILio/github/izuloom/korda/execution/CallContext;)Lio/github/izuloom/korda/execution/OutputChunk;
+public abstract io.github.izuloom.korda.execution.ChannelEnd freeze(io.github.izuloom.korda.execution.ExecutionId, long, io.github.izuloom.korda.execution.Channel, boolean);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;JLio/github/izuloom/korda/execution/Channel;Z)Lio/github/izuloom/korda/execution/ChannelEnd;
+}
+public interface io.github.izuloom.korda.execution.ExecutionBackend {
+public abstract io.github.izuloom.korda.execution.ExecutionMode mode();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionMode;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.Running> start(io.github.izuloom.korda.execution.ExecutionSpec, io.github.izuloom.korda.workspace.WorkspaceLease, java.lang.String, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionSpec;Lio/github/izuloom/korda/workspace/WorkspaceLease;Ljava/lang/String;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.Recovery> recover(java.lang.String);
+descriptor: (Ljava/lang/String;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.execution.ExecutionDigests {
+public static java.lang.String spec(io.github.izuloom.korda.execution.ExecutionSpec);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionSpec;)Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.execution.ExecutionEvent extends java.lang.Record {
+public io.github.izuloom.korda.execution.ExecutionEvent(int, io.github.izuloom.korda.execution.ExecutionId, long, java.lang.String, java.time.Instant, java.lang.String, java.util.Optional<java.lang.String>, io.github.izuloom.korda.execution.Cursor, io.github.izuloom.korda.execution.Detail);
+descriptor: (ILio/github/izuloom/korda/execution/ExecutionId;JLjava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/util/Optional;Lio/github/izuloom/korda/execution/Cursor;Lio/github/izuloom/korda/execution/Detail;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public int schemaVersion();
+descriptor: ()I
+public io.github.izuloom.korda.execution.ExecutionId executionId();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionId;
+public long seq();
+descriptor: ()J
+public java.lang.String eventId();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant occurredAt();
+descriptor: ()Ljava/time/Instant;
+public java.lang.String correlationId();
+descriptor: ()Ljava/lang/String;
+public java.util.Optional<java.lang.String> causationId();
+descriptor: ()Ljava/util/Optional;
+public io.github.izuloom.korda.execution.Cursor cursor();
+descriptor: ()Lio/github/izuloom/korda/execution/Cursor;
+public io.github.izuloom.korda.execution.Detail detail();
+descriptor: ()Lio/github/izuloom/korda/execution/Detail;
+}
+public final class io.github.izuloom.korda.execution.ExecutionException extends java.lang.RuntimeException {
+public static io.github.izuloom.korda.execution.ExecutionException of(io.github.izuloom.korda.execution.Problem);
+descriptor: (Lio/github/izuloom/korda/execution/Problem;)Lio/github/izuloom/korda/execution/ExecutionException;
+public io.github.izuloom.korda.execution.Problem problem();
+descriptor: ()Lio/github/izuloom/korda/execution/Problem;
+}
+public interface io.github.izuloom.korda.execution.ExecutionHandle {
+public abstract io.github.izuloom.korda.execution.ExecutionId id();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionId;
+public abstract java.util.concurrent.Flow$Publisher<io.github.izuloom.korda.execution.ExecutionEvent> events(io.github.izuloom.korda.execution.Cursor);
+descriptor: (Lio/github/izuloom/korda/execution/Cursor;)Ljava/util/concurrent/Flow$Publisher;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.WriteAck> write(io.github.izuloom.korda.execution.InputChunk);
+descriptor: (Lio/github/izuloom/korda/execution/InputChunk;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> closeInput();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.ExecutionReceipt> completion();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.execution.ExecutionId extends java.lang.Record {
+public io.github.izuloom.korda.execution.ExecutionId(java.lang.String);
+descriptor: (Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String value();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.execution.ExecutionJournal {
+public abstract io.github.izuloom.korda.execution.Reservation reserve(io.github.izuloom.korda.execution.ExecutionSpec, io.github.izuloom.korda.execution.ApprovedPlan, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionSpec;Lio/github/izuloom/korda/execution/ApprovedPlan;Lio/github/izuloom/korda/execution/CallContext;)Lio/github/izuloom/korda/execution/Reservation;
+public abstract io.github.izuloom.korda.execution.ExecutionSnapshot load(io.github.izuloom.korda.execution.ExecutionId);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;)Lio/github/izuloom/korda/execution/ExecutionSnapshot;
+public abstract java.util.Optional<io.github.izuloom.korda.execution.ExecutionReceipt> initialReceipt(io.github.izuloom.korda.execution.ExecutionId, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/Optional;
+public abstract boolean commit(long, io.github.izuloom.korda.execution.RuntimeRow, java.util.List<io.github.izuloom.korda.execution.ExecutionEvent>);
+descriptor: (JLio/github/izuloom/korda/execution/RuntimeRow;Ljava/util/List;)Z
+public abstract io.github.izuloom.korda.execution.JournalPage<io.github.izuloom.korda.execution.ExecutionSnapshot> pending(java.util.Optional<java.lang.String>, int);
+descriptor: (Ljava/util/Optional;I)Lio/github/izuloom/korda/execution/JournalPage;
+public abstract io.github.izuloom.korda.execution.EventPage events(io.github.izuloom.korda.execution.ExecutionId, io.github.izuloom.korda.execution.Cursor, io.github.izuloom.korda.execution.Cursor, int, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Lio/github/izuloom/korda/execution/Cursor;Lio/github/izuloom/korda/execution/Cursor;ILio/github/izuloom/korda/execution/CallContext;)Lio/github/izuloom/korda/execution/EventPage;
+public abstract io.github.izuloom.korda.execution.JournalPage<io.github.izuloom.korda.execution.ReceiptAttempt> outbox(java.util.Optional<java.lang.String>, int);
+descriptor: (Ljava/util/Optional;I)Lio/github/izuloom/korda/execution/JournalPage;
+public abstract boolean defer(java.lang.String, long, long, java.time.Duration);
+descriptor: (Ljava/lang/String;JJLjava/time/Duration;)Z
+public abstract void ack(java.lang.String, long);
+descriptor: (Ljava/lang/String;J)V
+public abstract io.github.izuloom.korda.execution.RuntimeRow row(io.github.izuloom.korda.execution.ExecutionId);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;)Lio/github/izuloom/korda/execution/RuntimeRow;
+public abstract java.util.Optional<io.github.izuloom.korda.execution.RuntimeRow> claim(io.github.izuloom.korda.execution.ExecutionId, long, java.lang.String, java.time.Instant);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;JLjava/lang/String;Ljava/time/Instant;)Ljava/util/Optional;
+public abstract io.github.izuloom.korda.execution.Cursor cursor(io.github.izuloom.korda.execution.ExecutionId, long, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;JLio/github/izuloom/korda/execution/CallContext;)Lio/github/izuloom/korda/execution/Cursor;
+}
+public final class io.github.izuloom.korda.execution.ExecutionMode extends java.lang.Enum<io.github.izuloom.korda.execution.ExecutionMode> {
+public static final io.github.izuloom.korda.execution.ExecutionMode LOCAL_TRUSTED;
+descriptor: Lio/github/izuloom/korda/execution/ExecutionMode;
+public static final io.github.izuloom.korda.execution.ExecutionMode SANDBOX_REQUIRED;
+descriptor: Lio/github/izuloom/korda/execution/ExecutionMode;
+public static io.github.izuloom.korda.execution.ExecutionMode[] values();
+descriptor: ()[Lio/github/izuloom/korda/execution/ExecutionMode;
+public static io.github.izuloom.korda.execution.ExecutionMode valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/execution/ExecutionMode;
+}
+public final class io.github.izuloom.korda.execution.ExecutionReceipt extends java.lang.Record {
+public io.github.izuloom.korda.execution.ExecutionReceipt(java.lang.String, long, io.github.izuloom.korda.execution.ExecutionId, java.lang.String, io.github.izuloom.korda.workspace.WorkspaceRef, java.lang.String, java.util.Optional<java.time.Instant>, java.time.Instant, io.github.izuloom.korda.execution.Outcome, java.util.OptionalInt, java.util.OptionalInt, java.util.Map<io.github.izuloom.korda.execution.Channel, io.github.izuloom.korda.execution.ChannelEnd>, java.util.List<io.github.izuloom.korda.execution.ResourceSample>, java.util.List<io.github.izuloom.korda.execution.ArtifactManifest>, io.github.izuloom.korda.execution.Cleanup, java.util.Optional<io.github.izuloom.korda.execution.Problem>, java.lang.String);
+descriptor: (Ljava/lang/String;JLio/github/izuloom/korda/execution/ExecutionId;Ljava/lang/String;Lio/github/izuloom/korda/workspace/WorkspaceRef;Ljava/lang/String;Ljava/util/Optional;Ljava/time/Instant;Lio/github/izuloom/korda/execution/Outcome;Ljava/util/OptionalInt;Ljava/util/OptionalInt;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Lio/github/izuloom/korda/execution/Cleanup;Ljava/util/Optional;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String receiptId();
+descriptor: ()Ljava/lang/String;
+public long revision();
+descriptor: ()J
+public io.github.izuloom.korda.execution.ExecutionId executionId();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionId;
+public java.lang.String specDigest();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.workspace.WorkspaceRef workspace();
+descriptor: ()Lio/github/izuloom/korda/workspace/WorkspaceRef;
+public java.lang.String policyDigest();
+descriptor: ()Ljava/lang/String;
+public java.util.Optional<java.time.Instant> startedAt();
+descriptor: ()Ljava/util/Optional;
+public java.time.Instant endedAt();
+descriptor: ()Ljava/time/Instant;
+public io.github.izuloom.korda.execution.Outcome outcome();
+descriptor: ()Lio/github/izuloom/korda/execution/Outcome;
+public java.util.OptionalInt exitCode();
+descriptor: ()Ljava/util/OptionalInt;
+public java.util.OptionalInt signal();
+descriptor: ()Ljava/util/OptionalInt;
+public java.util.Map<io.github.izuloom.korda.execution.Channel, io.github.izuloom.korda.execution.ChannelEnd> output();
+descriptor: ()Ljava/util/Map;
+public java.util.List<io.github.izuloom.korda.execution.ResourceSample> summary();
+descriptor: ()Ljava/util/List;
+public java.util.List<io.github.izuloom.korda.execution.ArtifactManifest> artifacts();
+descriptor: ()Ljava/util/List;
+public io.github.izuloom.korda.execution.Cleanup cleanup();
+descriptor: ()Lio/github/izuloom/korda/execution/Cleanup;
+public java.util.Optional<io.github.izuloom.korda.execution.Problem> problem();
+descriptor: ()Ljava/util/Optional;
+public java.lang.String evidenceDigest();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.execution.ExecutionRuntime extends io.github.izuloom.korda.execution.ExecutionService,io.github.izuloom.korda.execution.OutputReader,java.lang.AutoCloseable {
+public static io.github.izuloom.korda.execution.ExecutionRuntime open(io.github.izuloom.korda.execution.ExecutionBackend, io.github.izuloom.korda.execution.HostServices);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionBackend;Lio/github/izuloom/korda/execution/HostServices;)Lio/github/izuloom/korda/execution/ExecutionRuntime;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> drain(java.time.Duration);
+descriptor: (Ljava/time/Duration;)Ljava/util/concurrent/CompletionStage;
+public abstract void close();
+descriptor: ()V
+}
+public interface io.github.izuloom.korda.execution.ExecutionService {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.PlanDecision> plan(io.github.izuloom.korda.execution.ExecutionSpec, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionSpec;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.ExecutionHandle> submit(io.github.izuloom.korda.execution.ApprovedPlan, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ApprovedPlan;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.ExecutionSnapshot> inspect(io.github.izuloom.korda.execution.ExecutionId, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.ExecutionHandle> attach(io.github.izuloom.korda.execution.ExecutionId, io.github.izuloom.korda.execution.Cursor, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Lio/github/izuloom/korda/execution/Cursor;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.CancelAck> cancel(io.github.izuloom.korda.execution.ExecutionId, io.github.izuloom.korda.execution.CancelRequest, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Lio/github/izuloom/korda/execution/CancelRequest;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.Reconciliation> reconcile(io.github.izuloom.korda.execution.ExecutionId, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.execution.ExecutionSnapshot extends java.lang.Record {
+public io.github.izuloom.korda.execution.ExecutionSnapshot(io.github.izuloom.korda.execution.ExecutionId, long, io.github.izuloom.korda.execution.Phase, io.github.izuloom.korda.execution.Observation, java.util.Optional<io.github.izuloom.korda.execution.ProcessView>, io.github.izuloom.korda.execution.Cursor, java.util.Optional<io.github.izuloom.korda.execution.ExecutionReceipt>);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;JLio/github/izuloom/korda/execution/Phase;Lio/github/izuloom/korda/execution/Observation;Ljava/util/Optional;Lio/github/izuloom/korda/execution/Cursor;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.ExecutionId id();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionId;
+public long revision();
+descriptor: ()J
+public io.github.izuloom.korda.execution.Phase phase();
+descriptor: ()Lio/github/izuloom/korda/execution/Phase;
+public io.github.izuloom.korda.execution.Observation observation();
+descriptor: ()Lio/github/izuloom/korda/execution/Observation;
+public java.util.Optional<io.github.izuloom.korda.execution.ProcessView> process();
+descriptor: ()Ljava/util/Optional;
+public io.github.izuloom.korda.execution.Cursor cursor();
+descriptor: ()Lio/github/izuloom/korda/execution/Cursor;
+public java.util.Optional<io.github.izuloom.korda.execution.ExecutionReceipt> receipt();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.execution.ExecutionSpec extends java.lang.Record {
+public io.github.izuloom.korda.execution.ExecutionSpec(io.github.izuloom.korda.execution.ExecutionId, io.github.izuloom.korda.workspace.WorkspaceRef, io.github.izuloom.korda.execution.Command, java.util.Map<io.github.izuloom.korda.workspace.FileRef, io.github.izuloom.korda.workspace.BlobRef>, io.github.izuloom.korda.execution.ResourceRequest, io.github.izuloom.korda.execution.OutputPolicy, java.util.List<io.github.izuloom.korda.execution.ArtifactSpec>, io.github.izuloom.korda.execution.ExecutionMode, java.time.Duration, java.time.Duration);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Lio/github/izuloom/korda/workspace/WorkspaceRef;Lio/github/izuloom/korda/execution/Command;Ljava/util/Map;Lio/github/izuloom/korda/execution/ResourceRequest;Lio/github/izuloom/korda/execution/OutputPolicy;Ljava/util/List;Lio/github/izuloom/korda/execution/ExecutionMode;Ljava/time/Duration;Ljava/time/Duration;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.ExecutionId executionId();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionId;
+public io.github.izuloom.korda.workspace.WorkspaceRef workspace();
+descriptor: ()Lio/github/izuloom/korda/workspace/WorkspaceRef;
+public io.github.izuloom.korda.execution.Command command();
+descriptor: ()Lio/github/izuloom/korda/execution/Command;
+public java.util.Map<io.github.izuloom.korda.workspace.FileRef, io.github.izuloom.korda.workspace.BlobRef> inputs();
+descriptor: ()Ljava/util/Map;
+public io.github.izuloom.korda.execution.ResourceRequest resources();
+descriptor: ()Lio/github/izuloom/korda/execution/ResourceRequest;
+public io.github.izuloom.korda.execution.OutputPolicy output();
+descriptor: ()Lio/github/izuloom/korda/execution/OutputPolicy;
+public java.util.List<io.github.izuloom.korda.execution.ArtifactSpec> artifacts();
+descriptor: ()Ljava/util/List;
+public io.github.izuloom.korda.execution.ExecutionMode mode();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionMode;
+public java.time.Duration queueTimeout();
+descriptor: ()Ljava/time/Duration;
+public java.time.Duration runTimeout();
+descriptor: ()Ljava/time/Duration;
+}
+public final class io.github.izuloom.korda.execution.ExitFact extends java.lang.Record {
+public io.github.izuloom.korda.execution.ExitFact(java.util.OptionalInt, java.util.OptionalInt, boolean, boolean, java.time.Instant);
+descriptor: (Ljava/util/OptionalInt;Ljava/util/OptionalInt;ZZLjava/time/Instant;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.util.OptionalInt exitCode();
+descriptor: ()Ljava/util/OptionalInt;
+public java.util.OptionalInt signal();
+descriptor: ()Ljava/util/OptionalInt;
+public boolean timedOut();
+descriptor: ()Z
+public boolean stopped();
+descriptor: ()Z
+public java.time.Instant endedAt();
+descriptor: ()Ljava/time/Instant;
+}
+public final class io.github.izuloom.korda.execution.Fault extends java.lang.Record implements io.github.izuloom.korda.execution.Detail {
+public io.github.izuloom.korda.execution.Fault(io.github.izuloom.korda.execution.Problem);
+descriptor: (Lio/github/izuloom/korda/execution/Problem;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.Problem problem();
+descriptor: ()Lio/github/izuloom/korda/execution/Problem;
+}
+public final class io.github.izuloom.korda.execution.HostServices extends java.lang.Record {
+public io.github.izuloom.korda.execution.HostServices(io.github.izuloom.korda.execution.AdmissionPolicy, io.github.izuloom.korda.execution.ExecutionJournal, io.github.izuloom.korda.execution.WorkspaceAccess, io.github.izuloom.korda.execution.ArtifactStore, io.github.izuloom.korda.execution.EvidenceStore, io.github.izuloom.korda.execution.ResourceObserver, java.time.Clock, java.util.function.LongSupplier, java.util.concurrent.Executor, java.util.concurrent.ScheduledExecutorService, int, int);
+descriptor: (Lio/github/izuloom/korda/execution/AdmissionPolicy;Lio/github/izuloom/korda/execution/ExecutionJournal;Lio/github/izuloom/korda/execution/WorkspaceAccess;Lio/github/izuloom/korda/execution/ArtifactStore;Lio/github/izuloom/korda/execution/EvidenceStore;Lio/github/izuloom/korda/execution/ResourceObserver;Ljava/time/Clock;Ljava/util/function/LongSupplier;Ljava/util/concurrent/Executor;Ljava/util/concurrent/ScheduledExecutorService;II)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.AdmissionPolicy policy();
+descriptor: ()Lio/github/izuloom/korda/execution/AdmissionPolicy;
+public io.github.izuloom.korda.execution.ExecutionJournal journal();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionJournal;
+public io.github.izuloom.korda.execution.WorkspaceAccess workspaces();
+descriptor: ()Lio/github/izuloom/korda/execution/WorkspaceAccess;
+public io.github.izuloom.korda.execution.ArtifactStore artifacts();
+descriptor: ()Lio/github/izuloom/korda/execution/ArtifactStore;
+public io.github.izuloom.korda.execution.EvidenceStore evidence();
+descriptor: ()Lio/github/izuloom/korda/execution/EvidenceStore;
+public io.github.izuloom.korda.execution.ResourceObserver resources();
+descriptor: ()Lio/github/izuloom/korda/execution/ResourceObserver;
+public java.time.Clock utc();
+descriptor: ()Ljava/time/Clock;
+public java.util.function.LongSupplier tickerNanos();
+descriptor: ()Ljava/util/function/LongSupplier;
+public java.util.concurrent.Executor io();
+descriptor: ()Ljava/util/concurrent/Executor;
+public java.util.concurrent.ScheduledExecutorService timers();
+descriptor: ()Ljava/util/concurrent/ScheduledExecutorService;
+public int queueLimit();
+descriptor: ()I
+public int slots();
+descriptor: ()I
+}
+public final class io.github.izuloom.korda.execution.InputChunk extends java.lang.Record {
+public io.github.izuloom.korda.execution.InputChunk(long, byte[]);
+descriptor: (J[B)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public long seq();
+descriptor: ()J
+public byte[] bytes();
+descriptor: ()[B
+}
+public final class io.github.izuloom.korda.execution.InputMode extends java.lang.Enum<io.github.izuloom.korda.execution.InputMode> {
+public static final io.github.izuloom.korda.execution.InputMode CLOSED;
+descriptor: Lio/github/izuloom/korda/execution/InputMode;
+public static final io.github.izuloom.korda.execution.InputMode STREAM;
+descriptor: Lio/github/izuloom/korda/execution/InputMode;
+public static io.github.izuloom.korda.execution.InputMode[] values();
+descriptor: ()[Lio/github/izuloom/korda/execution/InputMode;
+public static io.github.izuloom.korda.execution.InputMode valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/execution/InputMode;
+}
+public final class io.github.izuloom.korda.execution.JournalPage<T> extends java.lang.Record {
+public io.github.izuloom.korda.execution.JournalPage(java.util.List<T>, java.util.Optional<java.lang.String>);
+descriptor: (Ljava/util/List;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.util.List<T> values();
+descriptor: ()Ljava/util/List;
+public java.util.Optional<java.lang.String> next();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.execution.Observation extends java.lang.Enum<io.github.izuloom.korda.execution.Observation> {
+public static final io.github.izuloom.korda.execution.Observation OBSERVED;
+descriptor: Lio/github/izuloom/korda/execution/Observation;
+public static final io.github.izuloom.korda.execution.Observation DISCONNECTED;
+descriptor: Lio/github/izuloom/korda/execution/Observation;
+public static final io.github.izuloom.korda.execution.Observation RECONCILING;
+descriptor: Lio/github/izuloom/korda/execution/Observation;
+public static final io.github.izuloom.korda.execution.Observation UNKNOWN;
+descriptor: Lio/github/izuloom/korda/execution/Observation;
+public static io.github.izuloom.korda.execution.Observation[] values();
+descriptor: ()[Lio/github/izuloom/korda/execution/Observation;
+public static io.github.izuloom.korda.execution.Observation valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/execution/Observation;
+}
+public final class io.github.izuloom.korda.execution.Outcome extends java.lang.Enum<io.github.izuloom.korda.execution.Outcome> {
+public static final io.github.izuloom.korda.execution.Outcome SUCCEEDED;
+descriptor: Lio/github/izuloom/korda/execution/Outcome;
+public static final io.github.izuloom.korda.execution.Outcome FAILED;
+descriptor: Lio/github/izuloom/korda/execution/Outcome;
+public static final io.github.izuloom.korda.execution.Outcome CANCELLED;
+descriptor: Lio/github/izuloom/korda/execution/Outcome;
+public static final io.github.izuloom.korda.execution.Outcome TIMED_OUT;
+descriptor: Lio/github/izuloom/korda/execution/Outcome;
+public static io.github.izuloom.korda.execution.Outcome[] values();
+descriptor: ()[Lio/github/izuloom/korda/execution/Outcome;
+public static io.github.izuloom.korda.execution.Outcome valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/execution/Outcome;
+}
+public final class io.github.izuloom.korda.execution.OutputAvailable extends java.lang.Record implements io.github.izuloom.korda.execution.Detail {
+public io.github.izuloom.korda.execution.OutputAvailable(io.github.izuloom.korda.execution.Channel, long, long);
+descriptor: (Lio/github/izuloom/korda/execution/Channel;JJ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.Channel channel();
+descriptor: ()Lio/github/izuloom/korda/execution/Channel;
+public long from();
+descriptor: ()J
+public long through();
+descriptor: ()J
+}
+public final class io.github.izuloom.korda.execution.OutputChunk extends java.lang.Record {
+public io.github.izuloom.korda.execution.OutputChunk(io.github.izuloom.korda.execution.Channel, long, byte[], boolean, boolean);
+descriptor: (Lio/github/izuloom/korda/execution/Channel;J[BZZ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.Channel channel();
+descriptor: ()Lio/github/izuloom/korda/execution/Channel;
+public long offset();
+descriptor: ()J
+public byte[] bytes();
+descriptor: ()[B
+public boolean eof();
+descriptor: ()Z
+public boolean truncated();
+descriptor: ()Z
+}
+public final class io.github.izuloom.korda.execution.OutputGap extends java.lang.Record implements io.github.izuloom.korda.execution.Detail {
+public io.github.izuloom.korda.execution.OutputGap(io.github.izuloom.korda.execution.Channel, long, long);
+descriptor: (Lio/github/izuloom/korda/execution/Channel;JJ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.Channel channel();
+descriptor: ()Lio/github/izuloom/korda/execution/Channel;
+public long from();
+descriptor: ()J
+public long through();
+descriptor: ()J
+}
+public final class io.github.izuloom.korda.execution.OutputPolicy extends java.lang.Record {
+public io.github.izuloom.korda.execution.OutputPolicy(long, io.github.izuloom.korda.execution.Overflow);
+descriptor: (JLio/github/izuloom/korda/execution/Overflow;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public long bytesPerChannel();
+descriptor: ()J
+public io.github.izuloom.korda.execution.Overflow overflow();
+descriptor: ()Lio/github/izuloom/korda/execution/Overflow;
+}
+public interface io.github.izuloom.korda.execution.OutputReader {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.OutputChunk> read(io.github.izuloom.korda.execution.ExecutionId, io.github.izuloom.korda.execution.Channel, long, int, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;Lio/github/izuloom/korda/execution/Channel;JILio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.execution.Overflow extends java.lang.Enum<io.github.izuloom.korda.execution.Overflow> {
+public static final io.github.izuloom.korda.execution.Overflow GAP;
+descriptor: Lio/github/izuloom/korda/execution/Overflow;
+public static final io.github.izuloom.korda.execution.Overflow TERMINATE;
+descriptor: Lio/github/izuloom/korda/execution/Overflow;
+public static io.github.izuloom.korda.execution.Overflow[] values();
+descriptor: ()[Lio/github/izuloom/korda/execution/Overflow;
+public static io.github.izuloom.korda.execution.Overflow valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/execution/Overflow;
+}
+public final class io.github.izuloom.korda.execution.Phase extends java.lang.Enum<io.github.izuloom.korda.execution.Phase> {
+public static final io.github.izuloom.korda.execution.Phase PLANNED;
+descriptor: Lio/github/izuloom/korda/execution/Phase;
+public static final io.github.izuloom.korda.execution.Phase REJECTED;
+descriptor: Lio/github/izuloom/korda/execution/Phase;
+public static final io.github.izuloom.korda.execution.Phase QUEUED;
+descriptor: Lio/github/izuloom/korda/execution/Phase;
+public static final io.github.izuloom.korda.execution.Phase STARTING;
+descriptor: Lio/github/izuloom/korda/execution/Phase;
+public static final io.github.izuloom.korda.execution.Phase RUNNING;
+descriptor: Lio/github/izuloom/korda/execution/Phase;
+public static final io.github.izuloom.korda.execution.Phase STOPPING;
+descriptor: Lio/github/izuloom/korda/execution/Phase;
+public static final io.github.izuloom.korda.execution.Phase FINALIZING;
+descriptor: Lio/github/izuloom/korda/execution/Phase;
+public static final io.github.izuloom.korda.execution.Phase RECORDED;
+descriptor: Lio/github/izuloom/korda/execution/Phase;
+public static io.github.izuloom.korda.execution.Phase[] values();
+descriptor: ()[Lio/github/izuloom/korda/execution/Phase;
+public static io.github.izuloom.korda.execution.Phase valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/execution/Phase;
+}
+public final class io.github.izuloom.korda.execution.PlanDecision extends java.lang.Record {
+public io.github.izuloom.korda.execution.PlanDecision(java.lang.String, java.lang.String, io.github.izuloom.korda.workspace.WorkspaceRef, java.lang.String, java.lang.String, java.time.Instant, java.util.Optional<io.github.izuloom.korda.execution.Problem>);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Lio/github/izuloom/korda/workspace/WorkspaceRef;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String planId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String specDigest();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.workspace.WorkspaceRef workspace();
+descriptor: ()Lio/github/izuloom/korda/workspace/WorkspaceRef;
+public java.lang.String policyDigest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String evidenceDigest();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+public java.util.Optional<io.github.izuloom.korda.execution.Problem> denial();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.execution.Problem extends java.lang.Record {
+public io.github.izuloom.korda.execution.Problem(java.lang.String, java.lang.String, boolean, java.util.Optional<java.time.Duration>, java.lang.String, java.util.Map<java.lang.String, java.lang.String>);
+descriptor: (Ljava/lang/String;Ljava/lang/String;ZLjava/util/Optional;Ljava/lang/String;Ljava/util/Map;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String code();
+descriptor: ()Ljava/lang/String;
+public java.lang.String message();
+descriptor: ()Ljava/lang/String;
+public boolean retryable();
+descriptor: ()Z
+public java.util.Optional<java.time.Duration> retryAfter();
+descriptor: ()Ljava/util/Optional;
+public java.lang.String traceId();
+descriptor: ()Ljava/lang/String;
+public java.util.Map<java.lang.String, java.lang.String> details();
+descriptor: ()Ljava/util/Map;
+}
+public final class io.github.izuloom.korda.execution.ProcessView extends java.lang.Record {
+public io.github.izuloom.korda.execution.ProcessView(java.lang.String, java.util.Optional<java.lang.String>, java.time.Instant, java.util.OptionalLong, boolean, java.util.OptionalInt, java.util.OptionalInt);
+descriptor: (Ljava/lang/String;Ljava/util/Optional;Ljava/time/Instant;Ljava/util/OptionalLong;ZLjava/util/OptionalInt;Ljava/util/OptionalInt;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String processRef();
+descriptor: ()Ljava/lang/String;
+public java.util.Optional<java.lang.String> parent();
+descriptor: ()Ljava/util/Optional;
+public java.time.Instant startedAt();
+descriptor: ()Ljava/time/Instant;
+public java.util.OptionalLong pid();
+descriptor: ()Ljava/util/OptionalLong;
+public boolean running();
+descriptor: ()Z
+public java.util.OptionalInt exitCode();
+descriptor: ()Ljava/util/OptionalInt;
+public java.util.OptionalInt signal();
+descriptor: ()Ljava/util/OptionalInt;
+}
+public final class io.github.izuloom.korda.execution.Published extends java.lang.Record implements io.github.izuloom.korda.execution.Detail {
+public io.github.izuloom.korda.execution.Published(io.github.izuloom.korda.execution.ArtifactManifest);
+descriptor: (Lio/github/izuloom/korda/execution/ArtifactManifest;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.ArtifactManifest artifact();
+descriptor: ()Lio/github/izuloom/korda/execution/ArtifactManifest;
+}
+public final class io.github.izuloom.korda.execution.ReceiptAttempt extends java.lang.Record {
+public io.github.izuloom.korda.execution.ReceiptAttempt(io.github.izuloom.korda.execution.ExecutionReceipt, long, java.time.Instant);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionReceipt;JLjava/time/Instant;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.ExecutionReceipt receipt();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionReceipt;
+public long attempts();
+descriptor: ()J
+public java.time.Instant dueAt();
+descriptor: ()Ljava/time/Instant;
+}
+public final class io.github.izuloom.korda.execution.Reconciliation extends java.lang.Record {
+public io.github.izuloom.korda.execution.Reconciliation(io.github.izuloom.korda.execution.ExecutionSnapshot, java.util.List<java.lang.String>);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionSnapshot;Ljava/util/List;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.ExecutionSnapshot snapshot();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionSnapshot;
+public java.util.List<java.lang.String> outstanding();
+descriptor: ()Ljava/util/List;
+}
+public final class io.github.izuloom.korda.execution.Recorded extends java.lang.Record implements io.github.izuloom.korda.execution.Detail {
+public io.github.izuloom.korda.execution.Recorded(io.github.izuloom.korda.execution.ExecutionReceipt);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionReceipt;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.ExecutionReceipt receipt();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionReceipt;
+}
+public final class io.github.izuloom.korda.execution.Recovery extends java.lang.Record {
+public io.github.izuloom.korda.execution.Recovery(io.github.izuloom.korda.execution.Observation, java.util.Optional<io.github.izuloom.korda.execution.Running>, java.util.Optional<io.github.izuloom.korda.execution.ExitFact>, io.github.izuloom.korda.execution.Cleanup);
+descriptor: (Lio/github/izuloom/korda/execution/Observation;Ljava/util/Optional;Ljava/util/Optional;Lio/github/izuloom/korda/execution/Cleanup;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.Observation observation();
+descriptor: ()Lio/github/izuloom/korda/execution/Observation;
+public java.util.Optional<io.github.izuloom.korda.execution.Running> running();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.execution.ExitFact> exit();
+descriptor: ()Ljava/util/Optional;
+public io.github.izuloom.korda.execution.Cleanup cleanup();
+descriptor: ()Lio/github/izuloom/korda/execution/Cleanup;
+}
+public final class io.github.izuloom.korda.execution.Reservation extends java.lang.Record {
+public io.github.izuloom.korda.execution.Reservation(io.github.izuloom.korda.execution.ExecutionSnapshot, boolean);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionSnapshot;Z)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.ExecutionSnapshot snapshot();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionSnapshot;
+public boolean created();
+descriptor: ()Z
+}
+public interface io.github.izuloom.korda.execution.ResourceObserver {
+public abstract io.github.izuloom.korda.execution.ResourceSample sample(io.github.izuloom.korda.execution.ExecutionId, long, long, io.github.izuloom.korda.execution.ProcessView);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;JJLio/github/izuloom/korda/execution/ProcessView;)Lio/github/izuloom/korda/execution/ResourceSample;
+public abstract java.util.List<io.github.izuloom.korda.execution.ResourceSample> summary(io.github.izuloom.korda.execution.ExecutionId);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionId;)Ljava/util/List;
+}
+public final class io.github.izuloom.korda.execution.ResourceRequest extends java.lang.Record {
+public io.github.izuloom.korda.execution.ResourceRequest(java.util.Optional<io.github.izuloom.korda.execution.Bound>, java.util.Optional<io.github.izuloom.korda.execution.Bound>, java.util.Optional<io.github.izuloom.korda.execution.Bound>, java.util.Optional<io.github.izuloom.korda.execution.Bound>, java.util.Optional<io.github.izuloom.korda.execution.Bound>, java.util.Optional<io.github.izuloom.korda.execution.Bound>, java.util.Optional<io.github.izuloom.korda.execution.Bound>);
+descriptor: (Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.util.Optional<io.github.izuloom.korda.execution.Bound> cpuQuota();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.execution.Bound> memoryBytes();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.execution.Bound> gpuSelector();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.execution.Bound> pids();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.execution.Bound> diskBytes();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.execution.Bound> networkPolicy();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.execution.Bound> vramBytes();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.execution.ResourceSample extends java.lang.Record {
+public io.github.izuloom.korda.execution.ResourceSample(java.lang.String, java.time.Instant, java.time.Duration, java.util.Map<java.lang.String, java.lang.Long>, java.lang.String, java.util.Set<java.lang.String>);
+descriptor: (Ljava/lang/String;Ljava/time/Instant;Ljava/time/Duration;Ljava/util/Map;Ljava/lang/String;Ljava/util/Set;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String scope();
+descriptor: ()Ljava/lang/String;
+public java.time.Instant sampledAt();
+descriptor: ()Ljava/time/Instant;
+public java.time.Duration interval();
+descriptor: ()Ljava/time/Duration;
+public java.util.Map<java.lang.String, java.lang.Long> observations();
+descriptor: ()Ljava/util/Map;
+public java.lang.String source();
+descriptor: ()Ljava/lang/String;
+public java.util.Set<java.lang.String> missing();
+descriptor: ()Ljava/util/Set;
+}
+public interface io.github.izuloom.korda.execution.Running {
+public abstract io.github.izuloom.korda.execution.ProcessView view();
+descriptor: ()Lio/github/izuloom/korda/execution/ProcessView;
+public abstract java.io.OutputStream stdin();
+descriptor: ()Ljava/io/OutputStream;
+public abstract java.io.InputStream stdout();
+descriptor: ()Ljava/io/InputStream;
+public abstract java.io.InputStream stderr();
+descriptor: ()Ljava/io/InputStream;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.ExitFact> exit();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> stop(java.time.Duration);
+descriptor: (Ljava/time/Duration;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.Cleanup> finish();
+descriptor: ()Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.execution.RuntimeRow extends java.lang.Record {
+public io.github.izuloom.korda.execution.RuntimeRow(io.github.izuloom.korda.execution.ExecutionSnapshot, io.github.izuloom.korda.execution.ExecutionSpec, io.github.izuloom.korda.execution.ApprovedPlan, java.lang.String, long, java.time.Instant, java.time.Instant, java.util.Optional<java.time.Instant>, java.time.Instant, java.util.Optional<io.github.izuloom.korda.execution.CancelRequest>, java.util.Optional<java.lang.String>, java.util.Optional<java.lang.String>);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionSnapshot;Lio/github/izuloom/korda/execution/ExecutionSpec;Lio/github/izuloom/korda/execution/ApprovedPlan;Ljava/lang/String;JLjava/time/Instant;Ljava/time/Instant;Ljava/util/Optional;Ljava/time/Instant;Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.ExecutionSnapshot snapshot();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionSnapshot;
+public io.github.izuloom.korda.execution.ExecutionSpec spec();
+descriptor: ()Lio/github/izuloom/korda/execution/ExecutionSpec;
+public io.github.izuloom.korda.execution.ApprovedPlan grant();
+descriptor: ()Lio/github/izuloom/korda/execution/ApprovedPlan;
+public java.lang.String owner();
+descriptor: ()Ljava/lang/String;
+public long epoch();
+descriptor: ()J
+public java.time.Instant leaseUntil();
+descriptor: ()Ljava/time/Instant;
+public java.time.Instant queuedAt();
+descriptor: ()Ljava/time/Instant;
+public java.util.Optional<java.time.Instant> startedAt();
+descriptor: ()Ljava/util/Optional;
+public java.time.Instant jobDeadline();
+descriptor: ()Ljava/time/Instant;
+public java.util.Optional<io.github.izuloom.korda.execution.CancelRequest> stop();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<java.lang.String> stopCause();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<java.lang.String> creationFingerprint();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.execution.Sampled extends java.lang.Record implements io.github.izuloom.korda.execution.Detail {
+public io.github.izuloom.korda.execution.Sampled(io.github.izuloom.korda.execution.ResourceSample);
+descriptor: (Lio/github/izuloom/korda/execution/ResourceSample;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.ResourceSample sample();
+descriptor: ()Lio/github/izuloom/korda/execution/ResourceSample;
+}
+public final class io.github.izuloom.korda.execution.ToolRef extends java.lang.Record {
+public io.github.izuloom.korda.execution.ToolRef(java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String toolId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.execution.TransferRow extends java.lang.Record {
+public io.github.izuloom.korda.execution.TransferRow(io.github.izuloom.korda.execution.TransferSpec, io.github.izuloom.korda.execution.TransferState, long, boolean);
+descriptor: (Lio/github/izuloom/korda/execution/TransferSpec;Lio/github/izuloom/korda/execution/TransferState;JZ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.execution.TransferSpec spec();
+descriptor: ()Lio/github/izuloom/korda/execution/TransferSpec;
+public io.github.izuloom.korda.execution.TransferState state();
+descriptor: ()Lio/github/izuloom/korda/execution/TransferState;
+public long revision();
+descriptor: ()J
+public boolean aborted();
+descriptor: ()Z
+}
+public interface io.github.izuloom.korda.execution.TransferService {
+public static io.github.izuloom.korda.execution.TransferService open(io.github.izuloom.korda.execution.TransferStore, java.time.Clock, java.util.concurrent.Executor);
+descriptor: (Lio/github/izuloom/korda/execution/TransferStore;Ljava/time/Clock;Ljava/util/concurrent/Executor;)Lio/github/izuloom/korda/execution/TransferService;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.TransferState> begin(io.github.izuloom.korda.execution.TransferSpec, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/TransferSpec;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.TransferState> putPart(java.lang.String, int, byte[], java.lang.String, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;I[BLjava/lang/String;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.execution.TransferState> status(java.lang.String, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.workspace.BlobRef> commit(java.lang.String, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> abort(java.lang.String, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/execution/CallContext;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.execution.TransferSpec extends java.lang.Record {
+public io.github.izuloom.korda.execution.TransferSpec(io.github.izuloom.korda.workspace.WorkspaceRef, io.github.izuloom.korda.execution.Direction, io.github.izuloom.korda.workspace.FileRef, io.github.izuloom.korda.workspace.BlobRef, java.time.Instant);
+descriptor: (Lio/github/izuloom/korda/workspace/WorkspaceRef;Lio/github/izuloom/korda/execution/Direction;Lio/github/izuloom/korda/workspace/FileRef;Lio/github/izuloom/korda/workspace/BlobRef;Ljava/time/Instant;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.workspace.WorkspaceRef workspace();
+descriptor: ()Lio/github/izuloom/korda/workspace/WorkspaceRef;
+public io.github.izuloom.korda.execution.Direction direction();
+descriptor: ()Lio/github/izuloom/korda/execution/Direction;
+public io.github.izuloom.korda.workspace.FileRef file();
+descriptor: ()Lio/github/izuloom/korda/workspace/FileRef;
+public io.github.izuloom.korda.workspace.BlobRef blob();
+descriptor: ()Lio/github/izuloom/korda/workspace/BlobRef;
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+}
+public final class io.github.izuloom.korda.execution.TransferState extends java.lang.Record {
+public io.github.izuloom.korda.execution.TransferState(java.lang.String, int, java.util.Set<java.lang.Integer>, boolean, java.time.Instant);
+descriptor: (Ljava/lang/String;ILjava/util/Set;ZLjava/time/Instant;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String id();
+descriptor: ()Ljava/lang/String;
+public int partSize();
+descriptor: ()I
+public java.util.Set<java.lang.Integer> present();
+descriptor: ()Ljava/util/Set;
+public boolean committed();
+descriptor: ()Z
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+}
+public interface io.github.izuloom.korda.execution.TransferStore {
+public abstract io.github.izuloom.korda.execution.TransferRow reserve(io.github.izuloom.korda.execution.TransferSpec, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/TransferSpec;Lio/github/izuloom/korda/execution/CallContext;)Lio/github/izuloom/korda/execution/TransferRow;
+public abstract io.github.izuloom.korda.execution.TransferRow load(java.lang.String, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/execution/CallContext;)Lio/github/izuloom/korda/execution/TransferRow;
+public abstract boolean stage(java.lang.String, long, int, byte[], java.lang.String, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;JI[BLjava/lang/String;Lio/github/izuloom/korda/execution/CallContext;)Z
+public abstract java.io.InputStream openPart(java.lang.String, long, int, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;JILio/github/izuloom/korda/execution/CallContext;)Ljava/io/InputStream;
+public abstract boolean publish(java.lang.String, long, io.github.izuloom.korda.workspace.BlobRef, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;JLio/github/izuloom/korda/workspace/BlobRef;Lio/github/izuloom/korda/execution/CallContext;)Z
+public abstract boolean discard(java.lang.String, long, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Ljava/lang/String;JLio/github/izuloom/korda/execution/CallContext;)Z
+public abstract int sweep(java.time.Instant, int);
+descriptor: (Ljava/time/Instant;I)I
+}
+public interface io.github.izuloom.korda.execution.WorkspaceAccess {
+public abstract io.github.izuloom.korda.workspace.WorkspaceLease current(io.github.izuloom.korda.workspace.WorkspaceRef, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/workspace/WorkspaceRef;Lio/github/izuloom/korda/execution/CallContext;)Lio/github/izuloom/korda/workspace/WorkspaceLease;
+public abstract java.lang.AutoCloseable acquireSlot(io.github.izuloom.korda.execution.ExecutionSpec, io.github.izuloom.korda.execution.CallContext);
+descriptor: (Lio/github/izuloom/korda/execution/ExecutionSpec;Lio/github/izuloom/korda/execution/CallContext;)Ljava/lang/AutoCloseable;
+}
+public final class io.github.izuloom.korda.execution.WriteAck extends java.lang.Record {
+public io.github.izuloom.korda.execution.WriteAck(long, long);
+descriptor: (JJ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public long seq();
+descriptor: ()J
+public long acceptedThrough();
+descriptor: ()J
+}

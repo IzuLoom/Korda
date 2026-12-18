@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "domain": "execution/spec/1",
+  "vectors": [
+    {
+      "name": "xa-a-as-specified",
+      "argv": ["one", "二"],
+      "byteLength": 570,
+      "sha256": "1a5bae8e934e47f19683a0900553cf0d6e2496d6464a9a4c88d9bc4d13e57e38"
+    },
+    {
+      "name": "xa-a-reversed-argv",
+      "argv": ["二", "one"],
+      "byteLength": 570,
+      "sha256": "0e06a7c3699f17108a9d4e494b0aee5702b1ed1ca147685c29ad27ef226928ab"
+    }
+  ],
+  "outputVectors": [
+    {
+      "name": "xa-g-cap-4-of-10",
+      "input": "0123456789",
+      "cap": 4,
+      "retainedSha256": "1be2e452b46d7a0d9656bbb1f768e8248eba1b75baed65f5d99eafa948899a6a",
+      "observedSha256": "84d89877f0d4041efb6bf91a16f0248f2fd573e6af05c19f96bedb9f882f7882"
+    }
+  ],
+  "transferVectors": [
+    {
+      "name": "xa-o-4194307-bytes",
+      "totalBytes": 4194307,
+      "part0Sha256": "bb9f8df61474d25e71fa00722318cd387396ca1736605e1248821cc0de3d3af8",
+      "part1Sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "completeSha256": "1024449d6498fd36bbdc0f93689f0d684c1ed8136d12f228072f4f19cf3fb3c3"
+    },
+    {
+      "name": "xa-o-empty",
+      "totalBytes": 0,
+      "completeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}
