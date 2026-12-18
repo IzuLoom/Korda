@@ -74,21 +74,36 @@ jobs:
           "$RUNNER_TEMP/actionlint"
       - &java
         uses: ./.github/actions/setup-jdk
-      - name: Configure the Gradle project
+      - name: Configure the MXC Gradle project
+        run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --console=plain help :mxc:tasks --all > "$RUNNER_TEMP/mxc-tasks.txt"
+      - &signalr-java
+        uses: ./.github/actions/setup-jdk
+        with:
+          signalr: 'true'
+      - name: Configure the SignalR Gradle projects and validate CI task names
         run: |
-          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --console=plain help :mxc:tasks --all > "$RUNNER_TEMP/mxc-tasks.txt"
-          node .github/ci/title.mjs --check-tasks "$RUNNER_TEMP/mxc-tasks.txt"
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --console=plain :signalr:tasks --all > "$RUNNER_TEMP/signalr-tasks.txt"
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --console=plain :signalr-spring:tasks --all > "$RUNNER_TEMP/signalr-spring-tasks.txt"
+          node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --console=plain :signalr-lab:tasks --all > "$RUNNER_TEMP/signalr-lab-tasks.txt"
+          node .github/ci/title.mjs --check-tasks \
+            "$RUNNER_TEMP/mxc-tasks.txt" \
+            "$RUNNER_TEMP/signalr-tasks.txt" \
+            "$RUNNER_TEMP/signalr-spring-tasks.txt" \
+            "$RUNNER_TEMP/signalr-lab-tasks.txt"
 
   build:
     name: Check shared Gradle build logic
     needs: title
     if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected).build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - *checkout
       - *java
       - run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -p build-logic test
+      - *signalr-java
+      - name: Verify SignalR build wiring and bootstrap checks
+        run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-build-cache --rerun-tasks :signalr-lab:warmInputs :signalr-lab:check :signalr:assemble :signalr-spring:assemble
 
   doc:
     name: Check documentation
@@ -105,6 +120,18 @@ jobs:
     needs: title
     if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected).mxc
     uses: ./.github/workflows/mxc.yml
+    with:
+      selected: ${{ needs.title.outputs.selected }}
+
+  signalr:
+    name: SignalR
+    needs: title
+    if: >-
+      needs.title.outputs.verified == '' &&
+      (fromJSON(needs.title.outputs.selected).srCore ||
+       fromJSON(needs.title.outputs.selected).srSpring ||
+       fromJSON(needs.title.outputs.selected).srLab)
+    uses: ./.github/workflows/signalr.yml
     with:
       selected: ${{ needs.title.outputs.selected }}
 
@@ -125,7 +152,10 @@ jobs:
         ${{ fromJSON(needs.title.outputs.selected).mxc ||
             fromJSON(needs.title.outputs.selected).ci ||
             fromJSON(needs.title.outputs.selected).build ||
-            fromJSON(needs.title.outputs.selected).rehearsal }}
+            fromJSON(needs.title.outputs.selected).rehearsal ||
+            fromJSON(needs.title.outputs.selected).srCore ||
+            fromJSON(needs.title.outputs.selected).srSpring ||
+            fromJSON(needs.title.outputs.selected).srLab }}
       commit: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.sha }}
     permissions:
       contents: read
@@ -135,7 +165,7 @@ jobs:
   verification:
     # The latest check suite must always report the exact name required by branch protection.
     name: CI / Verification
-    needs: [title, ci, build, doc, mxc, rehearsal, security]
+    needs: [title, ci, build, doc, mxc, signalr, rehearsal, security]
     if: always() && (github.event_name == 'merge_group' || github.event.pull_request.state == 'open' || github.event.pull_request.merged)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -158,5 +188,8 @@ jobs:
                 needs.build.result == (fromJSON(needs.title.outputs.selected).build && 'success' || 'skipped') &&
                 needs.doc.result == (fromJSON(needs.title.outputs.selected).doc && 'success' || 'skipped') &&
                 needs.mxc.result == (fromJSON(needs.title.outputs.selected).mxc && 'success' || 'skipped') &&
+                needs.signalr.result == ((fromJSON(needs.title.outputs.selected).srCore ||
+                    fromJSON(needs.title.outputs.selected).srSpring ||
+                    fromJSON(needs.title.outputs.selected).srLab) && 'success' || 'skipped') &&
                 needs.rehearsal.result == (fromJSON(needs.title.outputs.selected).rehearsal && 'success' || 'skipped') }}
         run: test "$PASS" = true

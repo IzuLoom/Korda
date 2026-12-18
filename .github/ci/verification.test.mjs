@@ -61,3 +61,36 @@ test('a green workflow with a missing, renamed or skipped gate cannot satisfy ve
     assert.equal(previousVerification(edit, 'merge', 6, history(prior, jobs)), undefined);
   }
 });
+
+test('SignalR title edits, closed PRs, merge_group events and different selections cannot reuse verification', () => {
+  const srPr = {
+    state: 'open', number: 19, title: '[signalr-all] Implement hub transport',
+    head: { ref: 'task/SR-HTTP', sha: 'sr-head' }, base: { ref: 'SignalR', sha: 'sr-base' },
+  };
+  const srPrior = {
+    id: 88, run_number: 12, status: 'completed', conclusion: 'success',
+    head_sha: srPr.head.sha, display_title: srPr.title, pull_requests: [srPr],
+  };
+  const srEdit = { action: 'edited', changes: { body: {} }, pull_request: srPr };
+  const srHistory = (run = srPrior) => path => {
+    if (path === 'actions/workflows/ci.yml/runs?event=pull_request&head_sha=sr-head&per_page=100') {
+      return { workflow_runs: [run] };
+    }
+    assert.equal(path, 'actions/runs/88/jobs?filter=latest&per_page=100');
+    return { jobs: [scopes, gate] };
+  };
+
+  // Description-only edit on an open SignalR PR reuses exact matching verification.
+  assert.equal(previousVerification(srEdit, 'merge', 13, srHistory()), 88);
+
+  // Retitling from [signalr] to [signalr-all], base change, or different merge SHA forces fresh checks.
+  assert.equal(previousVerification({ ...srEdit, changes: { title: { from: '[signalr] Implement hub transport' } } }, 'merge', 13, assert.fail), undefined);
+  assert.equal(previousVerification({ ...srEdit, changes: { base: { ref: { from: 'main' } } } }, 'merge', 13, assert.fail), undefined);
+  assert.equal(previousVerification(srEdit, 'merge', 13, srHistory({ ...srPrior, display_title: '[signalr] Implement hub transport' })), undefined);
+  assert.equal(previousVerification(srEdit, 'different-merge-sha', 13, srHistory()), undefined);
+
+  // Closed unmerged, closed merged, and merge_group events never reuse prior verification.
+  assert.equal(previousVerification({ action: 'closed', pull_request: { ...srPr, state: 'closed', merged: false } }, 'merge', 13, assert.fail), undefined);
+  assert.equal(previousVerification({ action: 'closed', pull_request: { ...srPr, state: 'closed', merged: true } }, 'merge-commit', 13, assert.fail), undefined);
+  assert.equal(previousVerification({ action: 'checks_requested', merge_group: { head_sha: 'mg-sha' } }, 'mg-sha', 13, assert.fail), undefined);
+});

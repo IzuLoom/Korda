@@ -131,13 +131,41 @@ test('workflows share download handling and submit the signed release exactly on
 test('CI checks, product builds and retries take their JDK from the Gradle catalog', () => {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
   const setup = read('../actions/setup-jdk/action.yml');
-  for (const caller of [read('../workflows/ci.yml'), read('../actions/mxc-tools/action.yml')]) {
+  for (const caller of [read('../workflows/ci.yml'), read('../workflows/signalr.yml'), read('../actions/mxc-tools/action.yml')]) {
     assert.ok(caller.includes('uses: ./.github/actions/setup-jdk'));
     assert.doesNotMatch(caller, /java-version:|graalvm-version:/);
   }
   assert.ok(setup.includes('gradle/libs.versions.toml'));
   const versions = Array.from(setup.matchAll(/^ +java-version: (.+)$/gm), match => match[1]);
   assert.deepEqual(versions, Array(6).fill('${{ steps.versions.outputs.java }}'));
+});
+
+test('SignalR warmup retries transient downloads while prepareRun and checkAll run directly without launcher retries', async () => {
+  const script = fileURLToPath(new URL('./central-mirror.init.gradle.kts', import.meta.url));
+  const args = ['--no-daemon', ':signalr-lab:warmInputs'];
+  let attempts = 0;
+  const delays = [];
+  const code = await runGradle(args, actualArgs => {
+    attempts++;
+    assert.deepEqual(actualArgs, attempts === 2 ? ['--init-script', script, ...args] : args);
+    return attempts === 1 ? { code: 1, output: mavenFailure } : { code: 0, output: '' };
+  }, ms => delays.push(ms));
+  assert.equal(code, 0);
+  assert.deepEqual(delays, [120_000]);
+  assert.equal(
+    await runGradle(['--no-daemon', ':signalr:publishMavenPublicationToQualificationRepository'], () => ({ code: 1, output: mavenFailure }), assert.fail),
+    1,
+  );
+
+  const signalr = readFileSync(new URL('../workflows/signalr.yml', import.meta.url), 'utf8');
+  assert.match(signalr, /node "\$GITHUB_WORKSPACE\/\.github\/ci\/gradle\.mjs" --no-daemon --no-build-cache --rerun-tasks :signalr:checkAll/);
+  assert.match(signalr, /node "\$GITHUB_WORKSPACE\/\.github\/ci\/gradle\.mjs" --no-daemon --no-build-cache --rerun-tasks :signalr-spring:checkAll/);
+  assert.match(signalr, /node "\$GITHUB_WORKSPACE\/\.github\/ci\/gradle\.mjs" --no-daemon :signalr-lab:warmInputs/);
+  assert.match(signalr, /\.\/gradlew --no-daemon --offline :signalr-lab:prepareRun "-PsrRun=\$RUN" --no-build-cache --rerun-tasks/);
+  assert.match(signalr, /\.\/gradlew --no-daemon :signalr-lab:checkAll "-PsrRun=\$RUN" --parallel --continue --no-build-cache --rerun-tasks/);
+  assert.doesNotMatch(signalr, /gradle\.mjs[^\n]*:signalr-lab:(?:prepareRun|checkAll)/);
+  assert.doesNotMatch(signalr, /uses: actions\/(?:download-artifact|setup-java)@/);
+  assert.match(signalr, /curl .*--retry 2 --retry-delay 120/);
 });
 
 test('uses the caller checkout, forwards arguments, and preserves stdout and stderr', () => {
