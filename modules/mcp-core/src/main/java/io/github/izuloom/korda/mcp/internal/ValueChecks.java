@@ -1,6 +1,5 @@
 package io.github.izuloom.korda.mcp.internal;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.Set;
 
@@ -147,8 +146,7 @@ public final class ValueChecks {
             throw new IllegalArgumentException(field + " must not be empty");
         }
         requireWellFormedUtf16(value, field);
-        int utf8Bytes = utf8ByteLength(value);
-        if (utf8Bytes > maxBytes) {
+        if (value.length() > maxBytes || utf8ByteLength(value) > maxBytes) {
             throw new IllegalArgumentException(field + " exceeds UTF-8 byte limit of " + maxBytes);
         }
         return value;
@@ -233,9 +231,16 @@ public final class ValueChecks {
      *
      * @param value well-formed non-null string
      * @return exact UTF-8 encoded byte length
+     * @throws ArithmeticException if the byte length exceeds the signed integer range
      */
     public static int utf8ByteLength(String value) {
-        return value.getBytes(StandardCharsets.UTF_8).length;
+        long bytes = 0;
+        for (int i = 0; i < value.length(); ) {
+            int scalar = value.codePointAt(i);
+            bytes += scalar < 0x80 ? 1 : scalar < 0x800 ? 2 : scalar < 0x10000 ? 3 : 4;
+            i += Character.charCount(scalar);
+        }
+        return Math.toIntExact(bytes);
     }
 
     /**

@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import io.github.izuloom.korda.mcp.internal.ContentChecks;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -12,6 +12,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -112,8 +113,8 @@ final class ContentChecksTest {
         ToolResult rejected = new ToolResult(
                 Outcome.SUCCESS, List.of(full, full, full, lastRejected), Optional.empty(), Optional.empty());
 
-        byte[] acceptedBytes = ContentChecks.encodeLogicalResult(accepted);
-        byte[] rejectedBytes = ContentChecks.encodeLogicalResult(rejected);
+        byte[] acceptedBytes = encodeLogicalResult(accepted);
+        byte[] rejectedBytes = encodeLogicalResult(rejected);
         assertEquals(262_144, acceptedBytes.length);
         assertEquals(262_145, rejectedBytes.length);
         assertEquals(ACCEPTED_262144_SHA256, sha256(acceptedBytes));
@@ -161,6 +162,34 @@ final class ContentChecksTest {
                         arrDef, new ToolRequest(arrKey, zeroArrayJson(4095), "n4095", "i4095", DEADLINE)));
         assertEquals("BAD_INPUT", overNodes.code());
         assertEquals("local", overNodes.traceId());
+    }
+
+    /** Exercises the shared byte limit across optional fields, multibyte text and raw whitespace. */
+    @Test
+    void chargesUtf8AndOptionalFieldsBeforeParsing() {
+        ToolDef def = new ToolDef(new ToolKey("app", "echo", "v1"), "Echo", ECHO_SCHEMA,
+                Optional.of(ECHO_SCHEMA), true);
+        List<Block> blocks = List.of(new Block("text", "{\"type\":\"text\",\"text\":\"á汉🙂\"}"));
+        String raw = "{\"text\":\"ok\"}";
+        ToolResult base = new ToolResult(Outcome.SUCCESS, blocks, Optional.of(raw), Optional.of("ref-1"));
+        String padded = raw + " ".repeat(262_144 - encodeLogicalResult(base).length);
+        McpValidation.result(def, new ToolResult(Outcome.SUCCESS, blocks, Optional.of(padded), base.receiptId()));
+        assertBadOutput(def, new ToolResult(Outcome.SUCCESS, blocks, Optional.of(padded), Optional.of("ref-10")));
+        assertBadOutput(def, new ToolResult(Outcome.SUCCESS, blocks, Optional.of(" " + padded), base.receiptId()));
+    }
+
+    /**
+     * Independently serializes the logical result for the byte and digest oracles.
+     *
+     * @param result bounded fixture with validated ASCII outcome and receipt
+     * @return exact UTF-8 bytes including optional fields and raw whitespace
+     */
+    private static byte[] encodeLogicalResult(ToolResult result) {
+        String blocks = result.content().stream().map(Block::json).collect(Collectors.joining(","));
+        String json = "{\"outcome\":\"" + result.outcome().name() + "\",\"content\":[" + blocks + "]"
+                + result.structuredJson().map(raw -> ",\"structuredJson\":" + raw).orElse("")
+                + result.receiptId().map(id -> ",\"receiptId\":\"" + id + "\"").orElse("") + "}";
+        return json.getBytes(StandardCharsets.UTF_8);
     }
 
     /** Asserts that {@link McpValidation#result(ToolDef, ToolResult)} throws {@code BAD_OUTPUT/local}. */

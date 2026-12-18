@@ -5,10 +5,8 @@ import io.github.izuloom.korda.mcp.McpFailure;
 import io.github.izuloom.korda.mcp.Outcome;
 import io.github.izuloom.korda.mcp.ToolDef;
 import io.github.izuloom.korda.mcp.ToolResult;
-import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
 import tools.jackson.databind.JsonNode;
@@ -48,6 +46,7 @@ public final class ContentChecks {
             throw new McpFailure("BAD_OUTPUT", "local");
         }
 
+        checkResultBudget(result);
         for (Block block : result.content()) {
             validateBlock(block);
         }
@@ -66,49 +65,48 @@ public final class ContentChecks {
                 outputSchema.validate(structuredNode, "BAD_OUTPUT");
             }
         }
+    }
 
-        byte[] encoded = encodeLogicalResult(result);
-        if (encoded.length > ValueChecks.MAX_RESULT_BYTES) {
-            throw new McpFailure("BAD_OUTPUT", "local");
+    /**
+     * Charges the compact logical result before parsing any block or allocating an encoded copy.
+     * Outcome and receipt identifiers contain only unescaped ASCII. Raw JSON retains its whitespace.
+     *
+     * @param result immutable result whose content and optional fields share one byte limit
+     * @throws McpFailure with code {@code BAD_OUTPUT} when the result exceeds 256 KiB
+     */
+    private static void checkResultBudget(ToolResult result) {
+        int remaining = ValueChecks.MAX_RESULT_BYTES
+                - "{\"outcome\":\"\",\"content\":[]}".length()
+                - result.outcome().name().length()
+                - Math.max(0, result.content().size() - 1);
+        if (result.receiptId().isPresent()) {
+            remaining -= ",\"receiptId\":\"\"".length() + result.receiptId().get().length();
+        }
+        if (result.structuredJson().isPresent()) {
+            remaining = charge(remaining - ",\"structuredJson\":".length(), result.structuredJson().get());
+        }
+        for (Block block : result.content()) {
+            remaining = charge(remaining, block.json());
         }
     }
 
     /**
-     * Encodes the shared compact logical {@link ToolResult} representation used to meter the
-     * 262144-byte combined result limit.
+     * Rejects oversized text using the UTF-16 length as a lower bound before counting UTF-8 bytes.
      *
-     * <p>Keys appear in fixed order: {@code outcome}, {@code content} (raw block JSON objects),
-     * optional {@code structuredJson} (raw validated JSON object), and optional {@code receiptId}
-     * (JSON string), with zero whitespace outside the retained raw values.
-     *
-     * @param result non-null tool result
-     * @return exact compact UTF-8 logical bytes
+     * @param remaining unspent logical bytes
+     * @param json raw, well-formed Unicode text supplied by the immutable result
+     * @return remaining bytes after this field
+     * @throws McpFailure with code {@code BAD_OUTPUT} when the field would exceed the budget
      */
-    public static byte[] encodeLogicalResult(ToolResult result) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(256);
-        writeAscii(out, "{\"outcome\":\"");
-        writeAscii(out, result.outcome().name());
-        writeAscii(out, "\",\"content\":[");
-        var blocks = result.content();
-        for (int i = 0; i < blocks.size(); i++) {
-            if (i > 0) {
-                out.write(',');
-            }
-            byte[] rawBlock = blocks.get(i).json().getBytes(StandardCharsets.UTF_8);
-            out.writeBytes(rawBlock);
+    private static int charge(int remaining, String json) {
+        if (json.length() > remaining) {
+            throw new McpFailure("BAD_OUTPUT", "local");
         }
-        out.write(']');
-        if (result.structuredJson().isPresent()) {
-            writeAscii(out, ",\"structuredJson\":");
-            out.writeBytes(result.structuredJson().get().getBytes(StandardCharsets.UTF_8));
+        int bytes = ValueChecks.utf8ByteLength(json);
+        if (bytes > remaining) {
+            throw new McpFailure("BAD_OUTPUT", "local");
         }
-        if (result.receiptId().isPresent()) {
-            writeAscii(out, ",\"receiptId\":\"");
-            writeAscii(out, result.receiptId().get());
-            out.write('"');
-        }
-        out.write('}');
-        return out.toByteArray();
+        return remaining - bytes;
     }
 
     /**
@@ -209,15 +207,5 @@ public final class ContentChecks {
         if (FORBIDDEN_URI_SCHEMES.contains(scheme.toLowerCase(Locale.ROOT))) {
             throw new McpFailure("BAD_OUTPUT", "local");
         }
-    }
-
-    /**
-     * Writes an ASCII literal into {@code out}.
-     *
-     * @param out target byte buffer
-     * @param ascii ASCII string to append
-     */
-    private static void writeAscii(ByteArrayOutputStream out, String ascii) {
-        out.writeBytes(ascii.getBytes(StandardCharsets.US_ASCII));
     }
 }

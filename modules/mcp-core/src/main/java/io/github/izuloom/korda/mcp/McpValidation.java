@@ -14,6 +14,12 @@ import tools.jackson.databind.JsonNode;
  * contract's bounded JSON Schema 2020-12 subset, and emit sanitized {@link McpFailure} instances
  * with trace identifier {@code "local"} without leaking argument values, remote diagnostics, or
  * validator exception causes.
+ *
+ * <p>Call {@link #definition} before publishing a tool. Every schema node must declare a single
+ * type, the root must be an object and arrays need an items schema. For tools you own, set
+ * {@code additionalProperties} to {@code false} on every object. Pass the original JSON text to
+ * {@link #arguments} before dispatch and {@link #result} before returning output. A host must
+ * independently check authorization and deadlines.
  */
 public final class McpValidation {
 
@@ -62,6 +68,8 @@ public final class McpValidation {
     /**
      * Validates a tool result's content block types, wire JSON integrity, serialized 256 KiB
      * budget, structured output presence, and declared output schema compliance.
+     * The budget includes the outcome, content array, optional structured data and receipt ID.
+     * All raw JSON whitespace counts. Oversized results are rejected before parsing their content.
      *
      * @param def non-null tool definition declaring any required output schema
      * @param result non-null tool result to validate
