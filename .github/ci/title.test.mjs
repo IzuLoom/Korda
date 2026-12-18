@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { scopes, select } from './title.mjs';
+import { fileURLToPath } from 'node:url';
+import { plannedSignalrScopes, plannedSignalrTasks, scopes, select } from './title.mjs';
 
 const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
 const product = readFileSync('.github/workflows/mxc.yml', 'utf8');
-const run = name => select('[' + name + '] Example change');
+const run = (name, catalog = scopes) => select('[' + name + '] Example change', catalog);
 const hosts = selection => [selection.linux, ...selection.other].filter(host => host.tasks);
 
 test('the title selects work and the summary remains inert', () => {
   const control = {
     ci: true, doc: false, build: false, rehearsal: false,
     performanceLinux: false, performanceMacOS: false, performanceWindows: false,
+    srCore: false, srSpring: false, srLab: false,
     linux: { tasks: '' }, other: [], mxc: false,
   };
   assert.deepEqual(run('ci'), control);
@@ -27,13 +32,18 @@ test('the title selects work and the summary remains inert', () => {
 test('reject malformed and unknown scopes before starting any selected work', () => {
   for (const title of ['', 'Fix [mxc]', '[unknown] Fix', '[ci][bad] Fix', '[mxc-ALL] Fix',
     '[constructor] Fix', '[ci] [mxc] Fix', '[ci]', '[ci]  ', '[ci]Fix', '[ci] x\n[all] y',
-    '[mxc,ci] Fix', '[mxc-perf] [unknown] Summary', '[mxc-main] Fix']) {
+    '[mxc,ci] Fix', '[mxc-perf] [unknown] Summary', '[mxc-main] Fix',
+    '[signalr-ALL] Fix', '[signalr-core] Fix', '[signalr_lab] Fix', '[signalr] [ci] Fix']) {
     assert.throws(() => select(title), Error, title);
   }
 });
 
 test('each scope selects work and the catalog stores only module Gradle task names', () => {
-  const flags = ['ci', 'doc', 'build', 'rehearsal', 'performanceLinux', 'performanceMacOS', 'performanceWindows'];
+  const flags = [
+    'ci', 'doc', 'build', 'rehearsal',
+    'performanceLinux', 'performanceMacOS', 'performanceWindows',
+    'srCore', 'srSpring', 'srLab',
+  ];
   const groups = ['allHosts', 'linux', 'macWindows'];
   for (const [name, scope] of Object.entries(scopes)) {
     assert.match(name, /^[a-z][a-z0-9-]*$/);
@@ -67,7 +77,9 @@ test('the selected suites run once and in catalog order regardless of title orde
     const tasks = host.tasks.split(' ');
     assert.equal(tasks.length, new Set(tasks).size);
   }
-  assert.deepEqual(run('all'), select('[doc][mxc-all] Full checks'));
+  assert.deepEqual(run('all'), select(
+    Object.hasOwn(scopes, 'signalr-all') ? '[doc][mxc-all][signalr-all] Full checks' : '[doc][mxc-all] Full checks'
+  ));
   assert.deepEqual(run('mxc-all'), select('[mxc-native][mxc-all][mxc-perf] Full SDK'));
 });
 
@@ -88,6 +100,7 @@ test('performance scopes select only the requested operating systems', () => {
   const onlyPerformance = {
     ci: false, doc: false, build: false, rehearsal: false,
     performanceLinux: false, performanceMacOS: false, performanceWindows: false,
+    srCore: false, srSpring: false, srLab: false,
     linux: { tasks: '' }, other: [], mxc: true,
   };
   assert.deepEqual(run('mxc-perf-linux'), { ...onlyPerformance, performanceLinux: true });
@@ -163,7 +176,7 @@ test('the required check reports its exact name even on description edits', () =
   assert.match(workflow, /security:\n    needs: title\n    if: needs.title.outputs.verified == ''/);
   assert.match(gate, /if: needs.title.result == 'success' && needs.title.outputs.verified != ''/);
   assert.match(gate, /if: needs.title.result != 'success' \|\| needs.title.outputs.verified == ''/);
-  assert.match(gate, /needs: \[title, ci, build, doc, mxc, rehearsal, security\]/);
+  assert.match(gate, /needs: \[title, ci, build, doc, mxc, signalr, rehearsal, security\]/);
   assert.match(gate, /needs.title.result == 'success' && needs.security.result == 'success'/);
   for (const group of ['ci', 'build', 'doc', 'mxc', 'rehearsal']) {
     const result = 'needs.' + group + ".result == (fromJSON(needs.title.outputs.selected)." + group +
@@ -171,5 +184,219 @@ test('the required check reports its exact name even on description edits', () =
     assert.ok(gate.includes(result));
     assert.ok(workflow.includes("if: needs.title.outputs.verified == '' && fromJSON(needs.title.outputs.selected)." + group + '\n'));
   }
+  assert.match(gate, /needs\.signalr\.result == \(\(fromJSON\(needs\.title\.outputs\.selected\)\.srCore \|\|\s*fromJSON\(needs\.title\.outputs\.selected\)\.srSpring \|\|\s*fromJSON\(needs\.title\.outputs\.selected\)\.srLab\) && 'success' \|\| 'skipped'\)/);
   assert.doesNotMatch(gate, /github\.token|gh api|run_attempt|python/);
+});
+
+test('SignalR scopes select independent flags, unions, duplicates, reversed order and mixed MXC titles without host contamination', () => {
+  const plannedCatalog = {
+    ...scopes,
+    ...plannedSignalrScopes,
+    all: [...new Set([...scopes.all, 'signalr-all'])],
+  };
+  const base = {
+    ci: false, doc: false, build: false, rehearsal: false,
+    performanceLinux: false, performanceMacOS: false, performanceWindows: false,
+    srCore: false, srSpring: false, srLab: false,
+    linux: { tasks: '' }, other: [], mxc: false,
+  };
+  assert.deepEqual(run('signalr', plannedCatalog), { ...base, srCore: true });
+  assert.deepEqual(run('signalr-spring', plannedCatalog), { ...base, srCore: true, srSpring: true });
+  assert.deepEqual(run('signalr-lab', plannedCatalog), { ...base, srLab: true });
+  assert.deepEqual(run('signalr-all', plannedCatalog), { ...base, srCore: true, srSpring: true, srLab: true });
+  assert.deepEqual(select('[ci][build][signalr-all] Wire SignalR CI', plannedCatalog), {
+    ...base, ci: true, build: true, srCore: true, srSpring: true, srLab: true,
+  });
+  assert.deepEqual(
+    select('[signalr-lab][signalr][signalr-lab] Reversed and repeated', plannedCatalog),
+    select('[signalr][signalr-lab] Ordered', plannedCatalog),
+  );
+  assert.deepEqual(
+    select('[signalr-all][build][ci] Reversed aggregate', plannedCatalog),
+    select('[ci][build][signalr-all] Ordered aggregate', plannedCatalog),
+  );
+  assert.deepEqual(run('all', plannedCatalog), select('[doc][mxc-all][signalr-all] Full union', plannedCatalog));
+
+  for (const name of ['signalr', 'signalr-spring', 'signalr-lab', 'signalr-all']) {
+    const selected = run(name, plannedCatalog);
+    assert.equal(selected.mxc, false, name + ' must not trigger MXC');
+    assert.equal(hosts(selected).length, 0, name + ' must not select MXC host tasks');
+  }
+  for (const name of ['mxc', 'mxc-native', 'mxc-tests', 'mxc-aot', 'mxc-package', 'mxc-doc', 'mxc-perf', 'mxc-all']) {
+    const selected = run(name, plannedCatalog);
+    assert.equal(selected.srCore, false, name);
+    assert.equal(selected.srSpring, false, name);
+    assert.equal(selected.srLab, false, name);
+  }
+  const mixed = select('[mxc-tests][signalr-spring] Mixed MXC and SignalR change', plannedCatalog);
+  assert.deepEqual(hosts(mixed), hosts(run('mxc-tests')));
+  assert.equal(mixed.mxc, true);
+  assert.equal(mixed.srCore, true);
+  assert.equal(mixed.srSpring, true);
+  assert.equal(mixed.srLab, false);
+
+  if (Object.hasOwn(scopes, 'signalr')) {
+    assert.deepEqual(run('signalr'), { ...base, srCore: true });
+    assert.deepEqual(run('signalr-spring'), { ...base, srCore: true, srSpring: true });
+    assert.deepEqual(run('signalr-lab'), { ...base, srLab: true });
+    assert.deepEqual(run('signalr-all'), { ...base, srCore: true, srSpring: true, srLab: true });
+    assert.equal(run('all').srCore, true);
+    assert.equal(run('all').srSpring, true);
+    assert.equal(run('all').srLab, true);
+  } else {
+    for (const name of ['signalr', 'signalr-spring', 'signalr-lab', 'signalr-all']) {
+      assert.throws(() => run(name), /Unknown PR scope/, name + ' must stay inactive before producer activation');
+    }
+  }
+});
+
+test('--check-tasks validates project-qualified tasks against separate module reports', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-tasks-'));
+  const titleScript = fileURLToPath(new URL('./title.mjs', import.meta.url));
+  const mxcTasks = [
+    'build', 'checkApi', 'checkSchema', 'checkLoader', 'jvmTest',
+    'checkNative', 'checkAbi', 'integrationTest', 'checkPlatform',
+    'checkPackage', 'checkAot', 'checkConsumers', 'checkCompatibility',
+    'javadoc', 'checkExamples', 'checkHost', 'performanceTest', 'stageMaven',
+  ];
+  const writeReport = (file, tasks) => {
+    writeFileSync(join(dir, file), tasks.map(t => t + ' - Example description').join('\n') + '\n');
+    return join(dir, file);
+  };
+  try {
+    const mxcFile = writeReport('mxc.txt', mxcTasks);
+    const coreFile = writeReport('signalr.txt', plannedSignalrTasks.signalr);
+    const springFile = writeReport('signalr-spring.txt', plannedSignalrTasks['signalr-spring']);
+    const labFile = writeReport('signalr-lab.txt', plannedSignalrTasks['signalr-lab']);
+
+    const ok = spawnSync(process.execPath, [titleScript, '--check-tasks', mxcFile, coreFile, springFile, labFile], {
+      encoding: 'utf8',
+    });
+    assert.equal(ok.status, 0, ok.stderr);
+
+    // Dropping a task from its owning module must fail even if another module defines the same name.
+    const badCore = writeReport('bad-core.txt', plannedSignalrTasks.signalr.filter(t => t !== 'verifyBytecode'));
+    const failCore = spawnSync(process.execPath, [titleScript, '--check-tasks', mxcFile, badCore, springFile, labFile], {
+      encoding: 'utf8',
+    });
+    assert.notEqual(failCore.status, 0);
+    assert.match(failCore.stderr, /:signalr:verifyBytecode/);
+
+    const badSpring = writeReport('bad-spring.txt', plannedSignalrTasks['signalr-spring'].filter(t => t !== 'checkAll'));
+    const failSpring = spawnSync(process.execPath, [titleScript, '--check-tasks', mxcFile, coreFile, badSpring, labFile], {
+      encoding: 'utf8',
+    });
+    assert.notEqual(failSpring.status, 0);
+    assert.match(failSpring.stderr, /:signalr-spring:checkAll/);
+
+    const badLab = writeReport('bad-lab.txt', plannedSignalrTasks['signalr-lab'].filter(t => t !== 'prepareRun'));
+    const failLab = spawnSync(process.execPath, [titleScript, '--check-tasks', mxcFile, coreFile, springFile, badLab], {
+      encoding: 'utf8',
+    });
+    assert.notEqual(failLab.status, 0);
+    assert.match(failLab.stderr, /:signalr-lab:prepareRun/);
+
+    const badMxc = writeReport('bad-mxc.txt', mxcTasks.filter(t => t !== 'checkHost'));
+    const failMxc = spawnSync(process.execPath, [titleScript, '--check-tasks', badMxc, coreFile, springFile, labFile], {
+      encoding: 'utf8',
+    });
+    assert.notEqual(failMxc.status, 0);
+    assert.match(failMxc.stderr, /:mxc:checkHost/);
+
+    // When SignalR scopes are active in scopes.json, omitting the SignalR module reports must fail.
+    const singleReport = spawnSync(process.execPath, [titleScript, '--check-tasks', mxcFile], {
+      encoding: 'utf8',
+    });
+    if (Object.hasOwn(scopes, 'signalr')) {
+      assert.notEqual(singleReport.status, 0);
+      assert.match(singleReport.stderr, /separate task reports/);
+    } else {
+      assert.equal(singleReport.status, 0, singleReport.stderr);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('setup-jdk supports opt-in signalrJava selection on all Temurin attempts and rejects invalid combinations', () => {
+  const setup = readFileSync('.github/actions/setup-jdk/action.yml', 'utf8');
+  assert.match(setup, /^  signalr:\n    description: .+\n    default: 'false'$/m);
+  assert.match(setup, /SIGNALR: \$\{\{ inputs\.signalr \}\}/);
+  assert.match(setup, /NATIVE_IMAGE: \$\{\{ inputs\.native-image \}\}/);
+  assert.match(setup, /signalrJava/);
+  assert.match(setup, /signalr=true.*native-image=true|cannot combine/i);
+  const versions = Array.from(setup.matchAll(/^ +java-version: (.+)$/gm), match => match[1]);
+  assert.deepEqual(versions, Array(6).fill('${{ steps.versions.outputs.java }}'));
+
+  // Verify the version regex behavior deterministically in Node across valid/missing/malformed catalogs.
+  const versionPattern = (key) => new RegExp('^' + key + '\\s*=\\s*"([0-9]+(?:[.][0-9]+)*)"\\s*$', 'm');
+  assert.equal(versionPattern('signalrJava').exec('[versions]\njava = "25"\nsignalrJava = "27"\n')?.[1], '27');
+  assert.equal(versionPattern('signalrJava').exec('[versions]\njava = "25"\n'), null);
+  assert.equal(versionPattern('signalrJava').exec('[versions]\nsignalrJava = "27-ea"\n'), null);
+  assert.equal(versionPattern('signalrJava').exec('[versions]\nsignalrJava = "27-preview"\n'), null);
+
+  // When pwsh is available (e.g. GitHub Actions ubuntu-24.04), execute the real step script too.
+  if (spawnSync('pwsh', ['--version'], { encoding: 'utf8' }).status === 0) {
+    const match = setup.match(/run: \|\n([\s\S]*?)\n    - uses:/);
+    assert.ok(match, 'extract pwsh script from setup-jdk');
+    const script = match[1].replace(/^        /gm, '');
+    const runPwsh = (toml, env) => {
+      const dir = mkdtempSync(join(tmpdir(), 'setup-jdk-'));
+      const gradleDir = join(dir, 'gradle');
+      const outFile = join(dir, 'out.txt');
+      mkdirSync(gradleDir, { recursive: true });
+      writeFileSync(join(gradleDir, 'libs.versions.toml'), toml);
+      writeFileSync(outFile, '');
+      const res = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], {
+        cwd: dir,
+        env: { ...process.env, GITHUB_OUTPUT: outFile, ...env },
+        encoding: 'utf8',
+      });
+      const out = readFileSync(outFile, 'utf8');
+      rmSync(dir, { recursive: true, force: true });
+      return { status: res.status, out, stderr: res.stderr };
+    };
+    const toml = '[versions]\njava = "25"\ngraalvm = "25.6.5.1"\nsignalrJava = "27"\n';
+    const def = runPwsh(toml, { NATIVE_IMAGE: 'false', SIGNALR: 'false' });
+    assert.equal(def.status, 0, def.stderr);
+    assert.match(def.out, /^java=25$/m);
+    assert.match(def.out, /^graalvm=25\.6\.5\.1$/m);
+
+    const sr = runPwsh(toml, { NATIVE_IMAGE: 'false', SIGNALR: 'true' });
+    assert.equal(sr.status, 0, sr.stderr);
+    assert.match(sr.out, /^java=27$/m);
+
+    assert.notEqual(runPwsh(toml, { NATIVE_IMAGE: 'true', SIGNALR: 'true' }).status, 0);
+    assert.notEqual(runPwsh('[versions]\njava = "25"\ngraalvm = "25.6.5.1"\n', { NATIVE_IMAGE: 'false', SIGNALR: 'true' }).status, 0);
+    assert.notEqual(runPwsh('[versions]\njava = "25"\nsignalrJava = "27-ea"\n', { NATIVE_IMAGE: 'false', SIGNALR: 'true' }).status, 0);
+  }
+});
+
+test('SignalR reusable workflow, CI routing, security analysis and verification gate enforce SR-B03', () => {
+  const signalrWorkflow = readFileSync('.github/workflows/signalr.yml', 'utf8');
+  assert.doesNotMatch(signalrWorkflow, /^cache-mode:/m);
+  assert.match(signalrWorkflow, /workflow_call:/);
+  assert.match(signalrWorkflow, /runs-on: ubuntu-24\.04/);
+  assert.match(signalrWorkflow, /actions\/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1/);
+  assert.match(signalrWorkflow, /ref: \$\{\{ github\.event\.pull_request\.merged && github\.event\.pull_request\.merge_commit_sha \|\| github\.sha \}\}/);
+  assert.match(signalrWorkflow, /uses: \.\/\.github\/actions\/setup-jdk\n\s+with:\n\s+signalr: 'true'/);
+  assert.match(signalrWorkflow, /timeout-minutes: 240/);
+  assert.match(signalrWorkflow, /11\.0\.101/);
+  assert.match(signalrWorkflow, /24\.23\.0/);
+  assert.match(signalrWorkflow, /eaa350d1b3433cb72cdc1c80529274914e73374e/);
+  assert.match(signalrWorkflow, /signalr-gate:/);
+  assert.match(signalrWorkflow, /needs: \[core, spring, lab\]/);
+  assert.match(signalrWorkflow, /if: always\(\)/);
+  assert.doesNotMatch(signalrWorkflow, /upload-artifact|publishRelease|contents: write|packages: write/);
+
+  // CI workflow wires SignalR task discovery, build check, reusable workflow, security analyze, and gate.
+  assert.match(workflow, /:signalr:tasks --all/);
+  assert.match(workflow, /:signalr-spring:tasks --all/);
+  assert.match(workflow, /:signalr-lab:tasks --all/);
+  assert.match(workflow, /:signalr-lab:warmInputs :signalr-lab:check :signalr:assemble :signalr-spring:assemble/);
+  assert.match(workflow, /uses: \.\/\.github\/workflows\/signalr\.yml/);
+  const security = workflow.split('\n  security:\n')[1].split('\n  verification:\n')[0];
+  assert.match(security, /srCore/);
+  assert.match(security, /srSpring/);
+  assert.match(security, /srLab/);
 });
