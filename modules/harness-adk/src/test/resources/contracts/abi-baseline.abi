@@ -1,0 +1,486 @@
+public final class io.github.izuloom.korda.harness.adk.AccessGrant implements java.lang.AutoCloseable {
+public io.github.izuloom.korda.harness.adk.AccessGrant(char[], java.time.Instant, io.github.izuloom.korda.harness.adk.Scope);
+descriptor: ([CLjava/time/Instant;Lio/github/izuloom/korda/harness/adk/Scope;)V
+public char[] copyToken();
+descriptor: ()[C
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+public io.github.izuloom.korda.harness.adk.Scope scope();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/Scope;
+public boolean closed();
+descriptor: ()Z
+public void close();
+descriptor: ()V
+public java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.harness.adk.Action extends java.lang.Enum<io.github.izuloom.korda.harness.adk.Action> {
+public static final io.github.izuloom.korda.harness.adk.Action AUTHORIZE;
+descriptor: Lio/github/izuloom/korda/harness/adk/Action;
+public static final io.github.izuloom.korda.harness.adk.Action EGRESS;
+descriptor: Lio/github/izuloom/korda/harness/adk/Action;
+public static final io.github.izuloom.korda.harness.adk.Action COUNT;
+descriptor: Lio/github/izuloom/korda/harness/adk/Action;
+public static final io.github.izuloom.korda.harness.adk.Action GENERATE;
+descriptor: Lio/github/izuloom/korda/harness/adk/Action;
+public static final io.github.izuloom.korda.harness.adk.Action TOOL;
+descriptor: Lio/github/izuloom/korda/harness/adk/Action;
+public static final io.github.izuloom.korda.harness.adk.Action RETRIEVE;
+descriptor: Lio/github/izuloom/korda/harness/adk/Action;
+public static final io.github.izuloom.korda.harness.adk.Action ARTIFACT;
+descriptor: Lio/github/izuloom/korda/harness/adk/Action;
+public static final io.github.izuloom.korda.harness.adk.Action RESUME;
+descriptor: Lio/github/izuloom/korda/harness/adk/Action;
+public static final io.github.izuloom.korda.harness.adk.Action AUDIT;
+descriptor: Lio/github/izuloom/korda/harness/adk/Action;
+public static io.github.izuloom.korda.harness.adk.Action[] values();
+descriptor: ()[Lio/github/izuloom/korda/harness/adk/Action;
+public static io.github.izuloom.korda.harness.adk.Action valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/harness/adk/Action;
+}
+public final class io.github.izuloom.korda.harness.adk.AgentDefinition extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.AgentDefinition(java.lang.String, java.lang.String, java.lang.String, io.github.izuloom.korda.harness.ModelRef, io.github.izuloom.korda.harness.GenerationOptions, java.util.Set<io.github.izuloom.korda.harness.ToolKey>, java.util.List<io.github.izuloom.korda.harness.adk.AgentDefinition>, io.github.izuloom.korda.harness.adk.Workflow);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/github/izuloom/korda/harness/ModelRef;Lio/github/izuloom/korda/harness/GenerationOptions;Ljava/util/Set;Ljava/util/List;Lio/github/izuloom/korda/harness/adk/Workflow;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String name();
+descriptor: ()Ljava/lang/String;
+public java.lang.String version();
+descriptor: ()Ljava/lang/String;
+public java.lang.String instructionRef();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.harness.ModelRef model();
+descriptor: ()Lio/github/izuloom/korda/harness/ModelRef;
+public io.github.izuloom.korda.harness.GenerationOptions options();
+descriptor: ()Lio/github/izuloom/korda/harness/GenerationOptions;
+public java.util.Set<io.github.izuloom.korda.harness.ToolKey> toolKeys();
+descriptor: ()Ljava/util/Set;
+public java.util.List<io.github.izuloom.korda.harness.adk.AgentDefinition> children();
+descriptor: ()Ljava/util/List;
+public io.github.izuloom.korda.harness.adk.Workflow workflow();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/Workflow;
+}
+public final class io.github.izuloom.korda.harness.adk.CloudProfile extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.CloudProfile(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.time.Duration, java.time.Duration, io.github.izuloom.korda.harness.adk.EgressPolicy);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;Ljava/time/Duration;Lio/github/izuloom/korda/harness/adk/EgressPolicy;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String project();
+descriptor: ()Ljava/lang/String;
+public java.lang.String location();
+descriptor: ()Ljava/lang/String;
+public java.lang.String apiVersion();
+descriptor: ()Ljava/lang/String;
+public java.lang.String credentialRef();
+descriptor: ()Ljava/lang/String;
+public java.time.Duration connectTimeout();
+descriptor: ()Ljava/time/Duration;
+public java.time.Duration requestTimeout();
+descriptor: ()Ljava/time/Duration;
+public io.github.izuloom.korda.harness.adk.EgressPolicy egressPolicy();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/EgressPolicy;
+}
+public final class io.github.izuloom.korda.harness.adk.Decision extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.Decision(boolean, java.lang.String, long, java.time.Instant, java.util.Optional<io.github.izuloom.korda.harness.Problem>);
+descriptor: (ZLjava/lang/String;JLjava/time/Instant;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public boolean allowed();
+descriptor: ()Z
+public java.lang.String policyDigest();
+descriptor: ()Ljava/lang/String;
+public long grantRevision();
+descriptor: ()J
+public java.time.Instant expiresAt();
+descriptor: ()Ljava/time/Instant;
+public java.util.Optional<io.github.izuloom.korda.harness.Problem> denial();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.harness.adk.EgressPolicy extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.EgressPolicy(java.util.Set<java.lang.String>, java.util.Set<java.lang.String>, java.util.Optional<java.lang.String>);
+descriptor: (Ljava/util/Set;Ljava/util/Set;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.util.Set<java.lang.String> approvedHosts();
+descriptor: ()Ljava/util/Set;
+public java.util.Set<java.lang.String> approvedRegions();
+descriptor: ()Ljava/util/Set;
+public java.util.Optional<java.lang.String> proxyRef();
+descriptor: ()Ljava/util/Optional;
+}
+public final class io.github.izuloom.korda.harness.adk.HarnessBuilder {
+public static io.github.izuloom.korda.harness.adk.HarnessBuilder create();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/HarnessBuilder;
+public io.github.izuloom.korda.harness.adk.HarnessBuilder cloud(io.github.izuloom.korda.harness.adk.CloudProfile, io.github.izuloom.korda.harness.adk.IdentitySource);
+descriptor: (Lio/github/izuloom/korda/harness/adk/CloudProfile;Lio/github/izuloom/korda/harness/adk/IdentitySource;)Lio/github/izuloom/korda/harness/adk/HarnessBuilder;
+public io.github.izuloom.korda.harness.adk.HarnessBuilder instructions(io.github.izuloom.korda.harness.adk.InstructionSource);
+descriptor: (Lio/github/izuloom/korda/harness/adk/InstructionSource;)Lio/github/izuloom/korda/harness/adk/HarnessBuilder;
+public io.github.izuloom.korda.harness.adk.HarnessBuilder agent(io.github.izuloom.korda.harness.adk.AgentDefinition);
+descriptor: (Lio/github/izuloom/korda/harness/adk/AgentDefinition;)Lio/github/izuloom/korda/harness/adk/HarnessBuilder;
+public io.github.izuloom.korda.harness.adk.HarnessBuilder durable(io.github.izuloom.korda.harness.RunStore, io.github.izuloom.korda.harness.adk.SessionJournal, io.github.izuloom.korda.harness.usage.UsageStore);
+descriptor: (Lio/github/izuloom/korda/harness/RunStore;Lio/github/izuloom/korda/harness/adk/SessionJournal;Lio/github/izuloom/korda/harness/usage/UsageStore;)Lio/github/izuloom/korda/harness/adk/HarnessBuilder;
+public io.github.izuloom.korda.harness.adk.HarnessBuilder ephemeral();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/HarnessBuilder;
+public io.github.izuloom.korda.harness.adk.HarnessBuilder policy(io.github.izuloom.korda.harness.adk.PolicyService);
+descriptor: (Lio/github/izuloom/korda/harness/adk/PolicyService;)Lio/github/izuloom/korda/harness/adk/HarnessBuilder;
+public io.github.izuloom.korda.harness.adk.HarnessBuilder tools(io.github.izuloom.korda.harness.ToolRegistry);
+descriptor: (Lio/github/izuloom/korda/harness/ToolRegistry;)Lio/github/izuloom/korda/harness/adk/HarnessBuilder;
+public io.github.izuloom.korda.harness.adk.HarnessBuilder services(io.github.izuloom.korda.harness.adk.HostServices);
+descriptor: (Lio/github/izuloom/korda/harness/adk/HostServices;)Lio/github/izuloom/korda/harness/adk/HarnessBuilder;
+public io.github.izuloom.korda.harness.adk.HarnessBuilder skills(io.github.izuloom.korda.skills.SkillCatalog);
+descriptor: (Lio/github/izuloom/korda/skills/SkillCatalog;)Lio/github/izuloom/korda/harness/adk/HarnessBuilder;
+public io.github.izuloom.korda.harness.adk.HarnessBuilder runtime(java.time.Clock, java.util.concurrent.ExecutorService);
+descriptor: (Ljava/time/Clock;Ljava/util/concurrent/ExecutorService;)Lio/github/izuloom/korda/harness/adk/HarnessBuilder;
+public io.github.izuloom.korda.harness.Harness build();
+descriptor: ()Lio/github/izuloom/korda/harness/Harness;
+}
+public final class io.github.izuloom.korda.harness.adk.HostServices extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.HostServices(java.util.Optional<io.github.izuloom.korda.harness.Memories>, java.util.Optional<io.github.izuloom.korda.harness.Retrieval>, java.util.Optional<io.github.izuloom.korda.harness.Artifacts>, java.util.Optional<io.github.izuloom.korda.harness.TraceSink>, java.util.Optional<io.github.izuloom.korda.harness.Checkpoints>);
+descriptor: (Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Optional;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.util.Optional<io.github.izuloom.korda.harness.Memories> memories();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.harness.Retrieval> retrieval();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.harness.Artifacts> artifacts();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.harness.TraceSink> traces();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.harness.Checkpoints> checkpoints();
+descriptor: ()Ljava/util/Optional;
+}
+public interface io.github.izuloom.korda.harness.adk.IdentitySource {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.harness.adk.AccessGrant> resolve(java.lang.String, io.github.izuloom.korda.harness.adk.Scope);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/harness/adk/Scope;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.harness.adk.InputDigest extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.InputDigest(java.lang.String, java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String sha256();
+descriptor: ()Ljava/lang/String;
+public java.lang.String policyVersion();
+descriptor: ()Ljava/lang/String;
+public java.lang.String requestId();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.harness.adk.InstructionSource {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.harness.adk.JournalBytes> resolve(java.lang.String, io.github.izuloom.korda.harness.adk.Scope);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/harness/adk/Scope;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.harness.adk.JournalAppend extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.JournalAppend(io.github.izuloom.korda.harness.adk.JournalKey, long, io.github.izuloom.korda.harness.Lease, io.github.izuloom.korda.harness.adk.JournalEvent, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;JLio/github/izuloom/korda/harness/Lease;Lio/github/izuloom/korda/harness/adk/JournalEvent;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.harness.adk.JournalKey key();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/JournalKey;
+public long expectedRevision();
+descriptor: ()J
+public io.github.izuloom.korda.harness.Lease writer();
+descriptor: ()Lio/github/izuloom/korda/harness/Lease;
+public io.github.izuloom.korda.harness.adk.JournalEvent event();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/JournalEvent;
+public java.lang.String outboxId();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.harness.adk.JournalBytes implements java.lang.AutoCloseable {
+public io.github.izuloom.korda.harness.adk.JournalBytes(byte[]);
+descriptor: ([B)V
+public int length();
+descriptor: ()I
+public byte[] copy();
+descriptor: ()[B
+public boolean closed();
+descriptor: ()Z
+public void close();
+descriptor: ()V
+public java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.harness.adk.JournalCommit extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.JournalCommit(io.github.izuloom.korda.harness.adk.JournalKey, long, long, boolean);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;JJZ)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.harness.adk.JournalKey key();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/JournalKey;
+public long revision();
+descriptor: ()J
+public long seq();
+descriptor: ()J
+public boolean duplicate();
+descriptor: ()Z
+}
+public final class io.github.izuloom.korda.harness.adk.JournalEvent extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.JournalEvent(java.lang.String, long, io.github.izuloom.korda.harness.RunId, java.lang.String, java.lang.String, java.lang.String, java.lang.String, io.github.izuloom.korda.harness.adk.ProtectedValue, java.util.Optional<io.github.izuloom.korda.harness.adk.ProtectedValue>, io.github.izuloom.korda.harness.adk.ProtectedValue, java.util.List<java.lang.String>, java.time.Instant);
+descriptor: (Ljava/lang/String;JLio/github/izuloom/korda/harness/RunId;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/github/izuloom/korda/harness/adk/ProtectedValue;Ljava/util/Optional;Lio/github/izuloom/korda/harness/adk/ProtectedValue;Ljava/util/List;Ljava/time/Instant;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String eventId();
+descriptor: ()Ljava/lang/String;
+public long seq();
+descriptor: ()J
+public io.github.izuloom.korda.harness.RunId runId();
+descriptor: ()Lio/github/izuloom/korda/harness/RunId;
+public java.lang.String invocationId();
+descriptor: ()Ljava/lang/String;
+public java.lang.String author();
+descriptor: ()Ljava/lang/String;
+public java.lang.String agentBranch();
+descriptor: ()Ljava/lang/String;
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.harness.adk.ProtectedValue event();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/ProtectedValue;
+public java.util.Optional<io.github.izuloom.korda.harness.adk.ProtectedValue> stateDelta();
+descriptor: ()Ljava/util/Optional;
+public io.github.izuloom.korda.harness.adk.ProtectedValue resultingState();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/ProtectedValue;
+public java.util.List<java.lang.String> actionRefs();
+descriptor: ()Ljava/util/List;
+public java.time.Instant occurredAt();
+descriptor: ()Ljava/time/Instant;
+}
+public final class io.github.izuloom.korda.harness.adk.JournalKey extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.JournalKey(java.lang.String, java.lang.String, java.lang.String, java.lang.String, io.github.izuloom.korda.harness.SessionId, io.github.izuloom.korda.harness.BranchId);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/github/izuloom/korda/harness/SessionId;Lio/github/izuloom/korda/harness/BranchId;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String namespace();
+descriptor: ()Ljava/lang/String;
+public java.lang.String app();
+descriptor: ()Ljava/lang/String;
+public java.lang.String userRef();
+descriptor: ()Ljava/lang/String;
+public java.lang.String sessionRef();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.harness.SessionId sessionId();
+descriptor: ()Lio/github/izuloom/korda/harness/SessionId;
+public io.github.izuloom.korda.harness.BranchId branchId();
+descriptor: ()Lio/github/izuloom/korda/harness/BranchId;
+}
+public final class io.github.izuloom.korda.harness.adk.JournalSlot extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.JournalSlot(io.github.izuloom.korda.harness.adk.JournalKey, io.github.izuloom.korda.harness.adk.ValueRole, long, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;Lio/github/izuloom/korda/harness/adk/ValueRole;JLjava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.harness.adk.JournalKey key();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/JournalKey;
+public io.github.izuloom.korda.harness.adk.ValueRole role();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/ValueRole;
+public long seq();
+descriptor: ()J
+public java.lang.String eventId();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.harness.adk.PolicyService {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.harness.adk.Decision> evaluate(io.github.izuloom.korda.harness.adk.Action, io.github.izuloom.korda.harness.adk.Scope, io.github.izuloom.korda.harness.adk.InputDigest, io.github.izuloom.korda.harness.adk.Target);
+descriptor: (Lio/github/izuloom/korda/harness/adk/Action;Lio/github/izuloom/korda/harness/adk/Scope;Lio/github/izuloom/korda/harness/adk/InputDigest;Lio/github/izuloom/korda/harness/adk/Target;)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.harness.adk.Projection extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.Projection(io.github.izuloom.korda.harness.adk.JournalKey, java.lang.String, io.github.izuloom.korda.harness.adk.JournalEvent, java.lang.String);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;Ljava/lang/String;Lio/github/izuloom/korda/harness/adk/JournalEvent;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.harness.adk.JournalKey key();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/JournalKey;
+public java.lang.String outboxId();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.harness.adk.JournalEvent event();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/JournalEvent;
+public java.lang.String prefixDigest();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.harness.adk.ProtectedValue extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.ProtectedValue(java.lang.String, java.lang.String, java.lang.String, long);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String objectRef();
+descriptor: ()Ljava/lang/String;
+public java.lang.String digest();
+descriptor: ()Ljava/lang/String;
+public java.lang.String keyVersion();
+descriptor: ()Ljava/lang/String;
+public long length();
+descriptor: ()J
+}
+public final class io.github.izuloom.korda.harness.adk.Scope extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.Scope(java.lang.String, java.lang.String, java.util.Set<java.lang.String>, long, java.time.Instant);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;JLjava/time/Instant;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String namespace();
+descriptor: ()Ljava/lang/String;
+public java.lang.String subject();
+descriptor: ()Ljava/lang/String;
+public java.util.Set<java.lang.String> permissions();
+descriptor: ()Ljava/util/Set;
+public long grantRevision();
+descriptor: ()J
+public java.time.Instant deadline();
+descriptor: ()Ljava/time/Instant;
+}
+public final class io.github.izuloom.korda.harness.adk.SessionImage extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.SessionImage(io.github.izuloom.korda.harness.adk.JournalKey, int, java.lang.String, long, long, java.lang.String, io.github.izuloom.korda.harness.adk.ProtectedValue, boolean);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;ILjava/lang/String;JJLjava/lang/String;Lio/github/izuloom/korda/harness/adk/ProtectedValue;Z)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public io.github.izuloom.korda.harness.adk.JournalKey key();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/JournalKey;
+public int schemaVersion();
+descriptor: ()I
+public java.lang.String sdkVersion();
+descriptor: ()Ljava/lang/String;
+public long revision();
+descriptor: ()J
+public long lastSeq();
+descriptor: ()J
+public java.lang.String prefixDigest();
+descriptor: ()Ljava/lang/String;
+public io.github.izuloom.korda.harness.adk.ProtectedValue state();
+descriptor: ()Lio/github/izuloom/korda/harness/adk/ProtectedValue;
+public boolean deleted();
+descriptor: ()Z
+}
+public interface io.github.izuloom.korda.harness.adk.SessionJournal {
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.harness.adk.ProtectedValue> stage(io.github.izuloom.korda.harness.adk.JournalSlot, io.github.izuloom.korda.harness.adk.JournalBytes);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalSlot;Lio/github/izuloom/korda/harness/adk/JournalBytes;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.harness.adk.JournalBytes> open(io.github.izuloom.korda.harness.adk.JournalSlot, io.github.izuloom.korda.harness.adk.ProtectedValue);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalSlot;Lio/github/izuloom/korda/harness/adk/ProtectedValue;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.util.List<io.github.izuloom.korda.harness.adk.Projection>> pending(io.github.izuloom.korda.harness.adk.JournalKey, int);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;I)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> acknowledge(io.github.izuloom.korda.harness.adk.JournalKey, java.lang.String, java.lang.String, long);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;Ljava/lang/String;Ljava/lang/String;J)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Integer> rewrap(io.github.izuloom.korda.harness.adk.JournalKey, java.lang.String, java.lang.String, int);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;Ljava/lang/String;Ljava/lang/String;I)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Integer> sweep(io.github.izuloom.korda.harness.adk.JournalKey, int);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;I)Ljava/util/concurrent/CompletionStage;
+public abstract int schemaVersion();
+descriptor: ()I
+public abstract io.github.izuloom.korda.harness.Durability durability();
+descriptor: ()Lio/github/izuloom/korda/harness/Durability;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.harness.adk.SessionImage> create(io.github.izuloom.korda.harness.adk.SessionImage);
+descriptor: (Lio/github/izuloom/korda/harness/adk/SessionImage;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.util.Optional<io.github.izuloom.korda.harness.adk.SessionImage>> get(io.github.izuloom.korda.harness.adk.JournalKey);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.harness.Page<io.github.izuloom.korda.harness.adk.SessionImage>> list(java.lang.String, java.lang.String, java.lang.String, io.github.izuloom.korda.harness.Cursor);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lio/github/izuloom/korda/harness/Cursor;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.harness.adk.JournalCommit> append(io.github.izuloom.korda.harness.adk.JournalAppend);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalAppend;)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.util.List<io.github.izuloom.korda.harness.adk.JournalEvent>> readAfter(io.github.izuloom.korda.harness.adk.JournalKey, long, long, int);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;JJI)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<io.github.izuloom.korda.harness.adk.JournalCommit> delete(io.github.izuloom.korda.harness.adk.JournalKey, long, long);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;JJ)Ljava/util/concurrent/CompletionStage;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> flush(io.github.izuloom.korda.harness.adk.JournalKey, long);
+descriptor: (Lio/github/izuloom/korda/harness/adk/JournalKey;J)Ljava/util/concurrent/CompletionStage;
+}
+public final class io.github.izuloom.korda.harness.adk.Target extends java.lang.Record {
+public io.github.izuloom.korda.harness.adk.Target(java.lang.String, java.util.Optional<io.github.izuloom.korda.harness.ModelRef>, java.util.Optional<io.github.izuloom.korda.harness.ToolKey>, java.util.Optional<io.github.izuloom.korda.harness.ToolTarget>, java.util.Optional<io.github.izuloom.korda.harness.WorkspaceBinding>, java.util.Set<java.lang.String>);
+descriptor: (Ljava/lang/String;Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Optional;Ljava/util/Set;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String operation();
+descriptor: ()Ljava/lang/String;
+public java.util.Optional<io.github.izuloom.korda.harness.ModelRef> model();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.harness.ToolKey> tool();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.harness.ToolTarget> device();
+descriptor: ()Ljava/util/Optional;
+public java.util.Optional<io.github.izuloom.korda.harness.WorkspaceBinding> workspace();
+descriptor: ()Ljava/util/Optional;
+public java.util.Set<java.lang.String> sourceRefs();
+descriptor: ()Ljava/util/Set;
+}
+public final class io.github.izuloom.korda.harness.adk.ValueRole extends java.lang.Enum<io.github.izuloom.korda.harness.adk.ValueRole> {
+public static final io.github.izuloom.korda.harness.adk.ValueRole STATE;
+descriptor: Lio/github/izuloom/korda/harness/adk/ValueRole;
+public static final io.github.izuloom.korda.harness.adk.ValueRole EVENT;
+descriptor: Lio/github/izuloom/korda/harness/adk/ValueRole;
+public static final io.github.izuloom.korda.harness.adk.ValueRole DELTA;
+descriptor: Lio/github/izuloom/korda/harness/adk/ValueRole;
+public static io.github.izuloom.korda.harness.adk.ValueRole[] values();
+descriptor: ()[Lio/github/izuloom/korda/harness/adk/ValueRole;
+public static io.github.izuloom.korda.harness.adk.ValueRole valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/harness/adk/ValueRole;
+}
+public final class io.github.izuloom.korda.harness.adk.Workflow extends java.lang.Enum<io.github.izuloom.korda.harness.adk.Workflow> {
+public static final io.github.izuloom.korda.harness.adk.Workflow SINGLE;
+descriptor: Lio/github/izuloom/korda/harness/adk/Workflow;
+public static final io.github.izuloom.korda.harness.adk.Workflow SEQUENTIAL;
+descriptor: Lio/github/izuloom/korda/harness/adk/Workflow;
+public static final io.github.izuloom.korda.harness.adk.Workflow PARALLEL;
+descriptor: Lio/github/izuloom/korda/harness/adk/Workflow;
+public static io.github.izuloom.korda.harness.adk.Workflow[] values();
+descriptor: ()[Lio/github/izuloom/korda/harness/adk/Workflow;
+public static io.github.izuloom.korda.harness.adk.Workflow valueOf(java.lang.String);
+descriptor: (Ljava/lang/String;)Lio/github/izuloom/korda/harness/adk/Workflow;
+}
