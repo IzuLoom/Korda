@@ -18,6 +18,7 @@ import io.github.izuloom.korda.harness.HarnessException;
 import io.github.izuloom.korda.harness.HarnessState;
 import io.github.izuloom.korda.harness.Harnesses;
 import io.github.izuloom.korda.harness.Head;
+import io.github.izuloom.korda.harness.Lease;
 import io.github.izuloom.korda.harness.Message;
 import io.github.izuloom.korda.harness.MessageDraft;
 import io.github.izuloom.korda.harness.MessageId;
@@ -165,6 +166,96 @@ class RunCoordinatorContractTest {
                 head0, caller));
         Head head1 = await(harness.branches().head(session.defaultBranch(), caller));
         return new SessionFixture(session, u1, head1);
+    }
+
+    /**
+     * Submits a fresh turn and exposes its handle to the observer.
+     *
+     * @param harness started harness
+     * @param caller authenticated submitter
+     * @param deadline duration from the controlled clock's current instant
+     * @return admitted run
+     */
+    private RunHandle submitTurn(Harness harness, CallContext caller, Duration deadline) {
+        SessionFixture fx = createSessionWithUserMessage(harness, caller);
+        return await(harness.runs().submit(new RunRequest(
+                fx.session().id(), fx.session().defaultBranch(), fx.head(), fx.userMsg().id(),
+                "agent-v1", defaultModelSelection(), defaultContextPolicy(), Set.of(),
+                Optional.empty(), Optional.empty(), defaultRunLimits(),
+                clock.instant().plus(deadline), Optional.empty()), caller));
+    }
+
+    /** A revoked observer must never receive the terminal snapshot via an earlier submission. */
+    @Test
+    void completionReauthorizesAndReturnsAnExclusiveCursor() {
+        TestFixtures.FakeAgentDriver driver = new TestFixtures.FakeAgentDriver();
+        CompletableFuture<Void> release = new CompletableFuture<>();
+        driver.setDriveAction((channel, resume) -> release.thenCompose(
+                ignored -> channel.finish(Optional.empty(), Optional.empty())));
+        try (Harness harness = openHarness(Harnesses.memoryStore(clock, worker), Harnesses.registry(), driver)) {
+            await(harness.start());
+            RunHandle handle = submitTurn(harness, defaultCaller("revoke", clock), Duration.ofMinutes(1));
+            CompletionStage<RunSnapshot> observer = handle.completion();
+            driver.setAuthPredicate(caller -> false);
+            release.complete(null);
+            assertHarnessProblem(observer, "DENIED");
+            driver.setAuthPredicate(caller -> true);
+            RunSnapshot authorized = await(handle.completion());
+            assertEquals(RunState.COMPLETED, authorized.state());
+            assertTrue(!authorized.cursor().value().isEmpty());
+        }
+    }
+
+    /** A stalled driver is stopped at its monotonic deadline even when the UTC clock is frozen. */
+    @Test
+    void stalledDriverDoesNotHoldTheBranchPastDeadline() {
+        TestFixtures.FakeAgentDriver driver = new TestFixtures.FakeAgentDriver();
+        CompletableFuture<RunChannel> entered = new CompletableFuture<>();
+        driver.setDriveAction((channel, resume) -> {
+            entered.complete(channel);
+            return channel.cancelled();
+        });
+        try (Harness harness = openHarness(Harnesses.memoryStore(clock, worker), Harnesses.registry(), driver)) {
+            await(harness.start());
+            CallContext caller = defaultCaller("timeout", clock);
+            RunHandle handle = submitTurn(harness, caller, Duration.ofSeconds(1));
+            RunChannel channel = await(entered);
+            RunSnapshot done = await(handle.completion());
+            assertEquals(RunState.FAILED, done.state());
+            assertEquals("DEADLINE_EXCEEDED", done.problem().orElseThrow().code());
+            await(channel.cancelled());
+            assertHarnessProblem(channel.reserveModel("late", defaultModelRef(), SAMPLE_SHA256_A), "CANCELLED");
+            await(harness.messages().append(new MessageDraft(done.branchId(), Role.USER,
+                    List.of(new Part.Text("p1", "next turn")), "user"), done.head(), caller));
+        }
+    }
+
+    /** A stale driver failure after takeover must never commit an unleased terminal transition. */
+    @Test
+    void lostOwnerCannotOverwriteTheNewEpochOnFailure() {
+        RunStore store = Harnesses.memoryStore(clock, worker);
+        TestFixtures.FakeAgentDriver driver = new TestFixtures.FakeAgentDriver();
+        CompletableFuture<RunChannel> entered = new CompletableFuture<>();
+        CompletableFuture<Void> stalled = new CompletableFuture<>();
+        driver.setDriveAction((channel, resume) -> {
+            entered.complete(channel);
+            return stalled;
+        });
+        try (Harness harness = openHarness(store, Harnesses.registry(), driver)) {
+            await(harness.start());
+            RunHandle handle = submitTurn(harness, defaultCaller("fenced", clock), Duration.ofMinutes(2));
+            RunChannel old = await(entered);
+            RunSnapshot before = await(handle.snapshot());
+            StoreScope scope = new StoreScope("ns", "alice", "app");
+            clock.advance(Duration.ofSeconds(31));
+            Lease replacement = await(store.claim(scope, handle.id(), "other", 1L));
+            assertEquals(2L, replacement.epoch());
+            stalled.completeExceptionally(new IllegalStateException("late failure"));
+            await(old.cancelled());
+            assertHarnessProblem(handle.completion(), "FENCED");
+            assertEquals(before.lastSeq(), await(handle.snapshot()).lastSeq());
+            assertTrue(await(store.readAfter(scope, handle.id(), before.lastSeq(), 10)).items().isEmpty());
+        }
     }
 
     /**

@@ -151,8 +151,6 @@ public final class HarnessApiConsumerApp {
         Clock clock = Clock.fixed(START_TIME, ZoneOffset.UTC);
         ExecutorService worker = Executors.newFixedThreadPool(4);
         AtomicInteger handlerInvocations = new AtomicInteger();
-        CountDownLatch approvalReady = new CountDownLatch(1);
-        AtomicReference<ApprovalView> pendingApproval = new AtomicReference<>();
 
         ToolRegistry registry = Harnesses.registry();
         NoteCodec codec = new NoteCodec();
@@ -177,7 +175,7 @@ public final class HarnessApiConsumerApp {
                 "example-usage", new ExampleUsageStore(), new ExampleUsageAccess(), clock, worker);
         join(ledger.recover());
 
-        ExampleDriver driver = new ExampleDriver(clock, ledger, pendingApproval, approvalReady);
+        ExampleDriver driver = new ExampleDriver(clock, ledger);
         EnginePorts ports = new EnginePorts(
                 "example-app", store, new ExampleModelCatalog(clock), ledger.service(), registry,
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
@@ -222,9 +220,15 @@ public final class HarnessApiConsumerApp {
                     START_TIME.plusSeconds(120), Optional.empty());
 
             RunHandle handle = join(harness.runs().submit(request, caller("req-ex-4", "idem-run")));
-            assertTrue(approvalReady.await(10, TimeUnit.SECONDS), "approval became pending");
-
-            ApprovalView view = pendingApproval.get();
+            // Observe the public stream, then read the pending decision just as a UI would.
+            ReplaySubscriber live = new ReplaySubscriber();
+            handle.events(new Cursor("")).subscribe(live);
+            RunEvent.ApprovalPending pending = live.pending.get(10, TimeUnit.SECONDS);
+            RunSnapshot waiting = join(handle.snapshot());
+            assertEquals(RunState.WAITING_APPROVAL, waiting.state(), "run waiting for the user");
+            assertEquals(pending.header().seq(), waiting.lastSeq(), "approval and run snapshot agree");
+            ApprovalView view = join(harness.approvals().get(waiting.activeApprovalIds().getFirst(), caller));
+            assertEquals(pending.approval(), view, "same approval on the stream and in the snapshot");
             assertEquals(ApprovalState.PENDING, view.state(), "approval is PENDING");
             DecisionReceipt denied = join(harness.approvals().decide(
                     new ApprovalDecision(
@@ -235,6 +239,10 @@ public final class HarnessApiConsumerApp {
 
             RunSnapshot done = handle.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
             assertEquals(RunState.COMPLETED, done.state(), "run completed cleanly after tool denial");
+            assertTrue(done.activeApprovalIds().isEmpty(), "no approvals remain");
+            assertTrue(live.awaitFinished(10, TimeUnit.SECONDS), "live observation through RunFinished");
+            assertTrue(live.error.get() == null, "no live stream error");
+            assertEquals(done.lastSeq(), live.lastSeq, "live stream and completion agree");
             assertEquals(0, handlerInvocations.get(), "denied tool handler never invoked");
 
             // Observation replay from empty cursor confirms ordered durable events.
@@ -242,6 +250,7 @@ public final class HarnessApiConsumerApp {
             harness.runs().watch(handle.id(), new Cursor(""), caller("req-ex-6", "idem-watch")).subscribe(replay);
             assertTrue(replay.awaitFinished(10, TimeUnit.SECONDS), "replayed through RunFinished");
             assertTrue(replay.error.get() == null, "no replay stream error");
+            assertEquals(live.count.get(), replay.count.get(), "live observation matches replay");
             assertTrue(replay.sawAccepted && replay.sawApprovalPending && replay.sawApprovalDecided && replay.sawFinished,
                     "replay observed accepted, approval lifecycle, and finished events");
 
@@ -478,6 +487,7 @@ public final class HarnessApiConsumerApp {
 
     /** Subscriber verifying ordered event replay from the durable run stream. */
     private static final class ReplaySubscriber implements Flow.Subscriber<RunEvent> {
+        private final CompletableFuture<RunEvent.ApprovalPending> pending = new CompletableFuture<>();
         private final CountDownLatch finished = new CountDownLatch(1);
         private final AtomicReference<Throwable> error = new AtomicReference<>();
         private final AtomicInteger count = new AtomicInteger();
@@ -502,13 +512,14 @@ public final class HarnessApiConsumerApp {
         @Override
         public void onNext(RunEvent item) {
             long seq = item.header().seq();
-            assertTrue(seq > lastSeq, "monotonic replay seq");
+            assertEquals(lastSeq + 1L, seq, "contiguous event sequence");
             lastSeq = seq;
             count.incrementAndGet();
             if (item instanceof RunEvent.RunAccepted) {
                 sawAccepted = true;
-            } else if (item instanceof RunEvent.ApprovalPending) {
+            } else if (item instanceof RunEvent.ApprovalPending approval) {
                 sawApprovalPending = true;
+                pending.complete(approval);
             } else if (item instanceof RunEvent.ApprovalDecided) {
                 sawApprovalDecided = true;
             } else if (item instanceof RunEvent.RunFinished) {
@@ -520,6 +531,7 @@ public final class HarnessApiConsumerApp {
         /** Records any terminal error and unblocks waiters. */
         @Override
         public void onError(Throwable t) {
+            pending.completeExceptionally(t);
             error.compareAndSet(null, t);
             finished.countDown();
         }
@@ -634,19 +646,16 @@ public final class HarnessApiConsumerApp {
     private static final class ExampleDriver implements AgentDriver {
         private final Clock clock;
         private final UsageLedger ledger;
-        private final AtomicReference<ApprovalView> pendingApproval;
-        private final CountDownLatch approvalReady;
 
-        /** Creates the example driver. */
-        private ExampleDriver(
-                Clock clock,
-                UsageLedger ledger,
-                AtomicReference<ApprovalView> pendingApproval,
-                CountDownLatch approvalReady) {
+        /**
+         * Binds a deterministic agent to two host-owned resources.
+         *
+         * @param clock time source for context measurement
+         * @param ledger trusted destination for usage evidence
+         */
+        private ExampleDriver(Clock clock, UsageLedger ledger) {
             this.clock = clock;
             this.ledger = ledger;
-            this.pendingApproval = pendingApproval;
-            this.approvalReady = approvalReady;
         }
 
         /** Completes startup immediately. */
@@ -696,11 +705,7 @@ public final class HarnessApiConsumerApp {
         private CompletionStage<Void> handleGate(RunChannel channel, ModelCallId mcId, ToolGate gate) {
             ApprovalView view = gate.approval().orElseThrow();
             return channel.correlate(gate.id(), "inv-ex-1", "conf-ex-1")
-                    .thenCompose(ignored -> {
-                        pendingApproval.set(view);
-                        approvalReady.countDown();
-                        return channel.decision(view.request().id());
-                    })
+                    .thenCompose(ignored -> channel.decision(view.request().id()))
                     .thenCompose(receipt -> {
                         assertEquals(ApprovalState.DENIED, receipt.state(), "driver observed DENIED decision");
                         return recordExampleUsage(channel, mcId);

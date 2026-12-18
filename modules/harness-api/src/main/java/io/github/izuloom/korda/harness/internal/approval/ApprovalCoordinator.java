@@ -3,11 +3,13 @@ package io.github.izuloom.korda.harness.internal.approval;
 import io.github.izuloom.korda.harness.AgentDriver;
 import io.github.izuloom.korda.harness.ApprovalDecision;
 import io.github.izuloom.korda.harness.ApprovalId;
+import io.github.izuloom.korda.harness.ApprovalMode;
 import io.github.izuloom.korda.harness.ApprovalRequest;
 import io.github.izuloom.korda.harness.ApprovalState;
 import io.github.izuloom.korda.harness.ApprovalView;
 import io.github.izuloom.korda.harness.Approvals;
 import io.github.izuloom.korda.harness.CallContext;
+import io.github.izuloom.korda.harness.DecisionKind;
 import io.github.izuloom.korda.harness.DecisionReceipt;
 import io.github.izuloom.korda.harness.Mutation;
 import io.github.izuloom.korda.harness.Row;
@@ -17,6 +19,7 @@ import io.github.izuloom.korda.harness.RunStore;
 import io.github.izuloom.korda.harness.Selector;
 import io.github.izuloom.korda.harness.StoreScope;
 import io.github.izuloom.korda.harness.Table;
+import io.github.izuloom.korda.harness.ToolRegistry;
 import io.github.izuloom.korda.harness.internal.CanonicalJson;
 import io.github.izuloom.korda.harness.internal.Validation;
 import io.github.izuloom.korda.harness.internal.store.ScopeChecks;
@@ -32,6 +35,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 
 /**
  * {@link Approvals} coordinator backed by {@link RunStore}, implementing CAS decision transitions,
@@ -45,6 +49,7 @@ public final class ApprovalCoordinator implements Approvals {
     private final AgentDriver driver;
     private final Clock clock;
     private final String app;
+    private final ToolRegistry registry;
     private final ConcurrentHashMap<String, CopyOnWriteArrayList<CompletableFuture<DecisionReceipt>>> waiters =
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CopyOnWriteArrayList<Runnable>> revokeCallbacks =
@@ -57,12 +62,14 @@ public final class ApprovalCoordinator implements Approvals {
      * @param driver trusted agent driver for authorization
      * @param clock borrowed UTC clock
      * @param app configured application scope
+     * @param registry frozen host policy for bounded approval grants
      */
-    public ApprovalCoordinator(RunStore store, AgentDriver driver, Clock clock, String app) {
+    public ApprovalCoordinator(RunStore store, AgentDriver driver, Clock clock, String app, ToolRegistry registry) {
         this.store = Validation.requireNonNull(store, "store");
         this.driver = Validation.requireNonNull(driver, "driver");
         this.clock = Validation.requireNonNull(clock, "clock");
         this.app = Validation.requireNonBlank(app, "app");
+        this.registry = Validation.requireNonNull(registry, "registry");
     }
 
     /**
@@ -105,6 +112,19 @@ public final class ApprovalCoordinator implements Approvals {
         return ScopeChecks.authorize(driver, clock, "Approvals.decide", app, input, caller)
                 .thenCompose(scope -> loadApproval(scope, decision.id(), caller.traceId())
                         .thenCompose(opt -> {
+                            if (opt.isEmpty() || decision.decision() != DecisionKind.ALLOW_BOUNDED) {
+                                return CompletableFuture.completedFuture(opt);
+                            }
+                            ApprovalRequest request = opt.get().stored().view().request();
+                            return registry.resolve(request.tool(), caller).thenApply(binding -> {
+                                if (binding.definition().approval() != ApprovalMode.BOUNDED) {
+                                    throw ScopeChecks.exception(
+                                            "APPROVAL_CONFLICT", "Tool requires a single-use decision", false, caller.traceId());
+                                }
+                                return opt;
+                            });
+                        })
+                        .thenCompose(opt -> {
                             if (opt.isEmpty()) {
                                 return ScopeChecks.failedStage("NOT_FOUND", "Approval not found", false, caller.traceId());
                             }
@@ -127,8 +147,8 @@ public final class ApprovalCoordinator implements Approvals {
                                         .thenCompose(r -> ScopeChecks.failedStage(
                                                 "APPROVAL_CONFLICT", "Approval request has expired", false, caller.traceId()));
                             }
-                            if (!decision.requestDigest().equals(sa.requestDigest())
-                                    && !decision.requestDigest().equals(req.planDigest())) {
+                            if (sa.grantRevision() != caller.grantRevision()
+                                    || !decision.requestDigest().equals(sa.requestDigest())) {
                                 return ScopeChecks.failedStage(
                                         "APPROVAL_CONFLICT", "Approval request digest mismatch", false, caller.traceId());
                             }
@@ -330,11 +350,29 @@ public final class ApprovalCoordinator implements Approvals {
      * Asynchronously awaits a terminal decision or expiry on {@code id} without blocking any run mailbox.
      *
      * @param scope authenticated store scope
+     * @param runId run allowed to observe the receipt
      * @param id approval identifier
      * @param traceId safe correlation identifier
      * @return stage resolving to the {@link DecisionReceipt}
      */
-    public CompletionStage<DecisionReceipt> awaitDecision(StoreScope scope, ApprovalId id, String traceId) {
+    public CompletionStage<DecisionReceipt> awaitDecision(StoreScope scope, RunId runId, ApprovalId id, String traceId) {
+        return loadApproval(scope, id, traceId).thenCompose(opt -> {
+            if (opt.isEmpty() || !opt.get().stored().view().request().runId().equals(runId)) {
+                return ScopeChecks.failedStage("NOT_FOUND", "Approval not found for this run", false, traceId);
+            }
+            return waitForDecision(scope, id, traceId);
+        });
+    }
+
+    /**
+     * Registers before reloading the approval so a concurrent committed decision cannot be missed.
+     *
+     * @param scope authorized partition
+     * @param id approval already bound to the run
+     * @param traceId safe diagnostic identifier
+     * @return receipt after a decision, revocation or expiry
+     */
+    private CompletionStage<DecisionReceipt> waitForDecision(StoreScope scope, ApprovalId id, String traceId) {
         String waitKey = waiterKey(ScopeChecks.partitionDigest(scope), id);
         CompletableFuture<DecisionReceipt> future = new CompletableFuture<>();
         waiters.computeIfAbsent(waitKey, k -> new CopyOnWriteArrayList<>()).add(future);
@@ -362,12 +400,19 @@ public final class ApprovalCoordinator implements Approvals {
                         la.stored().decisionDigest().orElse(la.stored().requestDigest()),
                         la.stored().decidedAt().orElse(now));
                 future.complete(receipt);
-            } else if (!now.isBefore(view.request().expiresAt())) {
-                expireApproval(scope, la, now, traceId).whenComplete((receipt, expErr) -> {
+            } else {
+                Duration remaining = Duration.between(now, view.request().expiresAt());
+                CompletableFuture<Boolean> alarm = new CompletableFuture<>();
+                future.whenComplete((receipt, error) -> alarm.complete(false));
+                alarm.completeOnTimeout(true, Math.max(0L, remaining.toNanos()), TimeUnit.NANOSECONDS)
+                        .thenComposeAsync(elapsed -> elapsed
+                                ? expireApproval(scope, la, clock.instant(), traceId)
+                                : CompletableFuture.completedFuture(null))
+                        .whenComplete((receipt, expErr) -> {
                     removeWaiter(waitKey, future);
                     if (expErr != null) {
                         future.completeExceptionally(expErr);
-                    } else {
+                    } else if (receipt != null) {
                         future.complete(receipt);
                     }
                 });
@@ -479,7 +524,7 @@ public final class ApprovalCoordinator implements Approvals {
         String mutDigest = StoreCodec.computeMutationDigest(expected, writes, List.of());
         DecisionReceipt receipt = new DecisionReceipt(cur.request().id(), nextRev, ApprovalState.EXPIRED, digest, now);
         return store.transact(scope, new Mutation(mutId, mutDigest, expected, Optional.empty(), writes, List.of()))
-                .handle((c, err) -> {
+                .thenApply(c -> {
                     notifyWaiters(ScopeChecks.partitionDigest(scope), cur.request().id(), receipt);
                     return receipt;
                 });

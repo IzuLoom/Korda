@@ -9,6 +9,7 @@ import io.github.izuloom.korda.harness.Checkpoint;
 import io.github.izuloom.korda.harness.Commit;
 import io.github.izuloom.korda.harness.Cursor;
 import io.github.izuloom.korda.harness.EventHeader;
+import io.github.izuloom.korda.harness.HarnessState;
 import io.github.izuloom.korda.harness.Head;
 import io.github.izuloom.korda.harness.Lease;
 import io.github.izuloom.korda.harness.Mutation;
@@ -621,7 +622,11 @@ public final class RunCoordinator implements Runs {
      * @param resumeCheckpoint optional checkpoint
      */
     private void dispatchDriver(DefaultRunChannel channel, Optional<Checkpoint> resumeCheckpoint) {
+        channel.monitorOwnership(store, () -> lifecycle == null || lifecycle.state() == HarnessState.READY);
         worker.execute(() -> {
+            if (channel.isClosed()) {
+                return;
+            }
             CompletionStage<Void> driveStage;
             try {
                 driveStage = driver.drive(channel, resumeCheckpoint);

@@ -91,7 +91,7 @@ public final class DefaultHarness implements Harness {
         this.artifacts = new ArtifactService(ports.artifacts(), driver, ports.clock(), ports.app());
         this.checkpoints = new CheckpointService(ports.checkpoints(), driver, ports.clock(), ports.app());
         this.traces = new TraceProjection(ports.traces(), driver, ports.clock(), ports.worker(), ports.app(), cursors);
-        this.approvals = new ApprovalCoordinator(ports.store(), driver, ports.clock(), ports.app());
+        this.approvals = new ApprovalCoordinator(ports.store(), driver, ports.clock(), ports.app(), ports.tools());
         this.publicTools = FrozenRegistry.restrict(ports.tools());
         this.usage = ports.usage();
 

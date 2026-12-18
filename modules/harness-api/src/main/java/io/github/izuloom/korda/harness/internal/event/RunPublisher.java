@@ -160,6 +160,7 @@ public final class RunPublisher implements Flow.Publisher<RunEvent> {
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private final AtomicBoolean terminated = new AtomicBoolean(false);
         private final AtomicBoolean refillInFlight = new AtomicBoolean(false);
+        private final AtomicLong notifiedThrough = new AtomicLong();
         private final AtomicInteger wip = new AtomicInteger(0);
         private final Object queueLock = new Object();
         private final ArrayDeque<RunEvent> queue = new ArrayDeque<>();
@@ -229,9 +230,14 @@ public final class RunPublisher implements Flow.Publisher<RunEvent> {
                         if (store instanceof MemoryRunStore mrs) {
                             this.unregisterListener = mrs.addStreamListener(authScope, runId, newSeq -> {
                                 if (!cancelled.get() && !terminated.get()) {
+                                    notifiedThrough.accumulateAndGet(newSeq, Math::max);
                                     scheduleDrain();
                                 }
                             });
+                            if (cancelled.get() || terminated.get()) {
+                                cleanup();
+                                return;
+                            }
                         }
                         this.initialized = true;
                         scheduleDrain();
@@ -374,7 +380,6 @@ public final class RunPublisher implements Flow.Publisher<RunEvent> {
                         return store.readAfter(scope, runId, lastFetchedSeq, fetchLimit);
                     })
                     .whenComplete((page, err) -> {
-                        refillInFlight.set(false);
                         if (cancelled.get() || terminated.get()) {
                             return;
                         }
@@ -394,7 +399,10 @@ public final class RunPublisher implements Flow.Publisher<RunEvent> {
                                 }
                             }
                         }
-                        if (added) {
+                        // A commit can arrive after readAfter took its snapshot but before
+                        // its empty result reached us. Do not lose that wake-up.
+                        refillInFlight.set(false);
+                        if (added || notifiedThrough.get() > lastFetchedSeq) {
                             scheduleDrain();
                         }
                     });
