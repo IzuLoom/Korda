@@ -1,0 +1,32 @@
+public interface io.github.izuloom.korda.release.gradle.ReleaseVerificationExtension {
+public abstract org.gradle.api.provider.SetProperty<java.lang.String> getCandidates();
+descriptor: ()Lorg/gradle/api/provider/SetProperty;
+public abstract org.gradle.api.provider.SetProperty<java.lang.String> getRequiredScenarios();
+descriptor: ()Lorg/gradle/api/provider/SetProperty;
+public abstract org.gradle.api.file.DirectoryProperty getStagingRepository();
+descriptor: ()Lorg/gradle/api/file/DirectoryProperty;
+public abstract org.gradle.api.file.DirectoryProperty getReportsDirectory();
+descriptor: ()Lorg/gradle/api/file/DirectoryProperty;
+public abstract org.gradle.api.provider.MapProperty<java.lang.String, java.lang.String> getProfiles();
+descriptor: ()Lorg/gradle/api/provider/MapProperty;
+public abstract org.gradle.api.provider.MapProperty<java.lang.String, java.lang.String> getArtifactsToVerify();
+descriptor: ()Lorg/gradle/api/provider/MapProperty;
+public abstract org.gradle.api.provider.SetProperty<java.lang.String> getProtectedPublications();
+descriptor: ()Lorg/gradle/api/provider/SetProperty;
+public abstract org.gradle.api.provider.SetProperty<java.lang.String> getReleaseTasks();
+descriptor: ()Lorg/gradle/api/provider/SetProperty;
+public abstract org.gradle.api.provider.Property<java.lang.String> getRetentionPolicy();
+descriptor: ()Lorg/gradle/api/provider/Property;
+public abstract org.gradle.api.file.RegularFileProperty getPolicyFile();
+descriptor: ()Lorg/gradle/api/file/RegularFileProperty;
+public abstract void evidenceFrom(java.lang.String, org.gradle.api.tasks.TaskProvider<? extends org.gradle.api.Task>, org.gradle.api.provider.Provider<org.gradle.api.file.RegularFile>);
+descriptor: (Ljava/lang/String;Lorg/gradle/api/tasks/TaskProvider;Lorg/gradle/api/provider/Provider;)V
+}
+public final class io.github.izuloom.korda.release.gradle.ReleaseVerificationPlugin implements org.gradle.api.Plugin<org.gradle.api.Project> {
+public io.github.izuloom.korda.release.gradle.ReleaseVerificationPlugin();
+descriptor: ()V
+public void apply(org.gradle.api.Project);
+descriptor: (Lorg/gradle/api/Project;)V
+public void apply(java.lang.Object);
+descriptor: (Ljava/lang/Object;)V
+}
