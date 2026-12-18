@@ -575,21 +575,21 @@ public final class SkillValidation {
     }
 
     /**
-     * Computes the issuer-bound scope digest from canonical scope fields, grant revision, and the
-     * catalog's unpredictable issuer nonce.
+     * Hashes the HNS activation array, encoding the 64-bit grant revision as decimal text to
+     * preserve precision across JSON implementations.
      *
      * @param scope caller scope
-     * @param issuerNonce unpredictable catalog-instance nonce bytes
+     * @param manifestDigest verified lowercase SHA-256 manifest digest
+     * @param issuerNonce fresh 16-byte nonce for this issuance
      * @return lowercase 64-character SHA-256 hex digest
      */
-    public static String computeScopeDigest(Scope scope, byte[] issuerNonce) {
+    public static String computeScopeDigest(Scope scope, String manifestDigest, byte[] issuerNonce) {
         StringBuilder sb = new StringBuilder(192);
-        sb.append("{\"grantRevision\":").append(scope.grantRevision());
-        sb.append(",\"namespace\":");
+        sb.append("[\"hns.activate.1\",");
         appendJsonString(sb, scope.namespace());
-        sb.append(",\"nonce\":");
-        appendJsonString(sb, toLowerHex(issuerNonce));
-        sb.append(",\"permissions\":[");
+        sb.append(',');
+        appendJsonString(sb, scope.subject());
+        sb.append(",[");
         int idx = 0;
         for (String perm : scope.permissions()) {
             if (idx++ > 0) {
@@ -597,9 +597,13 @@ public final class SkillValidation {
             }
             appendJsonString(sb, perm);
         }
-        sb.append("],\"subject\":");
-        appendJsonString(sb, scope.subject());
-        sb.append('}');
+        sb.append("],");
+        appendJsonString(sb, Long.toString(scope.grantRevision()));
+        sb.append(',');
+        appendJsonString(sb, manifestDigest);
+        sb.append(',');
+        appendJsonString(sb, toLowerHex(issuerNonce));
+        sb.append(']');
         return sha256Hex(sb.toString().getBytes(StandardCharsets.UTF_8));
     }
 

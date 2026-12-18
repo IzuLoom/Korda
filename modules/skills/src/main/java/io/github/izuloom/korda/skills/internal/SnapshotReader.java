@@ -254,29 +254,25 @@ public final class SnapshotReader {
         try {
             MessageDigest md = SkillValidation.newSha256();
             byte[] captured = captureBytes ? new byte[(int) expectedLength] : null;
-            byte[] scratch = captureBytes ? null : new byte[(int) Math.min(STREAM_BUFFER_SIZE, Math.max(1L, expectedLength))];
+            // The source may retain its read buffer. Never lend it the array used for delivery.
+            byte[] scratch = new byte[(int) Math.min(STREAM_BUFFER_SIZE, Math.max(1L, expectedLength))];
             long remaining = expectedLength;
             int offset = 0;
 
             while (remaining > 0L) {
                 checkNotStopped(id, handle);
-                int read;
-                if (captureBytes) {
-                    int chunk = (int) Math.min(STREAM_BUFFER_SIZE, remaining);
-                    read = owner.stream.read(captured, offset, chunk);
-                } else {
-                    int chunk = (int) Math.min(scratch.length, remaining);
-                    read = owner.stream.read(scratch, 0, chunk);
-                }
+                int chunk = (int) Math.min(scratch.length, remaining);
+                int read = owner.stream.read(scratch, 0, chunk);
                 if (read < 0) {
                     throw new SkillException(
                             SkillError.DIGEST_CHANGED,
                             SkillValidation.safeDiagnostic(SkillError.DIGEST_CHANGED, id, "Stream ended shorter than declared length"));
                 }
-                if (read == 0) {
-                    continue;
+                if (read == 0 || read > chunk) {
+                    throw mapStopOrIo(id, handle);
                 }
                 if (captureBytes) {
+                    System.arraycopy(scratch, 0, captured, offset, read);
                     md.update(captured, offset, read);
                     offset += read;
                 } else {

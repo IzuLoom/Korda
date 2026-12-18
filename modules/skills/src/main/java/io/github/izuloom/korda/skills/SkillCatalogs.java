@@ -18,8 +18,8 @@ public final class SkillCatalogs {
      * executor.
      *
      * <p>All arguments are borrowed and remain host-owned: closing the returned catalog never
-     * closes {@code source} or shuts down {@code io}. Each opened catalog generates a fresh
-     * unpredictable issuer nonce so activation handles cannot cross catalog instances or restarts.
+     * closes {@code source} or shuts down {@code io}. Each activation uses a fresh issuer nonce.
+     * Handles are valid only with the issuing catalog and the original authorization snapshot.
      *
      * @param source host-supplied read-only skill snapshot source
      * @param trust host-supplied trust and provenance policy

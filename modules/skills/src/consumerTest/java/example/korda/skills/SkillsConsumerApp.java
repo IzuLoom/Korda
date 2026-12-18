@@ -211,9 +211,15 @@ public final class SkillsConsumerApp {
             Activation forged = new Activation(real.id(), real.digest(), real.revision(), real.scopeDigest());
             expectError(cat.read(forged, "SKILL.md", scope), SkillError.DENIED);
             expectError(cat.read(real, "undeclared.txt", scope), SkillError.DENIED);
+            Scope rotated = new Scope(scope.subject(), scope.namespace(), scope.permissions(), scope.grantRevision() + 1);
+            require(!await(cat.inspect(id, rotated)).active(), "A changed grant must not inherit activation");
+            expectError(cat.read(real, "SKILL.md", rotated), SkillError.DENIED);
             long rev = await(cat.disable(id, 1L, scope));
             require(rev == 2L, "Expected disabled revision 2");
             expectError(cat.read(real, "SKILL.md", scope), SkillError.DENIED);
+            Activation next = await(cat.activate(rs, rev, scope));
+            require(!next.scopeDigest().equals(real.scopeDigest()), "Reissued activation reused its scope digest");
+            require(ByteBuffer.wrap(bytes).equals(await(cat.read(next, "SKILL.md", scope))), "Reactivation lost data");
             src.assertBalancedCloses();
         } finally {
             io.shutdownNow();
