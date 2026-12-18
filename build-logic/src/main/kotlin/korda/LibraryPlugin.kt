@@ -153,12 +153,17 @@ class LibraryPlugin : Plugin<Project> {
         project.tasks.named<Javadoc>("javadoc") {
             dependsOn(checkMethodDocs)
             exclude("**/internal/**")
+            // Package guides embed the same standalone Java sources exercised by checkExamples.
+            val examples = project.file("src/consumerTest/examples/java")
+            inputs.files(project.fileTree(examples) { include("**/*.java") })
+                .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
             javadocTool.set(toolchains.javadocToolFor { languageVersion.set(JavaLanguageVersion.of(27)) })
             (options as StandardJavadocDocletOptions).apply {
                 encoding = "UTF-8"
                 charSet = "UTF-8"
                 noTimestamp(true)
                 addStringOption("-release", floor.toString())
+                addStringOption("-snippet-path", examples.absolutePath)
                 addBooleanOption("Xdoclint:all", true)
                 addBooleanOption("Werror", true)
             }
