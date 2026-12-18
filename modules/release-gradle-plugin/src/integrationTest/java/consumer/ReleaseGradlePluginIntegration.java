@@ -64,7 +64,7 @@ public final class ReleaseGradlePluginIntegration {
         String junitVersion = requireProp("korda.junit.version");
         Path currentJavaHome = Path.of(System.getProperty("java.home"));
 
-        Path workDir = Files.createTempDirectory(laneDir, "rgp-integration-");
+        Path workDir = Files.createTempDirectory(laneDir, "rgp-integration-").toRealPath();
         try {
             verifySealedR30MarkerAndJunitScenarios(
                     workDir,

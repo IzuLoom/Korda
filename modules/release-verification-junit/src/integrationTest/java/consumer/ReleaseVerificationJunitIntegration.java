@@ -64,7 +64,7 @@ public final class ReleaseVerificationJunitIntegration {
      * @throws Exception if any integration assertion fails
      */
     public static void main(String[] args) throws Exception {
-        Path root = Files.createTempDirectory("korda-rvj-integ-");
+        Path root = Files.createTempDirectory("korda-rvj-integ-").toRealPath();
         try {
             verifyDisabledLeafIncomplete(root.resolve("disabled-run"));
             verifyTwoEnabledScenariosAndOnePass(root.resolve("enabled-run"));

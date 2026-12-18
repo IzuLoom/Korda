@@ -45,7 +45,7 @@ public final class ReleaseGradlePluginNativeHost {
         Path jdk27 = Path.of(requireProp("korda.jdk.27"));
         Path graalHome = Path.of(requireProp("korda.graalvm.home"));
 
-        Path workDir = Files.createTempDirectory(laneDir, "rgp-r18-");
+        Path workDir = Files.createTempDirectory(laneDir, "rgp-r18-").toRealPath();
         try {
             // 1. Gradle host on JDK 21 resolving sealed plugin by marker ID.
             Path jdk21Proj = Files.createDirectories(workDir.resolve("gradle-jdk21"));
@@ -442,7 +442,7 @@ public final class ReleaseGradlePluginNativeHost {
                         String scenarioId = expectPass ? "r18.pass" : "r18.blocked";
                         String methodName = expectPass ? "passingScenario" : "blockedScenario";
 
-                        Path root = Files.createTempDirectory("korda-r18-native-");
+                        Path root = Files.createTempDirectory("korda-r18-native-").toRealPath();
                         try {
                             Path payloadRoot = Files.createDirectories(root.resolve("payload"));
                             Path sample = payloadRoot.resolve("x/a/1/a-1.jar");

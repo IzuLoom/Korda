@@ -61,7 +61,7 @@ public final class ReleaseVerificationJunitConsumer {
      * @throws Exception if discovery, execution, or evidence verification fails
      */
     public static void main(String[] args) throws Exception {
-        Path root = Files.createTempDirectory("korda-rvj-consumer-");
+        Path root = Files.createTempDirectory("korda-rvj-consumer-").toRealPath();
         try {
             Path payloadRoot = Files.createDirectories(root.resolve("payload"));
             Path sampleFile = payloadRoot.resolve("x/a/1/a-1.jar");

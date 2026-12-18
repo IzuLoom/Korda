@@ -51,7 +51,7 @@ public final class ReleaseGradlePluginConsumer {
         }
 
         // Verify transitive release-verification contract operates cleanly in this consumer.
-        Path tempDir = Files.createTempDirectory("korda-rgp-consumer-");
+        Path tempDir = Files.createTempDirectory("korda-rgp-consumer-").toRealPath();
         try {
             Path payload = tempDir.resolve("x/a/1/a-1.jar");
             Files.createDirectories(payload.getParent());
