@@ -130,13 +130,18 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Minimal idiomatic assembly example (HA-6) demonstrating ephemeral session setup, branch forking,
  * a denied gated write tool, observation event replay, usage budget/ledger accounting, optional
- * capability boundaries, and graceful drain.
+ * capability boundaries, and graceful drain. This fixture trusts a single authenticated user
+ * in a single private namespace. A real driver must authorize each operation and resource
+ * against current host grants and keep tenant data in separate durable partitions.
  */
 public final class HarnessApiConsumerApp {
     private static final HexFormat HEX = HexFormat.of();
     private static final Instant START_TIME = Instant.parse("2030-01-01T00:00:00Z");
     private static final ModelRef MODEL = new ModelRef("google", "gemini-2.5-pro", "001");
     private static final ToolKey WRITE_TOOL = new ToolKey("example", "write_note", "1");
+    private static final String PARTITION = "example-usage";
+    private static final Set<String> GRANTS =
+            Set.of("harness:read", "harness:write", "tools:invoke", "approvals:decide", "usage:read");
 
     /** Prevents instantiation of this example application. */
     private HarnessApiConsumerApp() {}
@@ -149,11 +154,23 @@ public final class HarnessApiConsumerApp {
      */
     public static void main(String[] args) throws Exception {
         Clock clock = Clock.fixed(START_TIME, ZoneOffset.UTC);
-        ExecutorService worker = Executors.newFixedThreadPool(4);
         AtomicInteger handlerInvocations = new AtomicInteger();
 
         ToolRegistry registry = Harnesses.registry();
         NoteCodec codec = new NoteCodec();
+        assertEquals("meeting", codec.decode(codec.encode("meeting")), "canonical tool payload");
+        try {
+            codec.decode("{\"note\":\"meeting\",\"extra\":\"ok\"}");
+            throw new AssertionError("Undeclared tool field accepted");
+        } catch (IllegalArgumentException expected) {
+            // Only the two pinned payloads are admitted by this local tool.
+        }
+        try {
+            codec.encode("meeting\",\"extra\":\"ok");
+            throw new AssertionError("Unapproved note accepted");
+        } catch (IllegalArgumentException expected) {
+            // Arbitrary user text must never be interpolated into the JSON fixture.
+        }
         ToolDefinition<String, String> writeDef = new ToolDefinition<>(
                 WRITE_TOOL, "Write a note after user approval", codec, codec,
                 Effect.WRITE, Set.of(), ApprovalMode.ONCE, Duration.ofSeconds(15), 4096, true);
@@ -170,9 +187,10 @@ public final class HarnessApiConsumerApp {
         };
         registry.register(new RegisteredTool<>(writeDef, Optional.of(preparation), handler));
 
+        ExecutorService worker = Executors.newFixedThreadPool(4);
         RunStore store = Harnesses.memoryStore(clock, worker);
         UsageLedger ledger = UsageLedgers.open(
-                "example-usage", new ExampleUsageStore(), new ExampleUsageAccess(), clock, worker);
+                PARTITION, new ExampleUsageStore(), new ExampleUsageAccess(), clock, worker);
         join(ledger.recover());
 
         ExampleDriver driver = new ExampleDriver(clock, ledger);
@@ -196,6 +214,9 @@ public final class HarnessApiConsumerApp {
             // Create ephemeral session, append user prompt, and fork a branch.
             Session session = join(harness.sessions().create(
                     new SessionSpec("example-app", "Minimal Assembly", Duration.ofDays(1)), caller));
+            UsageScope sessionScope = new UsageScope(session.id(), Optional.empty(), Optional.empty(), caller.namespace());
+            assertEquals(false, join(new ExampleUsageAccess().permits(sessionScope, true, caller)),
+                    "the example user has no raw audit grant");
             Head initial = join(harness.branches().head(session.defaultBranch(), caller));
             Message userMsg = join(harness.messages().append(
                     new MessageDraft(session.defaultBranch(), Role.USER,
@@ -287,8 +308,20 @@ public final class HarnessApiConsumerApp {
     private static CallContext caller(String reqId, String idemKey) {
         return new CallContext(
                 "user-example", "ns-example",
-                Set.of("harness:read", "harness:write", "tools:invoke", "approvals:decide", "usage:read"),
+                GRANTS,
                 1L, reqId, "trace-" + reqId, START_TIME.plus(Duration.ofHours(1)), idemKey);
+    }
+
+    /**
+     * Checks the sole authenticated principal and grant snapshot against the fixture clock.
+     *
+     * @param caller context supplied by the trusted example host
+     * @return whether the caller still holds exactly the example user's grants
+     */
+    private static boolean authorized(CallContext caller) {
+        return "user-example".equals(caller.subject()) && "ns-example".equals(caller.namespace())
+                && caller.grantRevision() == 1L && caller.scopes().equals(GRANTS)
+                && START_TIME.isBefore(caller.deadline());
     }
 
     /** Creates a {@link CountState#COUNTED} count. */
@@ -553,10 +586,10 @@ public final class HarnessApiConsumerApp {
         }
     }
 
-    /** Minimal closed JSON object codec for note payloads. */
+    /** Closed codec for two canonical local messages. Use a strict schema codec for free-form text. */
     private static final class NoteCodec implements ToolCodec<String> {
         private static final String SCHEMA =
-                "{\"type\":\"object\",\"properties\":{\"note\":{\"type\":\"string\"}},"
+                "{\"type\":\"object\",\"properties\":{\"note\":{\"type\":\"string\",\"enum\":[\"meeting\",\"ok\"]}},"
                         + "\"required\":[\"note\"],\"additionalProperties\":false}";
         private static final String DIGEST = sha256(SCHEMA);
 
@@ -575,19 +608,36 @@ public final class HarnessApiConsumerApp {
             return DIGEST;
         }
 
-        /** Decodes a note JSON object. */
+        /**
+         * Decodes a canonical request or acknowledgement.
+         *
+         * @param json exact canonical JSON
+         * @return the pinned note token
+         * @throws IllegalArgumentException if the payload is unknown or noncanonical
+         */
         @Override
         public String decode(String json) {
-            if (json == null || !json.startsWith("{\"note\":\"") || !json.endsWith("\"}")) {
-                throw new IllegalArgumentException("Invalid note payload");
-            }
-            return json.substring(9, json.length() - 2);
+            return switch (json) {
+                case "{\"note\":\"meeting\"}" -> "meeting";
+                case "{\"note\":\"ok\"}" -> "ok";
+                case null, default -> throw new IllegalArgumentException("Invalid note payload");
+            };
         }
 
-        /** Encodes a note value as canonical JSON. */
+        /**
+         * Encodes a token without interpolating caller-supplied text.
+         *
+         * @param value request or acknowledgement token
+         * @return the corresponding canonical JSON object
+         * @throws IllegalArgumentException if the token is outside the pinned schema
+         */
         @Override
         public String encode(String value) {
-            return "{\"note\":\"" + value + "\"}";
+            return switch (value) {
+                case "meeting" -> "{\"note\":\"meeting\"}";
+                case "ok" -> "{\"note\":\"ok\"}";
+                case null, default -> throw new IllegalArgumentException("Invalid note token");
+            };
         }
     }
 
@@ -664,10 +714,10 @@ public final class HarnessApiConsumerApp {
             return CompletableFuture.completedFuture(null);
         }
 
-        /** Permits authenticated requests in this example. */
+        /** Restricts all fixture resources to their sole owner at the current grant revision. */
         @Override
         public CompletionStage<Boolean> permits(String operation, String resourceDigest, CallContext caller) {
-            return CompletableFuture.completedFuture(Boolean.TRUE);
+            return CompletableFuture.completedFuture(authorized(caller));
         }
 
         /** Measures context snapshot capacity deterministically. */
@@ -757,10 +807,11 @@ public final class HarnessApiConsumerApp {
         /** Creates the example usage access policy. */
         private ExampleUsageAccess() {}
 
-        /** Grants access within matching namespace. */
+        /** Allows only summaries for the example owner in the matching namespace. */
         @Override
         public CompletionStage<Boolean> permits(UsageScope scope, boolean raw, CallContext caller) {
-            return CompletableFuture.completedFuture(scope.namespace().equals(caller.namespace()));
+            return CompletableFuture.completedFuture(!raw && authorized(caller)
+                    && scope.namespace().equals(caller.namespace()));
         }
 
         /** Returns an exact local preview budget. */
@@ -785,15 +836,29 @@ public final class HarnessApiConsumerApp {
         /** Creates an empty in-memory usage store. */
         private ExampleUsageStore() {}
 
+        /**
+         * Rejects any attempt to share this private store with a second partition.
+         *
+         * @param partition ledger partition selected by the host
+         * @throws IllegalArgumentException if the partition is unknown
+         */
+        private static void requirePartition(String partition) {
+            if (!PARTITION.equals(partition)) {
+                throw new IllegalArgumentException("Unknown ledger partition");
+            }
+        }
+
         /** Returns current head metadata. */
         @Override
         public synchronized CompletionStage<StoreHead> head(String partition) {
+            requirePartition(partition);
             return CompletableFuture.completedFuture(new StoreHead(1, false, committed, acknowledged));
         }
 
         /** Appends a usage entry with source deduplication and sequence CAS. */
         @Override
         public synchronized CompletionStage<StoreCommit> append(String partition, long expectedSeq, StoreEntry entry) {
+            requirePartition(partition);
             StoreEntry existing = bySource.get(entry.sourceId());
             if (existing != null) {
                 if (existing.sourceDigest().equals(entry.sourceDigest())) {
@@ -817,6 +882,7 @@ public final class HarnessApiConsumerApp {
         /** Reads committed entries in {@code (after, through]}. */
         @Override
         public synchronized CompletionStage<List<StoreEntry>> read(String partition, long after, long through, int limit) {
+            requirePartition(partition);
             List<StoreEntry> out = new ArrayList<>();
             for (long seq = after + 1L; seq <= through && out.size() < limit; seq++) {
                 StoreEntry e = entries.get(seq);
@@ -832,6 +898,7 @@ public final class HarnessApiConsumerApp {
         /** Advances acknowledged watermark by CAS. */
         @Override
         public synchronized CompletionStage<Long> acknowledge(String partition, long expectedAck, long through) {
+            requirePartition(partition);
             if (expectedAck != acknowledged || through < expectedAck || through > committed) {
                 return CompletableFuture.failedFuture(new HarnessException(
                         new Problem("STORE_CONFLICT", "Invalid ACK", false, Optional.empty(), "trace-ex", Map.of())));
@@ -843,6 +910,7 @@ public final class HarnessApiConsumerApp {
         /** Confirms local flush. */
         @Override
         public synchronized CompletionStage<Void> flush(String partition, long through) {
+            requirePartition(partition);
             return CompletableFuture.completedFuture(null);
         }
     }
