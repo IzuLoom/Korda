@@ -24,7 +24,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * without requiring a pre-sealed {@code -PsrRun} manifest or a .NET installation.
  */
 public final class BootstrapSelfCheck {
+    /** Fixed branch point used only by synthetic manifests. */
     private static final String SAMPLE_SHA = "4f124b9ea4c0015abdfe4a4ec412b696699fccd1";
+    /** Immutable publication version corresponding to the synthetic revision. */
     private static final String SAMPLE_VERSION = "0.1.0-sr." + SAMPLE_SHA;
 
     /** Prevents instantiation of this test runner class. */
@@ -44,6 +46,7 @@ public final class BootstrapSelfCheck {
         try {
             int passed = 0;
             passed += checkJvmIdentityAndClassfiles();
+            passed += checkQualificationTools();
             passed += checkWorkRootsAndCompetingProducers(scratch, kordaRoot);
             passed += checkManifestStrictnessAndIntegrity(scratch, kordaRoot);
             passed += checkDigestSetsControls(scratch);
@@ -119,6 +122,26 @@ public final class BootstrapSelfCheck {
     }
 
     /**
+     * Exercises tool output validation without installing the external clients on a unit-test worker.
+     *
+     * @return number of verified SDK, Node and shared framework controls
+     * @throws Exception if the pinned inputs fail validation
+     */
+    private static int checkQualificationTools() throws Exception {
+        String aspNet = "Microsoft.AspNetCore.App 11.0.1 [/path]";
+        String netCore = "Microsoft.NETCore.App 11.0.1 [/path]";
+        String runtimes = aspNet + "\n" + netCore;
+        QualificationTools.validate("11.0.101", "v24.23.0", runtimes);
+        expectFailure("incorrect SDK", () -> QualificationTools.validate("11.0.100", "v24.23.0", runtimes));
+        expectFailure("incorrect Node", () -> QualificationTools.validate("11.0.101", "v24.23.1", runtimes));
+        expectFailure("missing ASP.NET", () -> QualificationTools.validate("11.0.101", "v24.23.0", netCore));
+        expectFailure("missing .NET Core", () -> QualificationTools.validate("11.0.101", "v24.23.0", aspNet));
+        expectFailure("runtime prefix match", () ->
+            QualificationTools.validate("11.0.101", "v24.23.0", runtimes.replace("11.0.1", "11.0.10")));
+        return 6;
+    }
+
+    /**
      * Verifies competing producer mutual exclusion, partial directory retry rejection, symlink rejection,
      * and in-checkout path rejection.
      *
@@ -170,6 +193,15 @@ public final class BootstrapSelfCheck {
         Path symlinkParent = Files.createSymbolicLink(scratch.resolve("link-parent"), realTarget);
         expectFailure("symlink parent", () ->
             WorkRoots.validateRunManifestPath(symlinkParent.resolve("sub/run.json").toString(), kordaRoot));
+        checks++;
+
+        // A redirected results directory must be rejected before the selector directory is created.
+        Files.createSymbolicLink(partialDir.resolve("results"), realTarget);
+        expectFailure("redirected reader results", () ->
+            WorkRoots.allocateAttemptDirectory(partialDir, "hostTest", UUID.randomUUID()));
+        if (Files.exists(realTarget.resolve("hostTest"))) {
+            throw new IllegalStateException("Reader created a selector directory outside its run");
+        }
         checks++;
 
         // In-checkout path must fail.
@@ -234,10 +266,21 @@ public final class BootstrapSelfCheck {
         expectFailure("duplicate JSON key", () -> RunManifest.parse(dupJson));
         checks++;
 
+        // A signed escape used to decode to the first letter of an otherwise valid manifest key.
+        expectFailure("signed Unicode escape", () -> RunManifest.parse(valid.toJson().replace("schema", "\\u+073chema")));
+        checks++;
+
         // Unknown JSON field rejected.
         String unknownJson = valid.toJson().replace("\"schema\":1,", "\"schema\":1,\"rogue\":true,");
         expectFailure("unknown JSON field", () -> RunManifest.parse(unknownJson));
         checks++;
+
+        expectFailure("unapproved Node version", () -> RunManifest.parse(valid.toJson().replace("24.23.0", "24.22.0")));
+        expectFailure("unapproved SDK version", () -> RunManifest.parse(valid.toJson().replace("11.0.101", "11.0.100")));
+        expectFailure("unapproved framework", () -> RunManifest.parse(valid.toJson().replace("\"11.0.1\"", "\"11.0.0\"")));
+        expectFailure("unapproved Gradle version", () -> RunManifest.parse(valid.toJson().replace("9.8.1", "9.8.0")));
+        expectFailure("abbreviated run UUID", () -> RunManifest.parse(valid.toJson().replace(valid.runId(), "1-2-3-4-5")));
+        checks += 5;
 
         // Uppercase SHA-256 hash rejected.
         String upperHashJson = valid.toJson().replace(zeroDigest, zeroDigest.toUpperCase());
@@ -296,6 +339,42 @@ public final class BootstrapSelfCheck {
         runCmd(fakeRepo, "git", "add", "a.txt", "b.txt");
         runCmd(fakeRepo, "git", "commit", "-q", "-m", "init");
 
+        expectFailure("missing fixture set", () -> DigestSets.computeFixturesDigest(fakeRepo));
+        expectFailure("missing dependency locks", () -> DigestSets.computeLocksDigest(fakeRepo));
+        checks += 2;
+
+        Path vectors = Files.createDirectories(fakeRepo.resolve("tests/signalr/vectors"));
+        Files.writeString(vectors.resolve("case.json"), "{}");
+        for (String lock : List.of("modules/signalr/gradle.lockfile", "modules/signalr-spring/gradle.lockfile",
+                "tests/signalr/gradle.lockfile", "gradle/verification-metadata.xml")) {
+            Path target = fakeRepo.resolve(lock);
+            Files.createDirectories(target.getParent());
+            Files.writeString(target, "locked");
+        }
+        runCmd(fakeRepo, "git", "add", ".");
+        runCmd(fakeRepo, "git", "commit", "-q", "-m", "stage qualification inputs");
+        String head = runCmd(fakeRepo, "git", "rev-parse", "HEAD").strip();
+        Path candidate = scratch.resolve("reader-inputs/run.json");
+        Path runDir = WorkRoots.acquireExclusiveRunDirectory(candidate, fakeRepo);
+        Files.writeString(runDir.resolve("repo/file.txt"), "staged");
+        String fixtures = DigestSets.computeFixturesDigest(fakeRepo);
+        String locks = DigestSets.computeLocksDigest(fakeRepo);
+        RunManifest inputs = new RunManifest(
+            1, UUID.randomUUID().toString(), head, RunManifest.EXPECTED_UPSTREAM_SHA, scratch.toString(),
+            "0.1.0-sr." + head, "repo", RunManifest.inventoryRepository(runDir),
+            new RunManifest.Tools("9.8.1", JvmIdentity.current().formatToolsJava(), "11.0.101", "11.0.1", "24.23.0"),
+            new RunManifest.Producer("Linux", "amd64"), 114514L, fixtures, locks);
+        String[] verify = {"verify-manifest", candidate.toString(), fakeRepo.toString()};
+        Files.writeString(candidate, inputs.toJson().replace(head, SAMPLE_SHA));
+        expectRejection("Korda HEAD mismatch", () -> PrepareRunCli.main(verify));
+        Files.writeString(candidate, inputs.toJson().replace(fixtures, "0".repeat(64)));
+        expectRejection("Fixture digest mismatch", () -> PrepareRunCli.main(verify));
+        Files.writeString(candidate, inputs.toJson().replace(locks, "0".repeat(64)));
+        expectRejection("Lock digest mismatch", () -> PrepareRunCli.main(verify));
+        Files.writeString(candidate, inputs.toJson());
+        expectRejection("UPSTREAM is missing", () -> PrepareRunCli.main(verify));
+        checks += 4;
+
         String d1 = DigestSets.computeSetDigest(fakeRepo, List.of("b.txt", "a.txt"), true);
         String d2 = DigestSets.computeSetDigest(fakeRepo, List.of("a.txt", "b.txt"), true);
         if (!d1.equals(d2)) {
@@ -341,6 +420,9 @@ public final class BootstrapSelfCheck {
 
         String validAdapterPom = """
             <project>
+              <groupId>io.github.izuloom.korda</groupId>
+              <artifactId>signalr-spring</artifactId>
+              <version>%s</version>
               <dependencies>
                 <dependency>
                   <groupId>io.github.izuloom.korda</groupId>
@@ -356,7 +438,7 @@ public final class BootstrapSelfCheck {
                 </dependency>
               </dependencies>
             </project>
-            """.formatted(SAMPLE_VERSION);
+            """.formatted(SAMPLE_VERSION, SAMPLE_VERSION);
         StagingVerifier.verifyAdapterPom(validAdapterPom, SAMPLE_VERSION);
         checks++;
 
@@ -364,6 +446,45 @@ public final class BootstrapSelfCheck {
         expectFailure("missing external core dep in POM", () ->
             StagingVerifier.verifyAdapterPom(missingCorePom, SAMPLE_VERSION));
         checks++;
+
+        String commented = validAdapterPom.replaceFirst("<dependency>", "<!-- <dependency>")
+            .replaceFirst("</dependency>", "</dependency> -->");
+        expectFailure("commented-out core dependency", () -> StagingVerifier.verifyAdapterPom(commented, SAMPLE_VERSION));
+        expectFailure("unapproved spring-webmvc version", () ->
+            StagingVerifier.verifyAdapterPom(validAdapterPom.replace("7.1.0", "7.0.0"), SAMPLE_VERSION));
+        expectFailure("optional dependencies", () -> StagingVerifier.verifyAdapterPom(
+            validAdapterPom.replace("</dependency>", "<optional>true</optional></dependency>"), SAMPLE_VERSION));
+        checks += 3;
+
+        String variant = """
+            {"name":"%s","attributes":{"org.gradle.jvm.version":27},"dependencies":[
+              {"group":"io.github.izuloom.korda","module":"signalr","version":{"requires":"%s"}},
+              {"group":"org.springframework","module":"spring-webmvc","version":{"requires":"7.1.0"}}]}
+            """;
+        String adapterModule = """
+            {"component":{"group":"io.github.izuloom.korda","module":"signalr-spring","version":"%s"},
+             "variants":[%s,%s]}
+            """.formatted(SAMPLE_VERSION, variant.formatted("apiElements", SAMPLE_VERSION),
+                variant.formatted("runtimeElements", SAMPLE_VERSION));
+        StagingVerifier.verifyGradleModuleMetadata(adapterModule, "signalr-spring", SAMPLE_VERSION, true);
+        expectFailure("missing Gradle API dependency on spring-webmvc", () ->
+            StagingVerifier.verifyGradleModuleMetadata(adapterModule.replaceFirst("spring-webmvc", "spring-webflux"),
+                "signalr-spring", SAMPLE_VERSION, true));
+        checks += 2;
+
+        Path stage = Files.createDirectory(scratch.resolve("module-files"));
+        List<Map<String, Object>> variants = new ArrayList<>();
+        for (var entry : Map.of("apiElements", ".jar", "runtimeElements", ".jar",
+                "sourcesElements", "-sources.jar", "javadocElements", "-javadoc.jar").entrySet()) {
+            String name = "fixture" + entry.getValue();
+            Path file = Files.writeString(stage.resolve(name), "data");
+            variants.add(Map.of("name", entry.getKey(), "files", List.of(Map.of(
+                "name", name, "url", name, "size", Files.size(file), "sha256", DigestSets.sha256Hex(file)))));
+        }
+        StagingVerifier.verifyVariantFiles(stage, "fixture", variants);
+        Files.writeString(stage.resolve("fixture.jar"), "edit");
+        expectRejection("Gradle artifact mismatch", () -> StagingVerifier.verifyVariantFiles(stage, "fixture", variants));
+        checks += 2;
 
         Path receiptsRunPath = scratch.resolve("receipts-run/run.json");
         Path runDir = WorkRoots.acquireExclusiveRunDirectory(receiptsRunPath, kordaRoot);
@@ -386,6 +507,8 @@ public final class BootstrapSelfCheck {
         checks++;
 
         // Populate all 7 mandatory receipts and verify pass.
+        String manifestSha256 = DigestSets.sha256Hex(receiptsRunPath);
+        Map<String, Path> receiptPaths = new LinkedHashMap<>();
         for (String selector : StagingVerifier.REQUIRED_READERS) {
             UUID attemptId = UUID.randomUUID();
             Path attemptDir = WorkRoots.allocateAttemptDirectory(runDir, selector, attemptId);
@@ -394,6 +517,7 @@ public final class BootstrapSelfCheck {
             receipt.put("selector", selector);
             receipt.put("runId", manifest.runId());
             receipt.put("attemptId", attemptId.toString());
+            receipt.put("manifestSha256", manifestSha256);
             receipt.put("korda", manifest.korda());
             receipt.put("version", manifest.version());
             receipt.put("toolsJava", manifest.tools().java());
@@ -401,9 +525,35 @@ public final class BootstrapSelfCheck {
             receipt.put("locks", manifest.locks());
             receipt.put("status", "PASS");
             Files.writeString(attemptDir.resolve("receipt.json"), JsonStrict.stringify(receipt), StandardCharsets.UTF_8);
+            receiptPaths.put(selector, attemptDir.resolve("receipt.json"));
+        }
+        // A reader can emit PASS before JUnit reports a later failure or skip. Only Gradle can finish it.
+        expectRejection("Missing reader completion", () -> StagingVerifier.verifyAllReaderReceipts(runDir, manifest));
+        for (var entry : receiptPaths.entrySet()) {
+            UUID attempt = UUID.fromString(entry.getValue().getParent().getFileName().toString());
+            StagingVerifier.finishReader(runDir, manifest, entry.getKey(), attempt, manifestSha256);
         }
         StagingVerifier.verifyAllReaderReceipts(runDir, manifest);
-        checks++;
+        checks += 2;
+
+        Path host = receiptPaths.get("hostTest");
+        String original = Files.readString(host);
+        Files.writeString(host, original + "\n");
+        expectRejection("Reader completion mismatch", () -> StagingVerifier.verifyAllReaderReceipts(runDir, manifest));
+        expectFailure("repeated finish-reader", () -> StagingVerifier.finishReader(
+            runDir, manifest, "hostTest", UUID.fromString(host.getParent().getFileName().toString()), manifestSha256));
+        checks += 2;
+        Files.writeString(host, original.replace(host.getParent().getFileName().toString(), UUID.randomUUID().toString()));
+        expectRejection("Receipt identity mismatch", () -> StagingVerifier.verifyAllReaderReceipts(runDir, manifest));
+        Files.writeString(host, original.replace(manifestSha256, "0".repeat(64)));
+        expectRejection("Receipt identity mismatch", () -> StagingVerifier.verifyAllReaderReceipts(runDir, manifest));
+        Files.writeString(host, original);
+        Files.writeString(receiptsRunPath, manifest.toJson() + "\n");
+        expectRejection("Receipt identity mismatch", () -> StagingVerifier.verifyAllReaderReceipts(runDir, manifest));
+        Files.writeString(receiptsRunPath, manifest.toJson());
+        WorkRoots.allocateAttemptDirectory(runDir, "hostTest", UUID.randomUUID());
+        expectRejection("Expected exactly one attempt", () -> StagingVerifier.verifyAllReaderReceipts(runDir, manifest));
+        checks += 4;
 
         return checks;
     }
@@ -434,6 +584,13 @@ public final class BootstrapSelfCheck {
         expectFailure("role mismatch", () ->
             RoleChallenge.parseAndVerify(line, nonce, pid, "reference-host", "boot", challenge));
         checks++;
+
+        for (String uri : List.of("https://example.invalid:41234", "https://user@localhost:41234",
+                "https://127.0.0.1:41234/?probe=1", "http://127.0.0.1:0")) {
+            expectFailure("invalid readiness origin", () -> RoleChallenge.parseAndVerify(
+                line.replace(expected.uri().toString(), uri), nonce, pid, "java-host", "boot", challenge));
+            checks++;
+        }
 
         // Wrong PID rejected.
         expectFailure("PID mismatch", () ->
@@ -534,13 +691,35 @@ public final class BootstrapSelfCheck {
     }
 
     /**
+     * Requires a rejection for the intended reason even when the fixture omits later qualification inputs.
+     *
+     * @param reason required diagnostic fragment
+     * @param action control that must reject a specific change
+     * @throws IOException if the fixture itself fails
+     */
+    private static void expectRejection(String reason, ThrowingAction action) throws IOException {
+        try {
+            action.run();
+        } catch (IllegalStateException expected) {
+            if (expected.getMessage().contains(reason)) {
+                return;
+            }
+            throw expected;
+        } catch (Exception ex) {
+            throw new IOException("Expected rejection for " + reason, ex);
+        }
+        throw new IllegalStateException("Negative control unexpectedly passed: " + reason);
+    }
+
+    /**
      * Runs a short command inside a working directory and fails if it exits non-zero.
      *
      * @param dir working directory
      * @param cmd command tokens
+     * @return standard output and diagnostics of the completed command
      * @throws IOException if execution fails
      */
-    private static void runCmd(Path dir, String... cmd) throws IOException {
+    private static String runCmd(Path dir, String... cmd) throws IOException {
         Process p = new ProcessBuilder(cmd).directory(dir.toFile()).redirectErrorStream(true).start();
         String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         try {
@@ -548,6 +727,7 @@ public final class BootstrapSelfCheck {
             if (rc != 0) {
                 throw new IOException("Command failed (" + rc + "): " + String.join(" ", cmd) + "\n" + out);
             }
+            return out;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted running command", ex);

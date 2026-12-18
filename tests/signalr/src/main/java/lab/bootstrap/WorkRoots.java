@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
  * Validates private laboratory work roots and atomically acquires exclusive run directories per SR-LAB and SR-B02.
  */
 public final class WorkRoots {
+    /** Single portable directory name for a reader selector. */
     private static final Pattern SAFE_SELECTOR = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$");
 
     /** Prevents instantiation of this utility class. */
@@ -154,19 +155,32 @@ public final class WorkRoots {
         if (attemptId == null) {
             throw new IllegalArgumentException("Attempt UUID must not be null");
         }
-        rejectSymlinkComponents(runDir);
         Path resultsDir = runDir.resolve("results");
-        if (!Files.exists(resultsDir, LinkOption.NOFOLLOW_LINKS)) {
-            Files.createDirectories(resultsDir);
-        }
         Path selectorDir = resultsDir.resolve(selector);
-        if (!Files.exists(selectorDir, LinkOption.NOFOLLOW_LINKS)) {
-            Files.createDirectory(selectorDir);
+        rejectSymlinkComponents(selectorDir);
+        if (!Files.isDirectory(resultsDir, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("Missing results directory in sealed run: " + resultsDir);
         }
+        Files.createDirectories(selectorDir);
         rejectSymlinkComponents(selectorDir);
         Path attemptDir = selectorDir.resolve(attemptId.toString());
         Files.createDirectory(attemptDir);
         return attemptDir;
+    }
+
+    /**
+     * Requires the full UUID representation used by on-disk run and attempt identities.
+     *
+     * @param value raw identity from a manifest, command line or directory entry
+     * @return parsed UUID with no omitted digits
+     * @throws IllegalArgumentException if the UUID is missing, abbreviated or noncanonical
+     */
+    static UUID parseId(String value) {
+        UUID id = value == null ? null : UUID.fromString(value);
+        if (id == null || !id.toString().equals(value)) {
+            throw new IllegalArgumentException("Expected a canonical UUID: " + value);
+        }
+        return id;
     }
 
     /**

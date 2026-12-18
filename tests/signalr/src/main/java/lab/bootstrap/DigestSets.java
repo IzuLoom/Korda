@@ -21,6 +21,7 @@ import java.util.Set;
  * Sorts repository-relative POSIX paths by UTF-8 byte order and compares working bytes against Git HEAD objects.
  */
 public final class DigestSets {
+    /** Canonical lower-case encoding for hashes in the input set. */
     private static final HexFormat LOWER_HEX = HexFormat.of();
 
     /** Prevents instantiation of this utility class. */
@@ -125,6 +126,9 @@ public final class DigestSets {
      */
     public static String computeFixturesDigest(Path kordaRoot) throws IOException {
         List<String> tracked = listTrackedFiles(kordaRoot, List.of("tests/signalr/vectors"));
+        if (tracked.isEmpty()) {
+            throw new IllegalStateException("Missing tracked SignalR fixtures in tests/signalr/vectors/");
+        }
         return computeSetDigest(kordaRoot, tracked, true);
     }
 
@@ -145,12 +149,18 @@ public final class DigestSets {
         ));
         List<String> lockPaths = new ArrayList<>();
         for (String path : candidates) {
-            if (path.equals("gradle/verification-metadata.xml")
-                    || path.endsWith("/gradle.lockfile")
+            if (path.endsWith("/verification-metadata.xml")
+                    || path.endsWith(".lockfile")
                     || path.endsWith("/packages.lock.json")
                     || path.endsWith("/global.json")
                     || path.endsWith("/package-lock.json")) {
                 lockPaths.add(path);
+            }
+        }
+        for (String required : List.of("gradle/verification-metadata.xml", "modules/signalr/gradle.lockfile",
+                "modules/signalr-spring/gradle.lockfile", "tests/signalr/gradle.lockfile")) {
+            if (!lockPaths.contains(required)) {
+                throw new IllegalStateException("Missing tracked SignalR lock input: " + required);
             }
         }
         return computeSetDigest(kordaRoot, lockPaths, true);

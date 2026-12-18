@@ -28,9 +28,15 @@ runs:
         }
         $catalog = Get-Content -LiteralPath gradle/libs.versions.toml -Raw
         $javaKey = if ($env:SIGNALR -ceq 'true') { 'signalrJava' } else { 'java' }
-        $javaMatch = [regex]::Match($catalog, "(?m)^$javaKey\s*=\s*""([0-9]+(?:[.][0-9]+)*)""\s*$")
-        if (!$javaMatch.Success) { throw "Missing $javaKey in gradle/libs.versions.toml" }
-        "java=$($javaMatch.Groups[1].Value)" >> $env:GITHUB_OUTPUT
+        $entries = [regex]::Matches($catalog, "(?m)^[ \t]*$javaKey[ \t]*=([^\r\n]*)")
+        if ($entries.Count -ne 1) { throw "Expected one $javaKey in gradle/libs.versions.toml" }
+        $javaMatch = [regex]::Match($entries[0].Groups[1].Value.Trim(), '^"([0-9]+(?:[.][0-9]+)*)"$')
+        if (!$javaMatch.Success) { throw "Malformed $javaKey in gradle/libs.versions.toml" }
+        $javaVersion = $javaMatch.Groups[1].Value
+        if ($env:SIGNALR -ceq 'true' -and $javaVersion -cne '27') {
+          throw "SR-ARCH requires signalrJava = 27, got $javaVersion"
+        }
+        "java=$javaVersion" >> $env:GITHUB_OUTPUT
         if ($env:SIGNALR -cne 'true') {
           $graalMatch = [regex]::Match($catalog, '(?m)^graalvm\s*=\s*"([0-9]+(?:[.][0-9]+)*)"\s*$')
           if (!$graalMatch.Success) { throw "Missing graalvm in gradle/libs.versions.toml" }

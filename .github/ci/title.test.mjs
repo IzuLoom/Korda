@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { plannedSignalrScopes, plannedSignalrTasks, scopes, select } from './title.mjs';
+import { checkTasks, plannedSignalrScopes, plannedSignalrTasks, scopes, select } from './title.mjs';
 
 const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
 const product = readFileSync('.github/workflows/mxc.yml', 'utf8');
@@ -77,9 +77,9 @@ test('the selected suites run once and in catalog order regardless of title orde
     const tasks = host.tasks.split(' ');
     assert.equal(tasks.length, new Set(tasks).size);
   }
-  assert.deepEqual(run('all'), select(
-    Object.hasOwn(scopes, 'signalr-all') ? '[doc][mxc-all][signalr-all] Full checks' : '[doc][mxc-all] Full checks'
-  ));
+  const active = Object.keys(plannedSignalrScopes).filter(name => Object.hasOwn(scopes, name));
+  const union = active.map(name => '[' + name + ']').join('');
+  assert.deepEqual(run('all'), select('[doc][mxc-all]' + union + ' Full checks'));
   assert.deepEqual(run('mxc-all'), select('[mxc-native][mxc-all][mxc-perf] Full SDK'));
 });
 
@@ -235,16 +235,11 @@ test('SignalR scopes select independent flags, unions, duplicates, reversed orde
   assert.equal(mixed.srSpring, true);
   assert.equal(mixed.srLab, false);
 
-  if (Object.hasOwn(scopes, 'signalr')) {
-    assert.deepEqual(run('signalr'), { ...base, srCore: true });
-    assert.deepEqual(run('signalr-spring'), { ...base, srCore: true, srSpring: true });
-    assert.deepEqual(run('signalr-lab'), { ...base, srLab: true });
-    assert.deepEqual(run('signalr-all'), { ...base, srCore: true, srSpring: true, srLab: true });
-    assert.equal(run('all').srCore, true);
-    assert.equal(run('all').srSpring, true);
-    assert.equal(run('all').srLab, true);
-  } else {
-    for (const name of ['signalr', 'signalr-spring', 'signalr-lab', 'signalr-all']) {
+  // Each producer activates its own scope. A core-only rollout must keep the others dormant.
+  for (const name of Object.keys(plannedSignalrScopes)) {
+    if (Object.hasOwn(scopes, name)) {
+      assert.deepEqual(run(name), run(name, plannedCatalog), name);
+    } else {
       assert.throws(() => run(name), /Unknown PR scope/, name + ' must stay inactive before producer activation');
     }
   }
@@ -259,44 +254,56 @@ test('--check-tasks validates project-qualified tasks against separate module re
     'checkPackage', 'checkAot', 'checkConsumers', 'checkCompatibility',
     'javadoc', 'checkExamples', 'checkHost', 'performanceTest', 'stageMaven',
   ];
-  const writeReport = (file, tasks) => {
-    writeFileSync(join(dir, file), tasks.map(t => t + ' - Example description').join('\n') + '\n');
+  const writeReport = (project, tasks, file = project) => {
+    const header = "Tasks runnable from project ':" + project + "'\n";
+    writeFileSync(join(dir, file), header + tasks.map(t => t + ' - Example description').join('\n') + '\n');
     return join(dir, file);
   };
   try {
-    const mxcFile = writeReport('mxc.txt', mxcTasks);
-    const coreFile = writeReport('signalr.txt', plannedSignalrTasks.signalr);
-    const springFile = writeReport('signalr-spring.txt', plannedSignalrTasks['signalr-spring']);
-    const labFile = writeReport('signalr-lab.txt', plannedSignalrTasks['signalr-lab']);
+    const mxcFile = writeReport('mxc', mxcTasks);
+    const coreFile = writeReport('signalr', plannedSignalrTasks.signalr);
+    const springFile = writeReport('signalr-spring', plannedSignalrTasks['signalr-spring']);
+    const labFile = writeReport('signalr-lab', plannedSignalrTasks['signalr-lab']);
 
     const ok = spawnSync(process.execPath, [titleScript, '--check-tasks', mxcFile, coreFile, springFile, labFile], {
       encoding: 'utf8',
     });
     assert.equal(ok.status, 0, ok.stderr);
 
+    // Both libraries expose identical task names. Their reports still have distinct owners.
+    assert.throws(() => checkTasks([mxcFile, coreFile, coreFile, labFile]), /:signalr-spring/);
+    const combined = join(dir, 'combined');
+    writeFileSync(combined, readFileSync(coreFile, 'utf8') + readFileSync(springFile, 'utf8'));
+    assert.throws(() => checkTasks([mxcFile, combined, springFile, labFile]), /:signalr/);
+    for (const [name, flags] of Object.entries(plannedSignalrScopes)) {
+      const partial = { ...scopes, [name]: flags };
+      checkTasks([mxcFile, coreFile, springFile, labFile], partial);
+      assert.throws(() => checkTasks([mxcFile], partial), /separate task reports/);
+    }
+
     // Dropping a task from its owning module must fail even if another module defines the same name.
-    const badCore = writeReport('bad-core.txt', plannedSignalrTasks.signalr.filter(t => t !== 'verifyBytecode'));
+    const badCore = writeReport('signalr', plannedSignalrTasks.signalr.filter(t => t !== 'verifyBytecode'), 'bad-core');
     const failCore = spawnSync(process.execPath, [titleScript, '--check-tasks', mxcFile, badCore, springFile, labFile], {
       encoding: 'utf8',
     });
     assert.notEqual(failCore.status, 0);
     assert.match(failCore.stderr, /:signalr:verifyBytecode/);
 
-    const badSpring = writeReport('bad-spring.txt', plannedSignalrTasks['signalr-spring'].filter(t => t !== 'checkAll'));
+    const badSpring = writeReport('signalr-spring', plannedSignalrTasks['signalr-spring'].filter(t => t !== 'checkAll'), 'bad-spring');
     const failSpring = spawnSync(process.execPath, [titleScript, '--check-tasks', mxcFile, coreFile, badSpring, labFile], {
       encoding: 'utf8',
     });
     assert.notEqual(failSpring.status, 0);
     assert.match(failSpring.stderr, /:signalr-spring:checkAll/);
 
-    const badLab = writeReport('bad-lab.txt', plannedSignalrTasks['signalr-lab'].filter(t => t !== 'prepareRun'));
+    const badLab = writeReport('signalr-lab', plannedSignalrTasks['signalr-lab'].filter(t => t !== 'prepareRun'), 'bad-lab');
     const failLab = spawnSync(process.execPath, [titleScript, '--check-tasks', mxcFile, coreFile, springFile, badLab], {
       encoding: 'utf8',
     });
     assert.notEqual(failLab.status, 0);
     assert.match(failLab.stderr, /:signalr-lab:prepareRun/);
 
-    const badMxc = writeReport('bad-mxc.txt', mxcTasks.filter(t => t !== 'checkHost'));
+    const badMxc = writeReport('mxc', mxcTasks.filter(t => t !== 'checkHost'), 'bad-mxc');
     const failMxc = spawnSync(process.execPath, [titleScript, '--check-tasks', badMxc, coreFile, springFile, labFile], {
       encoding: 'utf8',
     });
@@ -307,7 +314,7 @@ test('--check-tasks validates project-qualified tasks against separate module re
     const singleReport = spawnSync(process.execPath, [titleScript, '--check-tasks', mxcFile], {
       encoding: 'utf8',
     });
-    if (Object.hasOwn(scopes, 'signalr')) {
+    if (Object.keys(plannedSignalrScopes).some(name => Object.hasOwn(scopes, name))) {
       assert.notEqual(singleReport.status, 0);
       assert.match(singleReport.stderr, /separate task reports/);
     } else {
@@ -327,48 +334,50 @@ test('setup-jdk supports opt-in signalrJava selection on all Temurin attempts an
   assert.match(setup, /signalr=true.*native-image=true|cannot combine/i);
   const versions = Array.from(setup.matchAll(/^ +java-version: (.+)$/gm), match => match[1]);
   assert.deepEqual(versions, Array(6).fill('${{ steps.versions.outputs.java }}'));
+});
 
-  // Verify the version regex behavior deterministically in Node across valid/missing/malformed catalogs.
-  const versionPattern = (key) => new RegExp('^' + key + '\\s*=\\s*"([0-9]+(?:[.][0-9]+)*)"\\s*$', 'm');
-  assert.equal(versionPattern('signalrJava').exec('[versions]\njava = "25"\nsignalrJava = "27"\n')?.[1], '27');
-  assert.equal(versionPattern('signalrJava').exec('[versions]\njava = "25"\n'), null);
-  assert.equal(versionPattern('signalrJava').exec('[versions]\nsignalrJava = "27-ea"\n'), null);
-  assert.equal(versionPattern('signalrJava').exec('[versions]\nsignalrJava = "27-preview"\n'), null);
+test('setup-jdk rejects malformed and ambiguous SignalR pins before any installation', t => {
+  const setup = readFileSync('.github/actions/setup-jdk/action.yml', 'utf8');
+  const probe = spawnSync('pwsh', ['--version'], { encoding: 'utf8' });
+  if (probe.error?.code === 'ENOENT' && !process.env.GITHUB_ACTIONS) {
+    return t.skip('PowerShell is required to exercise the setup-jdk action');
+  }
+  assert.equal(probe.status, 0, probe.error?.message ?? probe.stderr);
+  const match = setup.match(/run: \|\n([\s\S]*?)\n    - uses:/);
+  assert.ok(match, 'extract pwsh script from setup-jdk');
+  const script = match[1].replace(/^        /gm, '');
+  const runPwsh = (toml, env) => {
+    const dir = mkdtempSync(join(tmpdir(), 'setup-jdk-'));
+    const gradleDir = join(dir, 'gradle');
+    const outFile = join(dir, 'out.txt');
+    mkdirSync(gradleDir, { recursive: true });
+    writeFileSync(join(gradleDir, 'libs.versions.toml'), toml);
+    writeFileSync(outFile, '');
+    const res = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], {
+      cwd: dir,
+      env: { ...process.env, GITHUB_OUTPUT: outFile, ...env },
+      encoding: 'utf8',
+    });
+    const out = readFileSync(outFile, 'utf8');
+    rmSync(dir, { recursive: true, force: true });
+    return { status: res.status, out, stderr: res.stderr };
+  };
+  const toml = '[versions]\njava = "25"\ngraalvm = "25.6.5.1"\nsignalrJava = "27"\n';
+  const def = runPwsh(toml, { NATIVE_IMAGE: 'false', SIGNALR: 'false' });
+  assert.equal(def.status, 0, def.stderr);
+  assert.match(def.out, /^java=25$/m);
+  assert.match(def.out, /^graalvm=25\.6\.5\.1$/m);
 
-  // When pwsh is available (e.g. GitHub Actions ubuntu-24.04), execute the real step script too.
-  if (spawnSync('pwsh', ['--version'], { encoding: 'utf8' }).status === 0) {
-    const match = setup.match(/run: \|\n([\s\S]*?)\n    - uses:/);
-    assert.ok(match, 'extract pwsh script from setup-jdk');
-    const script = match[1].replace(/^        /gm, '');
-    const runPwsh = (toml, env) => {
-      const dir = mkdtempSync(join(tmpdir(), 'setup-jdk-'));
-      const gradleDir = join(dir, 'gradle');
-      const outFile = join(dir, 'out.txt');
-      mkdirSync(gradleDir, { recursive: true });
-      writeFileSync(join(gradleDir, 'libs.versions.toml'), toml);
-      writeFileSync(outFile, '');
-      const res = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], {
-        cwd: dir,
-        env: { ...process.env, GITHUB_OUTPUT: outFile, ...env },
-        encoding: 'utf8',
-      });
-      const out = readFileSync(outFile, 'utf8');
-      rmSync(dir, { recursive: true, force: true });
-      return { status: res.status, out, stderr: res.stderr };
-    };
-    const toml = '[versions]\njava = "25"\ngraalvm = "25.6.5.1"\nsignalrJava = "27"\n';
-    const def = runPwsh(toml, { NATIVE_IMAGE: 'false', SIGNALR: 'false' });
-    assert.equal(def.status, 0, def.stderr);
-    assert.match(def.out, /^java=25$/m);
-    assert.match(def.out, /^graalvm=25\.6\.5\.1$/m);
+  const sr = runPwsh(toml, { NATIVE_IMAGE: 'false', SIGNALR: 'true' });
+  assert.equal(sr.status, 0, sr.stderr);
+  assert.match(sr.out, /^java=27$/m);
 
-    const sr = runPwsh(toml, { NATIVE_IMAGE: 'false', SIGNALR: 'true' });
-    assert.equal(sr.status, 0, sr.stderr);
-    assert.match(sr.out, /^java=27$/m);
-
-    assert.notEqual(runPwsh(toml, { NATIVE_IMAGE: 'true', SIGNALR: 'true' }).status, 0);
-    assert.notEqual(runPwsh('[versions]\njava = "25"\ngraalvm = "25.6.5.1"\n', { NATIVE_IMAGE: 'false', SIGNALR: 'true' }).status, 0);
-    assert.notEqual(runPwsh('[versions]\njava = "25"\nsignalrJava = "27-ea"\n', { NATIVE_IMAGE: 'false', SIGNALR: 'true' }).status, 0);
+  assert.notEqual(runPwsh(toml, { NATIVE_IMAGE: 'true', SIGNALR: 'true' }).status, 0);
+  for (const pin of ['', '"27-ea"', '"27-preview"', '"25"', '"27.0.1"', '"27"\nsignalrJava = "27"']) {
+    const input = toml.replace('signalrJava = "27"', pin && 'signalrJava = ' + pin);
+    const rejected = runPwsh(input, { NATIVE_IMAGE: 'false', SIGNALR: 'true' });
+    assert.notEqual(rejected.status, 0, pin);
+    assert.equal(rejected.out, '', pin);
   }
 });
 
@@ -384,10 +393,21 @@ test('SignalR reusable workflow, CI routing, security analysis and verification 
   assert.match(signalrWorkflow, /11\.0\.101/);
   assert.match(signalrWorkflow, /24\.23\.0/);
   assert.match(signalrWorkflow, /eaa350d1b3433cb72cdc1c80529274914e73374e/);
-  assert.match(signalrWorkflow, /signalr-gate:/);
-  assert.match(signalrWorkflow, /needs: \[core, spring, lab\]/);
-  assert.match(signalrWorkflow, /if: always\(\)/);
   assert.doesNotMatch(signalrWorkflow, /upload-artifact|publishRelease|contents: write|packages: write/);
+
+  const gate = signalrWorkflow.split('\n  signalr-gate:\n')[1];
+  assert.match(gate, /needs: \[core, spring, lab\]/);
+  assert.match(gate, /if: always\(\)/);
+  const required = [];
+  for (const [lane, flag] of [['core', 'srCore'], ['spring', 'srSpring'], ['lab', 'srLab']]) {
+    const job = signalrWorkflow.split('\n  ' + lane + ':\n')[1].split(/\n  [\w-]+:\n/)[0];
+    assert.ok(job.includes('if: fromJSON(inputs.selected).' + flag + '\n'));
+    assert.match(job, /- (?:&|\*)jdk\n/);
+    required.push('needs.' + lane + '.result == (fromJSON(inputs.selected).' + flag + " && 'success' || 'skipped')");
+  }
+  const predicate = gate.match(/PASS: >-\s*\$\{\{ ([\s\S]*?) \}\}\s*run: test "\$PASS" = true/);
+  assert.ok(predicate, 'SignalR gate must enforce the result of the selected lanes');
+  assert.equal(predicate[1].replace(/\s+/g, ' '), required.join(' && '));
 
   // CI workflow wires SignalR task discovery, build check, reusable workflow, security analyze, and gate.
   assert.match(workflow, /:signalr:tasks --all/);

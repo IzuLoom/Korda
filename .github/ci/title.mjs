@@ -12,10 +12,10 @@ export const plannedSignalrScopes = {
 };
 
 export const plannedSignalrTasks = {
-  signalr: ['test', 'javadoc', 'checkMethodDocs', 'verifyBytecode', 'checkAll'],
-  'signalr-spring': ['test', 'javadoc', 'checkMethodDocs', 'verifyBytecode', 'checkAll'],
+  signalr: ['assemble', 'test', 'javadoc', 'checkMethodDocs', 'verifyBytecode', 'checkAll'],
+  'signalr-spring': ['assemble', 'test', 'javadoc', 'checkMethodDocs', 'verifyBytecode', 'checkAll'],
   'signalr-lab': [
-    'warmInputs', 'prepareRun', 'verifyVectors', 'protocolTest', 'hostTest',
+    'check', 'warmInputs', 'prepareRun', 'verifyVectors', 'protocolTest', 'hostTest',
     'interopTest', 'tsInteropTest', 'packageTest', 'stressTest', 'nativeTest',
     'verifyRun', 'checkAll',
   ],
@@ -35,8 +35,12 @@ const jdkOnlyTasks = new Set(['checkNative', 'checkAbi']);
 const runsPerformance = plan => plan.performanceLinux || plan.performanceMacOS || plan.performanceWindows;
 
 /** Parse task names from a plain-console Gradle `tasks --all` report. */
-function parseTaskNames(reportPath) {
+function parseTaskNames(reportPath, project) {
   const report = readFileSync(reportPath, 'utf8');
+  const owners = [...report.matchAll(/^Tasks runnable from project '(:[^'\r\n]+)'\r?$/gm)];
+  if (owners.length !== 1 || owners[0][1] !== ':' + project) {
+    throw new Error('Expected a single task report for :' + project + ' in ' + reportPath);
+  }
   return new Set([...report.matchAll(/^([a-zA-Z0-9]+)(?: - .*|\r?)$/gm)].map(match => match[1]));
 }
 
@@ -86,7 +90,7 @@ export function checkTasks(reportPaths, catalog = scopes) {
     throw new Error('Usage: title.mjs --check-tasks <mxc-tasks> [<signalr-tasks> <signalr-spring-tasks> <signalr-lab-tasks>]');
   }
   const [mxcReport, signalrReport, signalrSpringReport, signalrLabReport] = reportPaths;
-  const listedMxc = parseTaskNames(mxcReport);
+  const listedMxc = parseTaskNames(mxcReport, 'mxc');
   let usesSignalr = false;
 
   for (const scope of Object.keys(catalog)) {
@@ -111,31 +115,17 @@ export function checkTasks(reportPaths, catalog = scopes) {
     throw new Error('Expected 1 or 4 module task reports: <mxc> [<signalr> <signalr-spring> <signalr-lab>].');
   }
 
-  const signalrListed = {
-    signalr: parseTaskNames(signalrReport),
-    'signalr-spring': parseTaskNames(signalrSpringReport),
-    'signalr-lab': parseTaskNames(signalrLabReport),
+  const reports = {
+    signalr: signalrReport,
+    'signalr-spring': signalrSpringReport,
+    'signalr-lab': signalrLabReport,
   };
 
   for (const [project, requiredTasks] of Object.entries(plannedSignalrTasks)) {
-    const listed = signalrListed[project];
+    const listed = parseTaskNames(reports[project], project);
     for (const task of requiredTasks) {
       if (!listed.has(task)) {
         throw new Error('SignalR task missing from Gradle module report: :' + project + ':' + task);
-      }
-    }
-  }
-
-  const plannedCatalog = { ...catalog, ...plannedSignalrScopes };
-  for (const scope of Object.keys(plannedSignalrScopes)) {
-    const selected = select('[' + scope + '] Validate SignalR catalog', plannedCatalog);
-    const required = [];
-    if (selected.srCore) required.push(['signalr', 'checkAll']);
-    if (selected.srSpring) required.push(['signalr-spring', 'checkAll']);
-    if (selected.srLab) required.push(['signalr-lab', 'warmInputs'], ['signalr-lab', 'prepareRun'], ['signalr-lab', 'checkAll']);
-    for (const [project, task] of required) {
-      if (!signalrListed[project].has(task)) {
-        throw new Error('Scope [' + scope + '] selects a task missing from Gradle: :' + project + ':' + task);
       }
     }
   }

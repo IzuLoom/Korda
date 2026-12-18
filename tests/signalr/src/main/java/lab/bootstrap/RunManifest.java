@@ -87,10 +87,7 @@ public record RunManifest(
         if (schema != 1) {
             throw new IllegalArgumentException("Manifest schema must be 1, got " + schema);
         }
-        if (runId == null || runId.isBlank()) {
-            throw new IllegalArgumentException("Manifest runId must not be blank");
-        }
-        UUID.fromString(runId);
+        WorkRoots.parseId(runId);
         if (korda == null || !HEX_40.matcher(korda).matches()) {
             throw new IllegalArgumentException("Manifest korda must be 40-char lowercase hex: " + korda);
         }
@@ -176,20 +173,21 @@ public record RunManifest(
      */
     public record Tools(String gradle, String java, String dotnetSdk, String framework, String node) {
         /**
-         * Validates that all tool fields are non-blank.
+         * Requires the exact SR-B01 and SR-LAB tool versions. Readers separately compare the executing JVM.
          *
          * @param gradle Gradle version
          * @param java JDK identity string
          * @param dotnetSdk .NET SDK version
          * @param framework ASP.NET Core framework version
          * @param node Node version
+         * @throws IllegalArgumentException if an identity is missing or differs from its pin
          */
         public Tools {
-            requireNonBlank("tools.gradle", gradle);
             requireNonBlank("tools.java", java);
-            requireNonBlank("tools.dotnetSdk", dotnetSdk);
-            requireNonBlank("tools.framework", framework);
-            requireNonBlank("tools.node", node);
+            if (!"9.8.1".equals(gradle) || !"11.0.101".equals(dotnetSdk)
+                    || !"11.0.1".equals(framework) || !"24.23.0".equals(node)) {
+                throw new IllegalArgumentException("Manifest tools do not match the pinned Gradle, .NET and Node versions");
+            }
         }
     }
 
@@ -338,12 +336,14 @@ public record RunManifest(
                 }
                 if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
                     discovered.add(p);
+                } else if (!Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IllegalStateException("Unexpected special file in staged repository: " + p);
                 }
             });
         }
         List<StagedFile> result = new ArrayList<>(discovered.size());
         for (Path p : discovered) {
-            String rel = "repo/" + repoDir.relativize(p).toString().replace('\\', '/');
+            String rel = "repo/" + repoDir.relativize(p).toString().replace(java.io.File.separatorChar, '/');
             long size = Files.size(p);
             String sha = DigestSets.sha256Hex(p);
             result.add(new StagedFile(rel, size, sha));

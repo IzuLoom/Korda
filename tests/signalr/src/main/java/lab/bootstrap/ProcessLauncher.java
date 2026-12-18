@@ -115,8 +115,11 @@ public final class ProcessLauncher {
      * Handle for a running child process providing monotonic waits and guaranteed descendant-tree termination.
      */
     public static final class ManagedProcess implements AutoCloseable {
+        /** Root of the owned process tree. */
         private final Process process;
+        /** Destination for control records emitted on standard output. */
         private final Path stdoutLog;
+        /** Separate diagnostic stream for the same child. */
         private final Path stderrLog;
 
         /**
