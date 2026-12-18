@@ -351,4 +351,32 @@ class LibraryScopeTest {
             assertEquals(3, cells.count { it.task == ":${module.id}:$expected" })
         }
     }
+
+    /** Computes topological local upstream staging order from acceptClosure while excluding public artifacts. */
+    @Test
+    fun upstreamStagingOrderResolvesTopologicalNonPublicAcceptClosure() {
+        val enabled = setOf(
+            "device-contracts", "device-client-jdk", "device-spring-boot-starter",
+            "execution-api", "harness-adk", "harness-api",
+            "mcp-client", "mcp-core", "mcp-device", "mcp-server",
+            "release-gradle-plugin", "release-verification", "release-verification-junit",
+            "sandbox", "skills", "workspace",
+        )
+        val publicIds = setOf("mxc")
+        assertEquals(emptyList<String>(), upstreamStagingOrder("workspace", repoCatalog, enabled, publicIds))
+        assertEquals(listOf("workspace"), upstreamStagingOrder("sandbox", repoCatalog, enabled, publicIds))
+        assertEquals(listOf("device-contracts", "mcp-core"), upstreamStagingOrder("mcp-device", repoCatalog, enabled, publicIds))
+        assertEquals(listOf("harness-api", "skills"), upstreamStagingOrder("harness-adk", repoCatalog, enabled, publicIds))
+        assertEquals(
+            listOf("release-verification", "release-verification-junit"),
+            upstreamStagingOrder("release-gradle-plugin", repoCatalog, enabled, publicIds),
+        )
+        assertEquals(
+            listOf("release-verification-junit"),
+            upstreamStagingOrder("release-gradle-plugin", repoCatalog, enabled, publicIds + "release-verification"),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            upstreamStagingOrder("release-gradle-plugin", repoCatalog, enabled - "release-verification-junit", publicIds)
+        }
+    }
 }

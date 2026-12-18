@@ -33,11 +33,13 @@ val libraryHosts: List<CiHost> = listOf(
     CiHost("windows-x64", "windows-2025"),
 )
 
-/** Minimal catalog descriptor required by CI scope routing. */
+/** Minimal catalog descriptor required by CI scope routing and upstream staging order. */
 data class CiCatalogEntry(
     val id: String,
     val profile: String,
     val release: Int?,
+    val publicDeps: List<String> = emptyList(),
+    val acceptAlso: List<String> = emptyList(),
 )
 
 /** Explicit retirement record authorizing removal of an enabled module from gradle/korda-libraries.json. */
@@ -196,9 +198,78 @@ fun loadCiCatalog(path: Path): Map<String, CiCatalogEntry> {
             id = id,
             profile = obj["profile"] as String,
             release = (obj["release"] as? Long)?.toInt(),
+            publicDeps = (obj["public"] as? List<*>)?.map { it as String }.orEmpty(),
+            acceptAlso = (obj["acceptAlso"] as? List<*>)?.map { it as String }.orEmpty(),
         )
     }
     return map
+}
+
+/**
+ * Computes the topological staging order of enabled non-public Korda upstream modules required by
+ * [moduleId]'s full acceptance closure (`public + acceptAlso`, followed recursively along `public`
+ * edges only). Rejects cycles and non-public upstreams absent from [enabled].
+ */
+fun upstreamStagingOrder(
+    moduleId: String,
+    catalog: Map<String, CiCatalogEntry>,
+    enabled: Set<String>,
+    publicIds: Set<String>,
+): List<String> {
+    val target = catalog[moduleId] ?: throw IllegalArgumentException("Unknown catalog artifact '$moduleId'")
+    val closure = linkedSetOf<String>()
+    val queue = java.util.PriorityQueue<String>()
+    for (root in target.publicDeps + target.acceptAlso) {
+        require(root != moduleId) { "Self-edge in catalog for '$moduleId'" }
+        queue.add(root)
+    }
+    while (queue.isNotEmpty()) {
+        val current = queue.poll()
+        require(current != moduleId) { "Dependency cycle back to '$moduleId'" }
+        if (!closure.add(current)) continue
+        val next = catalog[current] ?: continue
+        for (dep in next.publicDeps) {
+            require(dep != current) { "Self-edge in catalog for '$current'" }
+            if (dep !in closure) queue.add(dep)
+        }
+    }
+    val localNeeded = closure.filter { it !in publicIds && it in catalog }.sorted()
+    for (id in localNeeded) {
+        require(id in enabled) {
+            "Required local upstream '$id' for '$moduleId' is neither in public inventory nor enabled in korda-libraries.json"
+        }
+    }
+    val localSet = localNeeded.toSet()
+    val indegree = linkedMapOf<String, Int>()
+    val dependents = linkedMapOf<String, MutableList<String>>()
+    for (id in localNeeded) {
+        indegree[id] = 0
+        dependents[id] = mutableListOf()
+    }
+    for (id in localNeeded) {
+        for (dep in catalog.getValue(id).publicDeps) {
+            if (dep in localSet) {
+                indegree[id] = indegree.getValue(id) + 1
+                dependents.getValue(dep) += id
+            }
+        }
+    }
+    val ready = java.util.PriorityQueue<String>()
+    for ((id, deg) in indegree) {
+        if (deg == 0) ready.add(id)
+    }
+    val ordered = mutableListOf<String>()
+    while (ready.isNotEmpty()) {
+        val id = ready.poll()
+        ordered += id
+        for (child in dependents.getValue(id)) {
+            val nextDeg = indegree.getValue(child) - 1
+            indegree[child] = nextDeg
+            if (nextDeg == 0) ready.add(child)
+        }
+    }
+    require(ordered.size == localNeeded.size) { "Dependency cycle among local upstreams of '$moduleId': $localNeeded" }
+    return ordered
 }
 
 /** Parses gradle/korda-libraries.json bytes enforcing exact keys {schema=1, enabled} and strictly increasing IDs. */

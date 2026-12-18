@@ -9,10 +9,14 @@ import java.nio.file.Path
  * and `.github/workflows/libraries.yml`.
  */
 fun main(args: Array<String>) {
-    require(args.isNotEmpty()) { "Expected --select, --freeze-roster, --verify-matrix, --verify-bootstrap or --audit-capacity" }
+    require(args.isNotEmpty()) {
+        "Expected --select, --freeze-roster, --upstream-order, --write-upstream-inventory, --verify-matrix, --verify-bootstrap or --audit-capacity"
+    }
     when (args[0]) {
         "--select" -> runSelect(parseFlags(args.drop(1)))
         "--freeze-roster" -> runFreezeRoster(parseFlags(args.drop(1)))
+        "--upstream-order" -> runUpstreamOrder(parseFlags(args.drop(1)))
+        "--write-upstream-inventory" -> runWriteUpstreamInventory(parseFlags(args.drop(1)))
         "--verify-matrix" -> runVerifyMatrix(parseFlags(args.drop(1)))
         "--audit-capacity" -> {
             val catalog = loadCiCatalog(Path.of("gradle/korda-library-catalog.json"))
@@ -110,6 +114,87 @@ private fun runFreezeRoster(flags: Map<String, String>) {
     writeExpectedRoster(outPath, commit, cells)
     Files.writeString(matrixPath, encodeCiJson(consumers.map(::consumerPayload)), StandardCharsets.UTF_8)
     println("Frozen ${cells.size} expected library CI cells for commit $commit.")
+}
+
+/** Prints comma-separated topological enabled non-public Korda upstream IDs for the module in [flags]. */
+private fun runUpstreamOrder(flags: Map<String, String>) {
+    val id = requireNotNull(flags["--module"]) { "Missing --module" }
+    val gradle = Path.of(flags["--repo"] ?: ".").resolve("gradle")
+    val catalog = loadCiCatalog(gradle.resolve("korda-library-catalog.json"))
+    val enabled = parseEnabledRegistry(Files.readAllBytes(gradle.resolve("korda-libraries.json")), catalog).toSet()
+    require(id in enabled) { "Disabled library $id" }
+    val publicInv = parseStrictCiJson(Files.readAllBytes(gradle.resolve("korda-public-inventory.json"))) as Map<*, *>
+    val publicIds = (publicInv["artifacts"] as List<*>).map { ((it as Map<*, *>)["id"] as String) }.toSet()
+    println(upstreamStagingOrder(id, catalog, enabled, publicIds).joinToString(","))
+}
+
+/** Writes a strict Inventory Schema v1 JSON file for locally staged upstream modules in [flags]. */
+private fun runWriteUpstreamInventory(flags: Map<String, String>) {
+    val repoRoot = Path.of(flags["--repo"] ?: ".")
+    val upstreamRepo = Path.of(requireNotNull(flags["--upstream-repo"]) { "Missing --upstream-repo" })
+    val source = requireNotNull(flags["--source"]) { "Missing --source" }
+    require(Regex("[0-9a-f]{40}").matches(source)) { "Invalid --source commit SHA" }
+    val version = requireNotNull(flags["--version"]) { "Missing --version" }
+    val modules = requireNotNull(flags["--modules"]) { "Missing --modules" }
+        .split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+    require(modules.isNotEmpty()) { "Empty --modules list" }
+    val outPath = Path.of(requireNotNull(flags["--out"]) { "Missing --out" })
+    val artifacts = modules.map { id ->
+        val baseline = repoRoot.resolve("modules/$id/src/test/resources/contracts/abi-baseline.abi")
+        val abiSha = if (Files.isRegularFile(baseline)) {
+            val normalized = Files.readAllLines(baseline, StandardCharsets.UTF_8)
+                .map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n", postfix = "\n")
+            java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(StandardCharsets.UTF_8)),
+            )
+        } else {
+            ""
+        }
+        val coordDir = upstreamRepo.resolve("io/github/izuloom/korda/$id/$version")
+        require(Files.isDirectory(coordDir)) { "Missing staged upstream directory $coordDir" }
+        val files = mutableListOf<Map<String, Any?>>()
+        Files.walk(coordDir).use { stream ->
+            stream.filter { Files.isRegularFile(it) }.forEach { file ->
+                val rel = upstreamRepo.relativize(file).joinToString("/") { it.toString() }
+                val bytes = Files.readAllBytes(file)
+                val sha = java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(bytes),
+                )
+                files += linkedMapOf("path" to rel, "bytes" to bytes.size.toLong(), "sha256" to sha)
+            }
+        }
+        if (id == "release-gradle-plugin") {
+            val markerDir = upstreamRepo.resolve(
+                "io/github/izuloom/korda/release-verification/io.github.izuloom.korda.release-verification.gradle.plugin/$version",
+            )
+            if (Files.isDirectory(markerDir)) {
+                Files.walk(markerDir).use { stream ->
+                    stream.filter { Files.isRegularFile(it) }.forEach { file ->
+                        val rel = upstreamRepo.relativize(file).joinToString("/") { it.toString() }
+                        val bytes = Files.readAllBytes(file)
+                        val sha = java.util.HexFormat.of().formatHex(
+                            java.security.MessageDigest.getInstance("SHA-256").digest(bytes),
+                        )
+                        files += linkedMapOf("path" to rel, "bytes" to bytes.size.toLong(), "sha256" to sha)
+                    }
+                }
+            }
+        }
+        files.sortBy { it["path"] as String }
+        linkedMapOf<String, Any?>(
+            "id" to id,
+            "version" to version,
+            "abiSha256" to abiSha,
+            "files" to files,
+        )
+    }
+    val inv = linkedMapOf<String, Any?>(
+        "schema" to 1,
+        "source" to source,
+        "artifacts" to artifacts,
+    )
+    Files.createDirectories(outPath.parent)
+    Files.writeString(outPath, encodeCiJson(inv) + "\n", StandardCharsets.UTF_8)
 }
 
 /** Rejects cross-revision, partial or duplicate results in the downloaded artifacts selected by [flags]. */

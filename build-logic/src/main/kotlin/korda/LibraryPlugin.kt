@@ -38,6 +38,12 @@ open class KordaLibraryExtension {
     /** Fully qualified main class compiled and executed in GraalVM Native Image consumers. */
     var nativeMainClass: String? = null
 
+    /** Optional disabled-profile main class for spring-native AOT Native Image verification (DEV-NATIVE). */
+    var nativeDisabledMainClass: String? = null
+
+    /** Optional negative Native Image main class for junit-native missing-method verification (R15). */
+    var nativeNegativeMainClass: String? = null
+
     /** Optional exported package allowlist for ABI and leakage checks. */
     var exportedPackages: Set<String>? = null
 }
@@ -217,6 +223,8 @@ class LibraryPlugin : Plugin<Project> {
                     project.configurations.findByName("runtimeClasspath"),
                     project.configurations.findByName("testCompileClasspath"),
                     project.configurations.findByName("testRuntimeClasspath"),
+                    project.configurations.findByName("functionalTestCompileClasspath"),
+                    project.configurations.findByName("functionalTestRuntimeClasspath"),
                 )
                 val verificationFile = project.file("dependency-verification.json").toPath()
                 verifyResolvedConfigurations(spec.id, catalog, configs, allowedKorda, verificationFile, floor)
@@ -226,8 +234,7 @@ class LibraryPlugin : Plugin<Project> {
         project.tasks.named("check") {
             dependsOn(checkBoundaries, checkMethodDocs, testFloor)
             if (isGradlePlugin) {
-                project.tasks.findByName("validatePlugins")?.let { dependsOn(it) }
-                project.tasks.findByName("functionalTest")?.let { dependsOn(it) }
+                dependsOn(project.tasks.matching { it.name == "validatePlugins" || it.name == "functionalTest" })
             }
         }
 
@@ -239,7 +246,7 @@ class LibraryPlugin : Plugin<Project> {
             dependsOn("jar", "sourcesJar", "javadocJar", "generatePomFileFor${pubName.replaceFirstChar(Char::uppercase)}Publication",
                 "generateMetadataFileFor${pubName.replaceFirstChar(Char::uppercase)}Publication")
             if (isGradlePlugin) {
-                project.tasks.findByName("generatePomFileForReleaseVerificationPluginMarkerMavenPublication")?.let { dependsOn(it) }
+                dependsOn(project.tasks.matching { it.name == "generatePomFileForReleaseVerificationPluginMarkerMavenPublication" })
             }
             outputs.upToDateWhen { false }
             doLast {
@@ -325,6 +332,38 @@ class LibraryPlugin : Plugin<Project> {
             )
         }
 
+        val extraRuntimeDeps = if (spec.profile == "junit-native") {
+            listOf("org.junit.jupiter:junit-jupiter-engine:6.1.3")
+        } else {
+            emptyList()
+        }
+
+        /** Builds verified host system properties for gradle-host external integration and nativeTest drivers. */
+        fun gradleHostProbeProps(
+            candidate: SealedCandidate,
+            inventories: CombinedInventories,
+            laneDir: Path,
+            candVer: String,
+            homes: Map<Int, File>,
+            graalHome: File?,
+        ): Map<String, String> = buildMap {
+            put("korda.candidate.repo", candidate.repositoryRoot.toAbsolutePath().toString())
+            put("korda.candidate.dir", candidate.root.toAbsolutePath().toString())
+            put("korda.candidate.digest", candidate.digest)
+            put("korda.candidate.version", candVer)
+            inventories.localUpstreamRepo?.let { put("korda.upstream.repo", it.toAbsolutePath().toString()) }
+            project.providers.gradleProperty("localUpstreamInventory").orNull?.let { put("korda.upstream.inventory", it) }
+            put("korda.wrapper.jar", project.rootProject.file("gradle/wrapper/gradle-wrapper.jar").absolutePath)
+            put("korda.wrapper.properties", project.rootProject.file("gradle/wrapper/gradle-wrapper.properties").absolutePath)
+            put("korda.gradle.user.home", project.gradle.gradleUserHomeDir.absolutePath)
+            put("korda.lane.dir", laneDir.toAbsolutePath().toString())
+            homes[21]?.let { put("korda.jdk.21", it.absolutePath) }
+            homes[27]?.let { put("korda.jdk.27", it.absolutePath) }
+            graalHome?.let { put("korda.graalvm.home", it.absolutePath) }
+            inventories.lookup("release-verification")?.first?.version?.let { put("korda.release.version", it) }
+            inventories.lookup("release-verification-junit")?.first?.version?.let { put("korda.junit.version", it) }
+        }
+
         /** Compiles and runs the same Java application against three independent resolution modes. */
         fun runConsumers(candidate: SealedCandidate, laneDir: Path, version: String) {
             val inventories = scopedInputs()
@@ -334,11 +373,13 @@ class LibraryPlugin : Plugin<Project> {
             val maven = runIsolatedMavenConsumer(
                 project, candidate, catalog.group, spec.id, version, floor, homes, sources, main,
                 Files.createDirectories(laneDir.resolve("maven")), inventories,
+                extraRuntimeDeps = extraRuntimeDeps,
             )
             val gradle = listOf(false, true).map { pomOnly ->
                 runIsolatedGradleConsumer(
                     project, candidate, catalog.group, spec.id, version, floor, homes, sources, main,
                     Files.createDirectories(laneDir.resolve(if (pomOnly) "gradle-pom" else "gradle-mod")), inventories, pomOnly,
+                    extraRuntimeDeps = extraRuntimeDeps,
                 )
             }
             assertResolverParity(listOf(maven) + gradle)
@@ -403,6 +444,7 @@ class LibraryPlugin : Plugin<Project> {
                         project, candidate, catalog.group, spec.id, candVer, floor, discoverJdkHomes(project, floor),
                         sources, requireEntryPoint(ext.consumerMainClass, "consumerMainClass"),
                         Files.createDirectories(laneDir.resolve("examples-gradle")), scopedInputs(), pomOnly = false,
+                        extraRuntimeDeps = extraRuntimeDeps,
                     )
                 }
             }
@@ -419,11 +461,19 @@ class LibraryPlugin : Plugin<Project> {
                     val sources = consumerSources(project, "src/integrationTest/java")
                     val roots = spec.acceptAlso.associateWith { id -> requireNotNull(inventories.lookup(id)).first.version }
                     val runtimeFloor = spec.acceptAlso.mapNotNull { catalog.artifacts[it]?.release }.plus(floor).max()
+                    val homes = discoverJdkHomes(project, runtimeFloor)
+                    val hostProps = if (isGradlePlugin) {
+                        gradleHostProbeProps(candidate, inventories, laneDir, candVer, homes, graalHome = null)
+                    } else {
+                        emptyMap()
+                    }
                     runIsolatedGradleConsumer(
-                        project, candidate, catalog.group, spec.id, candVer, runtimeFloor, discoverJdkHomes(project, runtimeFloor),
+                        project, candidate, catalog.group, spec.id, candVer, runtimeFloor, homes,
                         sources, requireEntryPoint(ext.integrationMainClass, "integrationMainClass"),
                         Files.createDirectories(laneDir.resolve("integration-gradle")), inventories, pomOnly = false,
                         acceptanceRoots = roots,
+                        extraRuntimeDeps = extraRuntimeDeps,
+                        probeSystemProperties = hostProps,
                     )
                 }
             }
@@ -437,21 +487,114 @@ class LibraryPlugin : Plugin<Project> {
             outputs.upToDateWhen { false }
             doLast {
                 withVerifiedCandidate(project, catalog, spec, profileTaskName) { candidate, laneDir, candVer ->
-                    val sources = if (isAiJvm) consumerSources(project, "src/consumerTest/java")
-                        else consumerSources(project, "src/consumerTest/native", "src/consumerTest/java")
-                    val main = requireEntryPoint(
-                        if (isAiJvm) ext.consumerMainClass else ext.nativeMainClass ?: ext.consumerMainClass,
-                        if (isAiJvm) "consumerMainClass" else "nativeMainClass or consumerMainClass",
-                    )
-                    val resolved = runIsolatedGradleConsumer(
-                        project, candidate, catalog.group, spec.id, candVer, floor, discoverJdkHomes(project, floor),
-                        sources, main, Files.createDirectories(laneDir.resolve("resolve-profile")), scopedInputs(), pomOnly = false,
-                    )
-                    if (!isAiJvm) {
-                        runIsolatedNativeImageConsumer(
-                            project.consumerJavaHome(), resolved.runtimeClasspath, sources, main, floor,
-                            Files.createDirectories(laneDir.resolve("native-work")),
-                        )
+                    when {
+                        isAiJvm -> {
+                            val sources = consumerSources(project, "src/consumerTest/java")
+                            val main = requireEntryPoint(ext.consumerMainClass, "consumerMainClass")
+                            runIsolatedGradleConsumer(
+                                project, candidate, catalog.group, spec.id, candVer, floor, discoverJdkHomes(project, floor),
+                                sources, main, Files.createDirectories(laneDir.resolve("resolve-profile")), scopedInputs(), pomOnly = false,
+                            )
+                        }
+                        isGradlePlugin -> {
+                            val inventories = scopedInputs(acceptance = true)
+                            val sources = consumerSources(project, "src/consumerTest/native", "src/integrationTest/java")
+                            val main = requireEntryPoint(
+                                ext.nativeMainClass ?: ext.integrationMainClass,
+                                "nativeMainClass or integrationMainClass",
+                            )
+                            val roots = spec.acceptAlso.associateWith { id -> requireNotNull(inventories.lookup(id)).first.version }
+                            val runtimeFloor = spec.acceptAlso.mapNotNull { catalog.artifacts[it]?.release }.plus(floor).max()
+                            val homes = discoverJdkHomes(project, runtimeFloor)
+                            val graalHome = project.consumerJavaHome()
+                            val hostProps = gradleHostProbeProps(candidate, inventories, laneDir, candVer, homes, graalHome)
+                            runIsolatedGradleConsumer(
+                                project, candidate, catalog.group, spec.id, candVer, runtimeFloor, homes,
+                                sources, main, Files.createDirectories(laneDir.resolve("resolve-profile")), inventories, pomOnly = false,
+                                acceptanceRoots = roots,
+                                extraRuntimeDeps = listOf("org.junit.jupiter:junit-jupiter-engine:6.1.3"),
+                                probeSystemProperties = hostProps,
+                                probeJvmVersions = setOf(27),
+                            )
+                        }
+                        spec.profile == "spring-native" -> {
+                            val sources = consumerSources(project, "src/consumerTest/native", "src/consumerTest/java")
+                            val enabledMain = requireEntryPoint(
+                                ext.nativeMainClass ?: ext.consumerMainClass,
+                                "nativeMainClass or consumerMainClass",
+                            )
+                            val disabledMain = ext.nativeDisabledMainClass ?: enabledMain
+                            val resourceDirs = listOf(project.file("src/consumerTest/native/resources"))
+                                .filter { it.isDirectory }
+                                .map { it.toPath() }
+                            val resolved = runIsolatedGradleConsumer(
+                                project, candidate, catalog.group, spec.id, candVer, floor, discoverJdkHomes(project, floor),
+                                sources, enabledMain, Files.createDirectories(laneDir.resolve("resolve-profile")), scopedInputs(), pomOnly = false,
+                            )
+                            val graalHome = project.consumerJavaHome()
+                            val enabledArgs = if (ext.nativeDisabledMainClass == null) {
+                                listOf("--korda.device.gateway.enabled=true")
+                            } else {
+                                emptyList()
+                            }
+                            val disabledArgs = if (ext.nativeDisabledMainClass == null) {
+                                listOf("--korda.device.gateway.enabled=false")
+                            } else {
+                                emptyList()
+                            }
+                            runIsolatedSpringAotNativeImageConsumer(
+                                graalHome, resolved.runtimeClasspath, sources, enabledMain, floor,
+                                catalog.group, "${spec.id}-enabled",
+                                Files.createDirectories(laneDir.resolve("native-enabled")),
+                                aotArgs = enabledArgs,
+                                runArgs = enabledArgs,
+                                extraResourceDirs = resourceDirs,
+                            )
+                            runIsolatedSpringAotNativeImageConsumer(
+                                graalHome, resolved.runtimeClasspath, sources, disabledMain, floor,
+                                catalog.group, "${spec.id}-disabled",
+                                Files.createDirectories(laneDir.resolve("native-disabled")),
+                                aotArgs = disabledArgs,
+                                runArgs = disabledArgs,
+                                extraResourceDirs = resourceDirs,
+                            )
+                        }
+                        else -> {
+                            val sources = consumerSources(project, "src/consumerTest/native", "src/consumerTest/java")
+                            val main = requireEntryPoint(
+                                ext.nativeMainClass ?: ext.consumerMainClass,
+                                "nativeMainClass or consumerMainClass",
+                            )
+                            val resourceDirs = listOf(project.file("src/consumerTest/native/resources"))
+                                .filter { it.isDirectory }
+                                .map { it.toPath() }
+                            val resolved = runIsolatedGradleConsumer(
+                                project, candidate, catalog.group, spec.id, candVer, floor, discoverJdkHomes(project, floor),
+                                sources, main, Files.createDirectories(laneDir.resolve("resolve-profile")), scopedInputs(), pomOnly = false,
+                                extraRuntimeDeps = extraRuntimeDeps,
+                            )
+                            runIsolatedNativeImageConsumer(
+                                project.consumerJavaHome(), resolved.runtimeClasspath, sources, main, floor,
+                                Files.createDirectories(laneDir.resolve("native-work")),
+                                extraResourceDirs = resourceDirs,
+                            )
+                            if (spec.profile == "junit-native") {
+                                val negDir = project.file("src/consumerTest/nativeNegative")
+                                val negMain = ext.nativeNegativeMainClass
+                                if (negDir.isDirectory && !negMain.isNullOrBlank()) {
+                                    val negSources = consumerSources(project, "src/consumerTest/nativeNegative")
+                                    val negResources = listOf(project.file("src/consumerTest/nativeNegative/resources"))
+                                        .filter { it.isDirectory }
+                                        .map { it.toPath() }
+                                    runIsolatedNativeImageConsumer(
+                                        project.consumerJavaHome(), resolved.runtimeClasspath, negSources, negMain, floor,
+                                        Files.createDirectories(laneDir.resolve("native-negative")),
+                                        expectRunFailure = true,
+                                        extraResourceDirs = negResources,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

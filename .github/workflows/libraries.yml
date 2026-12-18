@@ -29,6 +29,7 @@ jobs:
     outputs:
       commit: ${{ steps.freeze.outputs.commit }}
       consumers: ${{ steps.freeze.outputs.consumers }}
+      upstream_order: ${{ steps.freeze.outputs.upstream_order }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,8 +47,10 @@ jobs:
           "$JAVA_HOME/bin/java" -cp "$cp" korda.ci.LibraryCiKt \
             --freeze-roster --module "$MODULE_ID" --matrix "$RUNNER_TEMP/consumers.json" \
             --commit "$commit" --out "$RUNNER_TEMP/expected-cells.json"
+          upstream_order=$("$JAVA_HOME/bin/java" -cp "$cp" korda.ci.LibraryCiKt --upstream-order --module "$MODULE_ID")
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "consumers=$(cat "$RUNNER_TEMP/consumers.json")" >> "$GITHUB_OUTPUT"
+          echo "upstream_order=$upstream_order" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: library-expected-roster.${{ inputs.module }}
@@ -62,9 +65,11 @@ jobs:
     timeout-minutes: 60
     outputs:
       digest: ${{ steps.seal.outputs.digest }}
+      has_upstream: ${{ steps.seal.outputs.has_upstream }}
     env:
       FROZEN_COMMIT: ${{ needs.prepare.outputs.commit }}
       RELEASE_SOURCE_SHA: ${{ needs.prepare.outputs.commit }}
+      UPSTREAM_ORDER: ${{ needs.prepare.outputs.upstream_order }}
     steps:
       - *checkout
       - uses: ./.github/actions/library-tools
@@ -78,6 +83,41 @@ jobs:
         id: seal
         run: |
           set -euo pipefail
+          upstream_args=()
+          has_upstream=false
+          if [ -n "$UPSTREAM_ORDER" ]; then
+            has_upstream=true
+            node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon -q -p .github/ci writeClasspath
+            ci_cp=$(cat .github/ci/build/runtime-classpath.txt)
+            up_root="$RUNNER_TEMP/lib-upstream-$MODULE_ID"
+            up_repo="$up_root/repo"
+            up_inv="$up_root/inventory.json"
+            mkdir -p "$up_repo"
+            staged_upstreams=""
+            IFS=',' read -r -a up_list <<< "$UPSTREAM_ORDER"
+            for up_id in "${up_list[@]}"; do
+              up_gh="$RUNNER_TEMP/gradle-up-$up_id"
+              up_pc="$RUNNER_TEMP/proj-up-$up_id"
+              up_cand="$RUNNER_TEMP/cand-up-$up_id"
+              mkdir -p "$up_gh" "$up_pc"
+              node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-build-cache --rerun-tasks --no-central-mirror \
+                --init-script "$GITHUB_WORKSPACE/.github/ci/library-tasks.init.gradle.kts" \
+                "--gradle-user-home=$up_gh" "--project-cache-dir=$up_pc" \
+                "-Dorg.gradle.java.installations.paths=$KORDA_JDK_PATHS" \
+                ${upstream_args[@]+"${upstream_args[@]}"} \
+                ":${up_id}:stageMaven" :verifyLibraryTaskExecution "-PreleaseVersion=$RELEASE_VERSION" "-PcandidateOut=$up_cand"
+              cp -a "$up_cand/repository/." "$up_repo/"
+              rm -r -- "$up_gh" "$up_pc" "$up_cand"
+              if [ -z "$staged_upstreams" ]; then staged_upstreams="$up_id"; else staged_upstreams="${staged_upstreams},${up_id}"; fi
+              "$JAVA_HOME/bin/java" -cp "$ci_cp" korda.ci.LibraryCiKt \
+                --write-upstream-inventory --repo "$GITHUB_WORKSPACE" --upstream-repo "$up_repo" \
+                --source "$FROZEN_COMMIT" --version "$RELEASE_VERSION" --modules "$staged_upstreams" --out "$up_inv"
+              up_repo_real=$(node -e "console.log(require('node:fs').realpathSync.native(process.argv[1]))" "$up_repo")
+              up_inv_real=$(node -e "console.log(require('node:fs').realpathSync.native(process.argv[1]))" "$up_inv")
+              upstream_args=("-PlocalUpstreamRepo=$up_repo_real" "-PlocalUpstreamInventory=$up_inv_real")
+            done
+          fi
+          echo "has_upstream=$has_upstream" >> "$GITHUB_OUTPUT"
           gradle_home="$RUNNER_TEMP/gradle-stage-$MODULE_ID"
           proj_cache="$RUNNER_TEMP/proj-stage-$MODULE_ID"
           cand_out="$RUNNER_TEMP/lib-candidate-$MODULE_ID"
@@ -87,11 +127,13 @@ jobs:
             --init-script "$GITHUB_WORKSPACE/.github/ci/library-tasks.init.gradle.kts" \
             "--gradle-user-home=$gradle_home" "--project-cache-dir=$proj_cache" \
             "-Dorg.gradle.java.installations.paths=$KORDA_JDK_PATHS" \
+            ${upstream_args[@]+"${upstream_args[@]}"} \
             ":${MODULE_ID}:checkBoundaries" ":${MODULE_ID}:check" ":${MODULE_ID}:javadoc" :verifyLibraryTaskExecution --parallel
           node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-build-cache --rerun-tasks --no-central-mirror \
             --init-script "$GITHUB_WORKSPACE/.github/ci/library-tasks.init.gradle.kts" \
             "--gradle-user-home=$gradle_home" "--project-cache-dir=$proj_cache" \
             "-Dorg.gradle.java.installations.paths=$KORDA_JDK_PATHS" \
+            ${upstream_args[@]+"${upstream_args[@]}"} \
             ":${MODULE_ID}:stageMaven" :verifyLibraryTaskExecution "-PreleaseVersion=$RELEASE_VERSION" "-PcandidateOut=$cand_out"
           digest=$(sha256sum "$cand_out/manifest.json" | cut -d' ' -f1)
           jq -e --arg d "$digest" --arg c "$FROZEN_COMMIT" --arg r "$MODULE_ID-$RELEASE_VERSION" \
@@ -111,6 +153,13 @@ jobs:
           jq -n --arg k "$stage_key" --arg m "$MODULE_ID" --arg c "$FROZEN_COMMIT" --arg d "$digest" \
             '{cellKey:$k,moduleId:$m,commit:$c,candidateDigest:$d,status:"PASS",cleanupStatus:"CLEAN"}' \
             > "$receipts/$stage_name.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.seal.outputs.has_upstream == 'true'
+        with:
+          name: lib-upstream-${{ inputs.module }}
+          path: ${{ runner.temp }}/lib-upstream-${{ inputs.module }}/
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lib-candidate-${{ inputs.module }}
@@ -135,6 +184,7 @@ jobs:
     timeout-minutes: 90
     env:
       CANDIDATE_DIGEST: ${{ needs.stage.outputs.digest }}
+      HAS_UPSTREAM: ${{ needs.stage.outputs.has_upstream }}
       HOST_ID: ${{ matrix.host }}
       LANE_ID: ${{ matrix.lane }}
       TASK_PATH: ${{ matrix.task }}
@@ -150,6 +200,11 @@ jobs:
         with:
           name: lib-candidate-${{ inputs.module }}
           path: ${{ runner.temp }}/sealed-${{ inputs.module }}
+      - uses: ./.github/actions/download-artifact
+        if: needs.stage.outputs.has_upstream == 'true'
+        with:
+          name: lib-upstream-${{ inputs.module }}
+          path: ${{ runner.temp }}/upstream-${{ inputs.module }}
       - name: Verify host architecture and run sealed reader against immutable candidate
         shell: pwsh
         run: |
@@ -171,10 +226,19 @@ jobs:
           $laneOut = Join-Path $env:RUNNER_TEMP "lane-$($env:MODULE_ID)-$($env:LANE_ID)"
           New-Item -ItemType Directory -Force -Path $gradleHome, $projCache | Out-Null
 
+          $upstreamArgs = @()
+          if ($env:HAS_UPSTREAM -eq 'true') {
+            $upRoot = Join-Path $env:RUNNER_TEMP "upstream-$($env:MODULE_ID)"
+            $upRepo = (node -e "console.log(require('node:fs').realpathSync.native(process.argv[1]))" (Join-Path $upRoot 'repo')).Trim()
+            $upInv = (node -e "console.log(require('node:fs').realpathSync.native(process.argv[1]))" (Join-Path $upRoot 'inventory.json')).Trim()
+            $upstreamArgs = @("-PlocalUpstreamRepo=$upRepo", "-PlocalUpstreamInventory=$upInv")
+          }
+
           node "$env:GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-build-cache --rerun-tasks --no-central-mirror `
             --init-script "$env:GITHUB_WORKSPACE/.github/ci/library-tasks.init.gradle.kts" `
             "--gradle-user-home=$gradleHome" "--project-cache-dir=$projCache" `
             "-Dorg.gradle.java.installations.paths=$env:KORDA_JDK_PATHS" `
+            @upstreamArgs `
             $env:TASK_PATH :verifyLibraryTaskExecution "-PreleaseVersion=$env:RELEASE_VERSION" "-PcandidateIn=$candDir" "-PcandidateDigest=$digest" "-PlaneOut=$laneOut"
           $status = if ($LASTEXITCODE -eq 0) { 'PASS' } else { 'FAIL' }
           $cleanup = 'CLEAN'
@@ -218,6 +282,7 @@ jobs:
     env:
       FROZEN_COMMIT: ${{ needs.prepare.outputs.commit }}
       CANDIDATE_DIGEST: ${{ needs.stage.outputs.digest }}
+      HAS_UPSTREAM: ${{ needs.stage.outputs.has_upstream }}
     steps:
       - name: Require a frozen roster and successful producer
         env:
@@ -235,6 +300,11 @@ jobs:
         with:
           name: lib-candidate-${{ inputs.module }}
           path: ${{ runner.temp }}/candidate
+      - uses: ./.github/actions/download-artifact
+        if: needs.stage.outputs.has_upstream == 'true'
+        with:
+          name: lib-upstream-${{ inputs.module }}
+          path: ${{ runner.temp }}/upstream-${{ inputs.module }}
       - uses: ./.github/actions/download-artifact
         with:
           # Preserve separate artifact directories so a duplicate cannot overwrite an earlier report.
@@ -262,10 +332,17 @@ jobs:
           proj_cache="$RUNNER_TEMP/proj-readback-$MODULE_ID"
           lane_out="$RUNNER_TEMP/lane-readback-$MODULE_ID"
           mkdir -p "$gradle_home" "$proj_cache"
+          upstream_args=()
+          if [ "$HAS_UPSTREAM" = true ]; then
+            up_repo_real=$(node -e "console.log(require('node:fs').realpathSync.native(process.argv[1]))" "$RUNNER_TEMP/upstream-$MODULE_ID/repo")
+            up_inv_real=$(node -e "console.log(require('node:fs').realpathSync.native(process.argv[1]))" "$RUNNER_TEMP/upstream-$MODULE_ID/inventory.json")
+            upstream_args=("-PlocalUpstreamRepo=$up_repo_real" "-PlocalUpstreamInventory=$up_inv_real")
+          fi
           node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon --no-build-cache --rerun-tasks --no-central-mirror \
             --init-script "$GITHUB_WORKSPACE/.github/ci/library-tasks.init.gradle.kts" \
             "--gradle-user-home=$gradle_home" "--project-cache-dir=$proj_cache" \
             "-Dorg.gradle.java.installations.paths=$KORDA_JDK_PATHS" \
+            ${upstream_args[@]+"${upstream_args[@]}"} \
             ":${MODULE_ID}:rehearseLibraryRelease" :verifyLibraryTaskExecution "-PreleaseVersion=$RELEASE_VERSION" \
             "-PcandidateIn=$RUNNER_TEMP/candidate" "-PcandidateDigest=$CANDIDATE_DIGEST" "-PlaneOut=$lane_out"
           rm -r -- "$lane_out" "$gradle_home" "$proj_cache"

@@ -259,4 +259,32 @@ class LibraryBoundaryTest {
         assertFalse(isVerifiedCentralRemoteOrigin(jar, listOf("other-2.10.jar>korda-central-$centralUrlSha1=")))
         assertFalse(isVerifiedCentralRemoteOrigin(jar, listOf("$jar>korda-central-$centralUrlSha1=extra")))
     }
+
+    /** Permits built-in gradleApi()/gradleTestKit() only on gradle-host while rejecting user files(...) everywhere. */
+    @Test
+    fun gradleHostPermitsBuiltinGradleApisAndRejectsUserFiles(@TempDir scratch: Path) {
+        val pluginProj = ProjectBuilder.builder()
+            .withName("release-gradle-plugin")
+            .withProjectDir(scratch.resolve("plugin-ok").toFile())
+            .build()
+        pluginProj.plugins.apply("java-gradle-plugin")
+        pluginProj.dependencies.add("testImplementation", pluginProj.dependencies.gradleTestKit())
+        validateDeclaredBoundaries(pluginProj, catalog, "release-gradle-plugin")
+
+        val badJar = Files.writeString(scratch.resolve("user-extra.jar"), "not-gradle")
+        pluginProj.dependencies.add("implementation", pluginProj.files(badJar.toFile()))
+        assertThrows(IllegalArgumentException::class.java) {
+            validateDeclaredBoundaries(pluginProj, catalog, "release-gradle-plugin")
+        }
+
+        val regularProj = ProjectBuilder.builder()
+            .withName("workspace")
+            .withProjectDir(scratch.resolve("regular-bad").toFile())
+            .build()
+        regularProj.plugins.apply("java-library")
+        regularProj.dependencies.add("compileOnly", regularProj.dependencies.gradleApi())
+        assertThrows(IllegalArgumentException::class.java) {
+            validateDeclaredBoundaries(regularProj, catalog, "workspace")
+        }
+    }
 }

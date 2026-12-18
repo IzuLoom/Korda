@@ -302,8 +302,11 @@ internal fun validateDeclaredBoundaries(
             require(dep !is ProjectDependency) {
                 "Sibling Gradle project dependency '${dep.name}' is forbidden in :$artifactId (${config.name})"
             }
-            require(dep !is FileCollectionDependency) {
-                "File/FileTree/bare-JAR dependency is forbidden in :$artifactId (${config.name}): $dep"
+            if (dep is FileCollectionDependency) {
+                require(spec.profile == "gradle-host" && isGradleHostBuiltinFileDependency(project, dep)) {
+                    "File/FileTree/bare-JAR dependency is forbidden in :$artifactId (${config.name}): $dep"
+                }
+                continue
             }
             if (isPlatform) {
                 throw IllegalArgumentException(
@@ -350,6 +353,29 @@ internal fun validateDeclaredBoundaries(
                 require(seen.add("$group:$name")) { "Duplicate platform constraint $group:$name" }
             }
         }
+    }
+}
+
+/**
+ * Permits Gradle's built-in `gradleApi()` and `gradleTestKit()` file collections on `gradle-host`
+ * projects only when every resolved file is a JAR strictly inside Gradle's own installation
+ * (`gradleHomeDir`) or generated Gradle API jar directory (`caches/<version>/generated-gradle-jars`).
+ * Rejects empty collections, symlinks escaping those roots, and any user `files(...)` outside them.
+ */
+internal fun isGradleHostBuiltinFileDependency(project: Project, dep: FileCollectionDependency): Boolean {
+    val files = dep.files.files
+    if (files.isEmpty()) return false
+    val allowedRoots = buildList {
+        project.gradle.gradleHomeDir?.takeIf { it.isDirectory }?.toPath()?.toRealPath()?.let(::add)
+        val genJars = project.gradle.gradleUserHomeDir.toPath()
+            .resolve("caches/${project.gradle.gradleVersion}/generated-gradle-jars")
+        if (Files.isDirectory(genJars)) add(genJars.toRealPath())
+    }
+    if (allowedRoots.isEmpty()) return false
+    return files.all { file ->
+        if (!file.isFile || !file.name.endsWith(".jar", ignoreCase = true)) return@all false
+        val real = file.toPath().toRealPath()
+        allowedRoots.any { root -> real.startsWith(root) }
     }
 }
 

@@ -14,6 +14,10 @@ gradle.projectsEvaluated {
         if (task.name == "check" && task.project.plugins.hasPlugin("java")) {
             required += task.project.tasks.getByName("test")
             required += task.project.tasks.getByName("testFloor")
+            if (task.project.plugins.hasPlugin("java-gradle-plugin")) {
+                required += task.project.tasks.getByName("validatePlugins")
+                required += task.project.tasks.getByName("functionalTest")
+            }
         }
     }
     rootProject.tasks.register(gate) {

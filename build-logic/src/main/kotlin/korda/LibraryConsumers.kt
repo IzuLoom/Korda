@@ -72,6 +72,7 @@ internal fun runIsolatedMavenConsumer(
     platformTestCoords: List<Pair<String, String>> = emptyList(),
     warmReuseM2Cache: Path? = null,
     verifiedMavenSdk: Path? = null,
+    extraRuntimeDeps: List<String> = emptyList(),
 ): ConsumerResolutionReport {
     val mavenHome = workRoot.resolve("maven-dist")
     val javaForBuild = javaHomes.getValue(27)
@@ -140,6 +141,16 @@ internal fun runIsolatedMavenConsumer(
             appendLine("      <artifactId>$artifactId</artifactId>")
             appendLine("      <version>$version</version>")
             appendLine("    </dependency>")
+            for (coord in extraRuntimeDeps) {
+                val parts = coord.split(':')
+                require(parts.size == 3) { "Invalid extraRuntimeDeps coordinate: $coord" }
+                appendLine("    <dependency>")
+                appendLine("      <groupId>${parts[0]}</groupId>")
+                appendLine("      <artifactId>${parts[1]}</artifactId>")
+                appendLine("      <version>${parts[2]}</version>")
+                appendLine("      <scope>runtime</scope>")
+                appendLine("    </dependency>")
+            }
         }
     }
 
@@ -311,16 +322,20 @@ private fun runJavaProbe(
     homes: Map<Int, File>,
     floor: Int?,
     mainClass: String?,
+    systemProperties: Map<String, String> = emptyMap(),
+    jvmVersions: Set<Int>? = null,
 ) {
     require(!mainClass.isNullOrBlank() && Files.isRegularFile(classes.resolve(mainClass.replace('.', '/') + ".class"))) {
         "Missing compiled consumer entry point $mainClass"
     }
     val classpath = (listOf(classes) + runtime).joinToString(File.pathSeparator)
-    for (version in setOf(requireNotNull(floor), 27)) {
+    val sysPropArgs = systemProperties.entries.sortedBy { it.key }.map { (k, v) -> "-D$k=$v" }
+    val versions = jvmVersions ?: setOf(requireNotNull(floor), 27)
+    for (version in versions) {
         consumerProcess(
             project.toFile(),
-            listOf(consumerTool(homes.getValue(version), "java"), "-ea", "-cp", classpath, mainClass),
-            timeout = 120,
+            listOf(consumerTool(homes.getValue(version), "java"), "-ea") + sysPropArgs + listOf("-cp", classpath, mainClass),
+            timeout = 600,
         )
     }
 }
@@ -487,6 +502,9 @@ internal fun runIsolatedGradleConsumer(
     platformTestCoords: List<Pair<String, String>> = emptyList(),
     warmGradleUserHome: Path? = null,
     acceptanceRoots: Map<String, String> = emptyMap(),
+    extraRuntimeDeps: List<String> = emptyList(),
+    probeSystemProperties: Map<String, String> = emptyMap(),
+    probeJvmVersions: Set<Int>? = null,
 ): ConsumerResolutionReport {
     val laneName = if (pomOnly) "gradle-pom" else "gradle-module"
     val consumerDir = Files.createDirectories(workRoot.resolve(laneName))
@@ -532,11 +550,23 @@ internal fun runIsolatedGradleConsumer(
         """.trimIndent()
     }
 
+    val pluginMarkerGroup = "io.github.izuloom.korda.release-verification"
+    val pluginMarkerModule = "io.github.izuloom.korda.release-verification.gradle.plugin"
+    val candidateMarkerInclude = if (artifactId == "release-gradle-plugin") {
+        "\n                        includeModule(\"$pluginMarkerGroup\", \"$pluginMarkerModule\")"
+    } else {
+        ""
+    }
     val localUpstreamRepoBlock = if (inventories.localUpstreamRepo != null && inventories.localUpstreamInventory != null &&
         inventories.localUpstreamInventory.artifacts.isNotEmpty()) {
-        val includes = inventories.localUpstreamInventory.artifacts.keys.joinToString("\n") { id ->
-            "                includeModule(\"$group\", \"$id\")"
-        }
+        val includes = inventories.localUpstreamInventory.artifacts.keys.flatMap { id ->
+            buildList {
+                add("                includeModule(\"$group\", \"$id\")")
+                if (id == "release-gradle-plugin") {
+                    add("                includeModule(\"$pluginMarkerGroup\", \"$pluginMarkerModule\")")
+                }
+            }
+        }.joinToString("\n")
         """
         exclusiveContent {
             forRepository {
@@ -555,9 +585,37 @@ $includes
         ""
     }
 
+    val pluginManagementBlock = if (artifactId == "release-gradle-plugin") {
+        """
+        pluginManagement {
+            repositories {
+                exclusiveContent {
+                    forRepository {
+                        maven {
+                            name = "Candidate"
+                            url = uri("${candidate.repositoryRoot.toUri()}")
+                            $metadataSourcesBlock
+                        }
+                    }
+                    filter {
+                        includeModule("$group", "$artifactId")
+                        includeModule("$pluginMarkerGroup", "$pluginMarkerModule")
+                    }
+                }
+        $localUpstreamRepoBlock
+                mavenCentral {
+                    ${if (pomOnly) metadataSourcesBlock else ""}
+                }
+            }
+        }
+        """.trimIndent() + "\n"
+    } else {
+        ""
+    }
+
     Files.writeString(
         consumerDir.resolve("settings.gradle.kts"),
-        """
+        pluginManagementBlock + """
         dependencyResolutionManagement {
             repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
             repositories {
@@ -570,7 +628,7 @@ $includes
                         }
                     }
                     filter {
-                        includeModule("$group", "$artifactId")
+                        includeModule("$group", "$artifactId")$candidateMarkerInclude
                     }
                 }
         $localUpstreamRepoBlock
@@ -595,6 +653,7 @@ $includes
         buildString {
             appendLine("    implementation(\"$group:$artifactId:$version\")")
             for ((id, pin) in acceptanceRoots) appendLine("    implementation(\"$group:$id:$pin\")")
+            for (coord in extraRuntimeDeps) appendLine("    runtimeOnly(\"$coord\")")
         }
     }
 
@@ -751,7 +810,11 @@ $includes
         requireCandidateClasspath(tuples, group, artifactId, version)
         for ((id, pin) in acceptanceRoots) requireCandidateClasspath(tuples, group, id, pin)
         requireRuntimeClosure(tuples, group, artifactId, inventories.availableIds())
-        runJavaProbe(consumerDir, consumerDir.resolve("build/classes/java/main"), cpEntries, javaHomes, floor, mainClass)
+        runJavaProbe(
+            consumerDir, consumerDir.resolve("build/classes/java/main"), cpEntries, javaHomes, floor, mainClass,
+            systemProperties = probeSystemProperties,
+            jvmVersions = probeJvmVersions,
+        )
     }
 
     return ConsumerResolutionReport(laneName, cpEntries, tuples.sorted())
@@ -842,6 +905,7 @@ internal fun runIsolatedNativeImageConsumer(
     extraEnv: Map<String, String> = emptyMap(),
     expectRunFailure: Boolean = false,
     extraBuildArgs: List<String> = emptyList(),
+    extraResourceDirs: List<Path> = emptyList(),
 ): ConsumerProcess {
     val nativeImage = File(consumerTool(graalHome, "native-image"))
     require(nativeImage.isFile) { "GraalVM Native Image executable not found: $nativeImage" }
@@ -862,6 +926,7 @@ internal fun runIsolatedNativeImageConsumer(
         ) + javaSources.map { it.absolutePath },
         timeout = 120,
     )
+    copyResourceTrees(extraResourceDirs, classesDir)
     val fullCp = consumerClasspath(classesDir.toAbsolutePath(), cp)
     val outBase = workRoot.resolve("probe")
     consumerProcess(
@@ -888,6 +953,135 @@ internal fun runIsolatedNativeImageConsumer(
     // Execute without ambient JAVA_HOME or JDK PATH entries.
     val cleanRunDir = Files.createDirectories(workRoot.resolve("run-isolated"))
     return executeWithoutAmbientJdk(executable, cleanRunDir, runArgs, extraEnv, expectRunFailure)
+}
+
+/**
+ * Compiles a Spring Boot 4.2 AOT consumer, runs `SpringApplicationAotProcessor` against the exact
+ * resolved classpath, compiles the generated AOT sources, builds a standalone GraalVM Native Image
+ * with `-Dspring.aot.enabled=true`, and executes it without an ambient JDK (DEV-NATIVE).
+ */
+internal fun runIsolatedSpringAotNativeImageConsumer(
+    graalHome: File,
+    compileClasspath: List<Path>,
+    javaSources: List<File>,
+    mainClass: String,
+    floor: Int,
+    groupId: String,
+    artifactId: String,
+    workRoot: Path,
+    aotArgs: List<String> = emptyList(),
+    runArgs: List<String> = emptyList(),
+    extraEnv: Map<String, String> = emptyMap(),
+    expectRunFailure: Boolean = false,
+    extraBuildArgs: List<String> = emptyList(),
+    extraResourceDirs: List<Path> = emptyList(),
+): ConsumerProcess {
+    val nativeImage = File(consumerTool(graalHome, "native-image"))
+    require(nativeImage.isFile) { "GraalVM Native Image executable not found: $nativeImage" }
+    val appClasses = Files.createDirectories(workRoot.resolve("app-classes"))
+    val aotSources = Files.createDirectories(workRoot.resolve("aot-sources"))
+    val aotResources = Files.createDirectories(workRoot.resolve("aot-resources"))
+    val aotClasses = Files.createDirectories(workRoot.resolve("aot-classes"))
+    val cp = compileClasspath.joinToString(File.pathSeparator) { it.toAbsolutePath().toString() }
+    consumerProcess(
+        workRoot.toFile(),
+        listOf(
+            consumerTool(graalHome, "javac"),
+            "--release",
+            floor.toString(),
+            "-parameters",
+            "-Xlint:all",
+            "-Werror",
+            "-cp",
+            cp,
+            "-d",
+            appClasses.toAbsolutePath().toString(),
+        ) + javaSources.map { it.absolutePath },
+        timeout = 120,
+    )
+    copyResourceTrees(extraResourceDirs, appClasses)
+    val aotCp = consumerClasspath(appClasses.toAbsolutePath(), cp)
+    consumerProcess(
+        workRoot.toFile(),
+        listOf(
+            consumerTool(graalHome, "java"),
+            "-cp",
+            aotCp,
+            "org.springframework.boot.SpringApplicationAotProcessor",
+            mainClass,
+            aotSources.toAbsolutePath().toString(),
+            aotResources.toAbsolutePath().toString(),
+            aotClasses.toAbsolutePath().toString(),
+            groupId,
+            artifactId,
+        ) + aotArgs,
+        timeout = 180,
+    )
+    val generatedJava = aotSources.toFile().walkTopDown().filter { it.isFile && it.extension == "java" }.sorted().toList()
+    if (generatedJava.isNotEmpty()) {
+        val genCp = listOf(aotClasses.toAbsolutePath().toString(), appClasses.toAbsolutePath().toString(), cp)
+            .joinToString(File.pathSeparator)
+        consumerProcess(
+            workRoot.toFile(),
+            listOf(
+                consumerTool(graalHome, "javac"),
+                "--release",
+                floor.toString(),
+                "-parameters",
+                "-cp",
+                genCp,
+                "-d",
+                aotClasses.toAbsolutePath().toString(),
+            ) + generatedJava.map { it.absolutePath },
+            timeout = 180,
+        )
+    }
+    val fullCp = listOf(
+        aotClasses.toAbsolutePath().toString(),
+        aotResources.toAbsolutePath().toString(),
+        appClasses.toAbsolutePath().toString(),
+        cp,
+    ).joinToString(File.pathSeparator)
+    val outBase = workRoot.resolve("probe")
+    consumerProcess(
+        workRoot.toFile(),
+        listOf(
+            nativeImage.absolutePath,
+            "--no-fallback",
+            "--exact-reachability-metadata",
+            "-O1",
+            "-march=compatibility",
+            "-J-Xmx3g",
+            "-Dspring.aot.enabled=true",
+        ) + extraBuildArgs + listOf(
+            "-cp",
+            fullCp,
+            "-o",
+            outBase.toAbsolutePath().toString(),
+            mainClass,
+        ),
+        timeout = 600,
+    )
+    val executable = Path.of(outBase.toAbsolutePath().toString() + if (consumerWindows) ".exe" else "")
+    require(Files.isRegularFile(executable)) { "Spring AOT Native Image binary missing: $executable" }
+    val cleanRunDir = Files.createDirectories(workRoot.resolve("run-isolated"))
+    return executeWithoutAmbientJdk(executable, cleanRunDir, listOf("-Dspring.aot.enabled=true") + runArgs, extraEnv, expectRunFailure)
+}
+
+/** Copies non-symbolic resource files from each directory in [sourceDirs] into [targetDir]. */
+private fun copyResourceTrees(sourceDirs: List<Path>, targetDir: Path) {
+    for (dir in sourceDirs) {
+        if (!Files.isDirectory(dir)) continue
+        requireNoSymlinkAncestors(dir)
+        Files.walk(dir).use { stream ->
+            stream.filter { Files.isRegularFile(it) }.forEach { file ->
+                require(!Files.isSymbolicLink(file)) { "Symbolic link resource is forbidden: $file" }
+                val dest = targetDir.resolve(dir.relativize(file))
+                Files.createDirectories(dest.parent)
+                Files.copy(file, dest, StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+    }
 }
 
 /** Runs a compiled Native Image binary outside the build tree with JAVA_HOME/GRAALVM_HOME removed from env. */
