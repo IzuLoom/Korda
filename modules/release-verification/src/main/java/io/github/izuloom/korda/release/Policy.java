@@ -11,7 +11,10 @@ import java.util.Set;
  * required evidence producers, freshness bound, and worker ceiling.
  *
  * <p>The protected host verifies the original policy bytes before supplying {@code digest}. No job
- * parameter may supply a replacement digest. Collections are defensively copied into unmodifiable
+ * parameter may supply a replacement digest. The runner and gate recompute SHA-256 over compact
+ * UTF-8 JSON in component order, excluding {@code digest}. Encode floors as a sorted array of
+ * {@code {"key":...,"value":...}} pairs, sort sets by unsigned UTF-8 order, use ISO durations,
+ * and omit absent optional fields. Collections are defensively copied into unmodifiable
  * snapshots. Instances are immutable and thread-safe, with standard component-based
  * {@code equals}, {@code hashCode}, and {@code toString}.
  *
@@ -54,6 +57,9 @@ public record Policy(
             throw new IllegalArgumentException("floors keys must exactly match required scenarios");
         }
         requiredProducers = Validation.copyIdentifierSet(requiredProducers, "requiredProducers", true);
+        if ((long) required.size() * requiredProducers.size() > 10_000) {
+            throw new IllegalArgumentException("Policy exceeds 10000 matrix cells");
+        }
         Objects.requireNonNull(maxAge, "maxAge");
         if (maxAge.isNegative() || maxAge.isZero()) {
             throw new IllegalArgumentException("maxAge must be strictly positive");

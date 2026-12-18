@@ -17,7 +17,8 @@ public interface ScenarioRunner extends AutoCloseable {
      * Validates policy, plan, identity, host worker roots, and sink, then creates a new bounded
      * scenario runner.
      *
-     * <p>Validates that {@code input.fixtureRoot()} is an existing non-symlink directory and that
+     * <p>Recomputes the protected policy digest before checking the plan and worker roots.
+     * Validates that {@code input.fixtureRoot()} is an existing non-symlink directory and that
      * {@code input.outputRoot()} is a distinct, empty, non-symlink directory before permitting any
      * scenario admission.
      *
@@ -31,7 +32,6 @@ public interface ScenarioRunner extends AutoCloseable {
      * @throws NullPointerException if any argument is null
      * @throws IllegalArgumentException if policy/plan/identity bindings, preflight bounds, or
      *     worker roots fail validation
-     * @throws java.io.UncheckedIOException if root directory inspection fails
      */
     static ScenarioRunner create(
             Policy policy, ReleasePlan plan, Identity id, WorkerInput input, EvidenceSink sink) {

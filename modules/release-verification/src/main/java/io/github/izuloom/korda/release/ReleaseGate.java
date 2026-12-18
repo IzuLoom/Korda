@@ -22,10 +22,13 @@ public final class ReleaseGate {
     /**
      * Deterministically adjudicates release readiness over authenticated evidence records.
      *
-     * <p>Validates the nonempty trusted job roster and all hashes, checks that every expected job
+     * <p>Recomputes policy, plan and candidate manifest digests and validates each policy floor.
+     * The host authenticates the job assignment and cleanup receipt for each observation first.
+     * This method checks that every expected job
      * identity is represented, evaluates required {@code (key, producer)} cell coverage, freshness
      * at {@code now}, execution counts, terminal verdicts, duplicate cells, and historical failed
-     * attempts. Precedence is {@link Verdict#FAIL} over {@link Verdict#INCOMPLETE} over
+     * attempts. A passing label cannot override a failure or missing receipt. A cancellation
+     * without independent failure is incomplete. Precedence is {@link Verdict#FAIL} over {@link Verdict#INCOMPLETE} over
      * {@link Verdict#PASS}. An empty observation list returns {@link Verdict#INCOMPLETE} (unless
      * global binding hashes conflict, which yields {@link Verdict#FAIL}). Unknown jobs are never
      * treated as authorized.

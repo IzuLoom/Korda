@@ -18,10 +18,14 @@ import io.github.izuloom.korda.release.Settings;
 import io.github.izuloom.korda.release.Verdict;
 import io.github.izuloom.korda.release.WorkerInput;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,7 +41,13 @@ import java.util.Set;
 public final class ReleaseVerificationConsumer {
 
     private static final String COMMIT = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    private static final String POLICY_SHA = "b46ee53bc1e4a67d7b436447481bfc3ebbc2007c387bef9d59d2c6a9db37dddb";
+    // A real controller supplies these approved bytes independently of the worker.
+    private static final String APPROVED_POLICY = """
+            {"required":[{"id":"bytes.roundtrip","target":"linux-x64"}],\
+            "floors":[{"key":{"id":"bytes.roundtrip","target":"linux-x64"},\
+            "value":{"mode":"COUNT","level":"NORMAL","iterations":8,"parallelism":1,\
+            "tolerancePpm":0,"opTimeout":"PT30S","deadline":"PT30M","seed":0,"resources":[]}}],\
+            "requiredProducers":["scenario"],"maxAge":"PT1M","maxWorkers":1}""";
     private static final String ABC_SHA = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
     /** Prevents instantiation of this standalone example application. */
@@ -49,8 +59,9 @@ public final class ReleaseVerificationConsumer {
      *
      * @param args unused command-line arguments
      * @throws IOException if creating temporary workspace or writing reports fails
+     * @throws NoSuchAlgorithmException if the runtime has no SHA-256 provider
      */
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws IOException, NoSuchAlgorithmException {
         Path work = Files.createTempDirectory("korda-rel-example-").toRealPath();
         try {
             ScenarioKey key = new ScenarioKey("bytes.roundtrip", "linux-x64");
@@ -60,8 +71,10 @@ public final class ReleaseVerificationConsumer {
             Settings floor = new Settings(
                     Mode.COUNT, Level.NORMAL, OptionalLong.of(8), Optional.empty(),
                     1, OptionalInt.empty(), 0, Duration.ofSeconds(30), Duration.ofMinutes(30), 0L, Set.of());
+            String policyDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(APPROVED_POLICY.getBytes(StandardCharsets.UTF_8)));
             Policy policy = new Policy(
-                    POLICY_SHA, Set.of(key), Map.of(key, floor), Set.of("scenario"), Duration.ofMinutes(1), 1);
+                    policyDigest, Set.of(key), Map.of(key, floor), Set.of("scenario"), Duration.ofMinutes(1), 1);
 
             ReleasePlan plan = ReleasePlan.resolve(
                     policy, defaults, Map.of(), Map.of(key, Map.of("iterations", "8")), Map.of());
@@ -96,7 +109,7 @@ public final class ReleaseVerificationConsumer {
             }
 
             Decision decision = ReleaseGate.evaluate(
-                    policy, plan, candidate, Set.of(id), evidence, evidence.get(0).end().plusSeconds(1));
+                    policy, plan, candidate, Set.of(id), evidence, java.time.Instant.now());
             if (decision.verdict() != Verdict.PASS) {
                 throw new IllegalStateException("Example expected PASS, got " + decision.verdict());
             }
@@ -104,6 +117,10 @@ public final class ReleaseVerificationConsumer {
             Path reports = Files.createDirectories(work.resolve("reports"));
             ReportWriter.standard().writeJson(reports.resolve("decision.json"), decision, evidence);
             ReportWriter.standard().writeSummary(reports.resolve("summary.txt"), decision, evidence);
+            Decision missing = ReleaseGate.evaluate(policy, plan, candidate, Set.of(id), List.of(), java.time.Instant.now());
+            if (missing.verdict() != Verdict.INCOMPLETE) {
+                throw new IllegalStateException("Missing evidence must block promotion");
+            }
             System.out.println("RELEASE_VERIFICATION_EXAMPLE_OK:" + decision.verdict());
         } finally {
             try (var stream = Files.walk(work)) {

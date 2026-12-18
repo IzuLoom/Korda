@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.izuloom.korda.release.ArtifactVerifier;
+import io.github.izuloom.korda.release.Bucket;
 import io.github.izuloom.korda.release.CandidateSet;
 import io.github.izuloom.korda.release.Counts;
 import io.github.izuloom.korda.release.Decision;
@@ -142,5 +143,67 @@ final class MatrixPermutationTest {
         assertTrue(Matrix.matchesAssignment(trustedAssignments, evA));
         Evidence swapped = verifier.verify(set, idB, keyA);
         assertFalse(Matrix.matchesAssignment(trustedAssignments, swapped));
+    }
+
+    /** A producer's label cannot erase a terminal failure or turn an abort into a failed assertion. */
+    @Test
+    void reconcilesProducerClaimsWithTerminalFacts() {
+        Settings once = new Settings(Mode.ONCE, Level.NORMAL, OptionalLong.of(1), Optional.empty(),
+                1, OptionalInt.empty(), 0, Duration.ofSeconds(10), Duration.ofMinutes(5), 0L, Set.of());
+        Counts success = new Counts(1, 1, 1, 0, 0, 0, 0, 0, 1, List.of());
+        Counts cancelled = new Counts(1, 1, 0, 0, 1, 0, 0, 0, 1, List.of());
+        Counts failure = new Counts(1, 1, 0, 1, 0, 0, 0, 0, 1, List.of());
+        assertEquals(Verdict.INCOMPLETE, decide(once, Verdict.PASS, cancelled, List.of()));
+        assertEquals(Verdict.FAIL, decide(once, Verdict.INCOMPLETE, failure, List.of()));
+        assertEquals(Verdict.INCOMPLETE, decide(once, Verdict.PASS, success,
+                List.of(new Finding("CLEANUP_UNKNOWN", "receipt", "missing", OptionalLong.empty()))));
+        assertEquals(Verdict.FAIL, decide(once, Verdict.PASS, success,
+                List.of(new Finding("CLEANUP_FAILED", "clean", "dirty", OptionalLong.empty()))));
+    }
+
+    /** R23 and R35 require a full timeline even when a producer claims that fewer slots were due. */
+    @Test
+    void verifiesPacingIndependentlyOfProducerCounters() {
+        Settings duration = new Settings(Mode.DURATION, Level.NORMAL, OptionalLong.empty(),
+                Optional.of(Duration.ofMillis(1500)), 1, OptionalInt.of(2), 0,
+                Duration.ofSeconds(2), Duration.ofMinutes(5), 0L, Set.of());
+        Bucket full = new Bucket(0, 2, 2, 2, 0, 0);
+        Bucket partial = new Bucket(1, 1, 1, 1, 0, 0);
+        assertEquals(Verdict.PASS, decide(duration, Verdict.PASS,
+                new Counts(3, 3, 3, 0, 0, 0, 0, 0, 1_500_000_000, List.of(full, partial)), List.of()));
+        assertEquals(Verdict.FAIL, decide(duration, Verdict.PASS,
+                new Counts(2, 2, 2, 0, 0, 0, 0, 0, 1_500_000_000, List.of(full)), List.of()));
+        assertEquals(Verdict.FAIL, decide(duration, Verdict.PASS,
+                new Counts(3, 3, 3, 0, 0, 0, 0, 0, 1_500_000_000,
+                        List.of(new Bucket(0, 3, 3, 3, 0, 0))), List.of()));
+        assertEquals(Verdict.FAIL, decide(duration, Verdict.PASS,
+                new Counts(Long.MAX_VALUE, 1, 1, 0, 0, Long.MAX_VALUE - 1, 0, 0, 1_500_000_000,
+                        List.of(new Bucket(0, Long.MAX_VALUE, 1, 1, 0, 0))), List.of()));
+    }
+
+    /**
+     * Evaluates a single authenticated scenario so only the supplied execution facts vary.
+     *
+     * @param settings approved settings used for both floor and plan
+     * @param verdict worker claim
+     * @param counts execution counters
+     * @param findings diagnostic facts independent of the worker claim
+     * @return final gate verdict
+     */
+    private static Verdict decide(Settings settings, Verdict verdict, Counts counts, List<Finding> findings) {
+        ScenarioKey key = new ScenarioKey("verify", "linux-x64");
+        Policy raw = new Policy("0".repeat(64), Set.of(key), Map.of(key, settings),
+                Set.of("scenario"), Duration.ofMinutes(1), 1);
+        Policy policy = new Policy(CanonicalDigest.policyDigest(raw), raw.required(), raw.floors(),
+                raw.requiredProducers(), raw.maxAge(), raw.maxWorkers());
+        ReleasePlan plan = ReleasePlan.resolve(policy, settings, Map.of(), Map.of(), Map.of());
+        List<FileEntry> entries = List.of(new FileEntry("x/a/1/a-1.jar", "x:a:1", "", 3, ABC_SHA));
+        CandidateSet set = new CandidateSet("rel1", COMMIT, entries,
+                CanonicalDigest.candidateDigest("rel1", COMMIT, entries));
+        Identity id = new Identity("rel1", COMMIT, "tag", "pipe", "job", 1,
+                set.digest(), policy.digest(), plan.planDigest());
+        Evidence item = new Evidence(id, key, "scenario", "1.0", START, FRESH_END, 0, verdict, counts,
+                "a".repeat(64), "b".repeat(64), CanonicalDigest.cleanupRef(id, key), findings);
+        return ReleaseGate.evaluate(policy, plan, set, Set.of(id), List.of(item), NOW).verdict();
     }
 }

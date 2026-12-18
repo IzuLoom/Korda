@@ -128,6 +128,9 @@ public final class Coordinator implements ScenarioRunner {
         Objects.requireNonNull(sink, "sink");
         Objects.requireNonNull(clock, "clock");
 
+        if (!FloorValidator.matchesCanonicalDigest(policy)) {
+            throw new IllegalArgumentException("Policy fields do not match the approved digest");
+        }
         if (!plan.policyDigest().equals(policy.digest())) {
             throw new IllegalArgumentException("Plan policyDigest does not match policy.digest()");
         }
@@ -342,6 +345,8 @@ public final class Coordinator implements ScenarioRunner {
         private List<Bucket> sealedBuckets = List.of();
         private PermitSet.Lease activeLease;
         private int activeWorkersInFlight;
+        /** At most one unconfirmed start per context keeps generated indices contiguous. */
+        private InFlightOp reservation;
         private long stateVersion;
         private final List<InFlightOp> inFlight = new ArrayList<>();
 
@@ -705,7 +710,6 @@ public final class Coordinator implements ScenarioRunner {
                     : Long.MAX_VALUE;
 
             int maxParallel = settings.parallelism();
-            long nextIndex = 0L;
             long nextSlot = 0L;
             long lastAdmittedSlot = -1L;
             Error fatalError = null;
@@ -723,6 +727,12 @@ public final class Coordinator implements ScenarioRunner {
                     if (now >= totalDeadlineNanos) {
                         stateLock.lock();
                         try {
+                            // The last COUNT interval can end at the deadline. Only callbacks
+                            // completed strictly before their own deadline contribute to succeeded.
+                            if (paced && mode == Mode.COUNT && succeeded == targetCount
+                                    && reservation == null && activeWorkersInFlight == 0) {
+                                break;
+                            }
                             timedOutRun = true;
                             failed = true;
                             stopAdmitting = true;
@@ -748,12 +758,16 @@ public final class Coordinator implements ScenarioRunner {
 
                     boolean stopped;
                     long curSucceeded;
+                    long nextIndex;
+                    boolean pending;
                     int curOutstanding;
                     long observedVersion;
                     stateLock.lock();
                     try {
                         stopped = stopAdmitting || failed || cancelledRun || closed.get();
                         curSucceeded = succeeded;
+                        nextIndex = started;
+                        pending = reservation != null;
                         curOutstanding = activeWorkersInFlight;
                         observedVersion = stateVersion;
                     } finally {
@@ -762,6 +776,10 @@ public final class Coordinator implements ScenarioRunner {
 
                     if (stopped) {
                         break;
+                    }
+                    if (pending) {
+                        waitUntilOrChange(earliestExpiry(totalDeadlineNanos), observedVersion);
+                        continue;
                     }
 
                     // 2. Determine whether mode launch condition still requires new starts.
@@ -778,6 +796,14 @@ public final class Coordinator implements ScenarioRunner {
 
                     if (!moreDemand) {
                         if (curOutstanding == 0) {
+                            // COUNT earns the complete interval of its final admitted slot.
+                            if (paced && mode == Mode.COUNT) {
+                                long end = t0 + BucketClock.slotStartNanos(nextSlot, rate);
+                                if (now < end) {
+                                    waitUntilOrChange(Math.min(end, totalDeadlineNanos), observedVersion);
+                                    continue;
+                                }
+                            }
                             // For BOTH, if count already reached before duration cutoff, wait until cutoff.
                             if (mode == Mode.BOTH && now < durationCutoffNanos) {
                                 long wakeAt = Math.min(durationCutoffNanos, totalDeadlineNanos);
@@ -793,7 +819,7 @@ public final class Coordinator implements ScenarioRunner {
                             break;
                         }
                         long wakeAt = earliestExpiry(totalDeadlineNanos);
-                        if (mode == Mode.DURATION || mode == Mode.BOTH) {
+                        if ((mode == Mode.DURATION || mode == Mode.BOTH) && now < durationCutoffNanos) {
                             wakeAt = Math.min(wakeAt, durationCutoffNanos);
                         }
                         waitUntilOrChange(wakeAt, observedVersion);
@@ -870,17 +896,12 @@ public final class Coordinator implements ScenarioRunner {
                         }
                     }
 
-                    // 4. Launch operation on worker pool (or synchronously on fast single-worker unpaced? Always use worker pool per spec!).
-                    long opIdx = nextIndex++;
-                    long opSeed = CanonicalDigest.operationSeed(resolved.key(), settings.seed(), opIdx);
-                    long opDeadlineMono = Math.min(now + opTimeoutNanos, totalDeadlineNanos);
-                    Instant opDeadlineUtc = clock.utcNow().plusNanos(Math.max(0L, opDeadlineMono - now));
-                    Operation op = new Operation(opIdx, opSeed, opDeadlineUtc, Optional.empty());
-
-                    if (paced) {
-                        bucketClock.recordStart(slotForThisLaunch, Math.max(0L, now - t0));
-                    }
-                    submitOperation(op, check, opDeadlineMono);
+                    // The worker checks the slot again immediately before issuing the index.
+                    long cutoff = mode == Mode.DURATION || (mode == Mode.BOTH
+                            && curSucceeded + curOutstanding >= targetCount)
+                            ? durationCutoffNanos : Long.MAX_VALUE;
+                    submitOperation(nextIndex, Optional.empty(), check, opTimeoutNanos, t0,
+                            slotForThisLaunch, bucketClock, cutoff);
                 }
 
                 // Drain remaining in-flight operations.
@@ -1023,11 +1044,13 @@ public final class Coordinator implements ScenarioRunner {
                     }
 
                     boolean stopped;
+                    boolean pending;
                     int curOutstanding;
                     long observedVersion;
                     stateLock.lock();
                     try {
                         stopped = stopAdmitting || failed || cancelledRun || closed.get();
+                        pending = reservation != null;
                         curOutstanding = activeWorkersInFlight;
                         observedVersion = stateVersion;
                     } finally {
@@ -1035,6 +1058,10 @@ public final class Coordinator implements ScenarioRunner {
                     }
                     if (stopped) {
                         break;
+                    }
+                    if (pending) {
+                        waitUntilOrChange(earliestExpiry(totalDeadlineNanos), observedVersion);
+                        continue;
                     }
 
                     if (cursor >= steps.size()) {
@@ -1058,11 +1085,8 @@ public final class Coordinator implements ScenarioRunner {
 
                     cursor++;
                     Replay r = step.replay();
-                    long opSeed = CanonicalDigest.operationSeed(resolved.key(), settings.seed(), r.index());
-                    long opDeadlineMono = Math.min(now + opTimeoutNanos, totalDeadlineNanos);
-                    Instant opDeadlineUtc = clock.utcNow().plusNanos(Math.max(0L, opDeadlineMono - now));
-                    Operation op = new Operation(r.index(), opSeed, opDeadlineUtc, Optional.of(r.fixtureRef()));
-                    submitOperation(op, check, opDeadlineMono);
+                    submitOperation(r.index(), Optional.of(r.fixtureRef()), check, opTimeoutNanos,
+                            t0, -1L, null, Long.MAX_VALUE);
                 }
 
                 Error drainFatal = drainInFlight(t0, Mode.COUNT, 0L, null);
@@ -1134,59 +1158,139 @@ public final class Coordinator implements ScenarioRunner {
         }
 
         /**
-         * Submits a single operation onto the bounded platform-thread worker pool and tracks its
-         * atomic terminal transition.
+         * Reserves the next worker. The coordinator waits for admission before offering another
+         * index, while already admitted callbacks continue in parallel.
          *
-         * @param op operation input
+         * @param index provisional generated index or verified replay index
+         * @param fixture verified fixture for replay, otherwise empty
          * @param check user callback
-         * @param opDeadlineMono monotonic deadline for this operation
+         * @param timeout operation timeout measured from actual start in nanoseconds
+         * @param t0 monotonic scenario start
+         * @param slot reserved slot, or -1 for unpaced execution
+         * @param buckets pacing tracker, or null for unpaced execution
+         * @param cutoff exclusive monotonic end of demand for this reservation
          */
-        private void submitOperation(Operation op, Check check, long opDeadlineMono) {
-            InFlightOp tracked = new InFlightOp(op.index(), opDeadlineMono);
+        private void submitOperation(long index, Optional<String> fixture, Check check, long timeout,
+                long t0, long slot, BucketClock buckets, long cutoff) {
+            long seed = CanonicalDigest.operationSeed(resolved.key(), settings.seed(), index);
+            InFlightOp tracked = new InFlightOp(index);
             stateLock.lock();
             try {
+                reservation = tracked;
+                tracked.future = workers.submit(() -> {
+                    Operation op = admit(tracked, seed, fixture, timeout, t0, slot, buckets, cutoff);
+                    if (op != null) {
+                        execute(tracked, op, check);
+                    }
+                });
+            } finally {
+                stateLock.unlock();
+            }
+        }
+
+        /**
+         * Checks the actual worker start under the coordinator lock. An expired slot is due but
+         * consumes no operation index and produces no callback or trace pair.
+         *
+         * @param tracked pending reservation
+         * @param seed deterministic seed for its provisional index
+         * @param fixture optional verified replay fixture
+         * @param timeout timeout from admission in nanoseconds
+         * @param t0 monotonic scenario start
+         * @param slot reserved pacing slot or -1
+         * @param buckets pacing tracker or null
+         * @param cutoff exclusive monotonic end of launch demand
+         * @return admitted operation or null if the reservation was withdrawn or expired
+         */
+        private Operation admit(InFlightOp tracked, long seed, Optional<String> fixture, long timeout,
+                long t0, long slot, BucketClock buckets, long cutoff) {
+            stateLock.lock();
+            try {
+                if (reservation != tracked || stopAdmitting || closed.get()) {
+                    return null;
+                }
+                long now = clock.monotonicNanos();
+                if (now >= totalDeadlineNanos) {
+                    return null;
+                }
+                for (InFlightOp other : inFlight) {
+                    TerminalResult result = other.result();
+                    if (result == null ? now >= other.deadlineNanos : result.outcome != OpOutcome.SUCCEEDED) {
+                        return null;
+                    }
+                }
+                long elapsed = Math.max(0L, now - t0);
+                if (now >= cutoff || (buckets != null && buckets.firstNonExpiredSlot(slot, elapsed) != slot)) {
+                    if (buckets != null) {
+                        buckets.recordSkippedRange(slot, slot + 1L);
+                        scheduled++;
+                        skipped++;
+                    }
+                    return null;
+                }
+                tracked.deadlineNanos = Math.min(now + timeout, totalDeadlineNanos);
+                Instant deadline = clock.utcNow().plusNanos(tracked.deadlineNanos - now);
+                Operation op = new Operation(tracked.index, seed, deadline, fixture);
+                if (buckets != null) {
+                    buckets.recordStart(slot, elapsed);
+                }
                 scheduled++;
                 started++;
                 activeWorkersInFlight++;
                 inFlight.add(tracked);
+                writeTraceQuiet(op.index(), "START", "status", 0L, "code");
+                return op;
             } finally {
+                reservation = null;
+                stateVersion++;
+                stateChanged.signalAll();
                 stateLock.unlock();
             }
+        }
 
-            Future<?> future = workers.submit(() -> {
-                CURRENT_OP_INDEX.set(op.index());
+        /**
+         * Runs user code outside the coordinator lock and publishes its terminal status and exit
+         * together before waking the coordinator.
+         *
+         * @param tracked admitted operation
+         * @param op immutable callback input
+         * @param check user callback
+         */
+        private void execute(InFlightOp tracked, Operation op, Check check) {
+            CURRENT_OP_INDEX.set(op.index());
+            OpOutcome outcome = OpOutcome.SUCCEEDED;
+            String code = null;
+            Error fatal = null;
+            try {
+                check.run(op);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                outcome = OpOutcome.CANCELLED;
+                code = "CANCELLED";
+            } catch (Exception | AssertionError ex) {
+                outcome = OpOutcome.FAILED;
+                code = "ASSERTION";
+            } catch (Error ex) {
+                outcome = OpOutcome.FAILED;
+                code = "FATAL_ERROR";
+                fatal = ex;
+            } finally {
+                long done = clock.monotonicNanos();
+                CURRENT_OP_INDEX.remove();
+                stateLock.lock();
                 try {
-                    writeTraceQuiet(op.index(), "START", "status", 0L, "code");
-                    check.run(op);
-                    long doneMono = clock.monotonicNanos();
-                    tracked.complete(OpOutcome.SUCCEEDED, doneMono, null, null);
-                } catch (AssertionError ae) {
-                    long doneMono = clock.monotonicNanos();
-                    tracked.complete(OpOutcome.FAILED, doneMono, "ASSERTION", null);
-                } catch (Exception ex) {
-                    long doneMono = clock.monotonicNanos();
-                    if (ex instanceof InterruptedException) {
-                        Thread.currentThread().interrupt();
-                        tracked.complete(OpOutcome.CANCELLED, doneMono, "CANCELLED", null);
-                    } else {
-                        tracked.complete(OpOutcome.FAILED, doneMono, "ASSERTION", null);
+                    if (done >= tracked.deadlineNanos && fatal == null) {
+                        outcome = OpOutcome.TIMED_OUT;
+                        code = "TIMEOUT";
                     }
-                } catch (Error fatal) {
-                    long doneMono = clock.monotonicNanos();
-                    tracked.complete(OpOutcome.FAILED, doneMono, "FATAL_ERROR", fatal);
-                } finally {
-                    CURRENT_OP_INDEX.remove();
+                    tracked.complete(outcome, done, code, fatal);
                     tracked.workerExited.set(true);
-                    stateLock.lock();
-                    try {
-                        stateVersion++;
-                        stateChanged.signalAll();
-                    } finally {
-                        stateLock.unlock();
-                    }
+                    stateVersion++;
+                    stateChanged.signalAll();
+                } finally {
+                    stateLock.unlock();
                 }
-            });
-            tracked.future = future;
+            }
         }
 
         /**
@@ -1289,6 +1393,10 @@ public final class Coordinator implements ScenarioRunner {
             try {
                 cancelling = failed || cancelledRun || timedOutRun || closed.get();
                 if (cancelling) {
+                    if (reservation != null) {
+                        reservation.future.cancel(false);
+                        reservation = null;
+                    }
                     for (InFlightOp op : inFlight) {
                         if (!op.isTerminal() && op.future != null) {
                             op.future.cancel(true);
@@ -1385,6 +1493,13 @@ public final class Coordinator implements ScenarioRunner {
         private void waitUntilOrChange(long wakeAtNanos, long expectedVersion) {
             stateLock.lock();
             try {
+                // A completion between the previous drain and the version snapshot is already
+                // part of expectedVersion. Consume it instead of waiting for a second signal.
+                for (InFlightOp op : inFlight) {
+                    if (!op.accounted && op.isTerminal()) {
+                        return;
+                    }
+                }
                 if (stateVersion == expectedVersion && clock.monotonicNanos() < wakeAtNanos) {
                     clock.awaitUntil(stateChanged, wakeAtNanos);
                 }
@@ -1417,7 +1532,7 @@ public final class Coordinator implements ScenarioRunner {
          * @return count of still-running worker tasks
          */
         private int countStillRunningLocked() {
-            int count = 0;
+            int count = reservation == null ? 0 : 1;
             for (InFlightOp op : inFlight) {
                 if (!op.workerExited.get()) {
                     count++;
@@ -1526,7 +1641,7 @@ public final class Coordinator implements ScenarioRunner {
     /** Atomic single-transition tracker for one in-flight operation. */
     private static final class InFlightOp {
         final long index;
-        final long deadlineNanos;
+        long deadlineNanos;
         final AtomicReference<TerminalResult> terminalResult = new AtomicReference<>();
         final AtomicBoolean workerExited = new AtomicBoolean(false);
         volatile Future<?> future;
@@ -1536,11 +1651,9 @@ public final class Coordinator implements ScenarioRunner {
          * Creates an in-flight tracker for operation {@code index}.
          *
          * @param index logical operation index
-         * @param deadlineNanos monotonic deadline in nanoseconds
          */
-        InFlightOp(long index, long deadlineNanos) {
+        InFlightOp(long index) {
             this.index = index;
-            this.deadlineNanos = deadlineNanos;
         }
 
         /**

@@ -150,8 +150,8 @@ public final class JmhReader {
             String op = (direction == Direction.LOWER) ? "<=" : ">=";
             findings.add(new Finding(
                     "ASSERTION",
-                    "score" + op + threshold.toPlainString() + " " + unit,
-                    "score=" + matched.score.toPlainString() + " " + unit,
+                    "score" + op + threshold + " " + unit,
+                    "score=" + matched.score + " " + unit,
                     OptionalLong.empty()));
         }
         if (facts.exit() != 0) {

@@ -16,6 +16,7 @@ import io.github.izuloom.korda.release.Settings;
 import io.github.izuloom.korda.release.Verdict;
 import io.github.izuloom.korda.release.internal.Validation;
 import io.github.izuloom.korda.release.internal.integrity.CanonicalDigest;
+import io.github.izuloom.korda.release.internal.plan.FloorValidator;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -77,6 +78,11 @@ public final class Evaluator {
         boolean hasIncomplete = false;
 
         // 1. Validate global cryptographic bindings between policy, plan, and candidate set.
+        if (!FloorValidator.matchesCanonicalDigest(policy)) {
+            hasFail = true;
+            scopedFindings.add(new Matrix.ScopedFinding(null, new Finding(
+                    "PAYLOAD_CHANGED", "approved policy digest", "policy fields changed", OptionalLong.empty())));
+        }
         if (!plan.policyDigest().equals(policy.digest())) {
             hasFail = true;
             scopedFindings.add(new Matrix.ScopedFinding(
@@ -102,6 +108,14 @@ public final class Evaluator {
         Map<ScenarioKey, Resolved> resolvedByKey = new HashMap<>();
         for (Resolved r : plan.scenarios()) {
             resolvedByKey.put(r.key(), r);
+            try {
+                FloorValidator.validateAgainstFloor(policy, r.key(), r.effective());
+            } catch (IllegalArgumentException invalidFloor) {
+                hasFail = true;
+                scopedFindings.add(new Matrix.ScopedFinding(null, new Finding(
+                        "IDENTITY_MISMATCH", "protected floor", r.key().id() + "@" + r.key().target(),
+                        OptionalLong.empty())));
+            }
         }
         if (!resolvedByKey.keySet().equals(policy.required())) {
             hasFail = true;
@@ -224,39 +238,36 @@ public final class Evaluator {
                         cell, new Finding("PROCESS_EXIT", "exit=0", "exit=" + row.exit(), OptionalLong.empty())));
             }
 
-            // Producer-reported verdict and findings.
-            if (row.verdict() == Verdict.FAIL) {
+            // Preserve independent negative facts even when the producer labels the row PASS.
+            hasFail |= row.verdict() == Verdict.FAIL;
+            hasIncomplete |= row.verdict() == Verdict.INCOMPLETE;
+            for (Finding finding : row.findings()) {
+                scopedFindings.add(new Matrix.ScopedFinding(cell, finding));
+                switch (finding.code()) {
+                    case "ASSERTION", "PROCESS_EXIT", "TIMEOUT", "ADMISSION_TIMEOUT", "CLEANUP_FAILED",
+                            "PRIOR_FAILURE", "IDENTITY_MISMATCH", "PAYLOAD_CHANGED", "DUPLICATE_CELL",
+                            "TIME_CONFLICT", "RATE_SHORTFALL", "DURATION_SHORTFALL", "COUNT_SHORTFALL" ->
+                            hasFail = true;
+                    default -> hasIncomplete = true;
+                }
+            }
+            if (row.verdict() != Verdict.PASS && row.findings().isEmpty()) {
+                String code = row.verdict() == Verdict.FAIL ? "ASSERTION" : "NOT_EXECUTED";
+                scopedFindings.add(new Matrix.ScopedFinding(cell,
+                        new Finding(code, "PASS", row.verdict().name(), OptionalLong.empty())));
+            }
+            if (row.counts().failed() > 0 && row.verdict() != Verdict.FAIL) {
                 hasFail = true;
-                if (row.findings().isEmpty()) {
-                    scopedFindings.add(new Matrix.ScopedFinding(
-                            cell, new Finding("ASSERTION", "PASS", "FAIL", OptionalLong.empty())));
-                } else {
-                    for (Finding f : row.findings()) {
-                        scopedFindings.add(new Matrix.ScopedFinding(cell, f));
-                    }
-                }
-            } else if (row.verdict() == Verdict.INCOMPLETE) {
+                scopedFindings.add(new Matrix.ScopedFinding(cell, new Finding(
+                        "ASSERTION", "failed=0", "failed=" + row.counts().failed(), OptionalLong.empty())));
+            }
+            boolean aborted = row.counts().cancelled() > 0
+                    || (row.counts().skipped() > 0 && row.counts().buckets().isEmpty());
+            if (aborted) {
                 hasIncomplete = true;
-                if (row.findings().isEmpty()) {
-                    scopedFindings.add(new Matrix.ScopedFinding(
-                            cell, new Finding("NOT_EXECUTED", "PASS", "INCOMPLETE", OptionalLong.empty())));
-                } else {
-                    for (Finding f : row.findings()) {
-                        scopedFindings.add(new Matrix.ScopedFinding(cell, f));
-                    }
-                }
-            } else {
-                // Row claims PASS: verify counters against resolved settings.
-                if (row.counts().failed() > 0L) {
-                    hasFail = true;
-                    scopedFindings.add(new Matrix.ScopedFinding(
-                            cell, new Finding("ASSERTION", "failed=0", "failed=" + row.counts().failed(), OptionalLong.empty())));
-                }
-                if (row.counts().cancelled() > 0L) {
-                    hasIncomplete = true;
-                    scopedFindings.add(new Matrix.ScopedFinding(
-                            cell, new Finding("NOT_EXECUTED", "cancelled=0", "cancelled=" + row.counts().cancelled(), OptionalLong.empty())));
-                }
+                scopedFindings.add(new Matrix.ScopedFinding(cell, new Finding(
+                        "NOT_EXECUTED", "complete execution", "cancelled or skipped", OptionalLong.empty())));
+            } else if (row.verdict() == Verdict.PASS) {
                 Resolved resolved = resolvedByKey.get(row.key());
                 if (resolved != null) {
                     if (evaluateCounts(cell, resolved.effective(), row, scopedFindings)) {
@@ -358,10 +369,10 @@ public final class Evaluator {
 
         // External adapters (non-scenario producers) emit ONCE counts; scenario runner enforces full mode.
         if (!"scenario".equals(row.producer())) {
-            if (c.succeeded() < 1L) {
+            if (c.succeeded() != 1L || !c.buckets().isEmpty()) {
                 failed = true;
                 scopedFindings.add(new Matrix.ScopedFinding(
-                        cell, new Finding("COUNT_SHORTFALL", "succeeded>=1", "succeeded=" + c.succeeded(), OptionalLong.empty())));
+                        cell, new Finding("COUNT_SHORTFALL", "one unpaced oracle", "succeeded=" + c.succeeded(), OptionalLong.empty())));
             }
             return failed;
         }
@@ -414,27 +425,17 @@ public final class Evaluator {
             }
         }
 
+        if (c.activeNanos() > settings.deadline().toNanos()) {
+            failed = true;
+            scopedFindings.add(new Matrix.ScopedFinding(cell, new Finding(
+                    "TIMEOUT", "active time within deadline", "deadline exceeded", OptionalLong.empty())));
+        }
         if (settings.ratePerSecond().isPresent()) {
-            if (c.buckets().isEmpty()) {
+            if (!validPacing(settings, c)) {
                 failed = true;
-                scopedFindings.add(new Matrix.ScopedFinding(
-                        cell, new Finding("RATE_SHORTFALL", "nonempty buckets", "empty", OptionalLong.empty())));
-            } else {
-                long keepPpm = 1_000_000L - settings.tolerancePpm();
-                for (Bucket b : c.buckets()) {
-                    if (b.due() <= 0L) {
-                        continue;
-                    }
-                    long req = (Math.multiplyExact(b.due(), keepPpm) + 999_999L) / 1_000_000L;
-                    if (b.completed() < req) {
-                        failed = true;
-                        scopedFindings.add(new Matrix.ScopedFinding(
-                                cell, new Finding("RATE_SHORTFALL",
-                                        "second=" + b.second() + ":completed>=" + req,
-                                        "second=" + b.second() + ":completed=" + b.completed(),
-                                        OptionalLong.empty())));
-                    }
-                }
+                scopedFindings.add(new Matrix.ScopedFinding(cell, new Finding(
+                        "RATE_SHORTFALL", "all due slots within tolerance", "invalid pacing timeline",
+                        OptionalLong.empty())));
             }
         } else if (!c.buckets().isEmpty()) {
             failed = true;
@@ -444,6 +445,38 @@ public final class Evaluator {
         }
 
         return failed;
+    }
+
+    /**
+     * Reconstructs due slots from the trusted rate and duration, allowing replacement slots for
+     * count targets and trailing buckets for delayed completions. The per-second rate bounds each
+     * multiplication even for untrusted counters near {@link Long#MAX_VALUE}.
+     *
+     * @param settings resolved protected settings with a rate
+     * @param counts reconciled counters and contiguous buckets
+     * @return whether every due slot and credited completion is accounted for
+     */
+    private static boolean validPacing(Settings settings, Counts counts) {
+        int rate = settings.ratePerSecond().orElseThrow();
+        long durationSlots = settings.duration().map(d -> Validation.ceilDurationCount(d, rate)).orElse(0L);
+        if (counts.buckets().isEmpty() || counts.scheduled() < durationSlots
+                || (settings.mode() == Mode.DURATION && counts.scheduled() != durationSlots)) {
+            return false;
+        }
+        long remaining = counts.scheduled();
+        long outstanding = 0;
+        for (Bucket bucket : counts.buckets()) {
+            long due = Math.min(rate, remaining);
+            long required = (due * (1_000_000L - settings.tolerancePpm()) + 999_999L) / 1_000_000L;
+            outstanding += bucket.started();
+            if (bucket.due() != due || bucket.started() > due || bucket.completed() < required
+                    || bucket.completed() > outstanding) {
+                return false;
+            }
+            remaining -= due;
+            outstanding -= bucket.completed();
+        }
+        return remaining == 0 && (settings.mode() == Mode.DURATION || outstanding == 0);
     }
 
     /**

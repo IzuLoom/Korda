@@ -499,6 +499,7 @@ final class ExecutionAndPacingTest {
         }
         assertEquals(Verdict.PASS, ev02.get(0).verdict());
         assertEquals(50_000L, ev02.get(0).counts().succeeded());
+        assertEquals(Duration.ofSeconds(500).toNanos(), ev02.get(0).counts().activeNanos());
         List<Bucket> b02 = ev02.get(0).counts().buckets();
         assertEquals(500, b02.size());
         for (int sec = 0; sec < 500; sec++) {
@@ -558,6 +559,106 @@ final class ExecutionAndPacingTest {
         for (Bucket b : evStall.get(0).counts().buckets()) {
             assertTrue(b.started() <= 60L, "Burst launch detected in bucket " + b);
         }
+    }
+
+    /**
+     * Delays worker entry for slot one to its exclusive bound. Slot two must issue the original
+     * index and seed, and the skipped reservation must leave no START or END in the trace.
+     *
+     * @param tempDir isolated fixture and evidence directory
+     * @throws IOException if the trace cannot be inspected
+     */
+    @Test
+    void skipsExpiredWorkerReservationWithoutConsumingAnIndex(@TempDir Path tempDir) throws IOException {
+        ScenarioKey key = new ScenarioKey("r35.worker", "linux-x64");
+        Settings settings = new Settings(Mode.COUNT, Level.NORMAL, OptionalLong.of(3), Optional.empty(),
+                1, OptionalInt.of(3), 0, Duration.ofSeconds(2), Duration.ofSeconds(10), 0L, Set.of());
+        TestBundle tb = bundle(key, settings, 1);
+        InstantJumpClock clock = new InstantJumpClock();
+        clock.delayWorker(333_333_333L, 666_666_666L);
+        List<Evidence> evidence = new ArrayList<>();
+        List<Long> indices = new ArrayList<>();
+        Path output = Files.createDirectories(tempDir.resolve("output"));
+        WorkerInput input = new WorkerInput(Files.createDirectories(tempDir.resolve("fixtures")), output, SHA_E, "1");
+        assertThrows(AssertionError.class, () -> {
+            try (Coordinator runner = Coordinator.createWithClock(tb.policy, tb.plan, tb.id, input, evidence::add, clock);
+                    ReleaseContext context = runner.open(key)) {
+                clock.bind(runner);
+                context.verifyEach(op -> {
+                    indices.add(op.index());
+                    assertEquals(CanonicalDigest.operationSeed(key, 0L, op.index()), op.seed());
+                    assertEquals(clock.utcNow().plusSeconds(2), op.deadline());
+                    clock.advanceBy(1L);
+                });
+            }
+        });
+        assertEquals(List.of(0L, 1L, 2L), indices);
+        Evidence result = evidence.getFirst();
+        assertEquals(Verdict.FAIL, result.verdict());
+        assertEquals("RATE_SHORTFALL", result.findings().getFirst().code());
+        assertEquals(4L, result.counts().scheduled());
+        assertEquals(1L, result.counts().skipped());
+        assertEquals(3L, result.counts().succeeded());
+        assertEquals(List.of(new Bucket(0, 3, 2, 2, 0, 0), new Bucket(1, 1, 1, 1, 0, 0)),
+                result.counts().buckets());
+        Path trace = output.resolve(CanonicalDigest.scenarioKeyDigest(key)).resolve("trace.jsonl");
+        assertEquals(6, Files.readAllLines(trace).size());
+    }
+
+    /**
+     * Ensures a worker returning at the exact operation deadline cannot win as a success while
+     * the coordinator is asleep.
+     *
+     * @param tempDir isolated test roots
+     * @throws IOException if the roots cannot be created
+     */
+    @Test
+    void completionAtDeadlineFailsEvenBeforeCoordinatorWakeup(@TempDir Path tempDir) throws IOException {
+        ScenarioKey key = new ScenarioKey("r22.equality", "linux-x64");
+        Settings settings = new Settings(Mode.ONCE, Level.NORMAL, OptionalLong.of(1), Optional.empty(),
+                1, OptionalInt.empty(), 0, Duration.ofSeconds(1), Duration.ofSeconds(10), 0L, Set.of());
+        TestBundle tb = bundle(key, settings, 1);
+        InstantJumpClock clock = new InstantJumpClock();
+        List<Evidence> evidence = new ArrayList<>();
+        WorkerInput input = new WorkerInput(Files.createDirectories(tempDir.resolve("fixtures")),
+                Files.createDirectories(tempDir.resolve("output")), SHA_E, "1");
+        assertThrows(AssertionError.class, () -> {
+            try (Coordinator runner = Coordinator.createWithClock(tb.policy, tb.plan, tb.id, input, evidence::add, clock);
+                    ReleaseContext context = runner.open(key)) {
+                clock.bind(runner);
+                context.verifyEach(op -> clock.advanceTo(1_000_000_000L));
+            }
+        });
+        assertEquals("TIMEOUT", evidence.getFirst().findings().getFirst().code());
+        assertEquals(1L, evidence.getFirst().counts().failed());
+        assertEquals(0L, evidence.getFirst().counts().succeeded());
+    }
+
+    /**
+     * A final measurement interval ending exactly at the scenario deadline retains the work
+     * completed strictly before that deadline.
+     *
+     * @param tempDir isolated test roots
+     * @throws IOException if the roots cannot be created
+     */
+    @Test
+    void finalCountIntervalMayEndAtDeadline(@TempDir Path tempDir) throws IOException {
+        ScenarioKey key = new ScenarioKey("r02.exact", "linux-x64");
+        Settings settings = new Settings(Mode.COUNT, Level.NORMAL, OptionalLong.of(3), Optional.empty(),
+                1, OptionalInt.of(3), 0, Duration.ofSeconds(1), Duration.ofSeconds(1), 0L, Set.of());
+        TestBundle tb = bundle(key, settings, 1);
+        InstantJumpClock clock = new InstantJumpClock();
+        List<Evidence> evidence = new ArrayList<>();
+        WorkerInput input = new WorkerInput(Files.createDirectories(tempDir.resolve("fixtures")),
+                Files.createDirectories(tempDir.resolve("output")), SHA_E, "1");
+        try (Coordinator runner = Coordinator.createWithClock(tb.policy, tb.plan, tb.id, input, evidence::add, clock);
+                ReleaseContext context = runner.open(key)) {
+            clock.bind(runner);
+            context.verifyEach(op -> clock.advanceBy(1L));
+        }
+        assertEquals(Verdict.PASS, evidence.getFirst().verdict());
+        assertEquals(1_000_000_000L, evidence.getFirst().counts().activeNanos());
+        assertEquals(List.of(new Bucket(0, 3, 3, 3, 0, 0)), evidence.getFirst().counts().buckets());
     }
 
     /** Verifies R22 explicit fail(), caller interrupt preservation, and deterministic timeout-vs-completion race. */
@@ -658,9 +759,23 @@ final class ExecutionAndPacingTest {
         private final AtomicLong nanos = new AtomicLong(0L);
         private final Instant epoch = Instant.parse("2026-12-16T12:00:00Z");
         private volatile Coordinator coordinator;
+        private final Thread owner = Thread.currentThread();
+        private long delayedAt = -1L;
+        private long delayedUntil;
 
         /** Creates a zero-delay virtual clock starting at 0 ns. */
         InstantJumpClock() {}
+
+        /**
+         * Models a scheduling delay between reservation on the coordinator and worker entry.
+         *
+         * @param from reserved monotonic start time
+         * @param until first instant at which the worker can run
+         */
+        void delayWorker(long from, long until) {
+            delayedAt = from;
+            delayedUntil = until;
+        }
 
         /**
          * Binds the owning {@link Coordinator} so active workers finish before time jumps.
@@ -692,6 +807,9 @@ final class ExecutionAndPacingTest {
         /** {@inheritDoc} */
         @Override
         public long monotonicNanos() {
+            if (Thread.currentThread() != owner && nanos.get() == delayedAt) {
+                advanceTo(delayedUntil);
+            }
             return nanos.get();
         }
 
