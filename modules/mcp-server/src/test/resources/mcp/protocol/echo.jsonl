@@ -1,0 +1,6 @@
+{"jsonrpc":"2.0","id":"7","method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"echo","arguments":{"text":"ok"}}}
+{"jsonrpc":"2.0","id":"7","result":{"content":[{"type":"text","text":"ok"}],"isError":false,"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"fixture","version":"1"}}}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"peer","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}
+{"jsonrpc":"2.0","id":"7","method":"tools/call","params":{"name":"echo","arguments":{"text":"ok"}}}
+{"jsonrpc":"2.0","id":"7","result":{"content":[{"type":"text","text":"ok"}],"isError":false}}

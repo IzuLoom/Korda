@@ -1,0 +1,90 @@
+public final class io.github.izuloom.korda.mcp.server.McpGateway {
+public io.github.izuloom.korda.mcp.server.McpGateway(io.github.izuloom.korda.mcp.server.McpServerBuilder);
+descriptor: (Lio/github/izuloom/korda/mcp/server/McpServerBuilder;)V
+public io.github.izuloom.korda.mcp.server.Registration expose(java.lang.String, io.github.izuloom.korda.mcp.ToolDef, io.github.izuloom.korda.mcp.ToolHandler);
+descriptor: (Ljava/lang/String;Lio/github/izuloom/korda/mcp/ToolDef;Lio/github/izuloom/korda/mcp/ToolHandler;)Lio/github/izuloom/korda/mcp/server/Registration;
+}
+public final class io.github.izuloom.korda.mcp.server.McpServerBuilder {
+public io.github.izuloom.korda.mcp.server.McpServerBuilder(io.github.izuloom.korda.mcp.ToolPolicy, java.util.concurrent.Executor, java.time.Clock);
+descriptor: (Lio/github/izuloom/korda/mcp/ToolPolicy;Ljava/util/concurrent/Executor;Ljava/time/Clock;)V
+public io.github.izuloom.korda.mcp.server.Registration tool(io.github.izuloom.korda.mcp.ToolDef, io.github.izuloom.korda.mcp.ToolHandler);
+descriptor: (Lio/github/izuloom/korda/mcp/ToolDef;Lio/github/izuloom/korda/mcp/ToolHandler;)Lio/github/izuloom/korda/mcp/server/Registration;
+public io.github.izuloom.korda.mcp.server.Registration resource(io.github.izuloom.korda.mcp.server.ResourceDef, io.github.izuloom.korda.mcp.server.ResourceReader);
+descriptor: (Lio/github/izuloom/korda/mcp/server/ResourceDef;Lio/github/izuloom/korda/mcp/server/ResourceReader;)Lio/github/izuloom/korda/mcp/server/Registration;
+public io.github.izuloom.korda.mcp.server.Registration prompt(io.github.izuloom.korda.mcp.server.PromptDef, io.github.izuloom.korda.mcp.server.PromptProvider);
+descriptor: (Lio/github/izuloom/korda/mcp/server/PromptDef;Lio/github/izuloom/korda/mcp/server/PromptProvider;)Lio/github/izuloom/korda/mcp/server/Registration;
+public io.github.izuloom.korda.mcp.server.RunningServer serve(io.github.izuloom.korda.mcp.Profile, io.github.izuloom.korda.mcp.Identity, java.io.InputStream, java.io.OutputStream);
+descriptor: (Lio/github/izuloom/korda/mcp/Profile;Lio/github/izuloom/korda/mcp/Identity;Ljava/io/InputStream;Ljava/io/OutputStream;)Lio/github/izuloom/korda/mcp/server/RunningServer;
+}
+public final class io.github.izuloom.korda.mcp.server.Message extends java.lang.Record {
+public io.github.izuloom.korda.mcp.server.Message(java.lang.String, java.lang.String);
+descriptor: (Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String role();
+descriptor: ()Ljava/lang/String;
+public java.lang.String text();
+descriptor: ()Ljava/lang/String;
+}
+public final class io.github.izuloom.korda.mcp.server.PromptDef extends java.lang.Record {
+public io.github.izuloom.korda.mcp.server.PromptDef(java.lang.String, java.lang.String, java.util.Set<java.lang.String>);
+descriptor: (Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.lang.String name();
+descriptor: ()Ljava/lang/String;
+public java.lang.String description();
+descriptor: ()Ljava/lang/String;
+public java.util.Set<java.lang.String> requiredArguments();
+descriptor: ()Ljava/util/Set;
+}
+public interface io.github.izuloom.korda.mcp.server.PromptProvider {
+public abstract java.util.concurrent.CompletionStage<java.util.List<io.github.izuloom.korda.mcp.server.Message>> get(io.github.izuloom.korda.mcp.Identity, java.util.Map<java.lang.String, java.lang.String>);
+descriptor: (Lio/github/izuloom/korda/mcp/Identity;Ljava/util/Map;)Ljava/util/concurrent/CompletionStage;
+}
+public interface io.github.izuloom.korda.mcp.server.Registration extends java.lang.AutoCloseable {
+public abstract boolean unregister();
+descriptor: ()Z
+public abstract void close();
+descriptor: ()V
+}
+public final class io.github.izuloom.korda.mcp.server.ResourceDef extends java.lang.Record {
+public io.github.izuloom.korda.mcp.server.ResourceDef(java.net.URI, java.lang.String, java.lang.String);
+descriptor: (Ljava/net/URI;Ljava/lang/String;Ljava/lang/String;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.net.URI uri();
+descriptor: ()Ljava/net/URI;
+public java.lang.String name();
+descriptor: ()Ljava/lang/String;
+public java.lang.String mediaType();
+descriptor: ()Ljava/lang/String;
+}
+public interface io.github.izuloom.korda.mcp.server.ResourceReader {
+public abstract java.util.concurrent.CompletionStage<java.lang.String> read(io.github.izuloom.korda.mcp.Identity, java.net.URI);
+descriptor: (Lio/github/izuloom/korda/mcp/Identity;Ljava/net/URI;)Ljava/util/concurrent/CompletionStage;
+}
+public interface io.github.izuloom.korda.mcp.server.RunningServer extends java.lang.AutoCloseable {
+public abstract io.github.izuloom.korda.mcp.ToolDirectory directory();
+descriptor: ()Lio/github/izuloom/korda/mcp/ToolDirectory;
+public abstract java.util.concurrent.CompletionStage<java.lang.Void> drain(java.time.Instant);
+descriptor: (Ljava/time/Instant;)Ljava/util/concurrent/CompletionStage;
+public abstract void close();
+descriptor: ()V
+}
+public final class io.github.izuloom.korda.mcp.server.ServletMount {
+public static io.github.izuloom.korda.mcp.server.RunningServer mount(io.github.izuloom.korda.mcp.server.McpServerBuilder, io.github.izuloom.korda.mcp.Profile, java.lang.String, jakarta.servlet.ServletContext, java.util.function.Function<jakarta.servlet.http.HttpServletRequest, io.github.izuloom.korda.mcp.Identity>);
+descriptor: (Lio/github/izuloom/korda/mcp/server/McpServerBuilder;Lio/github/izuloom/korda/mcp/Profile;Ljava/lang/String;Ljakarta/servlet/ServletContext;Ljava/util/function/Function;)Lio/github/izuloom/korda/mcp/server/RunningServer;
+}
