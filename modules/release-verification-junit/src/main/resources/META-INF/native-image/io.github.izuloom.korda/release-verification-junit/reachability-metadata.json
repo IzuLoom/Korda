@@ -1,0 +1,74 @@
+{
+  "reflection": [
+    {
+      "type": "io.github.izuloom.korda.release.ReleaseContext"
+    },
+    {
+      "type": "io.github.izuloom.korda.release.junit.ReleaseExtension",
+      "allPublicConstructors": true,
+      "allPublicMethods": true
+    },
+    {
+      "type": "io.github.izuloom.korda.release.junit.ReleaseScenario",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "org.junit.jupiter.api.Tag",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "org.junit.jupiter.api.Tags",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "org.junit.jupiter.api.Test",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "org.junit.jupiter.api.Disabled",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "org.junit.jupiter.api.extension.ExtendWith",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "org.junit.jupiter.api.extension.Extensions",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "org.junit.platform.commons.annotation.Testable"
+    },
+    {
+      "type": "org.junit.jupiter.engine.JupiterTestEngine",
+      "allPublicConstructors": true
+    },
+    {
+      "type": "org.junit.internal.AssumptionViolatedException"
+    },
+    {
+      "type": "org.junit.platform.launcher.listeners.UniqueIdTrackingListener"
+    },
+    {
+      "type": "org.junit.platform.engine.UniqueId$SerializedForm",
+      "serializable": true
+    },
+    {
+      "type": "kotlin.Metadata"
+    },
+    {
+      "type": "kotlin.jvm.JvmInline"
+    },
+    {
+      "type": "jdk.jfr.FlightRecorder"
+    }
+  ],
+  "resources": [
+    {
+      "glob": "junit-platform.properties"
+    },
+    {
+      "glob": "META-INF/services/org.junit.*"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "reflection": [
+    {
+      "type": "consumer.ReleaseVerificationJunitNativeConsumer$NativeSuite",
+      "allPublicConstructors": true,
+      "methods": [
+        {
+          "name": "roundtrip",
+          "parameterTypes": ["io.github.izuloom.korda.release.ReleaseContext"]
+        },
+        {
+          "name": "checksum",
+          "parameterTypes": ["io.github.izuloom.korda.release.ReleaseContext"]
+        }
+      ]
+    }
+  ]
+}

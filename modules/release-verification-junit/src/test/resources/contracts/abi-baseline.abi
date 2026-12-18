@@ -1,0 +1,48 @@
+public final class io.github.izuloom.korda.release.junit.ReleaseExtension implements org.junit.jupiter.api.extension.BeforeEachCallback,org.junit.jupiter.api.extension.ParameterResolver,org.junit.jupiter.api.extension.AfterEachCallback {
+public io.github.izuloom.korda.release.junit.ReleaseExtension();
+descriptor: ()V
+public void beforeEach(org.junit.jupiter.api.extension.ExtensionContext) throws java.lang.Exception;
+descriptor: (Lorg/junit/jupiter/api/extension/ExtensionContext;)V
+public boolean supportsParameter(org.junit.jupiter.api.extension.ParameterContext, org.junit.jupiter.api.extension.ExtensionContext) throws org.junit.jupiter.api.extension.ParameterResolutionException;
+descriptor: (Lorg/junit/jupiter/api/extension/ParameterContext;Lorg/junit/jupiter/api/extension/ExtensionContext;)Z
+public java.lang.Object resolveParameter(org.junit.jupiter.api.extension.ParameterContext, org.junit.jupiter.api.extension.ExtensionContext) throws org.junit.jupiter.api.extension.ParameterResolutionException;
+descriptor: (Lorg/junit/jupiter/api/extension/ParameterContext;Lorg/junit/jupiter/api/extension/ExtensionContext;)Ljava/lang/Object;
+public void afterEach(org.junit.jupiter.api.extension.ExtensionContext) throws java.lang.Exception;
+descriptor: (Lorg/junit/jupiter/api/extension/ExtensionContext;)V
+}
+public interface io.github.izuloom.korda.release.junit.ReleaseScenario extends java.lang.annotation.Annotation {
+public abstract java.lang.String id();
+descriptor: ()Ljava/lang/String;
+public abstract io.github.izuloom.korda.release.Level level();
+descriptor: ()Lio/github/izuloom/korda/release/Level;
+public abstract io.github.izuloom.korda.release.Mode mode();
+descriptor: ()Lio/github/izuloom/korda/release/Mode;
+public abstract long iterations();
+descriptor: ()J
+public abstract long durationSeconds();
+descriptor: ()J
+public abstract int parallelism();
+descriptor: ()I
+public abstract int ratePerSecond();
+descriptor: ()I
+}
+public final class io.github.izuloom.korda.release.junit.ScenarioDiscovery {
+public static io.github.izuloom.korda.release.junit.ScenarioManifest inspect(org.junit.platform.launcher.TestPlan, java.util.Set<java.lang.String>);
+descriptor: (Lorg/junit/platform/launcher/TestPlan;Ljava/util/Set;)Lio/github/izuloom/korda/release/junit/ScenarioManifest;
+public static io.github.izuloom.korda.release.junit.ScenarioManifest discover(org.junit.platform.launcher.Launcher, org.junit.platform.launcher.LauncherDiscoveryRequest, java.util.Set<java.lang.String>);
+descriptor: (Lorg/junit/platform/launcher/Launcher;Lorg/junit/platform/launcher/LauncherDiscoveryRequest;Ljava/util/Set;)Lio/github/izuloom/korda/release/junit/ScenarioManifest;
+}
+public final class io.github.izuloom.korda.release.junit.ScenarioManifest extends java.lang.Record {
+public io.github.izuloom.korda.release.junit.ScenarioManifest(java.util.Map<java.lang.String, java.lang.String>, java.util.Set<java.lang.String>);
+descriptor: (Ljava/util/Map;Ljava/util/Set;)V
+public final java.lang.String toString();
+descriptor: ()Ljava/lang/String;
+public final int hashCode();
+descriptor: ()I
+public final boolean equals(java.lang.Object);
+descriptor: (Ljava/lang/Object;)Z
+public java.util.Map<java.lang.String, java.lang.String> methodsById();
+descriptor: ()Ljava/util/Map;
+public java.util.Set<java.lang.String> requiredIds();
+descriptor: ()Ljava/util/Set;
+}
