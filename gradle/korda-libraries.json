@@ -1,10 +1,20 @@
 {
   "schema": 1,
   "enabled": [
+    "device-client-jdk",
     "device-contracts",
+    "device-spring-boot-starter",
+    "execution-api",
+    "harness-adk",
     "harness-api",
+    "mcp-client",
     "mcp-core",
+    "mcp-device",
+    "mcp-server",
+    "release-gradle-plugin",
     "release-verification",
+    "release-verification-junit",
+    "sandbox",
     "skills",
     "workspace"
   ]
