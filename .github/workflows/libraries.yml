@@ -48,9 +48,11 @@ jobs:
             --freeze-roster --module "$MODULE_ID" --matrix "$RUNNER_TEMP/consumers.json" \
             --commit "$commit" --out "$RUNNER_TEMP/expected-cells.json"
           upstream_order=$("$JAVA_HOME/bin/java" -cp "$cp" korda.ci.LibraryCiKt --upstream-order --module "$MODULE_ID")
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "consumers=$(cat "$RUNNER_TEMP/consumers.json")" >> "$GITHUB_OUTPUT"
-          echo "upstream_order=$upstream_order" >> "$GITHUB_OUTPUT"
+          {
+            echo "commit=$commit"
+            echo "consumers=$(cat "$RUNNER_TEMP/consumers.json")"
+            echo "upstream_order=$upstream_order"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: library-expected-roster.${{ inputs.module }}
