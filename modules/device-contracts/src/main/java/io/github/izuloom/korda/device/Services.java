@@ -44,7 +44,8 @@ public final class Services {
      * registration order.
      *
      * <p>Subsequent calls may describe the same frozen capability table for new endpoint
-     * registrations or revisions.
+     * registrations or revisions. After any manifest call returns successfully, concurrent
+     * invocations can use all advertised handlers immediately.
      *
      * @param instance endpoint advertising the capability manifest
      * @param revision positive manifest revision
@@ -59,10 +60,15 @@ public final class Services {
     /**
      * Dispatches an already authorized and consumed payload to the matching frozen handler.
      *
-     * <p>Requires exact {@link Capability} equality, decodes the copied UTF-8 JSON input once using
+     * <p>Requires exact {@link Capability} equality, checks the 32768-byte limit before copying,
+     * decodes the copied UTF-8 JSON input once using
      * the registered input codec, invokes the handler, and encodes the result with the registered
      * output codec. Unsupported capabilities fail with {@code UNSUPPORTED}, malformed inputs with
      * {@code INVALID_ARGUMENT}, and unexpected handler or output errors with {@code INTERNAL}.
+     * A handler's retryable {@link DeviceException} becomes a non-retryable {@code UNKNOWN}
+     * because execution has already begun. Reconcile by the original effect key before further action.
+     * Decoding and handler entry run on the invoking thread, so the transport must call this method
+     * from a bounded worker. Output encoding runs when the handler's stage completes.
      *
      * @param capability exact capability descriptor authorized for this invocation
      * @param context authorized invocation context with fencing epoch and cooperative callbacks

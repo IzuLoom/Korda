@@ -1,14 +1,21 @@
 package io.github.izuloom.korda.device;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.izuloom.korda.device.fixture.EchoCodecs;
 import io.github.izuloom.korda.device.internal.ControlRules;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
@@ -142,6 +149,14 @@ final class DevD02Test {
         assertEquals(0, decodeCalls.get());
         assertEquals(0, handlerCalls.get());
 
+        // A Unicode escape must contain exactly four ASCII hex digits. Fullwidth digits are invalid.
+        byte[] nonAsciiHex = "{\"text\":\"\\u００６１\"}".getBytes(StandardCharsets.UTF_8);
+        for (byte[] malformed : new byte[][] {nonAsciiHex, new byte[32_769]}) {
+            DeviceException ex = expectDeviceException(services.invoke(echo.capability(), ctx, malformed));
+            assertEquals("INVALID_ARGUMENT", ex.problem().code());
+        }
+        assertEquals(0, decodeCalls.get());
+
         // Malformed inputs: two roots, missing required field, JSON null -> INVALID_ARGUMENT before handler
         for (String badJson : new String[] {"{\"text\":\"ok\"}{}", "{}", "{\"text\":null}"}) {
             DeviceException ex = expectDeviceException(
@@ -159,6 +174,71 @@ final class DevD02Test {
             assertTrue(!ex.problem().message().contains("secret"));
         }
         assertEquals(4, handlerCalls.get());
+    }
+
+    /** Confirms that neither a synchronous nor an asynchronous handler can authorize a replay. */
+    @Test
+    void deniesRetriesAndDropsExceptionChainsAfterHandlerEntry() {
+        Endpoint ep = new Endpoint("pc-2", "worker", "i-4");
+        Method<String, String> echo = EchoCodecs.echoMethod(false, false);
+        Services services = new Services();
+        AtomicInteger effects = new AtomicInteger();
+        services.register(echo, (ctx, input) -> {
+            effects.incrementAndGet();
+            DeviceException busy = new DeviceException(new Problem("BUSY", "Overloaded", true, 1000L, "dependency"));
+            busy.addSuppressed(new IllegalStateException("private detail"));
+            if (input.equals("sync")) {
+                throw busy;
+            }
+            return CompletableFuture.failedFuture(new CompletionException(busy));
+        });
+        services.manifest(ep, 1L);
+        for (String mode : new String[] {"sync", "async"}) {
+            DeviceException failure = expectDeviceException(
+                    services.invoke(echo.capability(), newContext(ep), echo.inputCodec().encode(mode)));
+            assertEquals("UNKNOWN", failure.problem().code());
+            assertFalse(failure.problem().retryable());
+            assertEquals(0L, failure.problem().retryAfterMs());
+            assertEquals("t9", failure.problem().traceId());
+            assertNull(failure.getCause());
+            assertEquals(0, failure.getSuppressed().length);
+        }
+        assertEquals(2, effects.get());
+    }
+
+    /**
+     * Races the first manifest readers and dispatches from each returned snapshot immediately.
+     *
+     * @throws Exception if a worker cannot publish the manifest or dispatch its advertised handler
+     */
+    @Test
+    void publishesBindingsTogetherWithTheFirstManifest() throws Exception {
+        Endpoint ep = new Endpoint("pc-2", "worker", "i-4");
+        Method<String, String> echo = EchoCodecs.echoMethod(false, false);
+        var workers = Executors.newFixedThreadPool(4);
+        try {
+            for (int round = 0; round < 32; round++) {
+                Services services = new Services();
+                services.register(echo, (ctx, input) -> CompletableFuture.completedFuture(input));
+                CountDownLatch ready = new CountDownLatch(4);
+                var results = new ArrayList<Future<String>>();
+                for (int reader = 0; reader < 4; reader++) {
+                    results.add(workers.submit(() -> {
+                        ready.countDown();
+                        assertTrue(ready.await(10, TimeUnit.SECONDS));
+                        Capability advertised = services.manifest(ep, 1L).methods().get(0);
+                        byte[] output = services.invoke(advertised, newContext(ep), echo.inputCodec().encode("ok"))
+                                .toCompletableFuture().join();
+                        return echo.outputCodec().decode(output);
+                    }));
+                }
+                for (var result : results) {
+                    assertEquals("ok", result.get(10, TimeUnit.SECONDS));
+                }
+            }
+        } finally {
+            workers.shutdownNow();
+        }
     }
 
     /**

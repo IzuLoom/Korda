@@ -34,11 +34,8 @@ public final class MethodTable {
     /** Ordered entries indexed by {@code (service, methodId, version)} before freeze. */
     private final Map<TupleKey, Entry<?, ?>> mutableEntries = new LinkedHashMap<>();
 
-    /** Immutable lookup table installed permanently when frozen, or {@code null} while mutable. */
-    private volatile Map<TupleKey, Entry<?, ?>> frozenEntries;
-
-    /** Immutable ordered capability snapshot installed permanently when frozen. */
-    private volatile List<Capability> frozenCapabilities;
+    /** A single release publishes the advertised capabilities and their dispatch bindings together. */
+    private volatile Frozen frozen;
 
     /** Creates an empty mutable method table. */
     public MethodTable() {}
@@ -60,7 +57,7 @@ public final class MethodTable {
         Capability capability = method.capability();
         TupleKey key = new TupleKey(capability.service(), capability.methodId(), capability.version());
         synchronized (lock) {
-            if (frozenEntries != null) {
+            if (frozen != null) {
                 throw new IllegalStateException("Services table is already frozen");
             }
             if (mutableEntries.containsKey(key)) {
@@ -85,8 +82,7 @@ public final class MethodTable {
     public Manifest manifest(Endpoint instance, long revision) {
         Objects.requireNonNull(instance, "instance");
         FieldLimits.requirePositiveLong(revision, "revision");
-        List<Capability> capabilities = freezeAndGetCapabilities();
-        return new Manifest(instance, capabilities, revision);
+        return new Manifest(instance, freeze().capabilities(), revision);
     }
 
     /**
@@ -104,41 +100,48 @@ public final class MethodTable {
         Objects.requireNonNull(capability, "capability");
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(input, "input");
-        Map<TupleKey, Entry<?, ?>> table = frozenEntries;
+        Frozen table = frozen;
         if (table == null) {
             throw new IllegalStateException("Services table must be frozen before invoke");
         }
-        byte[] inputCopy = input.clone();
         TupleKey key = new TupleKey(capability.service(), capability.methodId(), capability.version());
-        Entry<?, ?> entry = table.get(key);
+        Entry<?, ?> entry = table.entries().get(key);
         if (entry == null || !entry.capability.equals(capability)) {
             return failedStage("UNSUPPORTED", "Capability is not registered", context.options().traceId());
         }
-        return entry.dispatch(context, inputCopy);
+        return entry.dispatch(context, input);
     }
 
     /**
-     * Freezes the table on first call and returns its immutable registration-ordered capability list.
+     * Freezes the table on first call and publishes the complete snapshot to concurrent readers.
      *
-     * @return immutable capability list
+     * @return immutable registration and lookup snapshot
      */
-    private List<Capability> freezeAndGetCapabilities() {
-        List<Capability> existing = frozenCapabilities;
+    private Frozen freeze() {
+        Frozen existing = frozen;
         if (existing != null) {
             return existing;
         }
         synchronized (lock) {
-            if (frozenCapabilities == null) {
+            if (frozen == null) {
                 List<Capability> list = new ArrayList<>(mutableEntries.size());
                 for (Entry<?, ?> entry : mutableEntries.values()) {
                     list.add(entry.capability);
                 }
-                frozenCapabilities = List.copyOf(list);
-                frozenEntries = Map.copyOf(mutableEntries);
+                frozen = new Frozen(List.copyOf(list), Map.copyOf(mutableEntries));
+                mutableEntries.clear();
             }
-            return frozenCapabilities;
+            return frozen;
         }
     }
+
+    /**
+     * Immutable table visible from the first successful manifest onward.
+     *
+     * @param capabilities descriptors in registration order
+     * @param entries exactly the corresponding registered handlers and codecs
+     */
+    private record Frozen(List<Capability> capabilities, Map<TupleKey, Entry<?, ?>> entries) {}
 
     /**
      * Creates a failed {@link CompletionStage} wrapping a sanitized non-retryable {@link Problem}.
@@ -193,15 +196,14 @@ public final class MethodTable {
          * validates the output payload with safe error translation.
          *
          * @param context invocation context
-         * @param inputCopy caller-isolated copy of raw input bytes
+         * @param input raw input bytes, copied after the byte-limit check and before decoding
          * @return stage resolving to a defensive copy of encoded output bytes
          */
-        CompletionStage<byte[]> dispatch(InvocationContext context, byte[] inputCopy) {
+        CompletionStage<byte[]> dispatch(InvocationContext context, byte[] input) {
             String traceId = context.options().traceId();
             I decodedInput;
             try {
-                FieldLimits.validateJsonObjectBytes(inputCopy, FieldLimits.MAX_PAYLOAD_BYTES, "input");
-                decodedInput = inputCodec.decode(inputCopy.clone());
+                decodedInput = inputCodec.decode(FieldLimits.copyAndValidateJsonPayload(input, "input"));
                 if (decodedInput == null) {
                     return failedStage("INVALID_ARGUMENT", "Input codec returned null", traceId);
                 }
@@ -214,10 +216,8 @@ public final class MethodTable {
             CompletionStage<O> stage;
             try {
                 stage = handler.handle(context, decodedInput);
-            } catch (DeviceException ex) {
-                return CompletableFuture.failedFuture(ex);
             } catch (Throwable ex) {
-                return failedStage("INTERNAL", "Handler execution failed", traceId);
+                return CompletableFuture.failedFuture(handlerFailure(ex, traceId));
             }
             if (stage == null) {
                 return failedStage("INTERNAL", "Handler returned null stage", traceId);
@@ -226,13 +226,7 @@ public final class MethodTable {
             CompletableFuture<byte[]> out = new CompletableFuture<>();
             stage.whenComplete((result, error) -> {
                 if (error != null) {
-                    Throwable unwrapped = unwrapCompletion(error);
-                    if (unwrapped instanceof DeviceException deviceEx) {
-                        out.completeExceptionally(deviceEx);
-                    } else {
-                        out.completeExceptionally(new DeviceException(
-                                new Problem("INTERNAL", "Handler execution failed", false, 0L, traceId)));
-                    }
+                    out.completeExceptionally(handlerFailure(error, traceId));
                     return;
                 }
                 if (result == null) {
@@ -258,17 +252,26 @@ public final class MethodTable {
         }
 
         /**
-         * Unwraps nested {@link CompletionException} wrappers to inspect the underlying failure.
+         * Translates a failure after handler entry without exposing handler exception chains.
+         * A handler cannot prove pre-admission failure, even when a dependency reports overload.
          *
-         * @param error throwable reported by an async stage
-         * @return root cause when wrapped in {@link CompletionException}, otherwise {@code error}
+         * @param error failure thrown by the handler or reported by its completion stage
+         * @param traceId authorized call's correlation identifier
+         * @return a fresh exception with a non-retryable problem
          */
-        private static Throwable unwrapCompletion(Throwable error) {
+        private static DeviceException handlerFailure(Throwable error, String traceId) {
             Throwable current = error;
             while (current instanceof CompletionException && current.getCause() != null) {
                 current = current.getCause();
             }
-            return current;
+            if (current instanceof DeviceException failure) {
+                if (failure.problem().retryable()) {
+                    return new DeviceException(new Problem(
+                            "UNKNOWN", "Handler outcome requires reconciliation", false, 0L, traceId));
+                }
+                return new DeviceException(failure.problem());
+            }
+            return new DeviceException(new Problem("INTERNAL", "Handler execution failed", false, 0L, traceId));
         }
     }
 }

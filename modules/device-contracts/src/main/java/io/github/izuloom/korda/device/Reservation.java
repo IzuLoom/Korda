@@ -10,6 +10,11 @@ import java.util.Optional;
  * dispatch digest, positive fencing epoch, lifecycle {@link State} and optional committed terminal
  * result.
  *
+ * <p>For {@code key}, use the same four-byte big-endian length framing as {@link Dispatch}
+ * over three UTF-8 fields in order. Hash the framed tenant, subject and idempotency key with
+ * SHA-256 and encode the result as lowercase hex. The journal must compare the original tuple
+ * as well as the hash when looking up an existing reservation.
+ *
  * @param key lowercase 64-character SHA-256 handle over length-framed tenant, subject and
  *     idempotency key
  * @param digest lowercase 64-character SHA-256 dispatch digest
