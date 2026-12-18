@@ -287,4 +287,31 @@ class LibraryBoundaryTest {
             validateDeclaredBoundaries(regularProj, catalog, "workspace")
         }
     }
+
+    /** Permits verified compile-only annotation omission in gradle-module runtime while rejecting real divergences. */
+    @Test
+    fun resolverParityAllowsVerifiedCompileOnlyAnnotationsAndRejectsOtherRuntimeDiffs() {
+        val sha = "a".repeat(64)
+        val candCompile = ResolvedArtifactTuple("maven", "compile", catalog.group, "release-verification-junit", "0.1.0", "jar", "", sha, "Candidate")
+        val candRuntime = candCompile.copy(scope = "runtime")
+        val jspecCompile = ResolvedArtifactTuple("maven", "compile", "org.jspecify", "jspecify", "1.0.0", "jar", "", sha, "MavenRepo")
+        val jspecRuntime = jspecCompile.copy(scope = "runtime")
+        val realLibRuntime = ResolvedArtifactTuple("maven", "runtime", "org.example", "real-lib", "1.0.0", "jar", "", sha, "MavenRepo")
+
+        val maven = ConsumerResolutionReport("maven", emptyList(), listOf(candCompile, candRuntime, jspecCompile, jspecRuntime))
+        val gradlePom = ConsumerResolutionReport("gradle-pom", emptyList(), listOf(candCompile, candRuntime, jspecCompile, jspecRuntime))
+        val gradleMod = ConsumerResolutionReport("gradle-module", emptyList(), listOf(candCompile, candRuntime, jspecCompile))
+        assertResolverParity(listOf(maven, gradleMod, gradlePom))
+
+        // Maven vs gradle-pom must still agree strictly even on annotation JARs.
+        val gradlePomMissing = ConsumerResolutionReport("gradle-pom", emptyList(), listOf(candCompile, candRuntime, jspecCompile))
+        assertThrows(IllegalArgumentException::class.java) {
+            assertResolverParity(listOf(maven, gradlePomMissing))
+        }
+        // Any non-annotation runtime difference must still fail against gradle-module.
+        val mavenExtra = ConsumerResolutionReport("maven", emptyList(), listOf(candCompile, candRuntime, jspecCompile, jspecRuntime, realLibRuntime))
+        assertThrows(IllegalArgumentException::class.java) {
+            assertResolverParity(listOf(mavenExtra, gradleMod))
+        }
+    }
 }

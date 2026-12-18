@@ -870,18 +870,44 @@ internal fun requireRuntimeClosure(
     }
 }
 
+private val compileOnlyApiAnnotations = setOf(
+    "org.apiguardian:apiguardian-api",
+    "org.jspecify:jspecify",
+    "com.google.errorprone:error_prone_annotations",
+    "org.jetbrains:annotations",
+)
+
 /** Requires identical compile and runtime graphs, origins and byte hashes across independent resolvers. */
 internal fun assertResolverParity(reports: List<ConsumerResolutionReport>) {
     require(reports.size >= 2) { "Expected at least two resolver reports to compare parity" }
-    /** Normalizes results across resolver implementations without discarding scope or origin. */
-    fun normalize(report: ConsumerResolutionReport): List<String> = report.tuples.map {
+    /** Normalizes one tuple without discarding scope or origin. */
+    fun format(it: ResolvedArtifactTuple): String =
         "${it.scope}|${it.group}|${it.artifact}|${it.version}|${it.extension}|${it.classifier}|${it.sha256}|${it.origin}"
-    }.sorted()
 
-    val baseline = normalize(reports.first())
-    val baselineName = reports.first().resolver
+    /** Normalizes results across resolver implementations, allowing verified compile-only annotation omission in gradle-module runtime. */
+    fun normalize(report: ConsumerResolutionReport, omitCompileOnlyRuntimeAnnotations: Boolean): List<String> {
+        val compileKeys = report.tuples
+            .filter { it.scope == "compile" && it.origin == "MavenRepo" }
+            .map { "${it.group}:${it.artifact}:${it.version}:${it.sha256}" }
+            .toSet()
+        return report.tuples
+            .filterNot { tuple ->
+                omitCompileOnlyRuntimeAnnotations &&
+                    tuple.scope == "runtime" &&
+                    tuple.origin == "MavenRepo" &&
+                    "${tuple.group}:${tuple.artifact}" in compileOnlyApiAnnotations &&
+                    "${tuple.group}:${tuple.artifact}:${tuple.version}:${tuple.sha256}" in compileKeys
+            }
+            .map(::format)
+            .sorted()
+    }
+
+    val baselineReport = reports.first()
+    val baselineName = baselineReport.resolver
     for (other in reports.drop(1)) {
-        val actual = normalize(other)
+        val allowCompileOnlyOmission = baselineName == "gradle-module" || other.resolver == "gradle-module"
+        val baseline = normalize(baselineReport, allowCompileOnlyOmission)
+        val actual = normalize(other, allowCompileOnlyOmission)
         require(actual == baseline) {
             "Resolver parity mismatch between $baselineName and ${other.resolver}.\n" +
                 "Only in $baselineName: ${(baseline.toSet() - actual.toSet()).sorted()}\n" +
