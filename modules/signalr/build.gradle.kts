@@ -17,34 +17,21 @@ val feature = libs.versions.signalrJava.get().toInt()
 require(feature == 27) { "SR-ARCH requires signalrJava = 27, got $feature" }
 
 val isPrepareRun = gradle.startParameter.taskNames.any {
-    it == ":signalr-lab:prepareRun" || it == "prepareRun"
+    it == ":signalr-lab:prepareRun" || it == "signalr-lab:prepareRun" || it == "prepareRun"
 }
-val srRunProp = providers.gradleProperty("srRun").orNull?.trim()?.takeIf { it.isNotEmpty() }
-
-fun resolveKordaHeadSha(): String {
-    val override = providers.gradleProperty("srKordaSha").orNull?.trim()
-    val sha = if (!override.isNullOrEmpty()) {
-        override
-    } else {
-        val process = ProcessBuilder("git", "-C", rootDir.absolutePath, "rev-parse", "HEAD")
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().readText().trim()
-        val exitCode = process.waitFor()
-        if (exitCode != 0) {
-            throw GradleException("Failed to resolve git HEAD SHA for qualification version: $output")
-        }
-        output
-    }
-    if (!sha.matches(Regex("^[0-9a-f]{40}$"))) {
-        throw GradleException("Malformed Korda HEAD SHA for qualification publication: '$sha'")
-    }
-    return sha
-}
+val srRunProp = providers.gradleProperty("srRun").orNull?.takeIf { it.isNotBlank() }
 
 group = "io.github.izuloom.korda"
 version = if (isPrepareRun && srRunProp != null) {
-    "0.1.0-sr.${resolveKordaHeadSha()}"
+    val head = providers.exec {
+        workingDir(rootDir)
+        commandLine("git", "rev-parse", "HEAD")
+    }.standardOutput.asText.get().trim()
+    require(head.matches(Regex("[0-9a-f]{40}"))) { "Malformed Korda HEAD SHA: $head" }
+    require(providers.gradleProperty("srKordaSha").getOrElse(head) == head) {
+        "Qualification requires srKordaSha to match the checked-out HEAD ($head)"
+    }
+    "0.1.0-sr.$head"
 } else {
     "0-SNAPSHOT"
 }
@@ -57,6 +44,7 @@ java {
 
 dependencyLocking {
     lockAllConfigurations()
+    lockMode.set(LockMode.STRICT)
 }
 
 configurations.named("apiElements") {
@@ -103,6 +91,7 @@ fun validateGa27Jvm(
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
     options.release.set(feature)
+    options.release.disallowChanges()
     options.compilerArgs.addAll(listOf("-parameters", "-Xlint:all", "-Werror"))
     doFirst {
         val meta = javaCompiler.get().metadata
@@ -241,6 +230,14 @@ tasks.withType<Test>().configureEach {
     dependsOn(requireTestsPresent)
     useJUnitPlatform()
     failOnNoDiscoveredTests.set(true)
+    addTestListener(object : TestListener {
+        /** Reject partial suites even when every executed test passed. */
+        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+            if (suite.parent == null && (result.testCount == 0L || result.skippedTestCount > 0L)) {
+                throw GradleException("$path requires all tests to run, found ${result.testCount} with ${result.skippedTestCount} skipped")
+            }
+        }
+    })
     val workDir = layout.buildDirectory.dir("test-work/$name")
     workingDir = workDir.get().asFile
     doFirst {
@@ -337,17 +334,16 @@ tasks.withType<GenerateModuleMetadata>().configureEach {
 
 tasks.withType<PublishToMavenLocal>().configureEach {
     enabled = false
-    doFirst {
-        throw GradleException("Publishing SignalR artifacts to mavenLocal is forbidden by SR-B02.")
-    }
 }
 
 tasks.withType<PublishToMavenRepository>().configureEach {
     val allowed = isPrepareRun && srRunProp != null && name == "publishMavenPublicationToQualificationRepository"
     enabled = allowed
     if (allowed) {
+        val preflight = tasks.getByPath(":signalr-lab:preflightPrepareRun")
+        val expectedRepo = Path.of(requireNotNull(srRunProp)).resolveSibling("repo")
         dependsOn(
-            ":signalr-lab:preflightPrepareRun",
+            preflight,
             ":signalr:jar",
             ":signalr:sourcesJar",
             ":signalr:javadocJar",
@@ -357,9 +353,14 @@ tasks.withType<PublishToMavenRepository>().configureEach {
             ":signalr-spring:javadocJar",
             ":signalr-spring:verifyBytecode"
         )
-    } else {
         doFirst {
-            throw GradleException("Direct publication is forbidden; only :signalr-lab:prepareRun may stage qualification artifacts.")
+            require(preflight.state.didWork && !preflight.state.skipped && preflight.state.failure == null) {
+                "Qualification publication requires a successful preflight in this invocation"
+            }
+            require(repository.url.scheme == "file" && Path.of(repository.url) == expectedRepo &&
+                Files.isDirectory(expectedRepo) && expectedRepo.toRealPath() == expectedRepo) {
+                "Qualification publication must use the preflight-owned directory $expectedRepo"
+            }
         }
     }
 }
