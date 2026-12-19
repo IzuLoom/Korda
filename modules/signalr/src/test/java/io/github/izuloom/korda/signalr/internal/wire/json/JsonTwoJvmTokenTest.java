@@ -20,13 +20,14 @@ import io.github.izuloom.korda.signalr.internal.wire.frame.WireErrorCode;
 import io.github.izuloom.korda.signalr.internal.wire.frame.WireMessage;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Verifies SR-C02 two-JVM consistency by executing the SR-JSON F01..F16 and strict-rejection token checks in two
@@ -41,13 +42,14 @@ final class JsonTwoJvmTokenTest {
      * Launches two fresh JDK 27 subprocesses and asserts identical output digests, identical rejection categories,
      * zero exit codes, and no library mutation of global JVM properties.
      *
+     * @param directory JUnit-managed directory for separate child output streams
      * @throws IOException if child JVM launch or output reading fails
      * @throws InterruptedException if waiting for a child JVM is interrupted
      */
     @Test
-    void twoJvmDefaultAndDenyUnsafeMatchExactly() throws IOException, InterruptedException {
-        SubprocessOutput defaultRun = runChildJvm(List.of());
-        SubprocessOutput denyUnsafeRun = runChildJvm(List.of(
+    void twoJvmDefaultAndDenyUnsafeMatchExactly(@TempDir Path directory) throws IOException, InterruptedException {
+        SubprocessOutput defaultRun = runChildJvm(directory, List.of());
+        SubprocessOutput denyUnsafeRun = runChildJvm(directory, List.of(
                 "--sun-misc-unsafe-memory-access=deny",
                 "-Dmsgpack.universal-buffer=true"));
 
@@ -142,12 +144,14 @@ final class JsonTwoJvmTokenTest {
     /**
      * Launches this test class's {@link #main(String[])} inside a fresh JDK 27 child process with {@code extraJvmArgs}.
      *
+     * @param directory isolated capture directory reused after each process exits
      * @param extraJvmArgs JVM flags inserted before {@code -cp}
      * @return captured exit code, stdout, and stderr
      * @throws IOException if process creation fails
      * @throws InterruptedException if waiting for completion is interrupted
      */
-    private static SubprocessOutput runChildJvm(List<String> extraJvmArgs) throws IOException, InterruptedException {
+    private static SubprocessOutput runChildJvm(Path directory, List<String> extraJvmArgs)
+            throws IOException, InterruptedException {
         Path javaBin = Path.of(System.getProperty("java.home"), "bin", "java");
         String classpath = System.getProperty("java.class.path");
         List<String> cmd = new ArrayList<>();
@@ -157,17 +161,24 @@ final class JsonTwoJvmTokenTest {
         cmd.add(classpath);
         cmd.add(JsonTwoJvmTokenTest.class.getName());
 
-        ProcessBuilder pb = new ProcessBuilder(cmd);
-        pb.directory(Path.of("").toAbsolutePath().toFile());
-        Process proc = pb.start();
-        String stdout = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        String stderr = new String(proc.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-        boolean finished = proc.waitFor(60, TimeUnit.SECONDS);
-        if (!finished) {
-            proc.destroyForcibly();
-            throw new AssertionError("Child JVM timed out");
+        Path stdout = directory.resolve("stdout");
+        Path stderr = directory.resolve("stderr");
+        Process proc = new ProcessBuilder(cmd)
+                .redirectOutput(stdout.toFile())
+                .redirectError(stderr.toFile())
+                .start();
+        try (proc) {
+            try {
+                if (!proc.waitFor(60, TimeUnit.SECONDS)) {
+                    throw new AssertionError("Child JDK 27 probe timed out");
+                }
+                return new SubprocessOutput(proc.exitValue(), Files.readString(stdout), Files.readString(stderr));
+            } finally {
+                if (proc.isAlive()) {
+                    proc.destroyForcibly().waitFor();
+                }
+            }
         }
-        return new SubprocessOutput(proc.exitValue(), stdout.trim(), stderr.trim());
     }
 
     /**

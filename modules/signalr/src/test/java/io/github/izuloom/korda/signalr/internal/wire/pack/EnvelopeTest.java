@@ -488,31 +488,56 @@ final class EnvelopeTest {
                             WireMessage.Completion.Outcome.Result.class, comp.outcome(), sourceKey);
                     assertThrows(IllegalArgumentException.class, () -> HubCodecs.int32().decode(res.value().toHubValue()));
                 }
-                case "WriteAndParseDateTimeConvertsToUTC", "WriteAndParseDateTimeOffset" -> {
-                    // MessagePack timestamp extension (-1) is decoded cleanly as Unbindable (scoped binding error),
-                    // while explicit ISO-8601 text timestamps round-trip identically.
-                    byte[] extCompletion = fromHex("950380a378797a03d6ff58ec1c80");
-                    BodyReadResult.Decoded extDec = assertInstanceOf(
-                            BodyReadResult.Decoded.class, codec.read(ByteBuffer.wrap(extCompletion)), sourceKey);
-                    WireMessage.Completion extComp = assertInstanceOf(WireMessage.Completion.class, extDec.message());
-                    WireMessage.Completion.Outcome.Result extRes = assertInstanceOf(
-                            WireMessage.Completion.Outcome.Result.class, extComp.outcome());
-                    assertFalse(extRes.value().isBindable(), sourceKey);
-
-                    WireMessage.Completion isoComp = new WireMessage.Completion(
-                            Map.of(),
-                            "xyz",
-                            new WireMessage.Completion.Outcome.Result(
-                                    WireValue.of(new HubValue.Text("2018-04-09T00:00:00Z"))));
-                    BodyWriteResult.Encoded enc = assertInstanceOf(
-                            BodyWriteResult.Encoded.class, codec.write(isoComp, 1024), sourceKey);
-                    assertEquals(new BodyReadResult.Decoded(isoComp), codec.read(ByteBuffer.wrap(enc.unframedBytes())));
-                }
+                case "WriteAndParseDateTimeConvertsToUTC", "WriteAndParseDateTimeOffset" ->
+                        verifyTimestampRow(sourceKey, row);
                 default -> throw new AssertionError("Unhandled messagepack_protocol method: " + method + " (" + sourceKey + ")");
             }
             executed++;
         }
         assertEquals(126, executed, "Every single one of the 126 messagepack_protocol rows must execute");
+    }
+
+    /**
+     * Checks the four Microsoft timestamp layouts. An unsupported extension fails only the current result,
+     * including when it is nested beside an offset. Explicit ISO text remains an ordinary application value.
+     *
+     * @param sourceKey upstream case identifier used for diagnostics
+     * @param row frozen DateTime or DateTimeOffset variant and options
+     */
+    private void verifyTimestampRow(String sourceKey, Map<String, Object> row) {
+        String variant = (String) row.get("variant");
+        Map<String, Object> options = asMap(row.get("options"));
+        // MessagePackHubProtocol 11.0.1, 2018-04-09 midnight, with the Local fixture captured in Asia/Shanghai.
+        record Timestamp(String framedHex, String suffix) {}
+        Timestamp fixture = switch (variant) {
+            case "Utc" -> new Timestamp("0e950380a378797a03d6ff5acaad00", "Z");
+            case "Unspecified" -> new Timestamp("0e950380a378797a03d6ff5acaad00", "");
+            case "Local" -> new Timestamp("0e950380a378797a03d6ff5aca3c80", "+08:00");
+            case "offset+10h" -> new Timestamp("12950380a378797a0392d6ff5acaad00cd0258", "+10:00");
+            default -> throw new AssertionError(sourceKey);
+        };
+        if ("offset+10h".equals(variant)) {
+            assertEquals(10L, options.get("offsetHours"), sourceKey);
+        } else {
+            assertEquals(variant, options.get("dateTimeKind"), sourceKey);
+        }
+        byte[] completion = fromHex(fixture.framedHex());
+        ByteBuffer input = ByteBuffer.wrap(concat(completion, F12_FRAMED));
+        WireDecoder decoder = WireDecoder.active(codec, WireDecoder.DEFAULT_MAX_INBOUND_BYTES);
+        WireDecodeResult.Message message = assertInstanceOf(WireDecodeResult.Message.class, decoder.feed(input, true), sourceKey);
+        WireMessage.Completion result = assertInstanceOf(WireMessage.Completion.class, message.message(), sourceKey);
+        assertEquals("xyz", result.invocationId(), sourceKey);
+        assertFalse(assertInstanceOf(WireMessage.Completion.Outcome.Result.class, result.outcome(), sourceKey)
+                .value().isBindable(), sourceKey);
+        assertEquals(completion.length, input.position(), sourceKey);
+        assertEquals(new WireDecodeResult.Message(WireMessage.Ping.INSTANCE), decoder.feed(input, true), sourceKey);
+        assertEquals(WireDecodeResult.End.INSTANCE, decoder.feed(input, true), sourceKey);
+
+        WireMessage.Completion text = new WireMessage.Completion(Map.of(), "xyz",
+                new WireMessage.Completion.Outcome.Result(
+                        WireValue.of(new HubValue.Text("2018-04-09T00:00:00" + fixture.suffix()))));
+        BodyWriteResult.Encoded encoded = assertInstanceOf(BodyWriteResult.Encoded.class, codec.write(text, 1024), sourceKey);
+        assertEquals(new BodyReadResult.Decoded(text), codec.read(ByteBuffer.wrap(encoded.unframedBytes())), sourceKey);
     }
 
     /**

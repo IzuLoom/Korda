@@ -30,6 +30,7 @@ import io.github.izuloom.korda.signalr.spi.Format;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -114,31 +115,46 @@ final class FramingJsonIntegrationTest {
         String prefix = "{\"type\":1,\"target\":\"Echo\",\"arguments\":[\"";
         String suffix = "\"]}";
         int overheadWithRs = utf8(prefix).length + utf8(suffix).length + 1;
-        for (int targetFramed : new int[] { inboundCap - 1, inboundCap, inboundCap + 1 }) {
-            int padLen = targetFramed - overheadWithRs;
-            byte[] framed = appendRs(utf8(prefix + "a".repeat(padLen) + suffix));
-            assertEquals(targetFramed, framed.length);
-            WireDecoder dec = WireDecoder.active(CODEC, inboundCap);
-            WireDecodeResult res = dec.feed(ByteBuffer.wrap(framed), true);
-            if (targetFramed <= inboundCap) {
-                assertInstanceOf(WireDecodeResult.Message.class, res, "Inbound framed=" + targetFramed);
-            } else {
-                WireDecodeResult.Failure fail = assertInstanceOf(WireDecodeResult.Failure.class, res);
-                assertEquals(WireErrorCode.FRAME_TOO_LARGE, fail.code());
-            }
-        }
+        for (String tail : List.of("a", "🌏")) {
+            WireDecoder batchDecoder = WireDecoder.active(CODEC, inboundCap);
+            byte[][] frames = new byte[3][];
+            WireDecodeResult.Message[] expected = new WireDecodeResult.Message[2];
+            for (int i = 0; i < frames.length; i++) {
+                int size = inboundCap - 1 + i;
+                String text = "a".repeat(size - overheadWithRs - utf8(tail).length) + tail;
+                frames[i] = appendRs(utf8(prefix + text + suffix));
+                assertEquals(size, frames[i].length);
+                WireDecoder decoder = WireDecoder.active(CODEC, inboundCap);
+                ByteBuffer whole = ByteBuffer.wrap(frames[i]);
+                if (size > inboundCap) {
+                    assertEquals(WireErrorCode.FRAME_TOO_LARGE,
+                            assertInstanceOf(WireDecodeResult.Failure.class, decoder.feed(whole, true)).code());
+                    assertEquals(inboundCap, whole.position());
+                    continue;
+                }
+                expected[i] = new WireDecodeResult.Message(new WireMessage.Invocation(
+                        Map.of(), Optional.empty(), "Echo", List.of(WireValue.of(new HubValue.Text(text))), List.of()));
+                assertEquals(expected[i], decoder.feed(whole, true));
+                assertEquals(WireDecodeResult.End.INSTANCE, decoder.feed(whole, true));
 
-        // 4. ManyHubMessagesOneOverTheMaxMessageSizeThrows: 2 legal frames + 1 oversized 32,769-byte frame.
-        int overPad = (inboundCap + 1) - overheadWithRs;
-        byte[] overFrame = appendRs(utf8(prefix + "x".repeat(overPad) + suffix));
-        byte[] manyBatch = concat(f01, F12_JSON_FRAMED, overFrame);
-        WireDecoder manyDec = WireDecoder.active(CODEC, inboundCap);
-        ByteBuffer manyBuf = ByteBuffer.wrap(manyBatch);
-        assertEquals(new WireDecodeResult.Message(buildReferenceMessage("F01")), manyDec.feed(manyBuf, true));
-        assertEquals(new WireDecodeResult.Message(WireMessage.Ping.INSTANCE), manyDec.feed(manyBuf, true));
-        WireDecodeResult.Failure thirdFail = assertInstanceOf(
-                WireDecodeResult.Failure.class, manyDec.feed(manyBuf, true));
-        assertEquals(WireErrorCode.FRAME_TOO_LARGE, thirdFail.code());
+                // Cut inside the final scalar, then withhold the separator until EOF in a separate trial.
+                int cut = size - utf8(suffix).length - 2;
+                WireDecoder split = WireDecoder.active(CODEC, inboundCap);
+                assertEquals(WireDecodeResult.NeedMore.INSTANCE, split.feed(ByteBuffer.wrap(frames[i], 0, cut), false));
+                assertEquals(expected[i], split.feed(ByteBuffer.wrap(frames[i], cut, size - cut), true));
+                WireDecoder truncated = WireDecoder.active(CODEC, inboundCap);
+                assertEquals(WireErrorCode.TRUNCATED, assertInstanceOf(WireDecodeResult.Failure.class,
+                        truncated.feed(ByteBuffer.wrap(frames[i], 0, size - 1), true)).code());
+            }
+
+            // 4. ManyHubMessagesOneOverTheMaxMessageSizeThrows keeps both earlier Echo calls.
+            ByteBuffer batch = ByteBuffer.wrap(concat(frames));
+            assertEquals(expected[0], batchDecoder.feed(batch, true));
+            assertEquals(expected[1], batchDecoder.feed(batch, true));
+            assertEquals(WireErrorCode.FRAME_TOO_LARGE,
+                    assertInstanceOf(WireDecodeResult.Failure.class, batchDecoder.feed(batch, true)).code());
+            assertEquals(1, batch.remaining());
+        }
 
         // 5. Exact outbound framed limits 65,535, 65,536 (pass), and 65,537 (fail FRAME_TOO_LARGE with zero bytes).
         int outboundCap = WireEncoder.MAX_OUTBOUND_FRAMED_BYTES; // 65,536
@@ -159,7 +175,8 @@ final class FramingJsonIntegrationTest {
         }
 
         // 6. Deterministic seeded fuzzing (seed 114514): mutate bytes and feed random chunks; never throws uncaught.
-        Random rng = new Random(114_514L);
+        String manifest = Files.readString(JsonTestSupport.vectorsDir().resolve("manifest.json"));
+        Random rng = new Random(((Number) asMap(JsonTestSupport.parseVectorJson(manifest)).get("seed")).longValue());
         byte[] template = utf8("{\"type\":1,\"headers\":{\"h\":\"v\"},\"invocationId\":\"i\","
                 + "\"target\":\"Echo\",\"arguments\":[1,2.5,true,null,\"abc\",{\"k\":[0]}],\"streamIds\":[\"u\"]}");
         for (int trial = 0; trial < 200; trial++) {
@@ -182,21 +199,25 @@ final class FramingJsonIntegrationTest {
             int offset = 0;
             int steps = 0;
             boolean terminated = false;
-            while (offset < framedMut.length && !terminated) {
+            while (!terminated && offset < framedMut.length) {
                 int chunk = 1 + rng.nextInt(Math.min(16, framedMut.length - offset));
                 ByteBuffer buf = ByteBuffer.wrap(framedMut, offset, chunk);
-                while (buf.hasRemaining() && !terminated) {
-                    steps++;
-                    assertTrue(steps < 10_000, "Decoder must make bounded progress on trial " + trial);
-                    WireDecodeResult step = dec.feed(buf, false);
-                    if (step instanceof WireDecodeResult.Failure
-                            || step instanceof WireDecodeResult.End
-                            || (step instanceof WireDecodeResult.Message m && m.message() instanceof WireMessage.Close)) {
-                        terminated = true;
-                    }
-                }
                 offset += chunk;
+                boolean eof = offset == framedMut.length;
+                do {
+                    assertTrue(++steps <= framedMut.length + 1, "No bounded progress on trial " + trial);
+                    WireDecodeResult step = dec.feed(buf, eof);
+                    if (step instanceof WireDecodeResult.NeedMore) {
+                        assertFalse(eof, "NeedMore at EOF on trial " + trial);
+                        assertFalse(buf.hasRemaining());
+                        break;
+                    }
+                    terminated = step instanceof WireDecodeResult.Failure
+                            || step instanceof WireDecodeResult.End
+                            || (step instanceof WireDecodeResult.Message m && m.message() instanceof WireMessage.Close);
+                } while (!terminated && (buf.hasRemaining() || eof));
             }
+            assertTrue(terminated, "No terminal result on trial " + trial);
         }
     }
 

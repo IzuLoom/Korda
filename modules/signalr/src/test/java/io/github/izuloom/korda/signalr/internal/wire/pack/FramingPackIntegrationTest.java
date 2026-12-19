@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.izuloom.korda.signalr.HubValue;
@@ -31,15 +31,18 @@ import io.github.izuloom.korda.signalr.spi.Format;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Verifies SR-WIRE W12 (fragmentation, detach, and deterministic fuzzing), SR-P11 exact framed limits, SR-C02
@@ -150,9 +153,21 @@ final class FramingPackIntegrationTest {
         verifyOutboundFramedSize(65_536, true);
         verifyOutboundFramedSize(65_537, false);
 
-        // 4. Deterministic seeded fuzzing (seed 0x5352_5041_434BL): mutate bytes, lengths, and feed across cuts;
-        // must always terminate in bounded steps with valid result or typed Failure, never throwing uncaught errors.
-        Random rng = new Random(0x5352_5041_434BL);
+        // 4. Exercise the manifest seed and retain coverage of the original mutation sequence.
+        String manifest = Files.readString(PackTestSupport.vectorsDir().resolve("manifest.json"));
+        long seed = ((Number) asMap(PackTestSupport.parseVectorJson(manifest)).get("seed")).longValue();
+        verifyMutations(binaryFixtures, seed);
+        verifyMutations(binaryFixtures, 0x5352_5041_434BL);
+    }
+
+    /**
+     * Mutates official frames and drains each random split through EOF or a terminal result.
+     *
+     * @param binaryFixtures original bytes in manifest order, left unchanged
+     * @param seed reproducible sequence of mutations and fragment sizes
+     */
+    private void verifyMutations(List<byte[]> binaryFixtures, long seed) {
+        Random rng = new Random(seed);
         for (int trial = 0; trial < 250; trial++) {
             byte[] base = binaryFixtures.get(trial % binaryFixtures.size()).clone();
             int mode = rng.nextInt(5);
@@ -185,6 +200,7 @@ final class FramingPackIntegrationTest {
                     assertTrue(steps < 512, "Fuzz decoder must make bounded progress on trial " + trial);
                     WireDecodeResult res = dec.feed(chunk, eof);
                     if (res instanceof WireDecodeResult.NeedMore) {
+                        assertFalse(eof, "NeedMore at EOF for seed " + seed + " trial " + trial);
                         assertEquals(0, chunk.remaining());
                         break;
                     }
@@ -203,24 +219,74 @@ final class FramingPackIntegrationTest {
     }
 
     /**
+     * Exercises SR-P11 independently framed ASCII and multibyte Echo calls at both sides of the size limit.
+     * The third prefix in a batch must fail without consuming its body or losing the first two results.
+     */
+    @Test
+    void echoFrameLimitsAndBatch() {
+        int cap = WireDecoder.DEFAULT_MAX_INBOUND_BYTES;
+        for (String tail : List.of("a", "🌏")) {
+            byte[][] frames = new byte[3][];
+            WireDecodeResult.Message[] expected = new WireDecodeResult.Message[2];
+            for (int i = 0; i < frames.length; i++) {
+                int size = cap - 1 + i;
+                // The three-byte prefix and [1, {}, nil, "Echo", [str16], []] cost 17 bytes in total.
+                int length = size - 17;
+                String text = "a".repeat(length - tail.getBytes(StandardCharsets.UTF_8).length) + tail;
+                frames[i] = frameBinary(concat(fromHex("960180c0a44563686f91da"),
+                        new byte[] { (byte) (length >>> 8), (byte) length },
+                        text.getBytes(StandardCharsets.UTF_8), fromHex("90")));
+                assertEquals(size, frames[i].length);
+                WireDecoder decoder = WireDecoder.active(codec, cap);
+                ByteBuffer whole = ByteBuffer.wrap(frames[i]);
+                if (size > cap) {
+                    assertEquals(WireErrorCode.FRAME_TOO_LARGE,
+                            assertInstanceOf(WireDecodeResult.Failure.class, decoder.feed(whole, true)).code());
+                    assertEquals(3, whole.position());
+                    continue;
+                }
+                expected[i] = new WireDecodeResult.Message(new WireMessage.Invocation(
+                        Map.of(), Optional.empty(), "Echo", List.of(WireValue.of(new HubValue.Text(text))), List.of()));
+                assertEquals(expected[i], decoder.feed(whole, true));
+                assertEquals(WireDecodeResult.End.INSTANCE, decoder.feed(whole, true));
+                for (int cut : new int[] { 2, 3, size - 2, size - 1 }) {
+                    WireDecoder split = WireDecoder.active(codec, cap);
+                    assertEquals(WireDecodeResult.NeedMore.INSTANCE, split.feed(ByteBuffer.wrap(frames[i], 0, cut), false));
+                    assertEquals(expected[i], split.feed(ByteBuffer.wrap(frames[i], cut, size - cut), true));
+                }
+            }
+
+            WireDecoder decoder = WireDecoder.active(codec, cap);
+            ByteBuffer batch = ByteBuffer.wrap(concat(frames));
+            assertEquals(expected[0], decoder.feed(batch, true));
+            assertEquals(expected[1], decoder.feed(batch, true));
+            assertEquals(WireErrorCode.FRAME_TOO_LARGE,
+                    assertInstanceOf(WireDecodeResult.Failure.class, decoder.feed(batch, true)).code());
+            assertEquals(frames[2].length - 3, batch.remaining());
+        }
+    }
+
+    /**
      * SR-C02: runs {@link PackTwoJvmProbeMain} in two fresh JDK 27 child processes — one with default JVM options and
      * one with {@code --sun-misc-unsafe-memory-access=deny -Dmsgpack.universal-buffer=true} — asserting identical
      * stdout digests (outputs and rejection categories) and verifying that {@link MessagePackBodyCodec} never mutates
      * the process-wide {@code msgpack.universal-buffer} system property.
      *
+     * @param directory JUnit-managed directory for separate child output streams
      * @throws IOException if a child JVM process cannot be launched
      * @throws InterruptedException if waiting for a child JVM process is interrupted
      */
     @Test
-    void twoJvmUniversalBufferParityAndNoSystemPropertyMutation() throws IOException, InterruptedException {
+    void twoJvmUniversalBufferParityAndNoSystemPropertyMutation(@TempDir Path directory)
+            throws IOException, InterruptedException {
         // Verify local JVM does not have msgpack.universal-buffer mutated by running codec operations.
         String propBefore = System.getProperty("msgpack.universal-buffer");
         assertInstanceOf(BodyReadResult.Decoded.class, codec.read(ByteBuffer.wrap(fromHex("9106"))));
         assertEquals(propBefore, System.getProperty("msgpack.universal-buffer"),
                 "MessagePackBodyCodec must never mutate process-wide msgpack.universal-buffer");
 
-        ChildRun defaultRun = runTwoJvmChild(List.of());
-        ChildRun universalRun = runTwoJvmChild(List.of(
+        ChildRun defaultRun = runTwoJvmChild(directory, List.of());
+        ChildRun universalRun = runTwoJvmChild(directory, List.of(
                 "--sun-misc-unsafe-memory-access=deny",
                 "-Dmsgpack.universal-buffer=true"));
 
@@ -360,12 +426,13 @@ final class FramingPackIntegrationTest {
     /**
      * Spawns a fresh JDK 27 child process executing {@link PackTwoJvmProbeMain} with the supplied JVM options.
      *
+     * @param directory isolated capture directory reused after each process exits
      * @param jvmOptions extra JVM options before {@code -cp}
      * @return captured exit code, stdout, and stderr
      * @throws IOException if starting or reading the child process fails
      * @throws InterruptedException if waiting for exit is interrupted
      */
-    private static ChildRun runTwoJvmChild(List<String> jvmOptions) throws IOException, InterruptedException {
+    private static ChildRun runTwoJvmChild(Path directory, List<String> jvmOptions) throws IOException, InterruptedException {
         Path javaBin = Path.of(System.getProperty("java.home"), "bin", "java");
         String classpath = System.getProperty("java.class.path");
         List<String> cmd = new ArrayList<>();
@@ -375,20 +442,23 @@ final class FramingPackIntegrationTest {
         cmd.add(classpath);
         cmd.add(PackTwoJvmProbeMain.class.getName());
 
-        Process proc = new ProcessBuilder(cmd).start();
-        String stdout;
-        String stderr;
-        try (var out = proc.getInputStream(); var err = proc.getErrorStream()) {
-            byte[] outBytes = out.readAllBytes();
-            byte[] errBytes = err.readAllBytes();
-            stdout = new String(outBytes, StandardCharsets.UTF_8);
-            stderr = new String(errBytes, StandardCharsets.UTF_8);
+        Path stdout = directory.resolve("stdout");
+        Path stderr = directory.resolve("stderr");
+        Process proc = new ProcessBuilder(cmd)
+                .redirectOutput(stdout.toFile())
+                .redirectError(stderr.toFile())
+                .start();
+        try (proc) {
+            try {
+                if (!proc.waitFor(30, TimeUnit.SECONDS)) {
+                    throw new AssertionError("Child JDK 27 probe timed out");
+                }
+                return new ChildRun(proc.exitValue(), Files.readString(stdout), Files.readString(stderr));
+            } finally {
+                if (proc.isAlive()) {
+                    proc.destroyForcibly().waitFor();
+                }
+            }
         }
-        boolean finished = proc.waitFor(30, TimeUnit.SECONDS);
-        if (!finished) {
-            proc.destroyForcibly();
-            throw new AssertionError("Child JDK 27 probe timed out");
-        }
-        return new ChildRun(proc.exitValue(), stdout, stderr);
     }
 }
