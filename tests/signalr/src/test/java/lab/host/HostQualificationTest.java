@@ -18,6 +18,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -362,6 +363,8 @@ public final class HostQualificationTest {
                      new HostProcess.StartOptions(built.unsecuredClasspath(), built.profile(),
                          List.of("--assert-no-security"), null, built.profile() + "-java-fixtures"))) {
                 URI baseUri = URI.create(host.baseUrl());
+                verifyPollAfterRefresh(host, baseUri, false);
+                verifyPollAfterRefresh(host, baseUri, true);
                 String chatToken = (String) host.mintToken("userA", "tenant1", List.of("chat"), 300L).get("token");
                 String noScopeToken = (String) host.mintToken("userB", "tenant1", List.of("protected"), 300L).get("token");
 
@@ -842,6 +845,50 @@ public final class HostQualificationTest {
             ws.sendText("{\"type\":1,\"invocationId\":\"h1\",\"target\":\"Echo\",\"arguments\":[\"" + payload + "\"]}\u001e");
             String reply = readNonPingFrame(ws);
             assertTrue(reply.contains("\"" + payload + "\""), reply);
+        }
+    }
+
+    /**
+     * Delivers an earlier poll after restoring the protected scope. A stale credential must be
+     * ignored, while changed scopes at an explicitly equal deadline still require a policy decision.
+     *
+     * @param host running fixture issuer
+     * @param baseUri application URI
+     * @param equalDeadline whether both tokens have the same explicit expiration
+     * @throws Exception if a request fails
+     */
+    private static void verifyPollAfterRefresh(HostProcess host, URI baseUri, boolean equalDeadline) throws Exception {
+        String route = "/authRefreshHub";
+        String field = equalDeadline ? "expiresAtUnix" : "lifetimeSeconds";
+        long seconds = equalDeadline ? Instant.now().getEpochSecond() + 300 : 300;
+        var old = host.postControlJson("/__lab/tokens", Map.of("scopes", List.of("chat"), field, seconds));
+        var restored = host.postControlJson("/__lab/tokens",
+            Map.of("scopes", List.of("chat", "protected"), field, seconds));
+        var previous = List.of("Authorization: Bearer " + old.get("token"));
+        var current = List.of("Authorization: Bearer " + restored.get("token"));
+        var empty = new byte[0];
+        var neg = RawWireClient.sendRawHttp(baseUri, null, "POST",
+            route + "/negotiate?negotiateVersion=1", previous, empty, 10_000);
+        assertEquals(200, neg.status());
+        String query = "?id=" + urlEnc((String) JsonStrict.parseObject(neg.bodyText()).get("connectionToken"));
+        String path = route + query;
+        assertEquals(200, RawWireClient.sendRawHttp(baseUri, null, "GET", path, previous, empty, 10_000).status());
+        try {
+            byte[] handshake = "{\"protocol\":\"json\",\"version\":1}\u001e".getBytes(StandardCharsets.UTF_8);
+            assertEquals(200, RawWireClient.sendRawHttp(baseUri, null, "POST", path, previous, handshake, 10_000).status());
+            assertEquals(200, RawWireClient.sendRawHttp(baseUri, null, "POST",
+                route + "/refresh" + query, current, empty, 10_000).status());
+            // Drain the queued handshake with the previous credential before authorizing the call.
+            assertEquals("{}\u001e", RawWireClient.sendRawHttp(baseUri, null, "GET", path, previous, empty, 10_000).bodyText());
+            byte[] call = "{\"type\":1,\"invocationId\":\"1\",\"target\":\"ScopeProtected\",\"arguments\":[]}\u001e"
+                .getBytes(StandardCharsets.UTF_8);
+            assertEquals(200, RawWireClient.sendRawHttp(baseUri, null, "POST", path, current, call, 10_000).status());
+            var reply = RawWireClient.sendRawHttp(baseUri, null, "GET", path, previous, empty, 10_000);
+            assertEquals(200, reply.status());
+            assertTrue(reply.bodyText().contains(equalDeadline ? "\"error\":\"Invocation denied.\"" : "\"result\":\"ok\""),
+                "Unexpected scope decision after a delayed poll, equalDeadline=" + equalDeadline);
+        } finally {
+            assertEquals(202, RawWireClient.sendRawHttp(baseUri, null, "DELETE", path, current, empty, 10_000).status());
         }
     }
 
