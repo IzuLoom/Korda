@@ -105,40 +105,21 @@ public final class CoreGradleConsumerTest {
         for (String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
             assertFalse(arg.contains("--enable-preview"), "--enable-preview is forbidden");
         }
-        String expectedJava = System.getProperty("sr.expectedJava");
-        if (expectedJava != null && !expectedJava.isBlank()) {
-            String actualJava = System.getProperty("java.vendor", "") + " " + runtimeVer;
-            assertEquals(expectedJava, actualJava, "Runtime JDK identity must match sealed manifest");
-        }
+        String actualJava = System.getProperty("java.vendor") + " " + runtimeVer;
+        assertEquals(System.getProperty("sr.expectedJava"), actualJava, "Runtime JDK identity must match sealed manifest");
 
-        Path coreJar = resolveSealedCoreJar();
         String expectedVersion = System.getProperty("sr.version");
-        if (expectedVersion != null && !expectedVersion.isBlank()) {
-            assertEquals("signalr-" + expectedVersion + ".jar", coreJar.getFileName().toString());
-        }
-        String repoProp = System.getProperty("sr.repo");
-        Path repoReal = (repoProp != null && !repoProp.isBlank()) ? Path.of(repoProp).toRealPath() : null;
-        String gradleHome = System.getProperty("sr.gradleHome");
-        Path homeReal = (gradleHome != null && !gradleHome.isBlank()) ? Path.of(gradleHome).toRealPath() : null;
-        if (repoReal != null || homeReal != null) {
-            boolean inSealedRepo = repoReal != null && coreJar.startsWith(repoReal);
-            boolean inGradleHome = homeReal != null && coreJar.startsWith(homeReal);
-            assertTrue(inSealedRepo || inGradleHome,
-                "Expected SignalRServer JAR under sealed repo (" + repoReal + ") or Gradle home ("
-                    + homeReal + "), got " + coreJar);
-        }
-        if (homeReal != null) {
-            Class<?> jacksonVersion = Class.forName(
-                "tools.jackson.core.json.PackageVersion", false, CoreGradleConsumerTest.class.getClassLoader());
-            Path jacksonJar = resolveJarOf(jacksonVersion, "jackson-core");
-            assertTrue(jacksonJar.startsWith(homeReal),
-                "Expected transitive jackson-core JAR under Gradle home " + homeReal + ", got " + jacksonJar);
-        }
-        String actualSha256 = sha256Hex(coreJar);
-        String expectedSha256 = System.getProperty("sr.expectedCoreSha256");
-        if (expectedSha256 != null && !expectedSha256.isBlank()) {
-            assertEquals(expectedSha256, actualSha256, "Sealed signalr JAR SHA-256 mismatch");
-        }
+        Path repo = Path.of(System.getProperty("sr.repo")).toRealPath();
+        Path home = Path.of(System.getProperty("sr.gradleHome")).toRealPath();
+        Path coreJar = resolveSealedCoreJar();
+        assertEquals("signalr-" + expectedVersion + ".jar", coreJar.getFileName().toString());
+        assertTrue(coreJar.startsWith(repo) || coreJar.startsWith(home), "Unexpected signalr origin: " + coreJar);
+        assertEquals(System.getProperty("sr.expectedCoreSha256"), sha256Hex(coreJar), "Sealed signalr JAR SHA-256 mismatch");
+
+        Class<?> jacksonVersion = Class.forName(
+            "tools.jackson.core.json.PackageVersion", false, CoreGradleConsumerTest.class.getClassLoader());
+        Path jacksonJar = resolveJarOf(jacksonVersion, "jackson-core");
+        assertTrue(jacksonJar.startsWith(home), "Expected transitive jackson-core JAR under Gradle home " + home + ", got " + jacksonJar);
 
         ClassLoader cl = CoreGradleConsumerTest.class.getClassLoader();
         for (String forbidden : List.of(
@@ -340,16 +321,14 @@ public final class CoreGradleConsumerTest {
             ScriptedWs ws = openWebSocket(server, "/stream", neg.connectionToken(), user, "json");
             ws.sendText("{\"type\":4,\"invocationId\":\"s-1\",\"target\":\"Hold\",\"arguments\":[]}\u001E");
             String firstFrame = ws.awaitJsonFrame(5000);
-            assertTrue(firstFrame.contains("\"type\":2") && firstFrame.contains("\"first-item\""),
-                "Expected initial StreamItem frame, got: " + firstFrame);
+            assertEquals("{\"type\":2,\"invocationId\":\"s-1\",\"item\":\"first-item\"}", firstFrame);
             assertTrue(streamStarted.await(5, TimeUnit.SECONDS));
 
             ws.sendText("{\"type\":5,\"invocationId\":\"s-1\"}\u001E");
             assertTrue(callCancelled.await(5, TimeUnit.SECONDS), "Call cancellation token must fire");
             assertTrue(subscriptionCancelled.await(5, TimeUnit.SECONDS), "Stream subscription must cancel");
             String completionFrame = ws.awaitJsonFrame(5000);
-            assertTrue(completionFrame.contains("\"type\":3") && completionFrame.contains("\"s-1\""),
-                "Expected terminal Completion frame after CancelInvocation, got: " + completionFrame);
+            assertEquals("{\"type\":3,\"invocationId\":\"s-1\"}", completionFrame);
 
             ws.sendText("{\"type\":7}\u001E");
             ws.closeFromPeer(1000, "done");
@@ -398,10 +377,7 @@ public final class CoreGradleConsumerTest {
             // Echo
             ws.sendText("{\"type\":1,\"invocationId\":\"j-1\",\"target\":\"Echo\",\"arguments\":[\"hello-json\"]}\u001E");
             String echoReply = ws.awaitJsonFrame(5000);
-            assertTrue(echoReply.contains("\"type\":3")
-                && echoReply.contains("\"invocationId\":\"j-1\"")
-                && echoReply.contains("\"result\":\"hello-json\""),
-                "Unexpected JSON Echo reply: " + echoReply);
+            assertEquals("{\"type\":3,\"invocationId\":\"j-1\",\"result\":\"hello-json\"}", echoReply);
 
             // Mirror upload-to-stream
             ws.sendText("{\"type\":4,\"invocationId\":\"j-2\",\"target\":\"Mirror\",\"arguments\":[],\"streamIds\":[\"up-j1\"]}\u001E");
@@ -412,10 +388,9 @@ public final class CoreGradleConsumerTest {
             String item1 = ws.awaitJsonFrame(5000);
             String item2 = ws.awaitJsonFrame(5000);
             String done = ws.awaitJsonFrame(5000);
-            assertTrue(item1.contains("\"type\":2") && item1.contains("\"alpha\""), "Expected alpha: " + item1);
-            assertTrue(item2.contains("\"type\":2") && item2.contains("\"beta\""), "Expected beta: " + item2);
-            assertTrue(done.contains("\"type\":3") && done.contains("\"j-2\"") && !done.contains("\"error\""),
-                "Expected clean Mirror completion: " + done);
+            assertEquals("{\"type\":2,\"invocationId\":\"j-2\",\"item\":\"alpha\"}", item1);
+            assertEquals("{\"type\":2,\"invocationId\":\"j-2\",\"item\":\"beta\"}", item2);
+            assertEquals("{\"type\":3,\"invocationId\":\"j-2\"}", done);
 
             // Group announce example
             CoreGradleExamples.announce(server, neg.connectionId()).toCompletableFuture().get(5, TimeUnit.SECONDS);
@@ -461,10 +436,7 @@ public final class CoreGradleConsumerTest {
             // Echo via MessagePack: [1, {}, "mp-1", "Echo", ["hello-pack"]]
             ws.sendBinary(MsgPackCodec.frame(MsgPackCodec.invocation("mp-1", "Echo", List.of("hello-pack"))));
             List<Object> echoComp = ws.awaitMsgPackFrame(5000);
-            assertEquals(3, echoComp.get(0));
-            assertEquals("mp-1", echoComp.get(2));
-            assertEquals(3, echoComp.get(3));
-            assertEquals("hello-pack", echoComp.get(4));
+            assertEquals(List.of(3, Map.of(), "mp-1", 3, "hello-pack"), echoComp);
 
             // Mirror via MessagePack: [4, {}, "mp-2", "Mirror", [], ["up-m1"]]
             ws.sendBinary(MsgPackCodec.frame(
@@ -478,9 +450,7 @@ public final class CoreGradleConsumerTest {
             List<Object> mEnd = ws.awaitMsgPackFrame(5000);
             assertEquals(List.of(2, Map.of(), "mp-2", "one"), m1);
             assertEquals(List.of(2, Map.of(), "mp-2", "two"), m2);
-            assertEquals(3, mEnd.get(0));
-            assertEquals("mp-2", mEnd.get(2));
-            assertEquals(2, mEnd.get(3));
+            assertEquals(List.of(3, Map.of(), "mp-2", 2), mEnd);
 
             // MessagePack Close frame: [7, null]
             ws.sendBinary(MsgPackCodec.frame(MsgPackCodec.closeFrame()));
@@ -1368,6 +1338,9 @@ public final class CoreGradleConsumerTest {
         private static List<Object> decodeArray(byte[] buf, int offset, int len) {
             Cursor cursor = new Cursor(buf, offset, offset + len);
             Object root = readValue(cursor);
+            if (cursor.pos != cursor.end) {
+                throw new IllegalStateException("Trailing bytes in MessagePack frame");
+            }
             if (!(root instanceof List<?> list)) {
                 throw new IllegalStateException("Expected root MessagePack array, got: " + root);
             }

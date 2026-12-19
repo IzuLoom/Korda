@@ -15,8 +15,11 @@ val srVersion = providers.gradleProperty("srVersion").orNull?.takeIf { it.isNotB
     ?: throw GradleException("Missing required -PsrVersion=0.1.0-sr.<40-hex> matching the sealed manifest")
 val srCentralMirror = providers.gradleProperty("srCentralMirror").orNull?.takeIf { it.isNotBlank() }
 val srExpectedJava = providers.gradleProperty("srExpectedJava").orNull?.takeIf { it.isNotBlank() }
+    ?: throw GradleException("Missing required -PsrExpectedJava for sealed consumption")
 val srExpectedCoreSha256 = providers.gradleProperty("srExpectedCoreSha256").orNull?.takeIf { it.isNotBlank() }
+    ?: throw GradleException("Missing required -PsrExpectedCoreSha256 for sealed consumption")
 val srGradleHome = providers.gradleProperty("srGradleHome").orNull?.takeIf { it.isNotBlank() }
+    ?: throw GradleException("Missing required -PsrGradleHome for sealed consumption")
 
 require(srRepo.startsWith("file:")) { "Sealed Korda repository -PsrRepo must use file:// scheme, got: $srRepo" }
 
@@ -89,11 +92,9 @@ fun validateGa27Jvm(
     if (daemonHome != toolHome) {
         throw GradleException("$toolName rejected: daemon JDK ($daemonHome) must match toolchain JDK ($toolHome)")
     }
-    if (srExpectedJava != null) {
-        val actual = "${System.getProperty("java.vendor", "")} ${System.getProperty("java.runtime.version", daemonVersion.toString())}"
-        if (actual != srExpectedJava) {
-            throw GradleException("$toolName rejected: expected JDK '$srExpectedJava', got '$actual'")
-        }
+    val actual = "${System.getProperty("java.vendor", "")} ${System.getProperty("java.runtime.version", daemonVersion.toString())}"
+    if (actual != srExpectedJava) {
+        throw GradleException("$toolName rejected: expected JDK '$srExpectedJava', got '$actual'")
     }
 }
 
@@ -186,7 +187,7 @@ val verifyMetadataVariantSeparation = tasks.register("verifyMetadataVariantSepar
         val coreJar = runtimeResolved.singleOrNull { it.name == expectedCoreName }
             ?: throw GradleException("Expected resolved $expectedCoreName on runtimeClasspath")
         val actualSha256 = sha256Hex(coreJar.toPath())
-        if (srExpectedCoreSha256 != null && actualSha256 != srExpectedCoreSha256) {
+        if (actualSha256 != srExpectedCoreSha256) {
             throw GradleException(
                 "Resolved $expectedCoreName SHA-256 mismatch: expected $srExpectedCoreSha256, got $actualSha256"
             )
@@ -207,15 +208,9 @@ tasks.withType<Test>().configureEach {
     failOnNoDiscoveredTests.set(true)
     systemProperty("sr.version", srVersion)
     systemProperty("sr.repo", Path.of(uri(srRepo)).toRealPath().toString())
-    if (srExpectedJava != null) {
-        systemProperty("sr.expectedJava", srExpectedJava)
-    }
-    if (srExpectedCoreSha256 != null) {
-        systemProperty("sr.expectedCoreSha256", srExpectedCoreSha256)
-    }
-    if (srGradleHome != null) {
-        systemProperty("sr.gradleHome", srGradleHome)
-    }
+    systemProperty("sr.expectedJava", srExpectedJava)
+    systemProperty("sr.expectedCoreSha256", srExpectedCoreSha256)
+    systemProperty("sr.gradleHome", srGradleHome)
     addTestListener(object : TestListener {
         override fun afterSuite(suite: TestDescriptor, result: TestResult) {
             if (suite.parent == null && (result.testCount == 0L || result.skippedTestCount != 0L)) {
@@ -235,6 +230,11 @@ tasks.withType<Test>().configureEach {
     }
 }
 
+// Verify the resolved bytes before javac can load a modified dependency.
+tasks.compileJava {
+    dependsOn(verifyMetadataVariantSeparation)
+}
+
 tasks.check {
-    dependsOn(verifyConsumerBytecode, verifyMetadataVariantSeparation)
+    dependsOn(verifyConsumerBytecode)
 }

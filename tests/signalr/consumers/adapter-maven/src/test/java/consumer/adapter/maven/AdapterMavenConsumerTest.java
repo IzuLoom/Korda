@@ -67,15 +67,8 @@ final class AdapterMavenConsumerTest {
         assertEquals(27, version.feature(), "Expected JDK feature 27");
         assertTrue(version.pre().isEmpty(), "Expected GA JDK 27 without pre-release tag");
 
-        String expectedJava = System.getProperty("sr.expectedJava", "").trim();
-        if (!expectedJava.isEmpty()) {
-            String actualFull = System.getProperty("java.vendor") + " " + version;
-            if (expectedJava.contains(" ")) {
-                assertEquals(expectedJava, actualFull, "JDK vendor/version mismatch");
-            } else {
-                assertEquals(expectedJava, version.toString(), "JDK version mismatch");
-            }
-        }
+        assertEquals(requireProperty("sr.expectedJava"), System.getProperty("java.vendor") + " " + version,
+                "JDK vendor/version mismatch");
 
         assertThrows(
                 ClassNotFoundException.class,
@@ -207,8 +200,7 @@ final class AdapterMavenConsumerTest {
                 WsFrame reply = readWsServerFrame(in);
                 assertEquals(1, reply.opcode());
                 String replyText = reply.payloadText();
-                assertTrue(replyText.contains("\"invocationId\":\"j1\""), "Unexpected JSON reply: " + replyText);
-                assertTrue(replyText.contains("\"result\":\"mvc-maven-json\""), "Unexpected JSON reply: " + replyText);
+                assertEquals("{\"type\":3,\"invocationId\":\"j1\",\"result\":\"mvc-maven-json\"}" + RS, replyText);
 
                 writeWsClientFrame(out, 8, new byte[] {0x03, (byte) 0xe8});
                 WsFrame closeFrame = readWsServerFrame(in);
@@ -236,14 +228,15 @@ final class AdapterMavenConsumerTest {
                         2,
                         ("{\"protocol\":\"messagepack\",\"version\":1}" + RS).getBytes(StandardCharsets.UTF_8));
                 WsFrame hs = readWsServerFrame(in);
+                assertEquals(2, hs.opcode(), "MessagePack handshake must use binary transport");
                 assertArrayEquals("{}\u001e".getBytes(StandardCharsets.UTF_8), hs.payload());
 
                 writeWsClientFrame(out, 2, encodeMessagePackEcho("1", "mvc-maven-pack"));
                 WsFrame reply = readWsServerFrame(in);
                 assertEquals(2, reply.opcode(), "MessagePack reply must use binary WebSocket frame");
-                assertTrue(
-                        new String(reply.payload(), StandardCharsets.ISO_8859_1).contains("mvc-maven-pack"),
-                        "Expected MessagePack Echo reply containing mvc-maven-pack");
+                // Length-prefixed Completion [3, {}, "1", 3, "mvc-maven-pack"]. A reflected Invocation must fail.
+                assertArrayEquals(HexFormat.of().parseHex("15950380a13103ae6d76632d6d6176656e2d7061636b"),
+                        reply.payload(), "Expected the complete MessagePack Echo result");
 
                 writeWsClientFrame(out, 8, new byte[] {0x03, (byte) 0xe8});
                 WsFrame closeFrame = readWsServerFrame(in);

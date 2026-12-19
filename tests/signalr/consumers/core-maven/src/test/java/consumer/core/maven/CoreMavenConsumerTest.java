@@ -1,5 +1,6 @@
 package consumer.core.maven;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -28,7 +29,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -70,15 +70,8 @@ final class CoreMavenConsumerTest {
         assertEquals(27, version.feature(), "Expected JDK feature 27");
         assertTrue(version.pre().isEmpty(), "Expected GA JDK 27 without pre-release tag");
 
-        String expectedJava = System.getProperty("sr.expectedJava", "").trim();
-        if (!expectedJava.isEmpty()) {
-            String actualFull = System.getProperty("java.vendor") + " " + version;
-            if (expectedJava.contains(" ")) {
-                assertEquals(expectedJava, actualFull, "JDK vendor/version mismatch");
-            } else {
-                assertEquals(expectedJava, version.toString(), "JDK version mismatch");
-            }
-        }
+        assertEquals(requireProperty("sr.expectedJava"), System.getProperty("java.vendor") + " " + version,
+                "JDK vendor/version mismatch");
 
         String srVersion = requireProperty("sr.version");
         String expectedCoreSha256 = requireProperty("sr.expectedCoreSha256").toLowerCase(Locale.ROOT);
@@ -219,9 +212,7 @@ final class CoreMavenConsumerTest {
 
             chatWs.sendText("{\"type\":1,\"invocationId\":\"e1\",\"target\":\"Echo\",\"arguments\":[\"hello-maven\"]}" + RS);
             String echoReply = chatWs.awaitTextFrame();
-            assertTrue(echoReply.contains("\"type\":3"), "Expected Completion: " + echoReply);
-            assertTrue(echoReply.contains("\"invocationId\":\"e1\""), "Expected invocationId e1: " + echoReply);
-            assertTrue(echoReply.contains("\"result\":\"hello-maven\""), "Expected hello-maven result: " + echoReply);
+            assertEquals("{\"type\":3,\"invocationId\":\"e1\",\"result\":\"hello-maven\"}" + RS, echoReply);
 
             // Mirror duplex stream: send "a", "b", observe streamed items, then cancel
             chatWs.sendText(
@@ -230,21 +221,12 @@ final class CoreMavenConsumerTest {
             chatWs.sendText("{\"type\":2,\"invocationId\":\"u1\",\"item\":\"a\"}" + RS);
             chatWs.sendText("{\"type\":2,\"invocationId\":\"u1\",\"item\":\"b\"}" + RS);
 
-            List<String> mirrorItems = new ArrayList<>();
-            while (mirrorItems.size() < 2) {
-                String frame = chatWs.awaitTextFrame();
-                if (frame.contains("\"type\":2") && frame.contains("\"invocationId\":\"m1\"")) {
-                    mirrorItems.add(frame);
-                }
-            }
-            assertTrue(mirrorItems.get(0).contains("\"item\":\"a\""), "First mirror item: " + mirrorItems.get(0));
-            assertTrue(mirrorItems.get(1).contains("\"item\":\"b\""), "Second mirror item: " + mirrorItems.get(1));
+            assertEquals("{\"type\":2,\"invocationId\":\"m1\",\"item\":\"a\"}" + RS, chatWs.awaitTextFrame());
+            assertEquals("{\"type\":2,\"invocationId\":\"m1\",\"item\":\"b\"}" + RS, chatWs.awaitTextFrame());
 
             chatWs.sendText("{\"type\":5,\"invocationId\":\"m1\"}" + RS);
             String mirrorDone = chatWs.awaitTextFrame();
-            assertTrue(
-                    mirrorDone.contains("\"type\":3") && mirrorDone.contains("\"invocationId\":\"m1\""),
-                    "Expected Mirror completion after cancel: " + mirrorDone);
+            assertEquals("{\"type\":3,\"invocationId\":\"m1\"}" + RS, mirrorDone);
 
             // CoreApiExamples.announce(server, connId) -> receives "Notice" with "ready"
             CoreApiExamples.announce(server, connId).toCompletableFuture().get(5, TimeUnit.SECONDS);
@@ -266,9 +248,7 @@ final class CoreMavenConsumerTest {
 
             rpcWs.sendText("{\"type\":3,\"invocationId\":\"" + serverInvId + "\",\"result\":\"Ada\"}" + RS);
             String rpcResult = rpcWs.awaitTextFrame();
-            assertTrue(
-                    rpcResult.contains("\"invocationId\":\"r1\"") && rpcResult.contains("\"result\":\"Ada\""),
-                    "Expected RequestName result Ada: " + rpcResult);
+            assertEquals("{\"type\":3,\"invocationId\":\"r1\",\"result\":\"Ada\"}" + RS, rpcResult);
             rpcWs.peerClose(1000, "done");
 
             // 4. Missing-scope "chat" invocation -> "Invocation denied."
@@ -286,10 +266,7 @@ final class CoreMavenConsumerTest {
 
             deniedWs.sendText("{\"type\":1,\"invocationId\":\"d1\",\"target\":\"Echo\",\"arguments\":[\"nope\"]}" + RS);
             String deniedReply = deniedWs.awaitTextFrame();
-            assertTrue(
-                    deniedReply.contains("\"invocationId\":\"d1\"")
-                            && deniedReply.contains("\"error\":\"Invocation denied.\""),
-                    "Expected Invocation denied completion: " + deniedReply);
+            assertEquals("{\"type\":3,\"invocationId\":\"d1\",\"error\":\"Invocation denied.\"}" + RS, deniedReply);
             deniedWs.peerClose(1000, "done");
 
             // 5. CancellationSource cancel callback verification
@@ -310,14 +287,15 @@ final class CoreMavenConsumerTest {
             MemoryWsExchange mpWs = openWebSocket(server, "/chat", Map.of(), chatUser);
             mpWs.sendBinary(("{\"protocol\":\"messagepack\",\"version\":1}" + RS).getBytes(StandardCharsets.UTF_8));
             OutboundFrame hsFrame = mpWs.awaitFrame();
+            assertEquals(Format.BINARY, hsFrame.format(), "MessagePack handshake must use binary transport");
             assertEquals("{}" + RS, new String(hsFrame.payload(), StandardCharsets.UTF_8));
 
             mpWs.sendBinary(encodeMessagePackEcho("1", "pack-maven"));
             OutboundFrame mpReply = mpWs.awaitFrame();
             assertEquals(Format.BINARY, mpReply.format(), "MessagePack reply must use Format.BINARY");
-            assertTrue(
-                    new String(mpReply.payload(), StandardCharsets.ISO_8859_1).contains("pack-maven"),
-                    "Expected MessagePack Echo result containing pack-maven");
+            // Length-prefixed Completion [3, {}, "1", 3, "pack-maven"]. A reflected Invocation must fail.
+            assertArrayEquals(HexFormat.of().parseHex("11950380a13103aa7061636b2d6d6176656e"),
+                    mpReply.payload(), "Expected the complete MessagePack Echo result");
             mpWs.peerClose(1000, "done");
 
             // 7. Clean server shutdown
