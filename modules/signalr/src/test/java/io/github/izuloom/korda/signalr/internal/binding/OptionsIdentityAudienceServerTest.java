@@ -26,6 +26,7 @@ import io.github.izuloom.korda.signalr.spi.SocketListener;
 import io.github.izuloom.korda.signalr.spi.SocketWriter;
 import io.github.izuloom.korda.signalr.spi.TransportRequest;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -43,6 +44,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
@@ -345,8 +347,19 @@ final class OptionsIdentityAudienceServerTest {
             assertThrows(NullPointerException.class, () -> server.handle(null));
             assertThrows(NullPointerException.class, () -> server.handle(exchangeWithRequest(null)));
             TransportRequest req = new TransportRequest(
-                    "POST", "HTTP/1.1", "/chat/negotiate", Map.of(), Map.of(), true, false, HubIdentity.anonymous());
-            assertFailureCode(HubFailure.Code.INTERNAL, server.handle(exchangeWithRequest(req)));
+                    "POST", "HTTP/1.1", "/chat/negotiate", Map.of("negotiateversion", List.of("1")),
+                    Map.of(), true, false, HubIdentity.anonymous());
+            AtomicInteger negotiateStatus = new AtomicInteger();
+            AtomicReference<Map<String, String>> negotiateHeaders = new AtomicReference<>();
+            StringBuilder negotiateBody = new StringBuilder();
+            server.handle(capturingExchange(req, negotiateStatus, negotiateHeaders, negotiateBody))
+                    .toCompletableFuture()
+                    .get(5, TimeUnit.SECONDS);
+            assertEquals(200, negotiateStatus.get());
+            assertEquals("application/json", negotiateHeaders.get().get("Content-Type"));
+            assertEquals("no-store", negotiateHeaders.get().get("Cache-Control"));
+            assertTrue(negotiateBody.toString().contains("\"connectionId\""), negotiateBody.toString());
+            assertTrue(negotiateBody.toString().contains("\"availableTransports\""), negotiateBody.toString());
 
             CompletionStage<Void> shutdown1 = server.shutdown();
             CompletionStage<Void> shutdown2 = server.shutdown();
@@ -554,6 +567,107 @@ final class OptionsIdentityAudienceServerTest {
 
             /**
              * Performs no action on abort in this minimal stub.
+             */
+            @Override
+            public void abort() {}
+        };
+    }
+
+    /**
+     * Creates a minimal {@link Exchange} capturing HTTP response status, headers, and UTF-8 body chunks.
+     *
+     * @param request request snapshot
+     * @param statusOut captured status code
+     * @param headersOut captured response headers
+     * @param bodyOut captured UTF-8 body builder
+     * @return capturing exchange double
+     */
+    private static Exchange capturingExchange(
+            TransportRequest request,
+            AtomicInteger statusOut,
+            AtomicReference<Map<String, String>> headersOut,
+            StringBuilder bodyOut) {
+        return new Exchange() {
+            /**
+             * Returns the configured request snapshot.
+             *
+             * @return request snapshot
+             */
+            @Override
+            public TransportRequest request() {
+                return request;
+            }
+
+            /**
+             * Returns an empty completed body stage.
+             *
+             * @param limit byte limit
+             * @return empty buffer stage
+             */
+            @Override
+            public CompletionStage<ByteBuffer> readBody(int limit) {
+                return CompletableFuture.completedStage(ByteBuffer.allocate(0).asReadOnlyBuffer());
+            }
+
+            /**
+             * Performs no action on cancelRead in this capturing stub.
+             */
+            @Override
+            public void cancelRead() {}
+
+            /**
+             * Captures response status and headers and returns a completed stage.
+             *
+             * @param status HTTP status
+             * @param headers response headers
+             * @return completed stage
+             */
+            @Override
+            public CompletionStage<Void> start(int status, Map<String, String> headers) {
+                statusOut.set(status);
+                headersOut.set(Map.copyOf(headers));
+                return CompletableFuture.completedStage(null);
+            }
+
+            /**
+             * Appends the remaining bytes of {@code bytes} as UTF-8 without mutating the caller buffer position.
+             *
+             * @param bytes chunk bytes
+             * @param flush flush flag
+             * @return completed stage
+             */
+            @Override
+            public CompletionStage<Void> write(ByteBuffer bytes, boolean flush) {
+                ByteBuffer slice = bytes.slice();
+                byte[] copy = new byte[slice.remaining()];
+                slice.get(copy);
+                bodyOut.append(new String(copy, StandardCharsets.UTF_8));
+                return CompletableFuture.completedStage(null);
+            }
+
+            /**
+             * Returns a failed upgrade stage in this HTTP-only capturing stub.
+             *
+             * @param listener socket listener
+             * @return failed stage
+             */
+            @Override
+            public CompletionStage<SocketWriter> upgrade(SocketListener listener) {
+                return CompletableFuture.failedStage(new IllegalStateException("Not upgradeable"));
+            }
+
+            /**
+             * Returns an uncompleted disconnection stage.
+             *
+             * @return pending disconnect stage
+             */
+            @Override
+            public CompletionStage<Void> disconnected() {
+                return new CompletableFuture<>();
+            }
+
+            /**
+             * Performs no action on abort in this capturing stub.
              */
             @Override
             public void abort() {}
