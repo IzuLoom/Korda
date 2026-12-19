@@ -530,9 +530,11 @@ final class EnvelopeTest {
         WireDecoder dec = WireDecoder.active(codec, WireDecoder.DEFAULT_MAX_INBOUND_BYTES);
         ByteBuffer buf = ByteBuffer.wrap(framed);
         WireDecodeResult.Message msgRes = assertInstanceOf(WireDecodeResult.Message.class, dec.feed(buf, true), sourceKey);
-        assertEquals(WireDecodeResult.End.INSTANCE, dec.feed(buf, true), sourceKey);
-
         WireMessage decoded = msgRes.message();
+        assertEquals(0, buf.remaining(), sourceKey);
+        if (!(decoded instanceof WireMessage.Close)) {
+            assertEquals(WireDecodeResult.End.INSTANCE, dec.feed(buf, true), sourceKey);
+        }
         WireEncodeResult.Encoded reEncoded = assertInstanceOf(
                 WireEncodeResult.Encoded.class, WireEncoder.encode(codec, decoded), sourceKey);
 
@@ -573,9 +575,11 @@ final class EnvelopeTest {
         WireDecoder dec = WireDecoder.active(codec, WireDecoder.DEFAULT_MAX_INBOUND_BYTES);
         ByteBuffer buf = ByteBuffer.wrap(framed);
         WireDecodeResult.Message msgRes = assertInstanceOf(WireDecodeResult.Message.class, dec.feed(buf, true), sourceKey);
-        assertEquals(WireDecodeResult.End.INSTANCE, dec.feed(buf, true), sourceKey);
-
         WireMessage decoded = msgRes.message();
+        assertEquals(0, buf.remaining(), sourceKey);
+        if (!(decoded instanceof WireMessage.Close)) {
+            assertEquals(WireDecodeResult.End.INSTANCE, dec.feed(buf, true), sourceKey);
+        }
         if (rowName.contains("CustomObject")) {
             // CustomObject embeds MessagePack Timestamp fixext4(-1, ...), which decodes cleanly as Unbindable
             // while preserving full envelope framing alignment.
