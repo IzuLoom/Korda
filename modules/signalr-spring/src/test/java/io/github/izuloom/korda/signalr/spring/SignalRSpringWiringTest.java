@@ -52,9 +52,11 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import org.springframework.web.servlet.function.RequestPredicates;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.ServerResponse;
+import org.springframework.web.servlet.function.support.RouterFunctionMapping;
 import org.springframework.web.servlet.handler.SimpleUrlHandlerMapping;
 
 /**
@@ -274,6 +276,49 @@ final class SignalRSpringWiringTest {
         } finally {
             Thread.currentThread().setContextClassLoader(prevTccl);
         }
+    }
+
+    /** A child named like the hub is unrelated when its enclosing router consumes a variable or wildcard. */
+    @Test
+    void nestedRouterPatternsDoNotReserveRootChat() {
+        var router = RouterFunctions.route()
+                .path("/tenant/{tenant}", nested -> nested.GET("/chat", request -> ServerResponse.ok().build()))
+                .path("/site/*", nested -> nested.GET("/chat", request -> ServerResponse.ok().build()))
+                .build();
+        try (var ctx = contextWithRouter(router)) {
+            ctx.refresh();
+            var runtime = ctx.getBean(SignalRRuntime.class);
+            assertTrue(runtime.isRunning());
+            assertTrue(runtime.handlerMapping().reservedPaths().contains("/chat"));
+        }
+    }
+
+    /** A literal alternative to a templated router prefix still reserves the exact negotiation route. */
+    @Test
+    void nestedRouterLiteralAlternativeStillCollidesWithNegotiate() {
+        var router = RouterFunctions.route()
+                .nest(RequestPredicates.path("/tenant/{tenant}").or(RequestPredicates.path("/chat")),
+                        nested -> nested.POST("/negotiate", request -> ServerResponse.ok().build()))
+                .build();
+        try (var ctx = contextWithRouter(router)) {
+            var failure = assertThrows(IllegalStateException.class, ctx::refresh);
+            assertTrue(failure.getMessage().contains("RouterFunction collides with reserved SignalR path: /chat/negotiate"));
+        }
+    }
+
+    /**
+     * Prepares a plain MVC context containing the chat hub and an independent functional mapping.
+     *
+     * @param router host routes inspected at startup
+     * @return unrefreshed context owned by the caller
+     */
+    private static AnnotationConfigWebApplicationContext contextWithRouter(RouterFunction<ServerResponse> router) {
+        var ctx = new AnnotationConfigWebApplicationContext();
+        ctx.setServletContext(stubServletContext());
+        ctx.register(SingleHubMvcConfig.class);
+        ctx.addBeanFactoryPostProcessor(factory ->
+                factory.registerSingleton("hostRoutes", new RouterFunctionMapping(router)));
+        return ctx;
     }
 
     /**
