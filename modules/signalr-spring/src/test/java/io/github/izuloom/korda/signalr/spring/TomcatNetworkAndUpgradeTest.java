@@ -18,6 +18,7 @@ import io.github.izuloom.korda.signalr.HubIdentity;
 import io.github.izuloom.korda.signalr.HubLifecycle;
 import io.github.izuloom.korda.signalr.HubValue;
 import io.github.izuloom.korda.signalr.SignalRServer;
+import io.github.izuloom.korda.signalr.spring.internal.SignalRRuntime;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
@@ -50,6 +51,53 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 final class TomcatNetworkAndUpgradeTest {
 
     private static final String RS = "\u001e";
+
+    /**
+     * Fills the bounded I/O pool before the opening SSE flush. Tomcat must discard the buffered comment,
+     * send an empty 503, then accept a new negotiation once capacity returns.
+     *
+     * @throws Exception if socket I/O or pool coordination fails
+     */
+    @Test
+    void rejectedOpeningSseFlushReturnsEmpty503AndRecovers() throws Exception {
+        try (var host = TomcatTestSupport.startHost("", true, false, Map.of(), FullHubMvcConfig.class)) {
+            var negotiation = post(host, "/chat/negotiate?negotiateVersion=1", "alice", new byte[0]);
+            String token = TomcatTestSupport.extractJsonString(negotiation.bodyText(), "connectionToken");
+            assertNotNull(token);
+            var io = host.context.getBean(SignalRRuntime.class).ioExecutor();
+            var occupied = new CountDownLatch(SignalRRuntime.IO_THREADS);
+            var release = new CountDownLatch(1);
+            var drained = new CountDownLatch(SignalRRuntime.IO_QUEUE_CAPACITY);
+            try {
+                for (int i = 0; i < SignalRRuntime.IO_THREADS; i++) {
+                    io.execute(() -> {
+                        occupied.countDown();
+                        try {
+                            release.await();
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                }
+                assertTrue(occupied.await(5, TimeUnit.SECONDS));
+                for (int i = 0; i < SignalRRuntime.IO_QUEUE_CAPACITY; i++) {
+                    io.execute(drained::countDown);
+                }
+                try (Socket socket = host.openHttpSocket(5_000)) {
+                    String request = "GET /chat?id=" + token + " HTTP/1.1\r\nHost: localhost\r\nX-User: alice\r\n"
+                            + "Accept: text/event-stream\r\nConnection: close\r\n\r\n";
+                    var response = TomcatTestSupport.sendRawHttp(socket, request, new byte[0]);
+                    assertEquals(503, response.status());
+                    assertEquals("0", response.firstHeader("content-length"));
+                    assertEquals(0, response.body().length);
+                }
+            } finally {
+                release.countDown();
+            }
+            assertTrue(drained.await(5, TimeUnit.SECONDS));
+            assertEquals(200, post(host, "/chat/negotiate", "alice", new byte[0]).status());
+        }
+    }
 
     /**
      * Exercises SPR-05 raw HTTP/1.1 WebSocket upgrade refusals (400 malformed markers / simultaneous SSE+WS,
