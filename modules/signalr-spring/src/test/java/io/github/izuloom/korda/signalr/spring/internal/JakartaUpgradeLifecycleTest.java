@@ -33,19 +33,39 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Exercises terminal WebSocket events independently of container scheduling. */
 final class JakartaUpgradeLifecycleTest implements SocketListener {
 
     private final ExecutorService io = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1));
-    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+    private Runnable expireGrace;
+    private final ScheduledExecutorService scheduler = new ScheduledThreadPoolExecutor(1) {
+        /**
+         * Captures the five-second grace for deterministic expiry while scheduling retries normally.
+         *
+         * @param command timer action
+         * @param delay initial wait
+         * @param unit delay unit
+         * @return cancellable timer
+         */
+        @Override
+        public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+            if (unit.toMillis(delay) == 5_000L) {
+                expireGrace = command;
+            }
+            return super.schedule(command, delay, unit);
+        }
+    };
     private final List<String> events = new CopyOnWriteArrayList<>();
     private final List<Runnable> hooks = new CopyOnWriteArrayList<>();
     private final List<SendHandler> pending = new CopyOnWriteArrayList<>();
@@ -56,6 +76,7 @@ final class JakartaUpgradeLifecycleTest implements SocketListener {
     private boolean committed;
     private boolean failHandler;
     private boolean failUpgrade;
+    private boolean errorBeforeOpen;
     private boolean rejectUpgrade;
     private Endpoint endpoint;
     private final RemoteEndpoint.Async remote = stub(RemoteEndpoint.Async.class, (proxy, method, args) -> {
@@ -85,6 +106,12 @@ final class JakartaUpgradeLifecycleTest implements SocketListener {
     private final ServerContainer container = stub(ServerContainer.class, (proxy, method, args) -> {
         ServerEndpointConfig config = (ServerEndpointConfig) args[2];
         endpoint = config.getConfigurator().getEndpointInstance(Endpoint.class);
+        if (errorBeforeOpen) {
+            endpoint.onError(session, new IOException("pre-open failure"));
+            if (!failUpgrade) {
+                return null;
+            }
+        }
         if (failUpgrade) {
             throw new IOException("container upgrade failed");
         }
@@ -160,6 +187,21 @@ final class JakartaUpgradeLifecycleTest implements SocketListener {
         rejectUpgrade = true;
         assertTrue(upgrade().isCompletedExceptionally());
         assertEquals(403, status);
+        assertTrue(events.isEmpty());
+    }
+
+    /**
+     * A failure callback that precedes the return of the container upgrade must settle HTTP too.
+     *
+     * @param throwsAfterError whether the container also throws after the callback
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void preOpenErrorNeverFallsThroughToDefaultHttpSuccess(boolean throwsAfterError) {
+        errorBeforeOpen = true;
+        failUpgrade = throwsAfterError;
+        assertTrue(upgrade().isCompletedExceptionally());
+        assertEquals(500, status);
         assertTrue(events.isEmpty());
     }
 
@@ -317,6 +359,42 @@ final class JakartaUpgradeLifecycleTest implements SocketListener {
             closing.get(5, TimeUnit.SECONDS);
             assertEquals(worker.join(), closeThread.get(5, TimeUnit.SECONDS));
             endpoint.onClose(session, new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE, ""));
+            assertTrue(hooks.isEmpty());
+        } finally {
+            release.complete(null);
+        }
+    }
+
+    /**
+     * Expiring the observable close stage must not discard native disposal when the I/O pool recovers.
+     *
+     * @param fillQueue whether the initial close is rejected instead of queued
+     * @throws Exception if the I/O worker does not resume disposal
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void graceExpiryStillDisposesQueuedOrRejectedSession(boolean fillQueue) throws Exception {
+        SocketWriter writer = upgrade().join();
+        CompletableFuture<Thread> worker = new CompletableFuture<>();
+        CompletableFuture<Void> release = new CompletableFuture<>();
+        io.execute(() -> {
+            worker.complete(Thread.currentThread());
+            release.join();
+        });
+        try {
+            worker.get(5, TimeUnit.SECONDS);
+            if (fillQueue) {
+                io.execute(release::join);
+            }
+            var closing = writer.close(1000, "").toCompletableFuture();
+            expireGrace.run();
+            assertTrue(closing.isCompletedExceptionally());
+            assertTrue(writer.close(1000, "").toCompletableFuture().isCompletedExceptionally());
+            assertFalse(closeThread.isDone());
+            release.complete(null);
+            assertEquals(worker.join(), closeThread.get(2, TimeUnit.SECONDS));
+            assertEquals(1, closeCalls.get());
+            assertEquals(List.of("open", "error"), events);
             assertTrue(hooks.isEmpty());
         } finally {
             release.complete(null);
