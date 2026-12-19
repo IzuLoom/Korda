@@ -77,6 +77,7 @@ public final class ServletExchange implements Exchange {
     private final AtomicBoolean terminalHookRemoved = new AtomicBoolean(false);
     private final CompletableFuture<Void> disconnectedFuture = new CompletableFuture<>();
     private final Runnable abortHook = this::abort;
+    private Runnable socketAbort;
 
     // Input state guarded by readLock
     private final Object readLock = new Object();
@@ -565,8 +566,27 @@ public final class ServletExchange implements Exchange {
                 security,
                 ioExecutor,
                 scheduler,
-                registerAbortable,
-                unregisterAbortable);
+                this::registerSocketAbort,
+                ignored -> removeAbortHookOnce());
+    }
+
+    /**
+     * Routes runtime shutdown and core cancellation through the same abort hook. If cancellation won before
+     * the container opened the socket, retire the late socket immediately outside the lifecycle lock.
+     *
+     * @param hook native writer cancellation callback for this physical socket
+     */
+    private void registerSocketAbort(Runnable hook) {
+        synchronized (lifecycleLock) {
+            if (!aborted && !terminalHookRemoved.get()) {
+                socketAbort = hook;
+                if (registerAbortable != null) {
+                    registerAbortable.accept(abortHook);
+                }
+                return;
+            }
+        }
+        hook.run();
     }
 
     /**
@@ -580,16 +600,27 @@ public final class ServletExchange implements Exchange {
     }
 
     /**
-     * Idempotently aborts this exchange, failing any pending read or write stages, signalling {@link #disconnected()},
-     * and completing the Servlet async context once.
+     * Idempotently aborts this exchange, failing pending stages and signalling {@link #disconnected()}.
+     * An upgraded exchange delegates cancellation to its native writer outside the lifecycle lock.
      */
     @Override
     public void abort() {
+        Runnable cancelSocket;
         synchronized (lifecycleLock) {
             if (aborted) {
                 return;
             }
             aborted = true;
+            cancelSocket = socketAbort;
+        }
+        if (cancelSocket != null) {
+            try {
+                cancelSocket.run();
+            } finally {
+                disconnectedFuture.complete(null);
+                removeAbortHookOnce();
+            }
+            return;
         }
         IOException abortEx = new IOException("Exchange aborted");
         failPendingReadOnAbort(abortEx);
@@ -787,7 +818,13 @@ public final class ServletExchange implements Exchange {
      * Removes this exchange from runtime shutdown tracking at most once.
      */
     private void removeAbortHookOnce() {
-        if (terminalHookRemoved.compareAndSet(false, true) && unregisterAbortable != null) {
+        if (!terminalHookRemoved.compareAndSet(false, true)) {
+            return;
+        }
+        synchronized (lifecycleLock) {
+            socketAbort = null;
+        }
+        if (unregisterAbortable != null) {
             unregisterAbortable.accept(abortHook);
         }
     }
