@@ -54,6 +54,9 @@ public sealed class ConnectionProbe
     public ConcurrentQueue<HttpStatusCode> RefreshStatuses { get; } = new();
     public ConcurrentQueue<WireFrameRecord> Frames { get; } = new();
 
+    // SR-I10 can pause one successful GET before the client starts its next poll.
+    internal Func<CancellationToken, Task>? BeforeNextPoll;
+
     internal void RecordNegotiate(string responseBody)
     {
         Interlocked.Increment(ref _negotiateCount);
@@ -176,6 +179,13 @@ internal sealed class ObservingHttpHandler : DelegatingHandler
         }
 
         var response = await base.SendAsync(request, cancellationToken);
+
+        if (request.Method == HttpMethod.Get && response.StatusCode == HttpStatusCode.OK &&
+            Interlocked.Exchange(ref _probe.BeforeNextPoll, null) is { } pause)
+        {
+            try { await pause(cancellationToken); }
+            catch { response.Dispose(); throw; }
+        }
 
         if (request.Method == HttpMethod.Post && path.EndsWith("/negotiate", StringComparison.Ordinal))
         {
