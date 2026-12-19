@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
@@ -315,7 +316,7 @@ public final class LabEndpoints {
                 recordCall(state, "/authRefreshHub", call, "SendToUser:" + userId);
                 String tenantKey = LabTokenService.ownerKey(call.identity().tenant(), userId);
                 HubAudience targetUser = new HubAudience(HubAudience.Kind.USERS, Set.of(tenantKey), Set.of());
-                return call.connection().clients().send(targetUser, "Receive", List.of(new HubValue.Text(message)));
+                return fanOutSend(call, targetUser, "Receive", List.of(new HubValue.Text(message)));
             })
             .build();
     }
@@ -451,7 +452,7 @@ public final class LabEndpoints {
                 state.recordEvent("group_publish", "/lab", call.connection().connectionId(),
                     userLabel(call.identity()), group + ":" + value);
                 HubAudience target = new HubAudience(HubAudience.Kind.GROUPS, Set.of(tenantGroup), Set.of());
-                return call.connection().clients().send(target, "GroupValue", List.of(new HubValue.Text(value)));
+                return fanOutSend(call, target, "GroupValue", List.of(new HubValue.Text(value)));
             })
             .build();
     }
@@ -490,7 +491,7 @@ public final class LabEndpoints {
                 state.recordEvent("group_publish", "/lab2", call.connection().connectionId(),
                     userLabel(call.identity()), group + ":" + value);
                 HubAudience target = new HubAudience(HubAudience.Kind.GROUPS, Set.of(tenantGroup), Set.of());
-                return call.connection().clients().send(target, "GroupValue", List.of(new HubValue.Text(value)));
+                return fanOutSend(call, target, "GroupValue", List.of(new HubValue.Text(value)));
             })
             .build();
     }
@@ -684,6 +685,42 @@ public final class LabEndpoints {
                 return CompletableFuture.completedFuture(null);
             }
         };
+    }
+
+    /**
+     * Dispatches a multi-recipient {@code GROUPS} or {@code USERS} fan-out message, absorbing per-peer
+     * {@link HubFailure.Code#DISCONNECTED} errors when the calling connection itself remains open so stale
+     * half-open peers do not fail healthy callers' invocations while still propagating all other failures.
+     *
+     * @param call current invocation context
+     * @param target multi-recipient audience
+     * @param method client target method name
+     * @param args encoded argument values
+     * @return completion stage settling once fan-out completes
+     */
+    private static CompletionStage<Void> fanOutSend(
+            HubCall call,
+            HubAudience target,
+            String method,
+            List<HubValue> args) {
+        return call.connection().clients().send(target, method, args).handle((ignored, error) -> {
+            if (error == null) {
+                return null;
+            }
+            Throwable unwrapped = error;
+            while (unwrapped instanceof CompletionException && unwrapped.getCause() != null) {
+                unwrapped = unwrapped.getCause();
+            }
+            if (unwrapped instanceof HubFailure failure
+                    && failure.code() == HubFailure.Code.DISCONNECTED
+                    && !call.connection().aborted().isCancelled()) {
+                return null;
+            }
+            if (error instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new CompletionException(error);
+        });
     }
 
     /**
