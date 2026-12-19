@@ -556,6 +556,74 @@ final class HubSessionStreamingAndCancelTest {
         fx.pump();
     }
 
+    /**
+     * Regression test for Phase 1 audit finding #3: verifies that when an invocation carrying provisional
+     * uploads fails during {@code BINDING} after upload items have already been provisionally buffered,
+     * {@code disposeProvisional()} executes cleanly, releases all retained inbound bytes, and frees the
+     * upload ID for immediate reuse.
+     */
+    @Test
+    void auditRegressionProvisionalUploadDisposedOnBindingFailure() {
+        EndpointDescriptor ep = new EndpointDescriptor(
+                "/prov",
+                allowAllAccess(),
+                ValueChecks.noOpLifecycle(),
+                false,
+                false,
+                false,
+                Map.of(
+                        "badbind",
+                        TargetRegistration.action(
+                                "BadBind",
+                                a -> {
+                                    // Consume the upload then fail ordinary argument binding!
+                                    a.upload(HubCodecs.text());
+                                    return a.next(HubCodecs.int32());
+                                },
+                                (_, _) -> CompletableFuture.completedStage(null)),
+                        "goodbind",
+                        TargetRegistration.action(
+                                "GoodBind",
+                                a -> a.upload(HubCodecs.text()),
+                                (_, _) -> CompletableFuture.completedStage(null))));
+
+        SessionFixture fx = new SessionFixture(
+                ep, ServerOptions.defaults(), userIdentity("u1", Map.of()), "c-prov",
+                TransportKind.WEBSOCKETS, false);
+        fx.completeHandshake(HubProtocol.JSON, 1);
+
+        // Send BadBind (missing ordinary int32 arg) with upload "prov-u", and pump ONLY scheduler so
+        // it sits in BINDING on appExecutor while an upload StreamItem arrives provisionally!
+        fx.session.receive(1L, java.nio.ByteBuffer.wrap(SessionTestHarness.encodeMessage(
+                HubProtocol.JSON, new WireMessage.Invocation(
+                        Map.of(), Optional.of("1"), "BadBind", List.of(), List.of("prov-u")))));
+        fx.scheduler.pumpAll();
+        fx.session.receive(1L, java.nio.ByteBuffer.wrap(SessionTestHarness.encodeMessage(
+                HubProtocol.JSON, new WireMessage.StreamItem(
+                        Map.of(), "prov-u", WireValue.of(new HubValue.Text("provisional-item"))))));
+        fx.scheduler.pumpAll();
+        assertTrue(fx.session.snapshot().retainedInboundBytes() > 0, "Provisional upload item must be charged");
+
+        // Now run appExecutor -> binding fails -> disposeProvisional() must release all retained bytes and unbind "prov-u"!
+        fx.pump();
+        assertEquals(0, fx.session.snapshot().retainedInboundBytes());
+        assertEquals(0, fx.session.snapshot().activeUploadStreams());
+        assertEquals(0, fx.session.snapshot().activeStreamingCalls());
+
+        // Immediately reuse "prov-u" in GoodBind -> must succeed without collision!
+        fx.sendInbound(HubProtocol.JSON, new WireMessage.Invocation(
+                Map.of(), Optional.of("2"), "GoodBind", List.of(), List.of("prov-u")));
+        List<WireMessage> out = decodeMessages(HubProtocol.JSON, fx.output.postHandshakePayloads());
+        assertEquals(2, out.size());
+        assertEquals(HubErrorMessages.INVALID_ARGUMENTS,
+                ((WireMessage.Completion.Outcome.Error) ((WireMessage.Completion) out.get(0)).outcome()).error());
+        assertEquals(new WireMessage.Completion(Map.of(), "2", WireMessage.Completion.Outcome.VoidResult.INSTANCE),
+                out.get(1));
+
+        fx.session.end(TransportEndCause.ORDERLY_CLOSE);
+        fx.pump();
+    }
+
     /** Recording JDK 27 {@link Flow.Subscriber} for upload verification tests. */
     private static final class RecordingSubscriber<T> implements Flow.Subscriber<T> {
 

@@ -271,7 +271,26 @@ public final class HubSession implements TransportSession, RoutedSession {
             boolean orderly,
             Optional<HubFailure> disconnectReason,
             TerminalHandoff handoff,
-            boolean teardownFailure) {}
+            boolean teardownFailure,
+            boolean deferredAllowReconnect,
+            boolean deferredAllowFinalPollDrain) {
+
+        /**
+         * Creates a terminal decision with an already-materialized {@link TerminalHandoff}.
+         *
+         * @param orderly whether closure is orderly
+         * @param disconnectReason optional sanitized disconnect failure
+         * @param handoff concrete transport terminal handoff directive
+         * @param teardownFailure whether closure was triggered by a teardown/scheduling failure
+         */
+        private TerminalDecision(
+                boolean orderly,
+                Optional<HubFailure> disconnectReason,
+                TerminalHandoff handoff,
+                boolean teardownFailure) {
+            this(orderly, disconnectReason, handoff, teardownFailure, false, false);
+        }
+    }
 
     /** Wrapper tracking one scheduled timer handle so active timer counts always reconcile cleanly. */
     private final class TrackedTimer {
@@ -384,9 +403,9 @@ public final class HubSession implements TransportSession, RoutedSession {
     private long nextOwnerId;
 
     private WireDecoder wireDecoder;
-    private BodyCodec activeBodyCodec;
+    private volatile BodyCodec activeBodyCodec;
     private Format activeTransferFormat;
-    private boolean handshakeCompleted;
+    private volatile boolean handshakeCompleted;
     private long handshakeStartNanos;
     private int currentFrameBytes;
     private boolean ingressPaused;
@@ -706,10 +725,10 @@ public final class HubSession implements TransportSession, RoutedSession {
             }
         }
         if (overflow) {
-            triggerTerminal(
+            triggerDeferredErrorClose(
+                    failureFactory.create(HubFailure.Code.OVERLOADED, "Inbound byte queue overflow."),
                     false,
-                    Optional.of(failureFactory.create(HubFailure.Code.OVERLOADED, "Inbound byte queue overflow.")),
-                    buildErrorCloseHandoff(false, true));
+                    true);
             return;
         }
         if (needSchedule) {
@@ -965,6 +984,34 @@ public final class HubSession implements TransportSession, RoutedSession {
     }
 
     /**
+     * Claims the independent terminal latch with a deferred error-close handoff constructed on the actor
+     * thread so cross-thread callers never inspect actor-confined codec or handshake state.
+     *
+     * @param disconnectReason sanitized failure passed to {@code disconnected}
+     * @param allowReconnect advisory reconnect hint if a Hub Close frame is emitted
+     * @param allowFinalPollDrain whether Long Polling may retain the final sealed batch
+     */
+    private void triggerDeferredErrorClose(
+            HubFailure disconnectReason, boolean allowReconnect, boolean allowFinalPollDrain) {
+        boolean needSchedule = false;
+        synchronized (actorLock) {
+            if (visibleState == SessionLifecycleState.CLOSED || pendingTerminalDecision != null) {
+                return;
+            }
+            pendingTerminalDecision = new TerminalDecision(
+                    false, Optional.of(disconnectReason), null, false, allowReconnect, allowFinalPollDrain);
+            terminalPending = true;
+            if (!draining) {
+                draining = true;
+                needSchedule = true;
+            }
+        }
+        if (needSchedule) {
+            scheduleDrain();
+        }
+    }
+
+    /**
      * Claims the independent terminal latch so terminal cleanup always runs even under queue saturation.
      *
      * @param orderly whether closure is orderly
@@ -994,7 +1041,8 @@ public final class HubSession implements TransportSession, RoutedSession {
             if (visibleState == SessionLifecycleState.CLOSED || pendingTerminalDecision != null) {
                 return;
             }
-            pendingTerminalDecision = new TerminalDecision(orderly, disconnectReason, handoff, teardownFailure);
+            pendingTerminalDecision = new TerminalDecision(
+                    orderly, disconnectReason, handoff, teardownFailure, false, false);
             terminalPending = true;
             if (!draining) {
                 draining = true;
@@ -2605,7 +2653,10 @@ public final class HubSession implements TransportSession, RoutedSession {
         liveOwners.remove(owner.ownerId);
 
         // Close owned uploads by exact UploadChannel identity so reused IDs of later parents are untouched.
-        closeOwnedUploads(owner, failureFactory.create(HubFailure.Code.CANCELLED, "Owning invocation completed."));
+        closeOwnedUploads(
+                owner,
+                prevPhase,
+                failureFactory.create(HubFailure.Code.CANCELLED, "Owning invocation completed."));
 
         // Cancel server stream subscription if present.
         if (owner.streamSubscriber != null) {
@@ -2838,12 +2889,13 @@ public final class HubSession implements TransportSession, RoutedSession {
      * a previously completed upload ID.
      *
      * @param owner retiring parent invocation
+     * @param prevPhase invocation phase immediately prior to retirement
      * @param abortCause cause delivered to any still-open upload subscribers
      */
-    private void closeOwnedUploads(InvocationOwner owner, HubFailure abortCause) {
+    private void closeOwnedUploads(InvocationOwner owner, InvocationPhase prevPhase, HubFailure abortCause) {
         for (UploadChannel channel : owner.uploadChannels) {
             unbindUploadWireMapping(channel);
-            if (owner.phase == InvocationPhase.QUEUED || owner.phase == InvocationPhase.BINDING) {
+            if (prevPhase == InvocationPhase.QUEUED || prevPhase == InvocationPhase.BINDING) {
                 int released = channel.disposeProvisional();
                 retainedInboundBytes = Math.max(0, retainedInboundBytes - released);
             } else {
@@ -3859,10 +3911,10 @@ public final class HubSession implements TransportSession, RoutedSession {
      * @param code failure category reported by SR-ACK
      */
     private void onReplayTerminalFailure(HubFailure.Code code) {
-        triggerTerminal(
+        triggerDeferredErrorClose(
+                failureFactory.create(code, "Stateful reconnect replay failed."),
                 false,
-                Optional.of(failureFactory.create(code, "Stateful reconnect replay failed.")),
-                buildErrorCloseHandoff(false, false));
+                false);
     }
 
     // -------------------------------------------------------------------------
@@ -4154,11 +4206,14 @@ public final class HubSession implements TransportSession, RoutedSession {
             replayAdapter.close();
         }
 
-        // 6. Notify transport layer with TerminalHandoff.
+        // 6. Notify transport layer with TerminalHandoff (resolving any deferred error close on actor thread).
+        TerminalHandoff handoff = decision.handoff() != null
+                ? decision.handoff()
+                : buildErrorCloseHandoff(decision.deferredAllowReconnect(), decision.deferredAllowFinalPollDrain());
         CompletableFuture<Void> transportDone = new CompletableFuture<>();
         try {
             CompletionStage<Void> handoffStage = Objects.requireNonNull(
-                    callbacks.onSessionClosing(decision.handoff()), "onSessionClosing returned null");
+                    callbacks.onSessionClosing(handoff), "onSessionClosing returned null");
             handoffStage.whenComplete((_, _) -> transportDone.complete(null));
         } catch (VirtualMachineError vme) {
             throw vme;
@@ -4558,6 +4613,16 @@ public final class HubSession implements TransportSession, RoutedSession {
         public void abort() {
             enqueueEvent(HubSession.this::handleApplicationAbort);
         }
+
+        /**
+         * Returns a redacted diagnostic summary omitting connection ID and identity details.
+         *
+         * @return redacted connection summary
+         */
+        @Override
+        public String toString() {
+            return "HubConnection[path=" + endpoint.path() + ", retired=" + viewRetired + "]";
+        }
     }
 
     /** Immutable per-invocation {@link HubCall} context delivered to authorization and handlers. */
@@ -4566,5 +4631,19 @@ public final class HubSession implements TransportSession, RoutedSession {
             HubIdentity identity,
             Optional<String> invocationId,
             Map<String, String> headers,
-            CancellationToken cancellation) implements HubCall {}
+            CancellationToken cancellation) implements HubCall {
+
+        /**
+         * Returns a redacted diagnostic summary omitting invocation IDs, headers, connection IDs,
+         * and identity details per SR-API.
+         *
+         * @return redacted call summary
+         */
+        @Override
+        public String toString() {
+            return "HubCall[hasInvocationId=" + invocationId.isPresent()
+                    + ", headers=" + headers.size()
+                    + ", cancelled=" + cancellation.isCancelled() + "]";
+        }
+    }
 }

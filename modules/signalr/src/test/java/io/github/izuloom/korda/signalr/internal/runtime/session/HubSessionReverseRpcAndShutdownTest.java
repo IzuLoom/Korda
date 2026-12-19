@@ -9,6 +9,7 @@ import static io.github.izuloom.korda.signalr.internal.runtime.session.SessionTe
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -508,9 +509,10 @@ final class HubSessionReverseRpcAndShutdownTest {
                         Map.of(), "rej", new WireMessage.Completion.Outcome.Error(HubErrorMessages.HUB_BUSY)),
                 s2AfterRej.get(1));
 
-        // Idempotent ServerAssembly.shutdown(): joins both sessions, forbids final LP drain, releases all resources!
+        // Idempotent ServerAssembly.shutdown(): returns exact same observation-only stage, joins both sessions!
         CompletionStage<Void> shut1 = assembly.shutdown();
         CompletionStage<Void> shut2 = assembly.shutdown();
+        assertSame(shut1, shut2, "Repeated shutdown() calls must return the exact same stage instance");
         scheduler.pumpUntilIdle(appExec);
         shut1.toCompletableFuture().join();
         shut2.toCompletableFuture().join();
@@ -542,6 +544,70 @@ final class HubSessionReverseRpcAndShutdownTest {
         scheduler.execute(sentinel::incrementAndGet);
         scheduler.pumpUntilIdle(appExec);
         assertEquals(2, sentinel.get());
+    }
+
+    /**
+     * Regression test for Phase 1 audit findings: verifies {@code HubCall.toString()} and
+     * {@code HubConnection.toString()} redact invocation IDs, headers, connection IDs, and identities,
+     * and verifies cross-thread ingress byte overflow closes cleanly via deferred actor-thread error Close.
+     */
+    @Test
+    void auditRegressionRedactedToStringAndDeferredOverflowClose() {
+        List<String> capturedStrings = new ArrayList<>();
+        String secretConnId = "CANARY_CONN_ID_777";
+        String secretInvId = "CANARY_INV_ID_888";
+        String secretHeaderKey = "X-Secret-Header";
+        String secretHeaderVal = "CANARY_HEADER_VAL_999";
+        String secretUserId = "CANARY_USER_ID_555";
+
+        EndpointDescriptor ep = new EndpointDescriptor(
+                "/redact",
+                allowAllAccess(),
+                ValueChecks.noOpLifecycle(),
+                false,
+                false,
+                false,
+                Map.of(
+                        "inspect",
+                        TargetRegistration.action(
+                                "Inspect",
+                                _ -> Boolean.TRUE,
+                                (call, _) -> {
+                                    capturedStrings.add(call.toString());
+                                    capturedStrings.add(call.connection().toString());
+                                    return CompletableFuture.completedStage(null);
+                                })));
+
+        SessionFixture fx = new SessionFixture(
+                ep, ServerOptions.defaults(), userIdentity(secretUserId, Map.of()), secretConnId,
+                TransportKind.WEBSOCKETS, false);
+        fx.completeHandshake(HubProtocol.JSON, 1);
+
+        fx.sendInbound(HubProtocol.JSON, new WireMessage.Invocation(
+                Map.of(secretHeaderKey, secretHeaderVal),
+                Optional.of(secretInvId),
+                "Inspect",
+                List.of(),
+                List.of()));
+
+        assertEquals(2, capturedStrings.size());
+        for (String diag : capturedStrings) {
+            assertFalse(diag.contains(secretConnId), "Must redact connectionId: " + diag);
+            assertFalse(diag.contains(secretInvId), "Must redact invocationId: " + diag);
+            assertFalse(diag.contains(secretHeaderKey), "Must redact header keys: " + diag);
+            assertFalse(diag.contains(secretHeaderVal), "Must redact header values: " + diag);
+            assertFalse(diag.contains(secretUserId), "Must redact userId: " + diag);
+        }
+
+        // Trigger ingress byte queue overflow (> 8 MiB queued before drain) -> deferred error Close handoff!
+        byte[] hugeChunk = new byte[HubSession.MAX_INBOUND_RETAINED_BYTES + 1];
+        fx.session.receive(1L, ByteBuffer.wrap(hugeChunk));
+        fx.pump();
+        assertEquals(SessionLifecycleState.CLOSED, fx.session.snapshot().state());
+        TerminalHandoff.ServerClose close = assertInstanceOf(
+                TerminalHandoff.ServerClose.class, fx.callbacks.closingHandoffs.getFirst());
+        assertTrue(close.closeFrame().isPresent());
+        assertEquals(0, fx.session.snapshot().activeTimers());
     }
 
     /**

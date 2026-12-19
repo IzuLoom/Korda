@@ -84,7 +84,7 @@ public final class ServerAssembly implements ServerBackend {
     private final Map<String, HubDirectory> directoriesByPath;
     private final TransportEngine transportEngine;
     private final Set<HubSession> liveSessions = ConcurrentHashMap.newKeySet();
-    private final AtomicReference<CompletableFuture<Void>> shutdownFuture = new AtomicReference<>();
+    private final AtomicReference<CompletionStage<Void>> shutdownStage = new AtomicReference<>();
 
     /**
      * Constructs a production {@link ServerAssembly} matching {@link io.github.izuloom.korda.signalr.internal.binding.ServerBackendFactory},
@@ -180,7 +180,7 @@ public final class ServerAssembly implements ServerBackend {
     public CompletionStage<Void> handle(Exchange exchange) {
         Objects.requireNonNull(exchange, "exchange");
         Objects.requireNonNull(exchange.request(), "exchange.request()");
-        if (shutdownFuture.get() != null) {
+        if (shutdownStage.get() != null) {
             return CompletableFuture.failedStage(
                     failureFactory.create(HubFailure.Code.DISCONNECTED, "Server is shutting down."));
         }
@@ -222,13 +222,14 @@ public final class ServerAssembly implements ServerBackend {
      */
     @Override
     public CompletionStage<Void> shutdown() {
-        CompletableFuture<Void> existing = shutdownFuture.get();
+        CompletionStage<Void> existing = shutdownStage.get();
         if (existing != null) {
-            return existing.minimalCompletionStage();
+            return existing;
         }
         CompletableFuture<Void> created = new CompletableFuture<>();
-        if (!shutdownFuture.compareAndSet(null, created)) {
-            return shutdownFuture.get().minimalCompletionStage();
+        CompletionStage<Void> observationOnly = created.minimalCompletionStage();
+        if (!shutdownStage.compareAndSet(null, observationOnly)) {
+            return shutdownStage.get();
         }
 
         for (HubDirectory dir : directoriesByPath.values()) {
@@ -264,7 +265,7 @@ public final class ServerAssembly implements ServerBackend {
             }
         });
 
-        return created.minimalCompletionStage();
+        return observationOnly;
     }
 
     /**
@@ -375,7 +376,7 @@ public final class ServerAssembly implements ServerBackend {
                 });
         holder[0] = session;
         liveSessions.add(session);
-        if (shutdownFuture.get() != null) {
+        if (shutdownStage.get() != null) {
             session.end(TransportEndCause.SERVER_SHUTDOWN);
         }
         return session;
