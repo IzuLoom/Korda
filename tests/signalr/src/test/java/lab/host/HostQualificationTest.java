@@ -948,42 +948,52 @@ public final class HostQualificationTest {
         if (ssl != null) {
             sseClientBuilder.sslContext(ssl);
         }
-        HttpClient sseClient = sseClientBuilder.build();
-        HttpRequest sseReq = HttpRequest.newBuilder(URI.create(baseUri.toString() + route + "?id=" + urlEnc(id)))
-            .GET()
-            .header("Accept", "text/event-stream")
-            .header("Authorization", "Bearer " + token)
-            .timeout(Duration.ofSeconds(10))
-            .build();
-        HttpResponse<java.io.InputStream> sseResp = sseClient.send(sseReq, HttpResponse.BodyHandlers.ofInputStream());
-        assertEquals(200, sseResp.statusCode(), "Expected SSE 200");
-        assertTrue(sseResp.headers().firstValue("content-type").orElse("").contains("text/event-stream"),
-            "Expected text/event-stream content-type");
-        assertTrue(sseResp.headers().firstValue("cache-control").orElse("").contains("no-store"),
-            "Expected no-store Cache-Control on SSE");
+        try (HttpClient sseClient = sseClientBuilder.build()) {
+            HttpRequest sseReq = HttpRequest.newBuilder(URI.create(baseUri.toString() + route + "?id=" + urlEnc(id)))
+                .GET()
+                .header("Accept", "text/event-stream")
+                .header("Authorization", "Bearer " + token)
+                .timeout(Duration.ofSeconds(10))
+                .build();
+            HttpResponse<java.io.InputStream> sseResp = sseClient.send(sseReq, HttpResponse.BodyHandlers.ofInputStream());
+            assertEquals(200, sseResp.statusCode(), "Expected SSE 200");
+            assertTrue(sseResp.headers().firstValue("content-type").orElse("").contains("text/event-stream"),
+                "Expected text/event-stream content-type");
+            assertTrue(sseResp.headers().firstValue("cache-control").orElse("").contains("no-store"),
+                "Expected no-store Cache-Control on SSE");
 
-        try (var bodyStream = sseResp.body();
-             var reader = new java.io.BufferedReader(
-                 new java.io.InputStreamReader(bodyStream, StandardCharsets.UTF_8))) {
-            // Initial comment line ":" (from ":\r\n"), with HTTP/1.1 chunked framing already decoded.
-            String comment = reader.readLine();
-            assertEquals(":", comment, "Expected initial SSE comment line");
+            try (var bodyStream = sseResp.body();
+                 var reader = new java.io.BufferedReader(
+                     new java.io.InputStreamReader(bodyStream, StandardCharsets.UTF_8))) {
+                // Initial comment line ":" (from ":\r\n"), with HTTP/1.1 chunked framing already decoded.
+                String comment = reader.readLine();
+                assertEquals(":", comment, "Expected initial SSE comment line");
 
-            assertEquals(200, RawWireClient.sendRawHttp(
-                baseUri, ssl, "POST", route + "?id=" + urlEnc(id), auth,
-                "{\"protocol\":\"json\",\"version\":1}\u001e".getBytes(StandardCharsets.UTF_8), 10_000).status());
-            String hsLine = readSseDataLine(reader);
-            assertTrue(hsLine.contains("{}\u001e"), "Expected SSE handshake reply, got " + hsLine);
+                assertEquals(200, RawWireClient.sendRawHttp(
+                    baseUri, ssl, "POST", route + "?id=" + urlEnc(id), auth,
+                    "{\"protocol\":\"json\",\"version\":1}\u001e".getBytes(StandardCharsets.UTF_8), 10_000).status());
+                String hsLine = readSseDataLine(reader);
+                assertTrue(hsLine.contains("{}\u001e"), "Expected SSE handshake reply, got " + hsLine);
 
-            assertEquals(200, RawWireClient.sendRawHttp(
-                baseUri, ssl, "POST", route + "?id=" + urlEnc(id), auth,
-                ("{\"type\":1,\"invocationId\":\"s1\",\"target\":\"Echo\",\"arguments\":[\"" + payload + "\"]}\u001e")
-                    .getBytes(StandardCharsets.UTF_8), 10_000).status());
-            String echoLine = readSseDataLine(reader);
-            while (echoLine.contains("\"type\":6")) {
-                echoLine = readSseDataLine(reader);
+                assertEquals(200, RawWireClient.sendRawHttp(
+                    baseUri, ssl, "POST", route + "?id=" + urlEnc(id), auth,
+                    ("{\"type\":1,\"invocationId\":\"s1\",\"target\":\"Echo\",\"arguments\":[\"" + payload + "\"]}\u001e")
+                        .getBytes(StandardCharsets.UTF_8), 10_000).status());
+                String echoLine = readSseDataLine(reader);
+                while (echoLine.contains("\"type\":6")) {
+                    echoLine = readSseDataLine(reader);
+                }
+                assertTrue(echoLine.contains("\"" + payload + "\""), "Expected SSE Echo payload, got " + echoLine);
+
+                // Send SignalR Close frame so the server completes the SSE response cleanly and decrements activeConnections.
+                int closeStatus = RawWireClient.sendRawHttp(
+                    baseUri, ssl, "POST", route + "?id=" + urlEnc(id), auth,
+                    "{\"type\":7}\u001e".getBytes(StandardCharsets.UTF_8), 10_000).status();
+                assertEquals(200, closeStatus, "Expected SSE Close POST 200");
+                while (reader.readLine() != null) {
+                    // Drain server close frame to clean EOF.
+                }
             }
-            assertTrue(echoLine.contains("\"" + payload + "\""), "Expected SSE Echo payload, got " + echoLine);
         }
     }
 
