@@ -121,7 +121,9 @@ public final class LabTokenService {
     }
 
     /**
-     * Mints a signed lab bearer token with identical format to {@code ReferenceHost/LabTokenAuth.cs}.
+     * Mints a signed lab bearer token. Relative lifetimes retain the fractional part of the
+     * issuance time so that a delayed poll cannot roll back a later refresh in the same second.
+     * Explicit Unix deadlines retain the reference host's whole-second precision.
      *
      * @param sub fixture subject
      * @param tenant fixture tenant
@@ -144,15 +146,19 @@ public final class LabTokenService {
             throw new IllegalArgumentException("invalid_fixture_identity");
         }
         Long exp = explicitExpUnixSeconds;
+        int expiryNanos = 0;
         if (exp == null && lifetimeSeconds != null) {
-            long now = Instant.now().getEpochSecond();
+            Instant issued = Instant.now();
             long candidate;
             try {
-                candidate = Math.addExact(now, lifetimeSeconds);
+                candidate = Math.addExact(issued.getEpochSecond(), lifetimeSeconds);
             } catch (ArithmeticException overflow) {
                 candidate = lifetimeSeconds > 0 ? MAX_UNIX_SECONDS : Long.MIN_VALUE;
             }
             exp = Math.min(candidate, MAX_UNIX_SECONDS);
+            if (candidate < MAX_UNIX_SECONDS) {
+                expiryNanos = issued.getNano();
+            }
         }
         String effectiveId = (tokenId == null || tokenId.isBlank())
             ? UUID.randomUUID().toString().replace("-", "") : tokenId;
@@ -164,6 +170,9 @@ public final class LabTokenService {
         jsonObj.put("tenant", payload.tenant());
         jsonObj.put("scopes", payload.scopes());
         jsonObj.put("expUnixSeconds", payload.expUnixSeconds());
+        if (expiryNanos != 0) {
+            jsonObj.put("expNanos", expiryNanos);
+        }
         jsonObj.put("tokenId", payload.tokenId());
         byte[] jsonBytes = HostJson.stringify(jsonObj).getBytes(StandardCharsets.UTF_8);
         String payloadB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(jsonBytes);
@@ -253,11 +262,16 @@ public final class LabTokenService {
             if (!(rawExp instanceof Long expSec)) {
                 return Optional.empty();
             }
-            long now = Instant.now().getEpochSecond();
-            if (expSec <= now) {
+            if (!(obj.getOrDefault("expNanos", 0L) instanceof Long nanos)
+                    || nanos < 0 || nanos >= 1_000_000_000L
+                    || expSec < Instant.MIN.getEpochSecond() || expSec > MAX_UNIX_SECONDS) {
                 return Optional.empty();
             }
-            expiresAt = Optional.of(Instant.ofEpochSecond(expSec));
+            Instant deadline = Instant.ofEpochSecond(expSec, nanos);
+            if (!deadline.isAfter(Instant.now())) {
+                return Optional.empty();
+            }
+            expiresAt = Optional.of(deadline);
         }
         List<String> scopes = new ArrayList<>();
         Object rawScopes = obj.get("scopes");
