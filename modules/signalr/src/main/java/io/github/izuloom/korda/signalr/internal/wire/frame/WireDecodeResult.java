@@ -94,5 +94,15 @@ public sealed interface WireDecodeResult
             Objects.requireNonNull(detail, "detail");
             Objects.requireNonNull(handshakeError, "handshakeError");
         }
+
+        /**
+         * Omits wire error text that may include the protocol token submitted by the peer.
+         *
+         * @return terminal failure category
+         */
+        @Override
+        public String toString() {
+            return "Failure[code=" + code + "]";
+        }
     }
 }

@@ -14,6 +14,7 @@ import tools.jackson.core.ObjectReadContext;
 import tools.jackson.core.ObjectWriteContext;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.TokenStreamFactory;
 import tools.jackson.core.exc.StreamConstraintsException;
 import tools.jackson.core.json.JsonFactory;
 import tools.jackson.core.json.JsonWriteFeature;
@@ -41,15 +42,20 @@ public final class HandshakeCodec {
 
     private static final FramedPayload SUCCESS_RESPONSE_PAYLOAD =
             FramedPayload.wrapOwned(new byte[] { 0x7B, 0x7D, TextFrameParser.RECORD_SEPARATOR });
+    private static final WireEncodeResult.Failure OVERSIZED_RESPONSE = new WireEncodeResult.Failure(
+            WireErrorCode.FRAME_TOO_LARGE,
+            "Handshake error response exceeds outbound ceiling of " + WireEncoder.MAX_OUTBOUND_FRAMED_BYTES + " bytes");
 
     private static final JsonFactory STRICT_JSON_FACTORY = JsonFactory.builder()
+            .disable(TokenStreamFactory.Feature.CHARSET_DETECTION)
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(JsonWriteFeature.COMBINE_UNICODE_SURROGATES_IN_UTF8)
             .streamReadConstraints(StreamReadConstraints.builder()
                     .maxNestingDepth(MAX_DEPTH + 4)
-                    .maxNumberLength(65_536)
-                    .maxStringLength(65_536)
-                    .maxNameLength(65_536)
+                    .maxNumberLength(MAX_NUMBER_CHARS)
+                    // Framing enforces the configured inbound limit, which can reach 1 MiB.
+                    .maxStringLength(1_048_576)
+                    .maxNameLength(1_048_576)
                     .build())
             .build();
 
@@ -74,6 +80,16 @@ public final class HandshakeCodec {
         public Request {
             Objects.requireNonNull(protocol, "protocol");
         }
+
+        /**
+         * Omits the untrusted protocol name from diagnostics.
+         *
+         * @return version-only request summary
+         */
+        @Override
+        public String toString() {
+            return "Request[version=" + version + "]";
+        }
     }
 
     /**
@@ -89,6 +105,16 @@ public final class HandshakeCodec {
          */
         public Response {
             Objects.requireNonNull(error, "error");
+        }
+
+        /**
+         * Omits peer error text from diagnostics.
+         *
+         * @return whether this response carries an error
+         */
+        @Override
+        public String toString() {
+            return "Response[hasError=" + error.isPresent() + "]";
         }
     }
 
@@ -217,6 +243,16 @@ public final class HandshakeCodec {
                 Objects.requireNonNull(detail, "detail");
                 Objects.requireNonNull(handshakeError, "handshakeError");
             }
+
+            /**
+             * Keeps the wire error and its submitted protocol name out of diagnostics.
+             *
+             * @return rejection category
+             */
+            @Override
+            public String toString() {
+                return "Rejected[code=" + code + "]";
+            }
         }
     }
 
@@ -228,9 +264,9 @@ public final class HandshakeCodec {
      */
     public static RequestParseResult parseRequest(byte[] unframedBody) {
         Objects.requireNonNull(unframedBody, "unframedBody");
-        if (Utf8Validator.isEmptyOrJsonWhitespace(unframedBody)) {
+        if (!Utf8Validator.hasValidTextContent(unframedBody)) {
             return new RequestParseResult.Failure(
-                    WireErrorCode.MALFORMED_HANDSHAKE, "Handshake record must not be empty or whitespace-only");
+                    WireErrorCode.MALFORMED_HANDSHAKE, "Handshake record is blank or contains a prohibited control byte");
         }
         if (!Utf8Validator.isValidBomFreeUtf8(unframedBody)) {
             return new RequestParseResult.Failure(
@@ -333,9 +369,9 @@ public final class HandshakeCodec {
      */
     public static ResponseParseResult parseResponse(byte[] unframedBody) {
         Objects.requireNonNull(unframedBody, "unframedBody");
-        if (Utf8Validator.isEmptyOrJsonWhitespace(unframedBody)) {
+        if (!Utf8Validator.hasValidTextContent(unframedBody)) {
             return new ResponseParseResult.Failure(
-                    WireErrorCode.MALFORMED_HANDSHAKE, "Handshake response must not be empty or whitespace-only");
+                    WireErrorCode.MALFORMED_HANDSHAKE, "Handshake response is blank or contains a prohibited control byte");
         }
         if (!Utf8Validator.isValidBomFreeUtf8(unframedBody)) {
             return new ResponseParseResult.Failure(
@@ -373,6 +409,10 @@ public final class HandshakeCodec {
                             WireErrorCode.MALFORMED_HANDSHAKE, "Truncated handshake response property value");
                 }
 
+                if ("type".equals(name)) {
+                    return new ResponseParseResult.Failure(
+                            WireErrorCode.MALFORMED_HANDSHAKE, "Hub message cannot serve as a handshake response");
+                }
                 if ("error".equals(name)) {
                     if (errorSeen || valueToken != JsonToken.VALUE_STRING) {
                         return new ResponseParseResult.Failure(
@@ -470,11 +510,14 @@ public final class HandshakeCodec {
             return new WireEncodeResult.Encoded(SUCCESS_RESPONSE_PAYLOAD);
         }
         String message = error.get();
+        if (message.length() > WireEncoder.MAX_OUTBOUND_FRAMED_BYTES) {
+            return OVERSIZED_RESPONSE;
+        }
         if (!Utf8Validator.hasOnlyUnicodeScalars(message)) {
             return new WireEncodeResult.Failure(
                     WireErrorCode.SERIALIZATION_FAILED, "Handshake error message contains unpaired surrogates");
         }
-        ByteArrayOutputStream out = new ByteArrayOutputStream(64 + message.length());
+        ReplyBuffer out = new ReplyBuffer(message.length());
         try (JsonGenerator gen = STRICT_JSON_FACTORY.createGenerator(
                 ObjectWriteContext.empty(), out, JsonEncoding.UTF8)) {
             gen.writeStartObject();
@@ -484,14 +527,55 @@ public final class HandshakeCodec {
             return new WireEncodeResult.Failure(
                     WireErrorCode.SERIALIZATION_FAILED, "Failed to encode handshake error JSON");
         }
-        if (out.size() + 1 > WireEncoder.MAX_OUTBOUND_FRAMED_BYTES) {
-            return new WireEncodeResult.Failure(
-                    WireErrorCode.FRAME_TOO_LARGE,
-                    "Handshake error response exceeds outbound ceiling of "
-                            + WireEncoder.MAX_OUTBOUND_FRAMED_BYTES + " bytes");
-        }
         out.write(TextFrameParser.RECORD_SEPARATOR);
+        if (out.overflow) {
+            return OVERSIZED_RESPONSE;
+        }
         return new WireEncodeResult.Encoded(FramedPayload.wrapOwned(out.toByteArray()));
+    }
+
+    /** Private single-use scratch space. Overflow invalidates the entire reply, including any buffered prefix. */
+    private static final class ReplyBuffer extends ByteArrayOutputStream {
+        private boolean overflow;
+
+        /**
+         * Reserves space for the 13-byte empty error envelope including RS and at most six bytes per UTF-16 unit.
+         *
+         * @param units error string length, already bounded by the outbound ceiling
+         */
+        private ReplyBuffer(int units) {
+            super(Math.min(WireEncoder.MAX_OUTBOUND_FRAMED_BYTES, 13 + 6 * units));
+        }
+
+        /**
+         * Stages one byte if space remains, otherwise rejects the reply.
+         *
+         * @param value byte to stage
+         */
+        @Override
+        public void write(int value) {
+            if (count == buf.length) {
+                overflow = true;
+            } else {
+                super.write(value);
+            }
+        }
+
+        /**
+         * Stages a complete generator chunk only when it fits without growing the buffer.
+         *
+         * @param bytes generator-owned scratch bytes
+         * @param offset first byte of the chunk
+         * @param length number of bytes to copy
+         */
+        @Override
+        public void write(byte[] bytes, int offset, int length) {
+            if (length > buf.length - count) {
+                overflow = true;
+            } else {
+                super.write(bytes, offset, length);
+            }
+        }
     }
 
     /**

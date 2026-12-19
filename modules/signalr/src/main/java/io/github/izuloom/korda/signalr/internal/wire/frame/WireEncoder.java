@@ -83,12 +83,10 @@ public final class WireEncoder {
                         "Framed text message length " + ((long) body.length + 1L)
                                 + " exceeds ceiling of " + maxFramedBytes + " bytes");
             }
-            for (byte b : body) {
-                if (b == TextFrameParser.RECORD_SEPARATOR) {
-                    return new WireEncodeResult.Failure(
-                            WireErrorCode.SERIALIZATION_FAILED,
-                            "Unframed text body must not contain literal record separator 0x1E");
-                }
+            if (!Utf8Validator.hasValidTextContent(body) || !Utf8Validator.isValidBomFreeUtf8(body)) {
+                return new WireEncodeResult.Failure(
+                        WireErrorCode.SERIALIZATION_FAILED,
+                        "BodyCodec produced blank or invalid UTF-8 JSON text");
             }
             byte[] framed = new byte[body.length + 1];
             System.arraycopy(body, 0, framed, 0, body.length);

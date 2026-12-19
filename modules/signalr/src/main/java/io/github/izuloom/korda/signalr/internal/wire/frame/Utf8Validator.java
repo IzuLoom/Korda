@@ -64,19 +64,22 @@ final class Utf8Validator {
     }
 
     /**
-     * Returns whether {@code bytes} is empty or consists solely of RFC 8259 JSON whitespace bytes
-     * ({@code 0x20}, {@code 0x09}, {@code 0x0A}, {@code 0x0D}).
+     * Checks for nonblank content and rejects raw control bytes forbidden everywhere in JSON, including NUL
+     * and the record separator. The JSON parser still validates whitespace positions and string escaping.
      *
      * @param bytes raw unframed text bytes
-     * @return {@code true} if empty or only JSON whitespace
+     * @return whether the bytes pass the text framing checks, independently of UTF-8 validation
      */
-    static boolean isEmptyOrJsonWhitespace(byte[] bytes) {
+    static boolean hasValidTextContent(byte[] bytes) {
+        boolean nonblank = false;
         for (byte b : bytes) {
-            if (b != ' ' && b != '\t' && b != '\n' && b != '\r') {
+            if ((b & 0xff) > 0x20) {
+                nonblank = true;
+            } else if (b != ' ' && b != '\t' && b != '\n' && b != '\r') {
                 return false;
             }
         }
-        return true;
+        return nonblank;
     }
 
     /**
