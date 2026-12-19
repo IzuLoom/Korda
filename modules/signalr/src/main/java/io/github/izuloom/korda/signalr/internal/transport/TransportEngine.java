@@ -24,7 +24,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -49,7 +48,7 @@ public final class TransportEngine {
     private final Consumer<byte[]> randomBytes;
 
     private final ConcurrentHashMap<String, ConnectionSlot> connectionsByToken = new ConcurrentHashMap<>();
-    private final Set<String> activePublicIds = ConcurrentHashMap.newKeySet();
+    private final Set<String> activeIdentifiers = ConcurrentHashMap.newKeySet();
     private final Set<ConnectionSlot> liveSlots = ConcurrentHashMap.newKeySet();
 
     private final AtomicInteger permitsInUse = new AtomicInteger(0);
@@ -61,7 +60,10 @@ public final class TransportEngine {
     private final AtomicLong queuedOutboundBytes = new AtomicLong(0L);
     private final AtomicInteger scheduledTimers = new AtomicInteger(0);
 
-    private final AtomicReference<CompletionStage<Void>> shutdownStage = new AtomicReference<>();
+    private final Object admissionLock = new Object();
+    private final CompletableFuture<Void> drained = new CompletableFuture<>();
+    private final CompletionStage<Void> shutdownStage = drained.minimalCompletionStage();
+    private volatile boolean shuttingDown;
 
     /**
      * Creates a production transport engine backed by system monotonic time, UTC wall time, and CSPRNG entropy.
@@ -180,34 +182,26 @@ public final class TransportEngine {
      * @return shared observation-only completion stage settling when all transport resources are released
      */
     public CompletionStage<Void> shutdown() {
-        CompletionStage<Void> existing = shutdownStage.get();
-        if (existing != null) {
-            return existing;
+        List<ConnectionSlot> snapshot;
+        synchronized (admissionLock) {
+            if (shuttingDown) {
+                return shutdownStage;
+            }
+            shuttingDown = true;
+            snapshot = new ArrayList<>(liveSlots);
         }
-        CompletableFuture<Void> future = new CompletableFuture<>();
-        CompletionStage<Void> observation = future.minimalCompletionStage();
-        if (!shutdownStage.compareAndSet(null, observation)) {
-            return shutdownStage.get();
-        }
-
-        List<ConnectionSlot> snapshot = new ArrayList<>(liveSlots);
-        List<CompletableFuture<Void>> retirements = new ArrayList<>(snapshot.size());
         for (ConnectionSlot slot : snapshot) {
-            retirements.add(slot.retiredFuture());
             try {
                 slot.shutdownSlot();
             } catch (Throwable t) {
                 TransportConstants.rethrowIfFatal(t);
             }
         }
-
-        if (retirements.isEmpty()) {
-            future.complete(null);
-        } else {
-            CompletableFuture.allOf(retirements.toArray(CompletableFuture[]::new))
-                    .whenComplete((ignored, err) -> future.complete(null));
+        // A permit can still belong to a request generating identifiers outside the lock.
+        if (permitsInUse.get() == 0) {
+            drained.complete(null);
         }
-        return observation;
+        return shutdownStage;
     }
 
     /**
@@ -271,14 +265,17 @@ public final class TransportEngine {
             return TransportConstants.writePlainResponse(exchange, 503, TransportConstants.EMPTY_BYTES, false);
         }
 
-        ConnectionSlot slot = allocateAndPublishNegotiatedSlot(
-                endpoint, version, useStatefulReconnect, request.identity());
+        ConnectionSlot slot = allocateSlot(
+                endpoint, version > 0, false, useStatefulReconnect, request.identity());
         if (slot == null) {
-            permitsInUse.decrementAndGet();
-            return TransportConstants.writePlainResponse(exchange, 500, TransportConstants.EMPTY_BYTES, false);
+            releasePermit();
+            return TransportConstants.writePlainResponse(
+                    exchange, isShuttingDown() ? 503 : 500, TransportConstants.EMPTY_BYTES, false);
         }
 
-        slot.armReservationTimer();
+        if (!slot.armReservationTimer()) {
+            return TransportConstants.writePlainResponse(exchange, 500, TransportConstants.EMPTY_BYTES, false);
+        }
 
         OptionalInt tokenLifetime = endpoint.authenticationRefresh()
                 ? NegotiationCodec.computeTokenLifetimeSeconds(request.identity(), utcNow())
@@ -425,10 +422,11 @@ public final class TransportEngine {
             if (!tryAcquirePermit()) {
                 return TransportConstants.writePlainResponse(exchange, 503, TransportConstants.EMPTY_BYTES, false);
             }
-            ConnectionSlot slot = allocateAndPublishDirectWsSlot(endpoint, request.identity());
+            ConnectionSlot slot = allocateSlot(endpoint, false, true, false, request.identity());
             if (slot == null) {
-                permitsInUse.decrementAndGet();
-                return TransportConstants.writePlainResponse(exchange, 500, TransportConstants.EMPTY_BYTES, false);
+                releasePermit();
+                return TransportConstants.writePlainResponse(
+                        exchange, isShuttingDown() ? 503 : 500, TransportConstants.EMPTY_BYTES, false);
             }
             return slot.handleDirectWebSocket(exchange);
         }
@@ -555,116 +553,70 @@ public final class TransportEngine {
     /**
      * Atomically acquires one capacity permit below the 4,096 process-wide ceiling.
      *
-     * @return {@code true} if a permit was acquired, {@code false} if saturated
+     * @return {@code true} if a permit was acquired, {@code false} if saturated or shutting down
      */
     private boolean tryAcquirePermit() {
-        while (true) {
-            int current = permitsInUse.get();
-            if (current >= TransportConstants.MAX_CAPACITY) {
+        synchronized (admissionLock) {
+            if (shuttingDown || permitsInUse.get() >= TransportConstants.MAX_CAPACITY) {
                 return false;
             }
-            if (permitsInUse.compareAndSet(current, current + 1)) {
-                return true;
-            }
+            permitsInUse.incrementAndGet();
+            return true;
+        }
+    }
+
+    /** Returns a permit after publication failure or slot retirement, settling shutdown outside locks. */
+    private void releasePermit() {
+        boolean complete;
+        synchronized (admissionLock) {
+            complete = permitsInUse.decrementAndGet() == 0 && shuttingDown;
+        }
+        if (complete) {
+            drained.complete(null);
         }
     }
 
     /**
-     * Generates collision-free 128-bit base64url connection identifier and (for v1) distinct private token, publishing
-     * the reserved slot atomically.
+     * Generates identifiers outside the registry lock. Publish the slot and both names together
+     * with respect to other allocations and the shutdown snapshot.
      *
-     * @param endpoint owning endpoint
-     * @param version negotiated version (0 or 1)
-     * @param useStatefulReconnect effective stateful reconnect flag
-     * @param identity verified caller identity
-     * @return published slot, or {@code null} if retry budget was exhausted
+     * @param endpoint registered endpoint
+     * @param hasPrivateToken whether negotiation selected version 1
+     * @param direct whether this is a direct WebSocket upgrade
+     * @param stateful whether stateful reconnect was negotiated
+     * @param identity admitted caller
+     * @return the published slot, or {@code null} on shutdown, entropy failure or collision exhaustion
      */
-    private ConnectionSlot allocateAndPublishNegotiatedSlot(
-            EndpointDescriptor endpoint, int version, boolean useStatefulReconnect, HubIdentity identity) {
-        boolean hasPrivateToken = version > 0;
+    private ConnectionSlot allocateSlot(
+            EndpointDescriptor endpoint, boolean hasPrivateToken, boolean direct, boolean stateful, HubIdentity identity) {
         for (int attempt = 0; attempt < TransportConstants.MAX_TOKEN_RETRIES; attempt++) {
-            String connectionId = generateRandomId();
-            if (connectionsByToken.containsKey(connectionId) || !activePublicIds.add(connectionId)) {
-                continue;
-            }
+            String connectionId;
             String lookupToken;
-            if (hasPrivateToken) {
-                lookupToken = generateDistinctToken(connectionId);
-                if (lookupToken == null) {
-                    activePublicIds.remove(connectionId);
+            try {
+                connectionId = generateRandomId();
+                lookupToken = hasPrivateToken ? generateRandomId() : connectionId;
+            } catch (RuntimeException unavailable) {
+                return null;
+            }
+            synchronized (admissionLock) {
+                if (shuttingDown) {
+                    return null;
+                }
+                if (activeIdentifiers.contains(connectionId)
+                        || (hasPrivateToken && (lookupToken.equals(connectionId)
+                                || activeIdentifiers.contains(lookupToken)))) {
                     continue;
                 }
-            } else {
-                lookupToken = connectionId;
-            }
-
-            ConnectionSlot slot = new ConnectionSlot(
-                    this,
-                    endpoint,
-                    connectionId,
-                    lookupToken,
-                    hasPrivateToken,
-                    false,
-                    useStatefulReconnect,
-                    identity,
-                    ConnectionSlot.State.RESERVED);
-            if (connectionsByToken.putIfAbsent(lookupToken, slot) == null) {
+                ConnectionSlot slot = new ConnectionSlot(
+                        this, endpoint, connectionId, lookupToken, hasPrivateToken, direct, stateful, identity,
+                        direct ? ConnectionSlot.State.ATTACHED : ConnectionSlot.State.RESERVED);
+                activeIdentifiers.add(connectionId);
+                if (hasPrivateToken) {
+                    activeIdentifiers.add(lookupToken);
+                }
                 liveSlots.add(slot);
+                connectionsByToken.put(lookupToken, slot);
                 return slot;
-            }
-            // Collision on lookup token: roll back state counter & public ID and retry
-            onStateTransition(ConnectionSlot.State.RESERVED, ConnectionSlot.State.REMOVED);
-            activePublicIds.remove(connectionId);
-        }
-        return null;
-    }
-
-    /**
-     * Allocates and publishes a direct WebSocket slot with a fresh v0-style identifier and no private token.
-     *
-     * @param endpoint owning endpoint
-     * @param identity verified caller identity
-     * @return published slot, or {@code null} if retry budget was exhausted
-     */
-    private ConnectionSlot allocateAndPublishDirectWsSlot(EndpointDescriptor endpoint, HubIdentity identity) {
-        for (int attempt = 0; attempt < TransportConstants.MAX_TOKEN_RETRIES; attempt++) {
-            String connectionId = generateRandomId();
-            if (connectionsByToken.containsKey(connectionId) || !activePublicIds.add(connectionId)) {
-                continue;
-            }
-            ConnectionSlot slot = new ConnectionSlot(
-                    this,
-                    endpoint,
-                    connectionId,
-                    connectionId,
-                    false,
-                    true,
-                    false,
-                    identity,
-                    ConnectionSlot.State.ATTACHED);
-            if (connectionsByToken.putIfAbsent(connectionId, slot) == null) {
-                liveSlots.add(slot);
-                return slot;
-            }
-            onStateTransition(ConnectionSlot.State.ATTACHED, ConnectionSlot.State.REMOVED);
-            activePublicIds.remove(connectionId);
-        }
-        return null;
-    }
-
-    /**
-     * Generates a private v1 connection token guaranteed distinct from {@code connectionId} and currently active IDs.
-     *
-     * @param connectionId public connection identifier to avoid matching
-     * @return distinct 22-character base64url token, or {@code null} if retries exhausted
-     */
-    private String generateDistinctToken(String connectionId) {
-        for (int i = 0; i < TransportConstants.MAX_TOKEN_RETRIES; i++) {
-            String candidate = generateRandomId();
-            if (!candidate.equals(connectionId)
-                    && !activePublicIds.contains(candidate)
-                    && !connectionsByToken.containsKey(candidate)) {
-                return candidate;
             }
         }
         return null;
@@ -740,7 +692,7 @@ public final class TransportEngine {
      * @return {@code true} once shutdown started
      */
     boolean isShuttingDown() {
-        return shutdownStage.get() != null;
+        return shuttingDown;
     }
 
     /**
@@ -837,9 +789,12 @@ public final class TransportEngine {
      */
     void onSlotRetired(ConnectionSlot slot) {
         connectionsByToken.remove(slot.lookupToken(), slot);
-        activePublicIds.remove(slot.connectionId());
+        activeIdentifiers.remove(slot.connectionId());
+        if (slot.hasPrivateToken()) {
+            activeIdentifiers.remove(slot.lookupToken());
+        }
         liveSlots.remove(slot);
-        permitsInUse.decrementAndGet();
+        releasePermit();
     }
 
     /**

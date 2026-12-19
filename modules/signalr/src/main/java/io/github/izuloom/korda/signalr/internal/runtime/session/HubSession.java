@@ -1479,6 +1479,7 @@ public final class HubSession implements TransportSession, RoutedSession {
                     activeBodyCodec,
                     this::scheduleReplayTimer,
                     nanoClock,
+                    this::enqueueEvent,
                     this::onReplayTerminalFailure);
             replayAdapter.attachInitial(currentEpoch, currentWriter);
             armAckTickTimer();
@@ -1683,11 +1684,11 @@ public final class HubSession implements TransportSession, RoutedSession {
                 armOrResetClientTimeout(false);
                 if (replayAdapter != null) {
                     ReplayWindow.AckResult ackRes = replayAdapter.onPeerAck(currentEpoch, ack.sequenceId());
-                    if (ackRes instanceof ReplayWindow.AckResult.Rejected) {
+                    if (ackRes instanceof ReplayWindow.AckResult.Rejected rejected) {
                         executeBeginClose(new TerminalDecision(
                                 false,
                                 Optional.of(failureFactory.create(
-                                        HubFailure.Code.PROTOCOL, "Invalid Ack sequence number.")),
+                                        rejected.code(), "Ack was rejected.")),
                                 buildErrorCloseHandoff(false, true),
                                 false));
                         return true;
@@ -1700,11 +1701,11 @@ public final class HubSession implements TransportSession, RoutedSession {
                 armOrResetClientTimeout(false);
                 if (replayAdapter != null) {
                     ReplayWindow.ControlResult seqRes = replayAdapter.onPeerSequence(currentEpoch, seq.sequenceId());
-                    if (seqRes instanceof ReplayWindow.ControlResult.Rejected) {
+                    if (seqRes instanceof ReplayWindow.ControlResult.Rejected rejected) {
                         executeBeginClose(new TerminalDecision(
                                 false,
                                 Optional.of(failureFactory.create(
-                                        HubFailure.Code.PROTOCOL, "Invalid or unexpected Sequence control.")),
+                                        rejected.code(), "Sequence was rejected.")),
                                 buildErrorCloseHandoff(false, true),
                                 false));
                         return true;
@@ -3943,8 +3944,11 @@ public final class HubSession implements TransportSession, RoutedSession {
         wireDecoder.discardPartialOnDetach();
         currentFrameBytes = 0;
         synchronized (actorLock) {
-            ingressChunks.clear();
-            ingressQueuedBytes = 0;
+            // A replacement can already have queued its Sequence before this event runs.
+            while (!ingressChunks.isEmpty() && ingressChunks.peekFirst().epoch() <= epoch) {
+                IngressChunk stale = ingressChunks.removeFirst();
+                ingressQueuedBytes -= stale.bytes().length - stale.offset();
+            }
         }
 
         // Discard any undecided frame and its 5-second deadline without advancing SR-ACK counters.

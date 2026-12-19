@@ -53,7 +53,6 @@ final class ConnectionSlot {
 
     private final Object stateLock = new Object();
     private final AtomicBoolean permitReleased = new AtomicBoolean(false);
-    private final CompletableFuture<Void> retiredFuture = new CompletableFuture<>();
     private final SessionCallbacks sessionCallbacks;
 
     private State state;
@@ -82,7 +81,7 @@ final class ConnectionSlot {
     private EngineTimer inactiveTimer;
 
     private WsEpoch activeWs;
-    private boolean wsReplacementInProgress = false;
+    private WsEpoch pendingWs;
     private SseOutput activeSse;
 
     private LongPollOutput lpOutput;
@@ -175,23 +174,16 @@ final class ConnectionSlot {
     }
 
     /**
-     * Returns a future settling once this slot has reached {@link State#REMOVED} and released its permit.
+     * Starts the inactivity deadline immediately after publishing a negotiated slot.
      *
-     * @return retirement future
+     * @return whether the reservation is still usable after timer submission
      */
-    CompletableFuture<Void> retiredFuture() {
-        return retiredFuture;
-    }
-
-    /**
-     * Starts the 15-second reservation inactivity deadline immediately after publishing a negotiated slot.
-     */
-    void armReservationTimer() {
+    boolean armReservationTimer() {
         long gen;
         long deadline;
         synchronized (stateLock) {
             if (state != State.RESERVED) {
-                return;
+                return false;
             }
             cancelInactiveTimerLocked();
             gen = ++inactiveTimerGen;
@@ -199,6 +191,9 @@ final class ConnectionSlot {
             inactiveDeadlineNanos = deadline;
         }
         scheduleInactiveTimerOutsideLock(gen, deadline, TransportConstants.INACTIVE_TIMEOUT_NANOS);
+        synchronized (stateLock) {
+            return state == State.RESERVED && inactiveTimer != null;
+        }
     }
 
     /**
@@ -387,25 +382,25 @@ final class ConnectionSlot {
             return TransportConstants.writePlainResponse(exchange, 404, TransportConstants.BODY_NO_CONNECTION, false);
         }
 
-        boolean claimedReplacement = false;
+        WsEpoch replacement = null;
         int rejectStatus = 0;
         synchronized (stateLock) {
             if (state == State.CLOSING || state == State.REMOVED || state == State.DRAINING_LP) {
                 rejectStatus = 404;
-            } else if (!statefulReconnectActive || wsReplacementInProgress) {
+            } else if (!statefulReconnectActive || pendingWs != null) {
                 rejectStatus = 409;
             } else if (state != State.DETACHED
                     || inactiveDeadlineNanos <= 0L
                     || engine.nanoNow() < inactiveDeadlineNanos) {
-                wsReplacementInProgress = true;
-                claimedReplacement = true;
+                replacement = new WsEpoch(exchange, 0L, false, incoming, pendingRefresh);
+                pendingWs = replacement;
             }
         }
         if (rejectStatus != 0) {
             return TransportConstants.writePlainResponse(exchange, rejectStatus, TransportConstants.EMPTY_BYTES, false);
         }
-        if (claimedReplacement) {
-            return startReplacementWebSocketUpgrade(exchange, pendingRefresh);
+        if (replacement != null) {
+            return invokeWebSocketUpgradeSynchronously(replacement);
         }
         handleInactiveExpiration();
         return TransportConstants.writePlainResponse(exchange, 404, TransportConstants.BODY_NO_CONNECTION, false);
@@ -974,22 +969,6 @@ final class ConnectionSlot {
      * ending any active hub session with {@link TransportEndCause#SERVER_SHUTDOWN}.
      */
     void shutdownSlot() {
-        State current;
-        synchronized (stateLock) {
-            current = state;
-            if (current == State.REMOVED) {
-                return;
-            }
-            allowFinalPollDrain = false;
-        }
-        if (current == State.RESERVED) {
-            removeIfUnclaimedReservation();
-            return;
-        }
-        if (current == State.DRAINING_LP) {
-            expireDrainingLp();
-            return;
-        }
         terminateConnection(TransportEndCause.SERVER_SHUTDOWN, false, true);
     }
 
@@ -1002,25 +981,17 @@ final class ConnectionSlot {
      * @return observation-only exchange completion stage
      */
     private CompletionStage<Void> startInitialWebSocketUpgrade(Exchange exchange, HubIdentity initialIdentity) {
-        long assignedEpoch;
+        WsEpoch wsEpoch = null;
         synchronized (stateLock) {
-            assignedEpoch = ++epochCounter;
-            currentEpoch = assignedEpoch;
+            if (state == State.ATTACHED) {
+                currentEpoch = ++epochCounter;
+                wsEpoch = new WsEpoch(exchange, currentEpoch, true, initialIdentity, null);
+                pendingWs = wsEpoch;
+            }
         }
-        WsEpoch wsEpoch = new WsEpoch(exchange, assignedEpoch, true, initialIdentity, null);
-        return invokeWebSocketUpgradeSynchronously(wsEpoch);
-    }
-
-    /**
-     * Initiates a stateful WebSocket replacement upgrade synchronously on the request thread without disturbing the
-     * existing detached deadline or live socket until {@code onOpen} fires.
-     *
-     * @param exchange replacement WebSocket exchange
-     * @param pendingRefresh optional accepted implicit refresh for replacement
-     * @return observation-only exchange completion stage
-     */
-    private CompletionStage<Void> startReplacementWebSocketUpgrade(Exchange exchange, PendingRefresh pendingRefresh) {
-        WsEpoch wsEpoch = new WsEpoch(exchange, 0L, false, exchange.request().identity(), pendingRefresh);
+        if (wsEpoch == null) {
+            return TransportConstants.writePlainResponse(exchange, 404, TransportConstants.EMPTY_BYTES, false);
+        }
         return invokeWebSocketUpgradeSynchronously(wsEpoch);
     }
 
@@ -1033,6 +1004,9 @@ final class ConnectionSlot {
      */
     private CompletionStage<Void> invokeWebSocketUpgradeSynchronously(WsEpoch wsEpoch) {
         wsEpoch.exchange.disconnected().whenComplete((ignored, err) -> wsEpoch.onDisconnected());
+        if (wsEpoch.exchangeDone.isDone()) {
+            return wsEpoch.exchangeDone.minimalCompletionStage();
+        }
         CompletionStage<SocketWriter> upgradeStage;
         try {
             upgradeStage = wsEpoch.exchange.upgrade(wsEpoch);
@@ -1465,6 +1439,7 @@ final class ConnectionSlot {
      */
     private void terminateConnection(TransportEndCause cause, boolean permitDrain, boolean forceAbortTransport) {
         WsEpoch wsToClose = null;
+        WsEpoch pendingUpgrade;
         SseOutput sseToClose = null;
         PollAttempt pollTo204 = null;
         PollAttempt successorTo204 = null;
@@ -1484,7 +1459,8 @@ final class ConnectionSlot {
             engine.removeLookup(this);
             cancelInactiveTimerLocked();
             cancelAuthExpiryTimerLocked();
-            wsReplacementInProgress = false;
+            pendingUpgrade = pendingWs;
+            pendingWs = null;
 
             if (state != State.CLOSING) {
                 transitionStateLocked(State.CLOSING);
@@ -1499,6 +1475,8 @@ final class ConnectionSlot {
                 wsToClose = activeWs;
                 if (wsToClose != null) {
                     wsToClose.closeInbound();
+                } else {
+                    transportClosed = true;
                 }
             } else if (transportKind == TransportKind.SERVER_SENT_EVENTS) {
                 sseToClose = activeSse;
@@ -1542,6 +1520,9 @@ final class ConnectionSlot {
             }
         }
 
+        if (pendingUpgrade != null) {
+            pendingUpgrade.retireSuperseded();
+        }
         notifyWritableListeners(lpWritableListeners);
 
         if (activeUploadToCancel != null) {
@@ -1717,13 +1698,12 @@ final class ConnectionSlot {
     }
 
     /**
-     * Releases the slot's single capacity permit and completes {@link #retiredFuture}.
+     * Releases the slot's single capacity permit and notifies the engine of retirement.
      */
     private void completeRetirement() {
         if (permitReleased.compareAndSet(false, true)) {
             engine.onSlotRetired(this);
         }
-        retiredFuture.complete(null);
     }
 
     /**
@@ -2690,12 +2670,14 @@ final class ConnectionSlot {
      */
     private CompletionStage<Void> handleWsSessionClosing(TerminalHandoff handoff) {
         WsEpoch ws;
+        WsEpoch pendingUpgrade;
         Format format;
         synchronized (stateLock) {
             engine.removeLookup(this);
             cancelInactiveTimerLocked();
             cancelAuthExpiryTimerLocked();
-            wsReplacementInProgress = false;
+            pendingUpgrade = pendingWs;
+            pendingWs = null;
             transitionStateLocked(State.CLOSING);
             ws = activeWs;
             format = activeTransferFormat;
@@ -2704,6 +2686,9 @@ final class ConnectionSlot {
             } else {
                 transportClosed = true;
             }
+        }
+        if (pendingUpgrade != null) {
+            pendingUpgrade.retireSuperseded();
         }
         if (ws == null) {
             tryFinalizeSlot();
@@ -2982,7 +2967,6 @@ final class ConnectionSlot {
         private final PendingRefresh pendingRefresh;
         private final CompletableFuture<Void> exchangeDone = new CompletableFuture<>();
         private final AtomicBoolean opened = new AtomicBoolean(false);
-        private final AtomicBoolean preOpenEnded = new AtomicBoolean(false);
         private final AtomicBoolean terminated = new AtomicBoolean(false);
         private final CompletableFuture<Void> closeStage = new CompletableFuture<>();
 
@@ -3023,7 +3007,7 @@ final class ConnectionSlot {
 
         /**
          * Installs the opened {@link SocketWriter}, opens or resumes the hub session, fences any superseded live
-         * socket on stateful replacement, and releases the inbound open gate immediately after session handoff.
+         * socket on stateful replacement, and releases inbound fragments after any refresh is applied.
          *
          * @param writer active socket writer
          */
@@ -3033,19 +3017,16 @@ final class ConnectionSlot {
             if (!opened.compareAndSet(false, true)) {
                 return;
             }
-            if (preOpenEnded.get()) {
-                abortLateWriter(writer);
-                return;
-            }
             this.socketWriter = writer;
 
             if (initialActivation) {
                 WsOutput out = new WsOutput(this, writer);
                 boolean abortedBeforeInstall = false;
                 synchronized (stateLock) {
-                    if (state == State.CLOSING || state == State.REMOVED) {
+                    if (pendingWs != this || state != State.ATTACHED) {
                         abortedBeforeInstall = true;
                     } else {
+                        pendingWs = null;
                         this.output = out;
                         activeWs = this;
                     }
@@ -3068,9 +3049,14 @@ final class ConnectionSlot {
             long assignedEpoch;
             TransportSession targetSession;
             boolean commitRefresh = false;
+            boolean overdue;
             synchronized (stateLock) {
-                if (state == State.CLOSING || state == State.REMOVED || !statefulReconnectActive) {
-                    wsReplacementInProgress = false;
+                boolean ownsClaim = pendingWs == this;
+                if (ownsClaim) {
+                    pendingWs = null;
+                }
+                overdue = ownsClaim && state == State.DETACHED && engine.nanoNow() - inactiveDeadlineNanos >= 0L;
+                if (!ownsClaim || overdue || state == State.CLOSING || state == State.REMOVED || !statefulReconnectActive) {
                     oldWs = null;
                     newOut = null;
                     assignedEpoch = 0L;
@@ -3078,7 +3064,6 @@ final class ConnectionSlot {
                 } else {
                     oldWs = activeWs;
                     cancelInactiveTimerLocked();
-                    wsReplacementInProgress = false;
                     assignedEpoch = ++epochCounter;
                     currentEpoch = assignedEpoch;
                     this.epoch = assignedEpoch;
@@ -3099,6 +3084,9 @@ final class ConnectionSlot {
                 }
             }
             if (newOut == null) {
+                if (overdue) {
+                    handleInactiveExpiration();
+                }
                 abortLateWriter(writer);
                 exchangeDone.complete(null);
                 return;
@@ -3111,7 +3099,8 @@ final class ConnectionSlot {
             // Fence and detach superseded live socket BEFORE calling resume on the new epoch
             if (oldWs != null) {
                 long oldEpoch = oldWs.epoch;
-                oldWs.retireSuperseded();
+                oldWs.terminated.set(true);
+                oldWs.closeInbound();
                 if (targetSession != null) {
                     try {
                         targetSession.detach(oldEpoch);
@@ -3119,10 +3108,7 @@ final class ConnectionSlot {
                         TransportConstants.rethrowIfFatal(t);
                     }
                 }
-            }
-
-            if (commitRefresh) {
-                enqueueSessionRefresh(assignedEpoch, pendingRefresh.proposed);
+                oldWs.retireSuperseded();
             }
 
             CompletionStage<Void> resumeStage = null;
@@ -3137,9 +3123,17 @@ final class ConnectionSlot {
                 }
             }
 
-            // Lift openGate immediately after resume(...) installs assignedEpoch (do NOT wait for resumeStage
-            // completion, so inbound peer Sequence/Ack runs concurrently with outbound replay!).
-            releaseOpenGateAndDrain();
+            // Resume installs the new epoch before refresh. Wait for serialized identity updates
+            // but never for replay completion, since peer Sequence/Ack must run during replay.
+            CompletionStage<Void> identityReady;
+            if (commitRefresh) {
+                identityReady = enqueueSessionRefresh(assignedEpoch, pendingRefresh.proposed);
+            } else {
+                synchronized (stateLock) {
+                    identityReady = refreshChain;
+                }
+            }
+            identityReady.whenComplete((ignored, err) -> releaseOpenGateAndDrain());
 
             if (resumeStage != null) {
                 resumeStage.whenComplete((ignored, err) -> {
@@ -3276,11 +3270,10 @@ final class ConnectionSlot {
          * Handles exchange disconnect observation before or after {@code onOpen}.
          */
         private void onDisconnected() {
-            if (!opened.get()) {
-                onPreOpenFailure();
-                return;
+            onPreOpenFailure();
+            if (opened.get() && !exchangeDone.isDone()) {
+                handleAbruptPhysicalLoss();
             }
-            handleAbruptPhysicalLoss();
         }
 
         /**
@@ -3288,33 +3281,25 @@ final class ConnectionSlot {
          * original 15-second deadline.
          */
         private void onPreOpenFailure() {
-            if (!preOpenEnded.compareAndSet(false, true)) {
-                return;
-            }
-            if (opened.get()) {
-                return;
+            boolean retired = false;
+            synchronized (stateLock) {
+                if (pendingWs != this) {
+                    return;
+                }
+                pendingWs = null;
+                if (initialActivation) {
+                    engine.removeLookup(ConnectionSlot.this);
+                    cancelInactiveTimerLocked();
+                    cancelAuthExpiryTimerLocked();
+                    transitionStateLocked(State.REMOVED);
+                    retired = true;
+                }
             }
             closeInbound();
-            if (initialActivation) {
-                boolean retired = false;
-                synchronized (stateLock) {
-                    if (state != State.REMOVED && !sessionOpened) {
-                        engine.removeLookup(ConnectionSlot.this);
-                        cancelInactiveTimerLocked();
-                        cancelAuthExpiryTimerLocked();
-                        transitionStateLocked(State.REMOVED);
-                        retired = true;
-                    }
-                }
-                if (retired) {
-                    completeRetirement();
-                }
-            } else {
-                synchronized (stateLock) {
-                    wsReplacementInProgress = false;
-                }
-            }
             exchangeDone.complete(null);
+            if (retired) {
+                completeRetirement();
+            }
         }
 
         /**
@@ -3351,7 +3336,6 @@ final class ConnectionSlot {
             }
 
             if (detachEligible) {
-                failOutputAndFinishExchange();
                 if (detachTimerSpec != null) {
                     scheduleInactiveTimerOutsideLock(
                             detachTimerSpec[0], detachTimerSpec[1], TransportConstants.INACTIVE_TIMEOUT_NANOS);
@@ -3363,6 +3347,7 @@ final class ConnectionSlot {
                         TransportConstants.rethrowIfFatal(t);
                     }
                 }
+                failOutputAndFinishExchange();
                 return;
             }
 
@@ -3891,9 +3876,8 @@ final class ConnectionSlot {
             if (!wasActive) {
                 return;
             }
-            invalidateAndFailPending(
-                    cause == TransportEndCause.SEND_TIMEOUT ? "WebSocket send timed out." : "WebSocket send failed.");
             if (cause == TransportEndCause.SEND_TIMEOUT) {
+                invalidateAndFailPending("WebSocket send timed out.");
                 owner.abortNow();
                 terminateConnection(TransportEndCause.SEND_TIMEOUT, false, true);
             } else {

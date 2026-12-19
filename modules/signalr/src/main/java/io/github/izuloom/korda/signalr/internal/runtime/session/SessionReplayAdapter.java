@@ -8,6 +8,7 @@ import io.github.izuloom.korda.signalr.internal.wire.frame.BodyCodec;
 import io.github.izuloom.korda.signalr.internal.wire.frame.FramedPayload;
 import java.nio.ByteBuffer;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -20,6 +21,7 @@ final class SessionReplayAdapter {
 
     private final ReplayWindow window;
     private final ReplayPump pump;
+    private final Consumer<Runnable> postToSession;
 
     /**
      * Creates an enabled replay adapter wrapping a fresh {@link ReplayWindow} and {@link ReplayPump}.
@@ -28,6 +30,7 @@ final class SessionReplayAdapter {
      * @param bodyCodec negotiated Hub body codec
      * @param timerScheduler monotonic timer scheduler wired to session timer tracking
      * @param nanoClock monotonic nanosecond clock
+     * @param postToSession queues write outcomes in the same order as physical transport events
      * @param onTerminalFailure callback invoked when replay hits a terminal protocol or timeout failure
      */
     SessionReplayAdapter(
@@ -35,7 +38,9 @@ final class SessionReplayAdapter {
             BodyCodec bodyCodec,
             ReplayPump.TimerScheduler timerScheduler,
             LongSupplier nanoClock,
+            Consumer<Runnable> postToSession,
             Consumer<HubFailure.Code> onTerminalFailure) {
+        this.postToSession = Objects.requireNonNull(postToSession, "postToSession");
         this.window = ReplayWindow.enabled(bufferLimitBytes, nanoClock);
         this.pump = new ReplayPump(window, bodyCodec, timerScheduler, nanoClock, onTerminalFailure);
     }
@@ -182,18 +187,28 @@ final class SessionReplayAdapter {
 
     /**
      * Adapts a {@link TransportOutput} into a {@link ReplayPump.FrameWriter} copying each frame view into
-     * an immutable {@link FramedPayload}.
+     * an immutable {@link FramedPayload}. Serialize both success and failure on the session queue
+     * so a retired writer's completion cannot overtake its detach notification.
      *
      * @param writer target transport output
      * @return adapted frame writer
      */
-    private static ReplayPump.FrameWriter toFrameWriter(TransportOutput writer) {
+    private ReplayPump.FrameWriter toFrameWriter(TransportOutput writer) {
         Objects.requireNonNull(writer, "writer");
         return (format, buf) -> {
             ByteBuffer dup = buf.asReadOnlyBuffer();
             byte[] bytes = new byte[dup.remaining()];
             dup.get(bytes);
-            return writer.send(format, FramedPayload.copyOf(bytes));
+            CompletableFuture<Void> ordered = new CompletableFuture<>();
+            writer.send(format, FramedPayload.copyOf(bytes)).whenComplete((_, failure) ->
+                    postToSession.accept(() -> {
+                        if (failure == null) {
+                            ordered.complete(null);
+                        } else {
+                            ordered.completeExceptionally(failure);
+                        }
+                    }));
+            return ordered;
         };
     }
 }

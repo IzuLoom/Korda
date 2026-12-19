@@ -65,6 +65,131 @@ import org.junit.jupiter.api.Test;
  */
 final class ServerAssemblyIntegrationTest {
 
+    /** Checks implicit renewal through the transport and session before the next handler starts. */
+    @Test
+    void firstCallOnReplacementSeesRenewedIdentity() {
+        ManualClock clock = new ManualClock();
+        ManualScheduler scheduler = new ManualScheduler(clock);
+        ManualExecutor app = new ManualExecutor();
+        AtomicInteger entropy = new AtomicInteger();
+        List<HubIdentity> observed = new ArrayList<>();
+        EndpointDescriptor endpoint = new EndpointDescriptor(
+                "/chat", allowAllAccess(), ValueChecks.noOpLifecycle(), true, true, false,
+                Map.of("echo", TargetRegistration.method(
+                        "Echo", a -> a.next(HubCodecs.text()), HubCodecs.text(), (call, value) -> {
+                            observed.add(call.identity());
+                            return CompletableFuture.completedStage(value);
+                        })));
+        ServerAssembly server = new ServerAssembly(
+                new EndpointCatalog(List.of(endpoint)), ServerOptions.defaults(), app, scheduler,
+                FAILURES, clock, () -> Instant.parse("2026-12-19T12:00:00Z"),
+                bytes -> java.util.Arrays.fill(bytes, (byte) entropy.incrementAndGet()));
+        HubIdentity user = userIdentity("u", Map.of());
+        HubIdentity renewed = new HubIdentity(true, user.issuer(), user.tenant(), user.subject(),
+                user.userId(), user.claims(), Optional.of(Instant.parse("2031-01-01T00:00:00Z")));
+        ScriptedExchange negotiate = new ScriptedExchange(new TransportRequest(
+                "POST", "HTTP/1.1", "/chat/negotiate",
+                Map.of("negotiateversion", List.of("1"), "usestatefulreconnect", List.of("true")),
+                Map.of(), true, false, user));
+        server.handle(negotiate).toCompletableFuture().join();
+        Map<String, List<String>> query = Map.of("id", List.of(extractJsonString(negotiate.bodyText(), "connectionToken")));
+        ScriptedExchange initial = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/chat", query, Map.of(), true, true, user));
+        server.handle(initial);
+        initial.deliverWsBytes(Format.TEXT, handshakeRequestBytes("json", 2));
+        scheduler.pumpUntilIdle(app);
+        initial.wsListener.onError(new IllegalStateException("socket lost"));
+        scheduler.pumpUntilIdle(app);
+
+        ScriptedExchange replacement = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/chat", query, Map.of(), true, true, renewed));
+        server.handle(replacement);
+        replacement.deliverWsBytes(Format.TEXT, encodeMessage(HubProtocol.JSON, new WireMessage.Sequence(1)));
+        replacement.deliverWsBytes(Format.TEXT, encodeMessage(HubProtocol.JSON, new WireMessage.Invocation(
+                Map.of(), Optional.of("1"), "Echo", List.of(WireValue.of(new HubValue.Text("hi"))), List.of())));
+        scheduler.pumpUntilIdle(app);
+        assertEquals(1, observed.size());
+        assertEquals(renewed.expiresAt(), observed.getFirst().expiresAt());
+        CompletionStage<Void> stopped = server.shutdown();
+        scheduler.pumpUntilIdle(app);
+        assertTrue(stopped.toCompletableFuture().isDone());
+        stopped.toCompletableFuture().join();
+        assertEquals(0, server.snapshot().transport().permitsInUse());
+        assertEquals(0, server.snapshot().transport().scheduledTimers());
+    }
+
+    /** Verifies a replacement's first Sequence and invocation survive a still queued detach. */
+    @Test
+    void replacementIngressSurvivesPendingDetach() {
+        for (HubProtocol protocol : HubProtocol.values()) {
+            SessionFixture fx = replayFixture(protocol);
+            fx.session.receive(1, ByteBuffer.wrap(new byte[] {1}));
+            fx.session.detach(1);
+            RecordingTransportOutput replacement = new RecordingTransportOutput();
+            CompletionStage<Void> resumed = fx.session.resume(2, replacement);
+            fx.session.receive(2, ByteBuffer.wrap(encodeMessage(protocol, new WireMessage.Sequence(1))));
+            fx.session.receive(2, ByteBuffer.wrap(encodeMessage(protocol, new WireMessage.Invocation(
+                    Map.of(), Optional.of("probe"), "Unknown", List.of(), List.of()))));
+            fx.pump();
+
+            assertTrue(resumed.toCompletableFuture().isDone());
+            resumed.toCompletableFuture().join();
+            List<WireMessage> messages = decodeMessages(protocol,
+                    replacement.sent.stream().map(SessionTestHarness.SentFrame::payload).toList());
+            assertEquals(2, messages.size(), protocol.name());
+            assertEquals(new WireMessage.Sequence(1), messages.getFirst());
+            assertEquals("probe", assertInstanceOf(WireMessage.Completion.class, messages.getLast()).invocationId());
+            fx.session.end(TransportEndCause.ORDERLY_CLOSE);
+            fx.pump();
+            assertEquals(0, fx.session.snapshot().activeTimers());
+        }
+    }
+
+    /**
+     * Creates a resumable session with a completed version 2 handshake.
+     *
+     * @param protocol protocol selected by the peer
+     * @return active fixture with an empty replay ledger
+     */
+    private static SessionFixture replayFixture(HubProtocol protocol) {
+        SessionFixture fx = new SessionFixture(
+                new EndpointDescriptor("/chat", allowAllAccess(), ValueChecks.noOpLifecycle(),
+                        true, false, false, Map.of()),
+                ServerOptions.defaults(), userIdentity("u", Map.of()), "c", TransportKind.WEBSOCKETS, true);
+        fx.completeHandshake(protocol, 2);
+        return fx;
+    }
+
+    /** A transport loss during an unfinished Sequence flush must permit another replacement. */
+    @Test
+    void lostReplayWriterDoesNotCloseTheNextEpoch() {
+        SessionFixture fx = replayFixture(HubProtocol.JSON);
+        fx.session.detach(1);
+        fx.pump();
+        RecordingTransportOutput stalled = new RecordingTransportOutput();
+        stalled.setHoldWrites(true);
+        CompletionStage<Void> second = fx.session.resume(2, stalled);
+        fx.pump();
+        assertEquals(1, stalled.pendingWrites.size());
+
+        fx.session.detach(2);
+        stalled.failNextWrite(new IllegalStateException("socket retired"));
+        fx.pump();
+        assertTrue(second.toCompletableFuture().isCompletedExceptionally());
+        assertEquals(SessionLifecycleState.ACTIVE, fx.session.snapshot().state());
+        RecordingTransportOutput replacement = new RecordingTransportOutput();
+        CompletionStage<Void> third = fx.session.resume(3, replacement);
+        fx.session.receive(3, ByteBuffer.wrap(encodeMessage(HubProtocol.JSON, new WireMessage.Sequence(1))));
+        fx.pump();
+        assertTrue(third.toCompletableFuture().isDone());
+        third.toCompletableFuture().join();
+        assertEquals(1, replacement.sent.size());
+        fx.session.end(TransportEndCause.ORDERLY_CLOSE);
+        fx.pump();
+        assertEquals(0, fx.session.snapshot().activeTimers());
+        assertEquals(0, fx.session.snapshot().replayPendingEntries());
+    }
+
     /**
      * Verifies cross-connection reverse RPC parking on target admission, unwinding of provisional park
      * reservation when the target rejects, and saturation of the 64-parked-call pool (RUN-11 + SR-C06).

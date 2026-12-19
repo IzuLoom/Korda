@@ -30,6 +30,7 @@ import java.util.concurrent.ExecutionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Contract verification for {@link ReplayPump} covering ACK-07 through ACK-12, SR-C05, SR-P10,
@@ -143,6 +144,123 @@ final class ReplayPumpContractTest {
                 "Replay must not double-charge");
         assertTrue(failures.isEmpty());
         assertEquals(cachedBroadcast.length(), recipientB.snapshot().bytes());
+    }
+
+    /**
+     * Verifies that controls from a detached socket cannot acknowledge buffered data or close the session
+     * before the replacement socket has arrived.
+     */
+    @Test
+    void detachedControlsCannotEvictUnsentRecordsOrCloseTheSession() {
+        var clock = new ReplayTestHarness.FakeClock();
+        var scheduler = new ReplayTestHarness.FakeScheduler(clock);
+        var failures = new ArrayList<HubFailure.Code>();
+        var window = ReplayWindow.enabled(100_000, clock);
+        var codec = JsonBodyCodec.INSTANCE;
+        var pump = new ReplayPump(window, codec, scheduler, clock, failures::add);
+        pump.attachInitial(1L, new ReplayTestHarness.ScriptedWriter(true));
+        assertTrue(pump.detach(1L));
+        FramedPayload payload = ReplayTestHarness.echoInvocation(codec, "1", "not-yet-sent");
+        pump.submitOutboundTrackable(payload);
+        var before = window.snapshot();
+
+        assertEquals(ReplayWindow.AckResult.Ignored.INSTANCE, pump.onPeerAck(1L, 1L));
+        assertEquals(ReplayWindow.ControlResult.Ignored.INSTANCE, pump.onPeerSequence(1L, 1L));
+        assertEquals(before, window.snapshot());
+        var replacement = new ReplayTestHarness.ScriptedWriter(true);
+        var resume = pump.startReplay(2L, replacement);
+        assertInstanceOf(ReplayWindow.ControlResult.Accepted.class, pump.onPeerSequence(2L, 1L));
+        assertEquals(ReplayPump.ReplayOutcome.COMPLETED, resume.toCompletableFuture().join());
+        assertEquals(2, replacement.sends().size());
+        assertArrayEquals(payload.toByteArray(), replacement.sends().get(1).bytes());
+        assertTrue(failures.isEmpty());
+        pump.close();
+        assertEquals(0, scheduler.activeCount());
+        assertEquals(0, window.snapshot().activeLeases());
+    }
+
+    /**
+     * Cuts the replacement socket from a successful receipt callback. The next reserved replay frame
+     * must never reach that writer, and must still be available for the next replacement.
+     */
+    @Test
+    void detachFromReceiptFencesTheNextReplaySend() {
+        var clock = new ReplayTestHarness.FakeClock();
+        var scheduler = new ReplayTestHarness.FakeScheduler(clock);
+        var failures = new ArrayList<HubFailure.Code>();
+        var window = ReplayWindow.enabled(100_000, clock);
+        var codec = MessagePackBodyCodec.INSTANCE;
+        var pump = new ReplayPump(window, codec, scheduler, clock, failures::add);
+        var original = new ReplayTestHarness.ScriptedWriter(false);
+        pump.attachInitial(1L, original);
+        var first = pump.submitOutboundTrackable(ReplayTestHarness.echoInvocation(codec, "1", "first"));
+        assertTrue(pump.detach(1L));
+        original.flush(0);
+        FramedPayload second = ReplayTestHarness.echoInvocation(codec, "2", "second");
+        pump.submitOutboundTrackable(second);
+        var cut = first.stage().thenApply(ignored -> pump.detach(2L));
+
+        var replacement = new ReplayTestHarness.ScriptedWriter(false);
+        var resume = pump.startReplay(2L, replacement);
+        pump.onPeerSequence(2L, 1L);
+        replacement.flush(0);
+        replacement.flush(1);
+        assertTrue(cut.toCompletableFuture().join());
+        assertEquals(ReplayPump.ReplayOutcome.DETACHED, resume.toCompletableFuture().join());
+        assertEquals(2, replacement.sends().size());
+        assertEquals(0, scheduler.activeCount());
+        assertEquals(0, window.snapshot().activeLeases());
+
+        var latest = new ReplayTestHarness.ScriptedWriter(true);
+        var retry = pump.startReplay(3L, latest);
+        pump.onPeerSequence(3L, 1L);
+        assertEquals(ReplayPump.ReplayOutcome.COMPLETED, retry.toCompletableFuture().join());
+        assertEquals(3, latest.sends().size());
+        assertArrayEquals(second.toByteArray(), latest.sends().get(2).bytes());
+        assertTrue(failures.isEmpty());
+        pump.close();
+        assertEquals(0, scheduler.activeCount());
+        assertEquals(0, window.snapshot().activeLeases());
+    }
+
+    /**
+     * Refuses the progress timer immediately before an Ack or Sequence write. Neither path may issue
+     * an unguarded write after terminal failure or leave an outstanding payload lease.
+     */
+    @Test
+    void rejectedFlushDeadlinesReleaseLeasesWithoutSending() {
+        for (boolean replay : List.of(false, true)) {
+            var clock = new ReplayTestHarness.FakeClock();
+            var scheduler = new ReplayTestHarness.FakeScheduler(clock);
+            var failures = new ArrayList<HubFailure.Code>();
+            var window = ReplayWindow.enabled(100_000, clock);
+            var reject = new java.util.concurrent.atomic.AtomicBoolean(!replay);
+            ReplayPump.TimerScheduler timers = (delay, task) -> {
+                if (reject.get()) {
+                    throw new java.util.concurrent.RejectedExecutionException("flush deadline rejected");
+                }
+                return scheduler.schedule(delay, task);
+            };
+            var pump = new ReplayPump(window, JsonBodyCodec.INSTANCE, timers, clock, failures::add);
+            var writer = new ReplayTestHarness.ScriptedWriter(false);
+            if (replay) {
+                var acquisition = new CompletableFuture<ReplayPump.TransportWriter>();
+                var resume = pump.startReplay(2L, acquisition);
+                reject.set(true);
+                acquisition.complete(writer);
+                assertFailureCode(resume, HubFailure.Code.OVERLOADED);
+            } else {
+                pump.attachInitial(1L, writer);
+                window.classifyInbound(true, true);
+                clock.advanceMillis(1_000);
+                assertFailureCode(pump.sendDueAckIfReady(1L), HubFailure.Code.OVERLOADED);
+            }
+            assertEquals(List.of(HubFailure.Code.OVERLOADED), failures);
+            assertTrue(writer.sends().isEmpty());
+            assertEquals(0, scheduler.activeCount());
+            assertEquals(0, pump.pumpSnapshot().activeTimers());
+            assertEquals(0, window.snapshot().activeLeases());
+        }
     }
 
     /**
@@ -453,6 +571,104 @@ final class ReplayPumpContractTest {
             assertTrue(window.isClosed());
             assertEquals(0, scheduler.activeCount());
             assertTrue(writer.sends().size() <= 2, "Replay loop must stop immediately after failure in mode " + mode);
+        }
+    }
+
+    /**
+     * Delivers each progress event before the timer queue runs. A late event must not cancel an
+     * expired deadline, and an on-time event must not be invalidated by a late alarm.
+     *
+     * @param elapsedMillis time since the operation began, bracketing its five-second deadline
+     */
+    @ParameterizedTest
+    @ValueSource(longs = {4_999L, 5_000L, 5_001L})
+    void delayedSchedulerCannotExtendProgressDeadlines(long elapsedMillis) {
+        enum Step { ACQUIRE, PEER_SEQUENCE, SEQUENCE_FLUSH, DATA_FLUSH, ACK_FLUSH, CREDIT, DEFERRED_CREDIT }
+        for (Step step : Step.values()) {
+            var clock = new ReplayTestHarness.FakeClock();
+            var scheduler = new ReplayTestHarness.FakeScheduler(clock);
+            var failures = new ArrayList<HubFailure.Code>();
+            var window = ReplayWindow.enabled(1, clock);
+            var pump = new ReplayPump(window, JsonBodyCodec.INSTANCE, scheduler, clock, failures::add);
+            var writer = new ReplayTestHarness.ScriptedWriter(false);
+            var immediate = new ReplayTestHarness.ScriptedWriter(true);
+            var payload = ReplayTestHarness.echoInvocation(JsonBodyCodec.INSTANCE, "1", "value");
+            CompletionStage<?> receipt;
+            Runnable progress;
+            long elapsedBeforeProgress = 0L;
+            switch (step) {
+                case ACQUIRE -> {
+                    var acquired = new CompletableFuture<ReplayPump.TransportWriter>();
+                    receipt = pump.startReplay(2L, acquired);
+                    pump.onPeerSequence(2L, 1L);
+                    progress = () -> acquired.complete(immediate);
+                }
+                case PEER_SEQUENCE -> {
+                    pump.startReplay(2L, immediate);
+                    receipt = null;
+                    progress = () -> pump.onPeerSequence(2L, 1L);
+                }
+                case SEQUENCE_FLUSH, DATA_FLUSH -> {
+                    if (step == Step.DATA_FLUSH) {
+                        window.recordOutbound(payload);
+                    }
+                    receipt = pump.startReplay(2L, writer);
+                    pump.onPeerSequence(2L, 1L);
+                    if (step == Step.DATA_FLUSH) {
+                        writer.flush(0);
+                    }
+                    progress = () -> writer.flush(step == Step.DATA_FLUSH ? 1 : 0);
+                }
+                case ACK_FLUSH -> {
+                    pump.attachInitial(1L, writer);
+                    window.classifyInbound(true, true);
+                    clock.advanceMillis(1_000);
+                    receipt = pump.sendDueAckIfReady(1L);
+                    progress = () -> writer.flush(0);
+                }
+                case CREDIT -> {
+                    pump.attachInitial(1L, immediate);
+                    pump.submitOutboundTrackable(payload);
+                    receipt = pump.submitOutboundTrackable(payload).stage();
+                    progress = () -> pump.onPeerAck(1L, 1L);
+                }
+                case DEFERRED_CREDIT -> {
+                    pump.attachInitial(1L, immediate);
+                    pump.submitOutboundTrackable(payload);
+                    receipt = pump.submitOutboundTrackable(payload).stage();
+                    elapsedBeforeProgress = 1_000L;
+                    clock.advanceMillis(elapsedBeforeProgress);
+                    pump.startReplay(2L, writer);
+                    pump.onPeerSequence(2L, 1L);
+                    assertInstanceOf(ReplayWindow.AckResult.Deferred.class, pump.onPeerAck(2L, 1L));
+                    writer.flush(0);
+                    progress = () -> {
+                        writer.flush(1);
+                        if (writer.sends().size() == 3) {
+                            writer.flush(2);
+                        }
+                    };
+                }
+                default -> throw new AssertionError(step);
+            }
+            clock.advanceMillis(elapsedMillis - elapsedBeforeProgress);
+            progress.run();
+            clock.advanceMillis(2L);
+            scheduler.fireDue();
+            boolean expired = elapsedMillis >= 5_000L;
+            assertEquals(expired ? List.of(HubFailure.Code.TIMEOUT) : List.of(), failures, step.name());
+            assertEquals(expired, window.isClosed(), step.name());
+            if (receipt != null) {
+                assertTrue(receipt.toCompletableFuture().isDone(), step.name());
+                if (expired) {
+                    assertTimeoutFailure(receipt);
+                } else {
+                    receipt.toCompletableFuture().join();
+                }
+            }
+            assertEquals(0, scheduler.activeCount(), step.name());
+            assertEquals(0, window.snapshot().activeLeases(), step.name());
+            pump.close();
         }
     }
 

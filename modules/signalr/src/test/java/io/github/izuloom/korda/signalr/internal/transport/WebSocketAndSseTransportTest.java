@@ -42,6 +42,149 @@ import org.junit.jupiter.params.provider.CsvSource;
 final class WebSocketAndSseTransportTest {
 
     /**
+     * Proves the session observes detach before a failed physical write can end replay. A still-live
+     * replacement has the same ordering requirement as a peer disconnect or a failed send.
+     *
+     * @param loss how to retire the first socket
+     */
+    @ParameterizedTest
+    @CsvSource({"disconnect", "failure", "supersede"})
+    void http09DetachPrecedesFailedWriteCallbacks(String loss) {
+        ManualClock clock = new ManualClock();
+        DeterministicScheduler scheduler = new DeterministicScheduler(clock);
+        RecordingSessionFactory factory = new RecordingSessionFactory();
+        EndpointDescriptor ep = endpoint("/chat", allowAllAccess(), true, false, false);
+        TransportEngine engine = createEngine(List.of(ep), factory, clock, scheduler, new ScriptedEntropy());
+        HubIdentity alice = authIdentity("alice", "t1", "u-alice", Map.of(), clock.utcNow().plusSeconds(60));
+        String token = negotiateStateful(engine, alice);
+        TransportRequest request = new TransportRequest(
+                "GET", "HTTP/1.1", "/chat", Map.of("id", List.of(token)), Map.of(), true, true, alice);
+        ScriptedExchange first = new ScriptedExchange(request);
+        CompletableFuture<Void> original = engine.handle(first).toCompletableFuture();
+        RecordingSession session = factory.last();
+        session.callbacks.onHandshakeAccepted(1L, "json", 2, Format.TEXT, true);
+        first.socketWriter().setDelaySends(true);
+        CompletableFuture<List<Long>> detachedAtFailure = session.writer()
+                .send(Format.TEXT, FramedPayload.copyOf(new byte[] {0x1e}))
+                .handle((ignored, failure) -> failure == null ? List.<Long>of() : session.detachedEpochs())
+                .toCompletableFuture();
+        assertFalse(detachedAtFailure.isDone());
+        switch (loss) {
+            case "disconnect" -> first.triggerDisconnect();
+            case "failure" -> assertTrue(first.socketWriter().failNextSend(new IOException("lost")));
+            case "supersede" -> engine.handle(new ScriptedExchange(request));
+            default -> throw new AssertionError(loss);
+        }
+        assertTrue(original.isDone());
+        assertTrue(detachedAtFailure.isDone());
+        assertEquals(List.of(1L), detachedAtFailure.join());
+        assertEquals(0, engine.snapshot().queuedOutboundBytes());
+        await(engine.shutdown());
+        assertEquals(0, engine.snapshot().permitsInUse());
+    }
+
+    /**
+     * Forces shutdown during identifier generation, after acquiring the permit but before publishing
+     * the slot. Shutdown must await rollback without admitting a new request or exposing a token.
+     *
+     * @param direct whether to exercise direct WebSocket allocation instead of negotiation
+     */
+    @ParameterizedTest
+    @CsvSource({"false", "true"})
+    void http10ShutdownFencesInProgressPublication(boolean direct) {
+        ManualClock clock = new ManualClock();
+        DeterministicScheduler scheduler = new DeterministicScheduler(clock);
+        RecordingSessionFactory factory = new RecordingSessionFactory();
+        EndpointDescriptor ep = endpoint("/chat", allowAllAccess(), true, false, false);
+        ScriptedEntropy entropy = new ScriptedEntropy();
+        var owner = new java.util.concurrent.atomic.AtomicReference<TransportEngine>();
+        var shutdown = new java.util.concurrent.atomic.AtomicReference<CompletableFuture<Void>>();
+        TransportEngine engine = createEngine(List.of(ep), factory, clock, scheduler, bytes -> {
+            shutdown.set(owner.get().shutdown().toCompletableFuture());
+            entropy.accept(bytes);
+        });
+        owner.set(engine);
+        ScriptedExchange request = new ScriptedExchange(new TransportRequest(
+                direct ? "GET" : "POST", "HTTP/1.1", direct ? "/chat" : "/chat/negotiate",
+                Map.of(), Map.of(), true, direct, HubIdentity.anonymous()));
+        CompletableFuture<Void> admission = engine.handle(request).toCompletableFuture();
+        assertTrue(admission.isDone());
+        assertTrue(shutdown.get().isDone());
+        assertEquals(0, request.upgradeCalls());
+        assertEquals(503, request.status());
+        assertEquals("", request.bodyUtf8());
+        assertTrue(factory.sessions().isEmpty());
+        assertEquals(0, engine.snapshot().scheduledTimers());
+        assertEquals(0, engine.snapshot().permitsInUse());
+    }
+
+    /**
+     * Holds an HTTP-09 replacement across the exact inactivity boundary. Both a late timer and an
+     * already fired timer must prevent an overdue open from installing a writer or resuming the hub.
+     *
+     * @param fireTimer whether to run the timer before delivering the delayed upgrade
+     */
+    @ParameterizedTest
+    @CsvSource({"false", "true"})
+    void http09DelayedOpenCannotReviveDetachedConnection(boolean fireTimer) {
+        ManualClock clock = new ManualClock();
+        DeterministicScheduler scheduler = new DeterministicScheduler(clock);
+        RecordingSessionFactory factory = new RecordingSessionFactory();
+        EndpointDescriptor ep = endpoint("/chat", allowAllAccess(), true, false, false);
+        TransportEngine engine = createEngine(List.of(ep), factory, clock, scheduler, new ScriptedEntropy());
+        HubIdentity alice = authIdentity("alice", "t1", "u-alice", Map.of(), clock.utcNow().plusSeconds(60));
+        String token = negotiateStateful(engine, alice);
+        TransportRequest request = new TransportRequest(
+                "GET", "HTTP/1.1", "/chat", Map.of("id", List.of(token)), Map.of(), true, true, alice);
+        ScriptedExchange first = new ScriptedExchange(request);
+        CompletableFuture<Void> original = engine.handle(first).toCompletableFuture();
+        RecordingSession session = factory.last();
+        session.callbacks.onHandshakeAccepted(1L, "json", 2, Format.TEXT, true);
+        first.triggerDisconnect();
+        assertTrue(original.isDone());
+
+        clock.advanceMillis(14_999);
+        ScriptedExchange replacement = new ScriptedExchange(request).withDelayWsUpgrade(true);
+        CompletableFuture<Void> pending = engine.handle(replacement).toCompletableFuture();
+        assertFalse(pending.isDone());
+        clock.advanceMillis(1);
+        if (fireTimer) {
+            scheduler.runDueTasks();
+            assertTrue(pending.isDone(), "Expiry must abort the pending upgrade");
+        }
+        replacement.completeWsUpgrade();
+        assertTrue(session.resumedEpochs().isEmpty());
+        assertTrue(pending.isDone());
+        assertTrue(replacement.abortCalls() > 0);
+        assertEquals(List.of(TransportEndCause.INACTIVE_TIMEOUT), session.endCauses());
+        assertEquals(0, engine.snapshot().scheduledTimers());
+        assertEquals(0, engine.snapshot().permitsInUse());
+    }
+
+    /** Verifies HTTP-10 shutdown retires a pending first upgrade even if the host never opens it. */
+    @Test
+    void http10ShutdownAbortsPendingUpgrade() {
+        ManualClock clock = new ManualClock();
+        DeterministicScheduler scheduler = new DeterministicScheduler(clock);
+        RecordingSessionFactory factory = new RecordingSessionFactory();
+        EndpointDescriptor ep = endpoint("/chat", allowAllAccess(), true, false, false);
+        TransportEngine engine = createEngine(List.of(ep), factory, clock, scheduler, new ScriptedEntropy());
+        ScriptedExchange first = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/chat", Map.of(), Map.of(), true, true, HubIdentity.anonymous()))
+                .withDelayWsUpgrade(true);
+        CompletableFuture<Void> pending = engine.handle(first).toCompletableFuture();
+        assertFalse(pending.isDone());
+        CompletableFuture<Void> shutdown = engine.shutdown().toCompletableFuture();
+        assertTrue(shutdown.isDone());
+        assertTrue(pending.isDone());
+        assertEquals(1, first.abortCalls());
+        assertEquals(0, engine.snapshot().permitsInUse());
+        first.completeWsUpgrade();
+        assertTrue(factory.sessions().isEmpty());
+        assertEquals(0, engine.snapshot().permitsInUse());
+    }
+
+    /**
      * Verifies HTTP-03 direct WebSocket open (including reentrant {@code onOpen}), caller-thread upgrade decision,
      * fragmented binary handshake + coalesced message delivery without mutating borrowed buffers, binary reply format,
      * normal close (1000), and failed initial upgrade cleanup.

@@ -1560,7 +1560,7 @@ final class TransportTestSupport {
         }
 
         /**
-         * Records an identity refresh publication.
+         * Records a refresh only after the session installs its target epoch, matching HubSession.
          *
          * @param epoch physical epoch
          * @param identity refreshed identity
@@ -1568,6 +1568,10 @@ final class TransportTestSupport {
          */
         @Override
         public CompletionStage<Void> refresh(long epoch, HubIdentity identity) {
+            long currentEpoch = resumedEpochs.isEmpty() ? initialEpoch : resumedEpochs.getLast();
+            if (epoch != currentEpoch) {
+                return CompletableFuture.completedStage(null);
+            }
             refreshes.add(new RefreshEvent(epoch, identity));
             return CompletableFuture.completedStage(null);
         }
