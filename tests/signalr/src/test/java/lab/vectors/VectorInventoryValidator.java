@@ -26,6 +26,9 @@ import lab.bootstrap.RunManifest;
  * external toolchains.
  */
 public final class VectorInventoryValidator {
+    /** Reviewed SR-P01 manifest, independent of the file hashes supplied by the inventory itself. */
+    private static final String FROZEN_MANIFEST_SHA256 = "84fc01e440387f0811302b2cda1d071f6d63c2660b9c35d317e83525eafbf82b";
+
     /** Valid SR-LAB dispositions for every inventoried test case or row. */
     public static final Set<String> VALID_DISPOSITIONS = Set.of(
         "execute", "negative", "local-policy", "upstream-internal"
@@ -161,7 +164,8 @@ public final class VectorInventoryValidator {
         if (!Files.isRegularFile(manifestPath, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalStateException("Missing manifest.json in " + vectorsDir);
         }
-        Map<String, Object> manifest = JsonStrict.parseObject(Files.readString(manifestPath, StandardCharsets.UTF_8));
+        byte[] manifestBytes = Files.readAllBytes(manifestPath);
+        Map<String, Object> manifest = JsonStrict.parseObject(new String(manifestBytes, StandardCharsets.UTF_8));
         if (!Long.valueOf(1L).equals(manifest.get("schema"))) {
             throw new IllegalStateException("manifest.json schema must be 1");
         }
@@ -187,6 +191,10 @@ public final class VectorInventoryValidator {
         observed.put("fixture_deviations", devCount);
 
         verifyFamilyCounts(manifest, observed);
+        // Preserve specific diagnostics above for missing rows, invalid fields and altered digests.
+        if (!FROZEN_MANIFEST_SHA256.equals(DigestSets.sha256Hex(manifestBytes))) {
+            throw new IllegalStateException("Inventory differs from the frozen manifest for SR-P01");
+        }
         return new ValidationSummary(
             inventoryDigest,
             sourceBlobs.size(),

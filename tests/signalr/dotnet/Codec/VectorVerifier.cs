@@ -1,17 +1,12 @@
 using System.Buffers;
 using System.Diagnostics;
-using System.Globalization;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Protocol;
-using Microsoft.Extensions.Options;
 
 namespace Korda.SignalR.Codec;
 
@@ -21,6 +16,9 @@ namespace Korda.SignalR.Codec;
 /// </summary>
 public sealed class VectorVerifier
 {
+    // Pin the reviewed inventory separately from its own self-reported digest.
+    private const string FrozenManifestSha256 = "84fc01e440387f0811302b2cda1d071f6d63c2660b9c35d317e83525eafbf82b";
+
     private static readonly HashSet<string> ValidDispositions = new(StringComparer.Ordinal)
     {
         "execute", "negative", "local-policy", "upstream-internal"
@@ -31,13 +29,6 @@ public sealed class VectorVerifier
         ["Microsoft.AspNetCore.SignalR.Common"] = "305ef52d01badda66d8a9e53ef86e55d4b78cb431b84e5a0f37f892fe7da1f6f",
         ["Microsoft.AspNetCore.SignalR.Protocols.Json"] = "63d2f72122d4c069367ca7031dc4de0b1bafdf5a9f8212e316e6628367c2c66b",
         ["Microsoft.AspNetCore.SignalR.Protocols.MessagePack"] = "80d4e928ca080f4556496b3f72ef84e940829635c0aeae6ed2bf1d2e360cf7bd",
-    };
-
-    private static readonly IDictionary<string, string> UpstreamTestHeaders = new Dictionary<string, string>
-    {
-        ["Foo"] = "Bar",
-        ["KeyWith\nNew\r\nLines"] = "Still Works",
-        ["ValueWithNewLines"] = "Also\nWorks\r\nFine",
     };
 
     private readonly string _sourceDir;
@@ -58,7 +49,8 @@ public sealed class VectorVerifier
         if (!File.Exists(manifestPath))
             throw new InvalidOperationException($"Missing inventory manifest: {manifestPath}");
 
-        var manifest = JsonNode.Parse(await File.ReadAllTextAsync(manifestPath, Encoding.UTF8))?.AsObject()
+        var manifestBytes = await File.ReadAllBytesAsync(manifestPath);
+        var manifest = JsonNode.Parse(manifestBytes)?.AsObject()
             ?? throw new InvalidDataException("manifest.json must be a JSON object");
 
         var manifestUpstream = manifest["upstreamCommit"]?.GetValue<string>();
@@ -81,7 +73,8 @@ public sealed class VectorVerifier
         var devCount = VerifyFixtureDeviations(sourceBlobs);
 
         // 6. Verify upstream-roster.jsonl (source keys, blobs, hashes, dispositions, provider counts, live codec checks)
-        var rosterCounts = VerifyUpstreamRoster(sourceBlobs);
+        var codecCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var rosterCounts = VerifyUpstreamRoster(sourceBlobs, codecCounts);
 
         // 7. Cross-check all familyCounts in manifest.json
         var expectedCounts = manifest["familyCounts"]?.AsObject()
@@ -118,12 +111,20 @@ public sealed class VectorVerifier
             }
         }
 
+        // Report any more specific row-level errors before checking the final manifest pin.
+        if (Convert.ToHexStringLower(SHA256.HashData(manifestBytes)) != FrozenManifestSha256)
+            throw new InvalidOperationException("Inventory differs from the frozen manifest for SR-P01");
+
         // Print summary by family
         await stdout.WriteLineAsync($"SR-P01 Codec Verification PASS");
         await stdout.WriteLineAsync($"upstreamCommit={CodecCli.ExpectedUpstreamCommit}");
         await stdout.WriteLineAsync($"runtime={Environment.Version} signalrVersion={CodecCli.ExpectedSignalRVersion}");
         await stdout.WriteLineAsync($"inventoryDigest={manifest["inventoryDigest"]?.GetValue<string>()}");
         await stdout.WriteLineAsync($"verifiedSourceBlobs={sourceBlobs.Count}");
+        foreach (var kv in codecCounts.OrderBy(k => k.Key, StringComparer.Ordinal))
+        {
+            await stdout.WriteLineAsync($"codec.{kv.Key}={kv.Value}");
+        }
         foreach (var kv in observedCounts.OrderBy(k => k.Key, StringComparer.Ordinal))
         {
             await stdout.WriteLineAsync($"family.{kv.Key}={kv.Value}");
@@ -133,8 +134,8 @@ public sealed class VectorVerifier
 
     private void VerifyRuntimeAndPackages()
     {
-        if (Environment.Version.Major != 11 || Environment.Version.Minor != 0)
-            throw new InvalidOperationException($"Expected .NET 11.0 runtime, got {Environment.Version}");
+        if (Environment.Version.ToString() != CodecCli.ExpectedSignalRVersion)
+            throw new InvalidOperationException($"Expected .NET {CodecCli.ExpectedSignalRVersion} runtime, got {Environment.Version}");
 
         var meta = CodecCli.CollectMetadata();
         var assemblies = meta["assemblies"]!.AsObject();
@@ -144,7 +145,7 @@ public sealed class VectorVerifier
                 throw new InvalidOperationException($"Missing loaded SignalR assembly: {pkg}");
 
             var infoVer = info["informationalVersion"]?.GetValue<string>() ?? "";
-            if (!infoVer.StartsWith(CodecCli.ExpectedSignalRVersion, StringComparison.Ordinal))
+            if (infoVer.Split('+')[0] != CodecCli.ExpectedSignalRVersion)
                 throw new InvalidOperationException($"Assembly {pkg} version mismatch: expected {CodecCli.ExpectedSignalRVersion}, got {infoVer}");
 
             var origCommit = info["originalRepoCommitHash"]?.GetValue<string>() ?? "";
@@ -365,6 +366,8 @@ public sealed class VectorVerifier
             var obj = node!.AsObject();
             var pid = obj["probeId"]!.GetValue<string>();
             RequireDisposition(obj["disposition"]!.GetValue<string>(), pid);
+            var frame = Convert.FromHexString(obj["framedHex"]!.GetValue<string>());
+            var input = new ReadOnlySequence<byte>(frame);
             if (obj["coalescedWithF01Hex"] is JsonNode coalNode)
             {
                 var protoName = obj["protocol"]!.GetValue<string>();
@@ -374,25 +377,39 @@ public sealed class VectorVerifier
                 var f01Bytes = (protoName == "json" ? (IHubProtocol)jsonProto : mpProto).GetMessageBytes(fMessages["F01"]).ToArray();
                 var expectedCoal = bw.WrittenMemory.ToArray().Concat(f01Bytes).ToArray();
                 var recordedCoal = Convert.FromHexString(coalNode.GetValue<string>());
-                if (!expectedCoal.AsSpan().SequenceEqual(recordedCoal))
+                if (!bw.WrittenSpan.SequenceEqual(frame) || !expectedCoal.AsSpan().SequenceEqual(recordedCoal))
                     throw new InvalidOperationException($"Coalesced handshake bytes mismatch for {pid}");
                 var seq = new ReadOnlySequence<byte>(recordedCoal);
                 if (!HandshakeProtocol.TryParseRequestMessage(ref seq, out var req) || req?.Protocol != protoName || req.Version != ver)
                     throw new InvalidOperationException($"Failed coalesced handshake parse for {pid}");
                 var proto = protoName == "json" ? (IHubProtocol)jsonProto : mpProto;
-                if (!proto.TryParseMessage(ref seq, binder, out var m) || m is not InvocationMessage || seq.Length != 0)
+                if (!proto.TryParseMessage(ref seq, binder, out var m)
+                    || m is not InvocationMessage { InvocationId: "i", Target: "Echo", Arguments: ["a"] } || !seq.IsEmpty)
                     throw new InvalidOperationException($"Failed coalesced F01 parse after handshake for {pid}");
             }
-            else if (pid is "HS_DUPLICATE_PROTOCOL" or "HS_TRAILING_SECOND_ROOT")
+            else if (pid == "HS_SUCCESS_RESPONSE")
             {
-                var seq = new ReadOnlySequence<byte>(Convert.FromHexString(obj["framedHex"]!.GetValue<string>()));
-                if (!HandshakeProtocol.TryParseRequestMessage(ref seq, out var req) || req?.Protocol != "json" || req.Version != 1)
-                    throw new InvalidOperationException($"Expected Microsoft handshake parser to select json v1 for {pid}");
+                if (!hsOk.SequenceEqual(frame) || !HandshakeProtocol.TryParseResponseMessage(ref input, out var response)
+                    || response is not { Error: null } || !input.IsEmpty)
+                    throw new InvalidOperationException($"Successful handshake reply mismatch for {pid}");
             }
             else if (pid == "HS_STRING_VERSION")
             {
-                var seq = new ReadOnlySequence<byte>(Convert.FromHexString(obj["framedHex"]!.GetValue<string>()));
-                ExpectThrows<InvalidDataException>(() => HandshakeProtocol.TryParseRequestMessage(ref seq, out _), pid);
+                ExpectThrows<InvalidDataException>(() => HandshakeProtocol.TryParseRequestMessage(ref input, out _), pid);
+            }
+            else
+            {
+                var version = pid switch
+                {
+                    "HS_DUPLICATE_PROTOCOL" or "HS_TRAILING_SECOND_ROOT" => 1,
+                    "HS_VERSION_ZERO" => 0,
+                    "HS_VERSION_NEGATIVE_ONE" => -1,
+                    "HS_VERSION_THREE" => 3,
+                    _ => throw new InvalidDataException($"Unknown handshake probe {pid}"),
+                };
+                if (!HandshakeProtocol.TryParseRequestMessage(ref input, out var req) || !input.IsEmpty
+                    || req?.Protocol != "json" || req.Version != version)
+                    throw new InvalidOperationException($"Expected Microsoft handshake parser to select json v{version} for {pid}");
             }
         }
 
@@ -419,8 +436,21 @@ public sealed class VectorVerifier
             }
             else
             {
-                if (!proto.TryParseMessage(ref seq, binder, out var m) || m is null)
+                if (!proto.TryParseMessage(ref seq, binder, out var m) || !seq.IsEmpty)
                     throw new InvalidOperationException($"Edge probe {pid} expected Microsoft parse ({msExp})");
+                var matches = msExp switch
+                {
+                    "PingMessage" => m is PingMessage,
+                    "InvocationMessage(invocationId=\"\")" =>
+                        m is InvocationMessage { InvocationId: "", Target: "Echo", Arguments: ["a"] },
+                    "InvocationMessage(empty streamIds)" =>
+                        m is InvocationMessage { InvocationId: null, Target: "Echo", Arguments: ["a"], StreamIds: null or [] },
+                    "CompletionMessage(void)" => m is CompletionMessage { InvocationId: "i", Error: null, HasResult: false },
+                    "CloseMessage(error=null, allowReconnect=false)" => m is CloseMessage { Error: null, AllowReconnect: false },
+                    _ => throw new InvalidDataException($"Unknown edge expectation for {pid}: {msExp}"),
+                };
+                if (!matches)
+                    throw new InvalidOperationException($"Edge probe {pid} did not yield {msExp}");
             }
         }
 
@@ -479,7 +509,7 @@ public sealed class VectorVerifier
         return devs.Count;
     }
 
-    private Dictionary<string, int> VerifyUpstreamRoster(Dictionary<string, string> sourceBlobs)
+    private Dictionary<string, int> VerifyUpstreamRoster(Dictionary<string, string> sourceBlobs, Dictionary<string, int> codecCounts)
     {
         var path = Path.Combine(_inventoryDir, "upstream-roster.jsonl");
         var lines = File.ReadAllLines(path, Encoding.UTF8);
@@ -524,7 +554,21 @@ public sealed class VectorVerifier
             }
 
             // Execute live Microsoft codec verification on handshake, JSON, and MessagePack rows
-            VerifyRosterRowWithMicrosoftCodec(obj, key, framed, unframed, jsonDefault, mpDefault);
+            var provider = obj["dataProvider"]!.GetValue<string>();
+            if (provider is "ProtocolTestData" or "CustomProtocolTestData" or "OutOfOrderJsonTestData"
+                or "BaseTestData" or "TestData" or "ClientResultData")
+            {
+                if (framed is null || unframed is null)
+                    throw new InvalidDataException($"Missing protocol baseline bytes for {key}");
+                var outcome = ProtocolBaseline.Verify(obj, key, provider, framed, unframed, jsonDefault, mpDefault);
+                if (outcome != obj["microsoftExpectation"]!.GetValue<string>())
+                    throw new InvalidDataException($"Incorrect Microsoft expectation for {key}: observed {outcome}");
+                codecCounts[outcome] = codecCounts.GetValueOrDefault(outcome) + 1;
+            }
+            else
+            {
+                VerifyRosterRowWithMicrosoftCodec(obj, key, framed, jsonDefault, mpDefault);
+            }
         }
 
         // Verify exact SR-P01 upstream provider row counts
@@ -562,11 +606,31 @@ public sealed class VectorVerifier
         return familyCounts;
     }
 
+    /// <summary>Creates a single-byte segment for the upstream segmented handshake fixtures.</summary>
+    private sealed class HandshakeSegment : ReadOnlySequenceSegment<byte>
+    {
+        /// <summary>Links this segment at its original offset without copying the underlying frame.</summary>
+        private HandshakeSegment(byte[] frame, int offset, HandshakeSegment? previous)
+        {
+            Memory = frame.AsMemory(offset, 1);
+            RunningIndex = offset;
+            if (previous is not null) previous.Next = this;
+        }
+
+        /// <summary>Returns the nonempty handshake frame split at every byte boundary.</summary>
+        internal static ReadOnlySequence<byte> Split(byte[] frame)
+        {
+            var first = new HandshakeSegment(frame, 0, null);
+            var last = first;
+            for (var i = 1; i < frame.Length; i++) last = new HandshakeSegment(frame, i, last);
+            return new ReadOnlySequence<byte>(first, 0, last, 1);
+        }
+    }
+
     private static void VerifyRosterRowWithMicrosoftCodec(
         JsonObject obj,
         string key,
         byte[]? framed,
-        byte[]? unframed,
         JsonHubProtocol jsonDefault,
         MessagePackHubProtocol mpDefault)
     {
@@ -576,16 +640,22 @@ public sealed class VectorVerifier
 
         if (family == "handshake" && framed is not null)
         {
-            var seq = new ReadOnlySequence<byte>(framed);
+            var segmented = obj["options"]?["segmented"]?.GetValue<string>() == "per-byte";
+            var seq = segmented ? HandshakeSegment.Split(framed) : new ReadOnlySequence<byte>(framed);
+            var expected = obj["microsoftExpectation"]!.GetValue<string>();
             if (method == "ParsingHandshakeRequestMessageSuccessForValidMessages" || method == "ParsingHandshakeRequestMessageSuccessForValidMessageWithMultipleSegments")
             {
-                if (!HandshakeProtocol.TryParseRequestMessage(ref seq, out var req) || req is null)
-                    throw new InvalidOperationException($"Handshake request failed to parse for {key}");
+                // Pinned HandshakeProtocolTests.cs lines 15–23 include duplicate versions and two JSON roots.
+                var version = obj["rowName"]!.GetValue<string>() switch { "2" or "3" => 10, "5" => 75, _ => 1 };
+                if (!HandshakeProtocol.TryParseRequestMessage(ref seq, out var req) || req is null || req.Version != version
+                    || (segmented ? $"protocol={req.Protocol},version={req.Version}" : req.Protocol) != expected)
+                    throw new InvalidOperationException($"Handshake request mismatch for {key}");
             }
             else if (method == "ParsingHandshakeResponseMessageSuccessForValidMessages" || method == "ParsingHandshakeResponseMessageSuccessForValidMessageWithMultipleSegments")
             {
-                if (!HandshakeProtocol.TryParseResponseMessage(ref seq, out var resp) || resp is null)
-                    throw new InvalidOperationException($"Handshake response failed to parse for {key}");
+                if (!HandshakeProtocol.TryParseResponseMessage(ref seq, out var resp) || resp is null
+                    || (segmented ? $"error={resp.Error}" : resp.Error) != (expected == "ok" ? null : expected))
+                    throw new InvalidOperationException($"Handshake response mismatch for {key}");
             }
             else if (method == "ParsingHandshakeRequestNotCompleteReturnsFalse")
             {
@@ -600,6 +670,13 @@ public sealed class VectorVerifier
             {
                 ExpectThrows<InvalidDataException>(() => HandshakeProtocol.TryParseResponseMessage(ref seq, out _), key);
             }
+            else
+            {
+                throw new InvalidDataException($"Unknown handshake method for {key}");
+            }
+            if (seq.Length != obj["expectedRemainderLength"]!.GetValue<int>()
+                || framed.Length - seq.Length != obj["expectedConsumedLength"]!.GetValue<int>())
+                throw new InvalidOperationException($"Handshake consumption mismatch for {key}");
         }
         else if (family == "json_protocol" && framed is not null)
         {
@@ -635,26 +712,6 @@ public sealed class VectorVerifier
                 var binder = new SimpleInvocationBinder(null, typeof(int));
                 if (!jsonDefault.TryParseMessage(ref seq, binder, out var msg) || msg is not CompletionMessage c || string.IsNullOrEmpty(c.Error))
                     throw new InvalidOperationException($"Expected error CompletionMessage for {key}");
-            }
-            else if (dataProvider is "ProtocolTestData" or "OutOfOrderJsonTestData" or "CustomProtocolTestData")
-            {
-                // Parse with a generic object binder to verify framing & envelope structure
-                var opts = obj["options"]!.AsObject();
-                var useCamel = opts["useCamelCase"]?.GetValue<bool>() ?? true;
-                var ignoreNulls = opts["ignoreNullValues"]?.GetValue<bool>() ?? true;
-                var proto = new JsonHubProtocol(Options.Create(new JsonHubProtocolOptions
-                {
-                    PayloadSerializerOptions = new JsonSerializerOptions
-                    {
-                        DefaultIgnoreCondition = ignoreNulls ? JsonIgnoreCondition.WhenWritingDefault : JsonIgnoreCondition.Never,
-                        PropertyNamingPolicy = useCamel ? JsonNamingPolicy.CamelCase : null,
-                        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                    }
-                }));
-                var binder = CreateDynamicObjectBinderForJson(unframed!);
-                var seq = new ReadOnlySequence<byte>(framed);
-                if (!proto.TryParseMessage(ref seq, binder, out var parsed) || parsed is null || seq.Length != 0)
-                    throw new InvalidOperationException($"JsonHubProtocol failed to parse {key}");
             }
         }
         else if (family == "messagepack_protocol" && framed is not null)
@@ -700,40 +757,7 @@ public sealed class VectorVerifier
                 if (!mpDefault.TryParseMessage(ref seq, binder, out var msg) || msg is not CompletionMessage c || string.IsNullOrEmpty(c.Error))
                     throw new InvalidOperationException($"WrongTypeForClientResult failed for {key}");
             }
-            else if (dataProvider is "BaseTestData" or "TestData" or "ClientResultData")
-            {
-                var binder = new SimpleInvocationBinder(
-                    [typeof(object), typeof(object), typeof(object)],
-                    typeof(object),
-                    typeof(object));
-                // Determine exact argument count for invocations from rowName
-                var variant = obj["variant"]!.GetValue<string>();
-                if (variant.Contains("NoArgs")) binder = new SimpleInvocationBinder([], typeof(object), typeof(object));
-                else if (variant.Contains("StreamArgument") || variant.Contains("MultipleStreams")) binder = new SimpleInvocationBinder([], typeof(object), typeof(object));
-                else if (variant.Contains("Single") || variant.Contains("AndIntArg") || variant.Contains("AndEnumArg") || variant.Contains("AndNullArg") || variant.Contains("StreamAndNormal") || variant.Contains("AndCustomObjectArrayArg") || variant.Contains("ArrayOfCustomObjectArgs"))
-                    binder = new SimpleInvocationBinder([typeof(object)], typeof(object), typeof(object));
-                else if (variant.Contains("IntAndString") || variant.Contains("IntAndEnum"))
-                    binder = new SimpleInvocationBinder([typeof(int), typeof(object)], typeof(object), typeof(object));
-                else if (variant.Contains("IntStringAndCustomObject") || variant.Contains("AndCustomObjectArg"))
-                    binder = new SimpleInvocationBinder([typeof(int), typeof(string), typeof(object)], typeof(object), typeof(object));
-
-                var seq = new ReadOnlySequence<byte>(framed);
-                if (!mpDefault.TryParseMessage(ref seq, binder, out var msg) || msg is null || seq.Length != 0)
-                    throw new InvalidOperationException($"MessagePackHubProtocol failed to parse {key}");
-            }
         }
-    }
-
-    private static IInvocationBinder CreateDynamicObjectBinderForJson(byte[] unframedJson)
-    {
-        using var doc = JsonDocument.Parse(unframedJson);
-        var root = doc.RootElement;
-        if (root.TryGetProperty("arguments", out var argsEl) && argsEl.ValueKind == JsonValueKind.Array)
-        {
-            var paramTypes = Enumerable.Repeat(typeof(object), argsEl.GetArrayLength()).ToArray();
-            return new SimpleInvocationBinder(paramTypes, typeof(object), typeof(object));
-        }
-        return new SimpleInvocationBinder([], typeof(object), typeof(object));
     }
 
     private static void VerifyUpstreamMessageSizes(JsonHubProtocol jsonProto, MessagePackHubProtocol mpProto)
