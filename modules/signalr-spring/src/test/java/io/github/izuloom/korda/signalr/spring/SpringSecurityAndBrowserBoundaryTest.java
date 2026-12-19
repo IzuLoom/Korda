@@ -557,6 +557,8 @@ final class SpringSecurityAndBrowserBoundaryTest {
          */
         @Bean
         SignalRIdentityResolver signalRIdentityResolver(SecurityState state) {
+            // A credential retains its original expiration when the client presents it on subsequent polls.
+            Instant issuedAt = Instant.now();
             return (request, queryToken) -> {
                 state.resolverCalls.incrementAndGet();
                 state.lastResolverThread.set(Thread.currentThread());
@@ -569,7 +571,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "query-alice",
                                 Optional.of("query-alice"),
                                 Map.of("rev", List.of("query-alice")),
-                                Optional.of(Instant.now().plusSeconds(3600))));
+                                Optional.of(issuedAt.plusSeconds(3600))));
                     }
                     return Optional.empty();
                 }
@@ -587,7 +589,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "alice",
                                 Optional.of("u-alice"),
                                 Map.of("rev", List.of("expired")),
-                                Optional.of(Instant.now().minusSeconds(60))));
+                                Optional.of(issuedAt.minusSeconds(60))));
                         case "banned-user" -> Optional.of(new HubIdentity(
                                 true, "https://iss", "t1", "banned", Optional.of("u-banned"), Map.of(), Optional.empty()));
                         case "alice-v1" -> Optional.of(new HubIdentity(
@@ -597,7 +599,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "alice",
                                 Optional.of("u-alice"),
                                 Map.of("rev", List.of("rev1")),
-                                Optional.of(Instant.now().plusSeconds(3600))));
+                                Optional.of(issuedAt.plusSeconds(3600))));
                         case "alice-v2-huge-exp" -> Optional.of(new HubIdentity(
                                 true,
                                 "https://iss",
@@ -605,7 +607,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "alice",
                                 Optional.of("u-alice"),
                                 Map.of("rev", List.of("rev2")),
-                                Optional.of(Instant.now().plusSeconds(4_000_000_000L))));
+                                Optional.of(issuedAt.plusSeconds(4_000_000_000L))));
                         case "alice-veto" -> Optional.of(new HubIdentity(
                                 true,
                                 "https://iss",
@@ -613,7 +615,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "alice",
                                 Optional.of("u-alice"),
                                 Map.of("rev", List.of("veto")),
-                                Optional.of(Instant.now().plusSeconds(7200))));
+                                Optional.of(issuedAt.plusSeconds(7200))));
                         case "bob-v1" -> Optional.of(new HubIdentity(
                                 true,
                                 "https://iss",
@@ -621,7 +623,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "bob",
                                 Optional.of("u-bob"),
                                 Map.of("rev", List.of("bob")),
-                                Optional.of(Instant.now().plusSeconds(3600))));
+                                Optional.of(issuedAt.plusSeconds(3600))));
                         case "alice-other-tenant" -> Optional.of(new HubIdentity(
                                 true, "https://iss", "t2", "alice", Optional.of("u-alice"), Map.of(), Optional.empty()));
                         case "alice-other-issuer" -> Optional.of(new HubIdentity(
