@@ -33,10 +33,12 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -91,11 +93,6 @@ final class JakartaUpgrade {
         Objects.requireNonNull(ioExecutor, "ioExecutor");
         Objects.requireNonNull(scheduler, "scheduler");
 
-        Object containerObj = request.getServletContext().getAttribute(ServerContainer.class.getName());
-        if (!(containerObj instanceof ServerContainer container)) {
-            return CompletableFuture.failedStage(new IllegalStateException("ServerContainer is unavailable"));
-        }
-
         long physicalEpoch = EPOCH_SEQUENCE.incrementAndGet();
         CompletableFuture<SocketWriter> upgradeFuture = new CompletableFuture<>();
         SignalREndpoint endpoint = new SignalREndpoint(
@@ -106,22 +103,33 @@ final class JakartaUpgrade {
                 scheduler,
                 onAbortableRegistered,
                 onTerminal);
-        SignalRConfigurator configurator = new SignalRConfigurator(endpoint, approvedOrigin, security);
-        ServerEndpointConfig config = ServerEndpointConfig.Builder
-                .create(SignalREndpoint.class, canonicalPath)
-                .subprotocols(List.of())
-                .extensions(List.of())
-                .configurator(configurator)
-                .build();
-
         try {
+            Object containerObj = request.getServletContext().getAttribute(ServerContainer.class.getName());
+            if (!(containerObj instanceof ServerContainer container)) {
+                throw new IllegalStateException("ServerContainer disappeared during upgrade");
+            }
+            ServerEndpointConfig config = ServerEndpointConfig.Builder
+                    .create(SignalREndpoint.class, canonicalPath)
+                    .subprotocols(List.of())
+                    .extensions(List.of())
+                    .configurator(new SignalRConfigurator(endpoint, approvedOrigin, security))
+                    .build();
             container.upgradeHttpToWebSocket(request, response, config, Map.of());
+            // Tomcat can send an HTTP rejection and return normally without opening the endpoint.
+            if (!endpoint.openClaimed.get() && response.getStatus() >= 400) {
+                endpoint.failPreOpen(new IOException("WebSocket upgrade refused"));
+            }
         } catch (Throwable failure) {
             if (failure instanceof VirtualMachineError vmError) {
                 throw vmError;
             }
-            endpoint.failPreOpen(failure);
-            return upgradeFuture.minimalCompletionStage();
+            if (endpoint.failPreOpen(failure)) {
+                if (!response.isCommitted() && response.getStatus() == HttpServletResponse.SC_OK) {
+                    ServletExchange.writeSynchronousError(response, 500, approvedOrigin, security);
+                }
+            } else {
+                endpoint.deliverTerminalError(failure);
+            }
         }
         return upgradeFuture.minimalCompletionStage();
     }
@@ -229,11 +237,10 @@ final class JakartaUpgrade {
         private final ArrayDeque<Runnable> callbackQueue = new ArrayDeque<>();
         private boolean drainingCallbacks;
 
-        private final AtomicBoolean opened = new AtomicBoolean(false);
+        private final AtomicBoolean openClaimed = new AtomicBoolean(false);
         private final AtomicBoolean terminalDelivered = new AtomicBoolean(false);
         private final AtomicBoolean terminalHookRemoved = new AtomicBoolean(false);
 
-        private volatile Session session;
         private volatile JakartaSocketWriter writer;
         private volatile Runnable abortHook;
 
@@ -273,11 +280,17 @@ final class JakartaUpgrade {
          * Completes the upgrade stage exceptionally if container upgrade failed prior to {@link #onOpen}.
          *
          * @param failure upgrade failure cause
+         * @return whether this failure claimed the pending upgrade
          */
-        void failPreOpen(Throwable failure) {
-            if (!opened.get()) {
-                upgradeFuture.completeExceptionally(failure);
+        boolean failPreOpen(Throwable failure) {
+            synchronized (callbackLock) {
+                if (!openClaimed.compareAndSet(false, true)) {
+                    return false;
+                }
+                terminalDelivered.set(true);
             }
+            upgradeFuture.completeExceptionally(failure);
+            return true;
         }
 
         /**
@@ -289,24 +302,16 @@ final class JakartaUpgrade {
          */
         @Override
         public void onOpen(Session wsSession, EndpointConfig config) {
-            if (!opened.compareAndSet(false, true)) {
-                return;
-            }
-            this.session = wsSession;
-            wsSession.getAsyncRemote().setSendTimeout(SEND_TIMEOUT_MILLIS);
             JakartaSocketWriter socketWriter = new JakartaSocketWriter(this, wsSession, ioExecutor, scheduler);
-            this.writer = socketWriter;
-
-            Runnable hook = socketWriter::forceAbort;
-            this.abortHook = hook;
-            if (onAbortableRegistered != null) {
-                onAbortableRegistered.accept(hook);
-            }
 
             // Reserve callback drainer and enqueue listener.onOpen BEFORE registering message handlers so a
             // concurrent container onMessage callback can never overtake listener.onOpen.
             boolean ownDrain;
             synchronized (callbackLock) {
+                if (!openClaimed.compareAndSet(false, true)) {
+                    return;
+                }
+                this.writer = socketWriter;
                 callbackQueue.addLast(() -> {
                     if (terminalDelivered.get()) {
                         return;
@@ -320,6 +325,7 @@ final class JakartaUpgrade {
             }
 
             try {
+                wsSession.getAsyncRemote().setSendTimeout(SEND_TIMEOUT_MILLIS);
                 wsSession.addMessageHandler(String.class, new MessageHandler.Partial<String>() {
                     /**
                      * Handles one partial or final UTF-16 text fragment from the container.
@@ -344,6 +350,16 @@ final class JakartaUpgrade {
                         handleBinaryFragment(partialMessage, last);
                     }
                 });
+                abortHook = socketWriter::forceAbort;
+                if (onAbortableRegistered != null) {
+                    onAbortableRegistered.accept(abortHook);
+                }
+            } catch (RuntimeException failure) {
+                terminalDelivered.set(true);
+                removeAbortHookOnce();
+                upgradeFuture.completeExceptionally(failure);
+                socketWriter.close(CloseReason.CloseCodes.UNEXPECTED_CONDITION.getCode(), "");
+                return;
             } finally {
                 if (ownDrain) {
                     drainSerializedCallbacks();
@@ -502,16 +518,15 @@ final class JakartaUpgrade {
          */
         @Override
         public void onClose(Session wsSession, CloseReason closeReason) {
+            if (!openClaimed.get() && failPreOpen(new IOException("WebSocket closed before open"))) {
+                return;
+            }
             int code = closeReason != null && closeReason.getCloseCode() != null
                     ? closeReason.getCloseCode().getCode()
                     : CloseReason.CloseCodes.CLOSED_ABNORMALLY.getCode();
             String reason = closeReason != null && closeReason.getReasonPhrase() != null
                     ? closeReason.getReasonPhrase()
                     : "";
-            JakartaSocketWriter w = writer;
-            if (w != null) {
-                w.markClosedFromContainer();
-            }
             if (code == CloseReason.CloseCodes.CLOSED_ABNORMALLY.getCode()
                     || code == CloseReason.CloseCodes.TLS_HANDSHAKE_FAILURE.getCode()) {
                 deliverTerminalError(new IOException("WebSocket closed abnormally (" + code + ")"));
@@ -530,13 +545,8 @@ final class JakartaUpgrade {
         @Override
         public void onError(Session wsSession, Throwable thr) {
             Throwable failure = thr != null ? thr : new IOException("WebSocket transport error");
-            if (!opened.get()) {
-                failPreOpen(failure);
+            if (failPreOpen(failure)) {
                 return;
-            }
-            JakartaSocketWriter w = writer;
-            if (w != null) {
-                w.markFailed(failure);
             }
             deliverTerminalError(failure);
         }
@@ -554,7 +564,12 @@ final class JakartaUpgrade {
                 }
                 pendingHighSurrogate = 0;
                 removeAbortHookOnce();
-                listener.onClose(code, reason);
+                try {
+                    // The core must see orderly closure before a failed send can trigger reconnect.
+                    listener.onClose(code, reason);
+                } finally {
+                    writer.finishWrites(new IOException("WebSocket closed"), true);
+                }
             });
         }
 
@@ -570,7 +585,11 @@ final class JakartaUpgrade {
                 }
                 pendingHighSurrogate = 0;
                 removeAbortHookOnce();
-                listener.onError(failure);
+                try {
+                    listener.onError(failure);
+                } finally {
+                    writer.finishWrites(failure, false);
+                }
             });
         }
 
@@ -710,7 +729,7 @@ final class JakartaUpgrade {
             QueuedSend item = new QueuedSend(format, textPayload, binaryPayload);
             boolean startNow = false;
             synchronized (sendLock) {
-                if (closedOrClosing || !session.isOpen()) {
+                if (closedOrClosing || endpoint.terminalDelivered.get() || !session.isOpen()) {
                     return CompletableFuture.failedStage(new IOException("WebSocket writer is closed"));
                 }
                 sendQueue.addLast(item);
@@ -774,57 +793,44 @@ final class JakartaUpgrade {
         }
 
         /**
-         * Marks this writer closed when the container notifies {@link Endpoint#onClose}.
-         */
-        void markClosedFromContainer() {
-            List<QueuedSend> toFail;
-            CompletableFuture<Void> toComplete;
-            synchronized (sendLock) {
-                closedOrClosing = true;
-                toFail = List.copyOf(sendQueue);
-                sendQueue.clear();
-                sendInFlight = false;
-                toComplete = closeFuture;
-            }
-            IOException closedEx = new IOException("WebSocket closed");
-            for (QueuedSend queued : toFail) {
-                queued.future.completeExceptionally(closedEx);
-            }
-            if (toComplete != null) {
-                toComplete.complete(null);
-            }
-        }
-
-        /**
-         * Fails any pending outbound writes upon transport error.
+         * Retires all sends, including the active one. A transport failure must also start any
+         * close that was waiting for a native send callback that can no longer be relied upon.
          *
          * @param failure transport error cause
+         * @param peerClosed whether the container already reported an orderly close
          */
-        void markFailed(Throwable failure) {
+        void finishWrites(Throwable failure, boolean peerClosed) {
             List<QueuedSend> toFail;
             CompletableFuture<Void> toComplete;
+            boolean dispatch;
             synchronized (sendLock) {
                 closedOrClosing = true;
                 toFail = List.copyOf(sendQueue);
                 sendQueue.clear();
                 sendInFlight = false;
+                dispatch = !peerClosed && !closeDispatched;
+                closeDispatched = true;
+                if (closeFuture == null) {
+                    closeFuture = new CompletableFuture<>();
+                    pendingCloseCode = CloseReason.CloseCodes.UNEXPECTED_CONDITION.getCode();
+                }
                 toComplete = closeFuture;
             }
             for (QueuedSend queued : toFail) {
                 queued.future.completeExceptionally(failure);
             }
-            if (toComplete != null) {
+            if (dispatch) {
+                scheduleCloseHandshake(pendingCloseCode, pendingCloseReason, toComplete);
+            } else if (peerClosed) {
                 toComplete.complete(null);
             }
         }
 
         /**
-         * Aborts the underlying WebSocket session immediately during forced runtime shutdown.
+         * Retires sends immediately and dispatches native session cleanup on the I/O pool.
          */
         void forceAbort() {
-            markFailed(new IOException("WebSocket aborted during shutdown"));
-            closeSessionQuietly(CloseReason.CloseCodes.GOING_AWAY.getCode(), "Server shutting down");
-            endpoint.deliverTerminalError(new IOException("WebSocket aborted during shutdown"));
+            endpoint.deliverTerminalError(new IOException("WebSocket aborted"));
         }
 
         /**
@@ -837,7 +843,11 @@ final class JakartaUpgrade {
             String closeReason = null;
             CompletableFuture<Void> closeToDispatch = null;
             synchronized (sendLock) {
-                current = sendQueue.pollFirst();
+                if (endpoint.terminalDelivered.get()) {
+                    return;
+                }
+                // Keep the active entry visible to terminal events until the native callback claims it.
+                current = sendQueue.peekFirst();
                 if (current == null) {
                     sendInFlight = false;
                     if (closeFuture != null && !closeDispatched) {
@@ -864,6 +874,12 @@ final class JakartaUpgrade {
                 @Override
                 public void onResult(SendResult result) {
                     if (result != null && result.isOK()) {
+                        synchronized (sendLock) {
+                            if (current != sendQueue.peekFirst() || endpoint.terminalDelivered.get()) {
+                                return;
+                            }
+                            sendQueue.removeFirst();
+                        }
                         current.future.complete(null);
                         dispatchNextSend();
                         return;
@@ -898,12 +914,11 @@ final class JakartaUpgrade {
          * @param err failure cause
          */
         private void onSendFailure(QueuedSend failedItem, Throwable err) {
-            failedItem.future.completeExceptionally(err);
-            markFailed(err);
-            try {
-                ioExecutor.execute(() -> closeSessionQuietly(CloseReason.CloseCodes.UNEXPECTED_CONDITION.getCode(), ""));
-            } catch (RejectedExecutionException ignored) {
-                closeSessionQuietly(CloseReason.CloseCodes.UNEXPECTED_CONDITION.getCode(), "");
+            synchronized (sendLock) {
+                if (failedItem != sendQueue.peekFirst() || endpoint.terminalDelivered.get()) {
+                    return;
+                }
+                closedOrClosing = true;
             }
             endpoint.deliverTerminalError(err);
         }
@@ -917,52 +932,58 @@ final class JakartaUpgrade {
          * @param sharedFuture shared close completion future
          */
         private void scheduleCloseHandshake(int code, String reason, CompletableFuture<Void> sharedFuture) {
-            ScheduledFuture<?> graceTimer = null;
-            try {
-                graceTimer = scheduler.schedule(
-                        () -> {
-                            if (!sharedFuture.isDone()) {
-                                sharedFuture.complete(null);
-                                closeSessionQuietly(code, reason);
-                            }
-                        },
-                        CLOSE_GRACE_MILLIS,
-                        TimeUnit.MILLISECONDS);
-            } catch (RejectedExecutionException ignored) {
-                // Scheduler shutting down; close executes directly below.
-            }
-
-            final ScheduledFuture<?> timerRef = graceTimer;
-            Runnable closeTask = () -> {
+            FutureTask<Void> closeTask = new FutureTask<>(() -> {
                 try {
-                    closeSessionQuietly(code, reason);
-                } finally {
-                    if (timerRef != null) {
-                        timerRef.cancel(false);
+                    if (session.isOpen()) {
+                        session.close(new CloseReason(CloseReason.CloseCodes.getCloseCode(code), reason));
                     }
                     sharedFuture.complete(null);
+                } catch (IOException | RuntimeException failure) {
+                    sharedFuture.completeExceptionally(failure);
+                    endpoint.deliverTerminalError(failure);
                 }
-            };
+                return null;
+            });
             try {
-                ioExecutor.execute(closeTask);
+                ScheduledFuture<?> timer = scheduler.schedule(() -> {
+                    TimeoutException timeout = new TimeoutException("WebSocket close grace expired");
+                    if (sharedFuture.completeExceptionally(timeout)) {
+                        closeTask.cancel(true);
+                        endpoint.deliverTerminalError(timeout);
+                    }
+                }, CLOSE_GRACE_MILLIS, TimeUnit.MILLISECONDS);
+                sharedFuture.whenComplete((ignored, failure) -> timer.cancel(false));
             } catch (RejectedExecutionException ignored) {
-                closeTask.run();
+                // Shutdown already bounds the lifetime of the remaining I/O tasks.
             }
+            submitClose(closeTask, sharedFuture);
         }
 
         /**
-         * Closes the Jakarta WebSocket session quietly if still open.
+         * Retries a saturated I/O queue within the close grace. A scheduler thread may only
+         * resubmit the same single-use task, never perform a second native close.
          *
-         * @param code legal wire close code
-         * @param reason close reason
+         * @param closeTask one native close attempt
+         * @param outcome shared completion that also stops retries at the deadline
          */
-        private void closeSessionQuietly(int code, String reason) {
+        private void submitClose(FutureTask<Void> closeTask, CompletableFuture<Void> outcome) {
+            if (outcome.isDone()) {
+                return;
+            }
             try {
-                if (session.isOpen()) {
-                    session.close(new CloseReason(CloseReason.CloseCodes.getCloseCode(code), reason));
+                ioExecutor.execute(closeTask);
+            } catch (RejectedExecutionException rejected) {
+                if (ioExecutor.isShutdown()) {
+                    // Final disposal after the owning pool has stopped, outside all writer locks.
+                    closeTask.run();
+                    return;
                 }
-            } catch (Throwable ignored) {
-                // Session already closed or aborted
+                try {
+                    scheduler.schedule(() -> submitClose(closeTask, outcome), 25L, TimeUnit.MILLISECONDS);
+                } catch (RejectedExecutionException stopped) {
+                    outcome.completeExceptionally(stopped);
+                    endpoint.deliverTerminalError(stopped);
+                }
             }
         }
 
