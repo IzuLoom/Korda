@@ -612,6 +612,15 @@ public final class LoopbackRelay implements AutoCloseable {
 
                 List<SignalRFrame> decoded = reassembler.feed(ws.payload);
                 for (SignalRFrame frame : decoded) {
+                    if (frame.isHandshake() && DIR_CLIENT_TO_SERVER.equals(direction)
+                            && frame.handshakeVersion() != null
+                            && ("json".equals(frame.handshakeProtocol()) || "messagepack".equals(frame.handshakeProtocol()))) {
+                        // Retain only the two reviewed protocol names, never arbitrary handshake input.
+                        events.add(Map.of("seq", eventSeq.incrementAndGet(), "epoch", active.epoch,
+                            "wsEpoch", active.wsEpoch, "direction", direction, "kind", "hub_handshake",
+                            "protocol", frame.handshakeProtocol(), "hubVersion", frame.handshakeVersion(),
+                            "timestampNanos", System.nanoTime() - startedNanos));
+                    }
                     if (frame.isHandshake() && "messagepack".equalsIgnoreCase(frame.handshakeProtocol())) {
                         negotiatedBinary.set(true);
                     }

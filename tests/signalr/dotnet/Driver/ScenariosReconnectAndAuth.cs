@@ -13,6 +13,15 @@ public static class ScenariosReconnectAndAuth
         TimeSpan.FromSeconds(2),
     ];
 
+    /// <summary>Check the logical identity observed before and after a transport replacement.</summary>
+    private static void AssertReconnectId(string before, string? after, bool stateful)
+    {
+        if (string.IsNullOrEmpty(before) || string.IsNullOrEmpty(after) || (before == after) != stateful)
+            throw new InvalidOperationException(stateful
+                ? "Stateful reconnect changed ConnectionId"
+                : "Ordinary reconnect did not allocate a new ConnectionId");
+    }
+
     // === SR-I08: Ordinary reconnect ===
     public static async Task RunSrI08TransportAsync(ScenarioContext ctx, string transport, string encoding, CancellationToken ct)
     {
@@ -73,10 +82,7 @@ public static class ScenariosReconnectAndAuth
 
             await reconnectingTcs.Task.WaitAsync(ScenarioContext.OrdinaryTimeout, cts.Token);
             var idAfter = await reconnectedTcs.Task.WaitAsync(ScenarioContext.OrdinaryTimeout, cts.Token);
-            if (string.IsNullOrEmpty(idAfter) || idAfter == idBefore)
-            {
-                throw new InvalidOperationException($"Ordinary reconnect must allocate a new ConnectionId: before={idBefore}, after={idAfter}");
-            }
+            AssertReconnectId(idBefore, idAfter, stateful: false);
             var serverIdAfter = await conn.InvokeAsync<string>("GetCallerConnectionId", cts.Token);
             ScenarioContext.AssertEqual(serverIdAfter, idAfter, "Server ConnectionId after ordinary reconnect");
 
@@ -349,7 +355,9 @@ public static class ScenariosReconnectAndAuth
                 ScenarioContext.AssertEqual(await conn.InvokeAsync<string>("Echo", "after", cts.Token), "after", "Echo after");
                 var idAfter = await conn.InvokeAsync<string>("GetCallerConnectionId", cts.Token);
 
-                ScenarioContext.AssertEqual(idAfter, idBefore, "Stateful WS resume must keep same logical ID");
+                AssertReconnectId(idBefore, idAfter, stateful: true);
+                probe.AssertHandshake(encoding, 2);
+                ScenarioContext.AssertEqual(probe.HandshakeCount, 1, "Resume must not repeat the Hub handshake");
                 ScenarioContext.AssertEqual(probe.NegotiateCount, negBefore, "Stateful WS resume must not re-negotiate");
                 if (reconnectingFired) throw new InvalidOperationException("Stateful WS resume must not fire ordinary Reconnecting");
                 if (probe.InboundSequenceCount < 1 || probe.OutboundSequenceCount < 1)
@@ -873,203 +881,138 @@ public static class ScenariosReconnectAndAuth
             }
         }
 
-        // 1. Wrong host / challenge
-        await RunControlAsync("wrong-host-challenge", () =>
+        var relay = ctx.RelayControl ?? throw new InvalidOperationException("SR-I12 requires --relay-control-url");
+        var host = ctx.HostControl ?? throw new InvalidOperationException("SR-I12 requires --control-url");
+
+        // Compare a valid observation against one deliberately incorrect expectation.
+        static void ExpectMismatch(Action check)
         {
-            var fake = new HostChallengeInfo("nonce-1", 100, "reference-host", "kestrel",
-                "http://127.0.0.1:5000", "0123456789abcdef0123456789abcdef", [], []);
-            var detected = false;
+            try { check(); }
+            catch (InvalidOperationException) { return; }
+            throw new InvalidOperationException("The altered expectation was accepted");
+        }
+
+        await RunControlAsync("wrong-host-challenge", async () =>
+        {
+            var actual = await host.GetChallengeAsync(ct);
+            IntegrityVerifier.VerifyHostChallenge(actual, ctx.Options.ExpectedRole, ctx.Options.ExpectedPid,
+                ctx.Options.ExpectedChallenge, ctx.Options.ExpectedRunNonce, ctx.Options.ExpectedProfile);
+            var wrongRole = actual.Role == "reference-host" ? "java-host" : "reference-host";
+            ExpectMismatch(() => IntegrityVerifier.VerifyHostChallenge(actual, wrongRole, actual.Pid,
+                actual.Challenge, actual.RunNonce, actual.Profile));
+        });
+
+        // Each trial owns one live connection. Prove the selected transport and a clean round trip before injection.
+        async Task WithConnectionAsync(string transport, Func<HubConnection, ConnectionProbe, CancellationToken, Task> run)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(ScenarioContext.OrdinaryTimeout);
+            var token = deadline.Token;
+            await relay.ResetAsync(token);
+            var tok = await ctx.CreateTokenProviderAsync("userA", ct: token);
+            var (connection, probe) = ConnectionFactory.Build(new ConnectionBuildOptions(
+                Url: ctx.HubUrl("/default"), Transport: transport, Encoding: "json",
+                AccessTokenProvider: tok, PrivateCa: ctx.PrivateCa));
             try
             {
-                IntegrityVerifier.VerifyHostChallenge(fake, "java-host", 999, "fedcba9876543210fedcba9876543210", null, null);
+                await connection.StartAsync(token);
+                ScenarioContext.AssertEqual(await connection.InvokeAsync<string>("Echo", "clean", token), "clean", "Control Echo");
+                probe.AssertTransportMatched(transport);
+                await run(connection, probe, token);
             }
-            catch
+            finally
             {
-                detected = true;
+                try { await connection.DisposeAsync().AsTask().WaitAsync(ScenarioContext.StopTimeout); }
+                finally { await relay.ResetAsync(CancellationToken.None); }
             }
-            if (!detected) throw new InvalidOperationException("Failed to detect substituted host challenge");
+        }
+
+        await RunControlAsync("missed-relay-barrier", () => WithConnectionAsync("WebSockets", async (conn, _, token) =>
+        {
+            const string id = "never-matched-rule";
+            await relay.AddRuleAsync(new Dictionary<string, object?>
+            {
+                ["id"] = id, ["required"] = true, ["expectedHits"] = 1,
+                ["messageType"] = 1, ["target"] = "NeverInvoked", ["action"] = "drop_frame",
+            }, token);
+            ScenarioContext.AssertEqual(await conn.InvokeAsync<string>("Echo", "probe", token), "probe", "Unaffected Echo");
+            var verify = await relay.VerifyRulesAsync(token);
+            var missed = verify.RawBody.GetProperty("missedRules").EnumerateArray().Single();
+            if (verify.Ok || missed.GetProperty("id").GetString() != id || missed.GetProperty("hitCount").GetInt32() != 0)
+                throw new InvalidOperationException("Relay failed to identify the missed rule");
+        }));
+
+        // Require exactly one hit on the intended frame, even when the observed client error matches.
+        async Task InjectAsync(string id, string action, int messageType, Func<HubConnection, CancellationToken, Task> check)
+        {
+            await WithConnectionAsync("WebSockets", async (conn, _, token) =>
+            {
+                var rule = new Dictionary<string, object?>
+                {
+                    ["id"] = id, ["required"] = true, ["expectedHits"] = 1, ["maxHits"] = 1,
+                    ["direction"] = "server_to_client", ["messageType"] = messageType, ["action"] = action,
+                };
+                if (action == "corrupt_frame") rule["corruptMode"] = "bad_json";
+                await relay.AddRuleAsync(rule, token);
+                await check(conn, token);
+                var verify = await relay.VerifyRulesAsync(token);
+                var actual = verify.RawBody.GetProperty("rules").EnumerateArray().Single();
+                if (!verify.Ok || actual.GetProperty("id").GetString() != id || actual.GetProperty("hitCount").GetInt32() != 1)
+                    throw new InvalidOperationException($"Expected one hit on {id}");
+            });
+        }
+
+        await RunControlAsync("corrupt-response", () => InjectAsync("corrupt-echo-reply", "corrupt_frame", 3, async (conn, token) =>
+        {
+            try { await conn.InvokeAsync<string>("Echo", "bad-json", token); }
+            catch (InvalidDataException) { return; }
+            throw new InvalidOperationException("Corrupt response was accepted");
+        }));
+
+        await RunControlAsync("lost-completion", () => InjectAsync("drop-echo-completion", "drop_frame", 3, async (conn, token) =>
+        {
+            using var call = CancellationTokenSource.CreateLinkedTokenSource(token);
+            call.CancelAfter(TimeSpan.FromSeconds(2));
+            try { await conn.InvokeAsync<string>("Echo", "drop-me", call.Token); }
+            catch (OperationCanceledException) when (call.IsCancellationRequested && !token.IsCancellationRequested)
+            {
+                ScenarioContext.AssertEqual(await conn.InvokeAsync<string>("Echo", "live", token), "live", "Echo after loss");
+                return;
+            }
+            throw new InvalidOperationException("Lost completion unexpectedly returned");
+        }));
+
+        await RunControlAsync("repeated-stream-item", () => InjectAsync("dup-stream-item", "duplicate_frame", 2, async (conn, token) =>
+        {
+            var items = new List<int>();
+            await foreach (var x in conn.StreamAsync<int>("Stream", 3, token)) items.Add(x);
+            ScenarioContext.AssertSequenceEqual(items, [0, 0, 1, 2], "Injected duplicate");
+            ExpectMismatch(() => ScenarioContext.AssertSequenceEqual(items, [0, 1, 2], "Stream(3)"));
+        }));
+
+        await RunControlAsync("wrong-id-continuity", () => WithConnectionAsync("WebSockets", async (conn, _, token) =>
+        {
+            var before = await conn.InvokeAsync<string>("GetCallerConnectionId", token);
+            await conn.StopAsync(token);
+            await conn.StartAsync(token);
+            var after = await conn.InvokeAsync<string>("GetCallerConnectionId", token);
+            AssertReconnectId(before, after, stateful: false);
+            ExpectMismatch(() => AssertReconnectId(before, before, stateful: false));
+            ExpectMismatch(() => AssertReconnectId(before, after, stateful: true));
+        }));
+
+        await RunControlAsync("wrong-codec", () => WithConnectionAsync("WebSockets", (_, probe, _) =>
+        {
+            probe.AssertHandshake("json", 1);
+            ExpectMismatch(() => probe.AssertHandshake("messagepack", 1));
             return Task.CompletedTask;
-        });
+        }));
 
-        // 2. Missed relay fault barrier
-        await RunControlAsync("missed-relay-barrier", async () =>
+        await RunControlAsync("silently-downgraded-transport", () => WithConnectionAsync("LongPolling", (_, probe, _) =>
         {
-            if (ctx.RelayControl is not null)
-            {
-                await ctx.RelayControl.ResetAsync(ct);
-                await ctx.RelayControl.AddRuleAsync(new Dictionary<string, object?>
-                {
-                    ["id"] = "never-matched-rule",
-                    ["required"] = true,
-                    ["expectedHits"] = 1,
-                    ["pathContains"] = "/never-invoked-route",
-                    ["action"] = "drop_frame",
-                }, ct);
-                var verify = await ctx.RelayControl.VerifyRulesAsync(ct);
-                await ctx.RelayControl.ResetAsync(ct);
-                if (verify.Ok) throw new InvalidOperationException("Relay verify failed to report missed rule");
-            }
-            else
-            {
-                var ok = false;
-                if (ok) throw new InvalidOperationException("Missed barrier not detected");
-            }
-        });
-
-        // 3. Corrupt response
-        await RunControlAsync("corrupt-response", async () =>
-        {
-            var detected = false;
-            if (ctx.RelayControl is not null)
-            {
-                await ctx.RelayControl.ResetAsync(ct);
-                var tok = await ctx.CreateTokenProviderAsync("userA", ct: ct);
-                var (conn, _) = ConnectionFactory.Build(new ConnectionBuildOptions(
-                    Url: ctx.HubUrl("/default"), Transport: "WebSockets", Encoding: "json",
-                    AccessTokenProvider: tok, PrivateCa: ctx.PrivateCa));
-                try
-                {
-                    await conn.StartAsync(ct);
-                    await ctx.RelayControl.AddRuleAsync(new Dictionary<string, object?>
-                    {
-                        ["id"] = "corrupt-echo-reply",
-                        ["required"] = true,
-                        ["expectedHits"] = 1,
-                        ["direction"] = "server_to_client",
-                        ["messageType"] = 3,
-                        ["action"] = "corrupt_frame",
-                        ["corruptMode"] = "bad_json",
-                    }, ct);
-                    using var callCts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-                    try { await conn.InvokeAsync<string>("Echo", "clean", callCts.Token); } catch { detected = true; }
-                    var verify = await ctx.RelayControl.VerifyRulesAsync(ct);
-                    if (!verify.Ok) throw new InvalidOperationException("corrupt-echo-reply relay rule did not fire");
-                }
-                finally
-                {
-                    await ScenarioContext.SafeDisposeAsync(conn);
-                    await ctx.RelayControl.ResetAsync(CancellationToken.None);
-                }
-            }
-            else
-            {
-                try { ScenarioContext.AssertEqual("corrupt", "clean", "Echo"); } catch { detected = true; }
-            }
-            if (!detected) throw new InvalidOperationException("Corrupt response not detected");
-        });
-
-        // 4. Lost completion
-        await RunControlAsync("lost-completion", async () =>
-        {
-            var detected = false;
-            if (ctx.RelayControl is not null)
-            {
-                await ctx.RelayControl.ResetAsync(ct);
-                var tok = await ctx.CreateTokenProviderAsync("userA", ct: ct);
-                var (conn, _) = ConnectionFactory.Build(new ConnectionBuildOptions(
-                    Url: ctx.HubUrl("/default"), Transport: "WebSockets", Encoding: "json",
-                    AccessTokenProvider: tok, PrivateCa: ctx.PrivateCa));
-                try
-                {
-                    await conn.StartAsync(ct);
-                    await ctx.RelayControl.AddRuleAsync(new Dictionary<string, object?>
-                    {
-                        ["id"] = "drop-echo-completion",
-                        ["required"] = true,
-                        ["expectedHits"] = 1,
-                        ["direction"] = "server_to_client",
-                        ["messageType"] = 3,
-                        ["action"] = "drop_frame",
-                    }, ct);
-                    using var callCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                    try { await conn.InvokeAsync<string>("Echo", "drop-me", callCts.Token); } catch { detected = true; }
-                    var verify = await ctx.RelayControl.VerifyRulesAsync(ct);
-                    if (!verify.Ok) throw new InvalidOperationException("drop-echo-completion relay rule did not fire");
-                }
-                finally
-                {
-                    await ScenarioContext.SafeDisposeAsync(conn);
-                    await ctx.RelayControl.ResetAsync(CancellationToken.None);
-                }
-            }
-            else
-            {
-                detected = true;
-            }
-            if (!detected) throw new InvalidOperationException("Lost completion not detected");
-        });
-
-        // 5. Repeated stream item
-        await RunControlAsync("repeated-stream-item", async () =>
-        {
-            var detected = false;
-            if (ctx.RelayControl is not null)
-            {
-                await ctx.RelayControl.ResetAsync(ct);
-                var tok = await ctx.CreateTokenProviderAsync("userA", ct: ct);
-                var (conn, _) = ConnectionFactory.Build(new ConnectionBuildOptions(
-                    Url: ctx.HubUrl("/default"), Transport: "WebSockets", Encoding: "json",
-                    AccessTokenProvider: tok, PrivateCa: ctx.PrivateCa));
-                try
-                {
-                    await conn.StartAsync(ct);
-                    await ctx.RelayControl.AddRuleAsync(new Dictionary<string, object?>
-                    {
-                        ["id"] = "dup-stream-item",
-                        ["required"] = true,
-                        ["expectedHits"] = 1,
-                        ["direction"] = "server_to_client",
-                        ["messageType"] = 2,
-                        ["action"] = "duplicate_frame",
-                    }, ct);
-                    var items = new List<int>();
-                    await foreach (var x in conn.StreamAsync<int>("Stream", 3, ct)) items.Add(x);
-                    try { ScenarioContext.AssertSequenceEqual(items, [0, 1, 2], "Stream(3)"); } catch { detected = true; }
-                    var verify = await ctx.RelayControl.VerifyRulesAsync(ct);
-                    if (!verify.Ok) throw new InvalidOperationException("dup-stream-item relay rule did not fire");
-                }
-                finally
-                {
-                    await ScenarioContext.SafeDisposeAsync(conn);
-                    await ctx.RelayControl.ResetAsync(CancellationToken.None);
-                }
-            }
-            else
-            {
-                try { ScenarioContext.AssertSequenceEqual([0, 0, 1, 2], [0, 1, 2], "Stream(3)"); } catch { detected = true; }
-            }
-            if (!detected) throw new InvalidOperationException("Repeated stream item not detected");
-        });
-
-        // 6. Wrong ID continuity (unchanged on ordinary reconnect AND changed on stateful reconnect)
-        await RunControlAsync("wrong-id-continuity", () =>
-        {
-            static void CheckOrdinary(string before, string after)
-            {
-                if (before == after) throw new InvalidOperationException("Unchanged ID on ordinary reconnect");
-            }
-            static void CheckStateful(string before, string after)
-            {
-                if (before != after) throw new InvalidOperationException("Changed ID on stateful reconnect");
-            }
-            var d1 = false;
-            var d2 = false;
-            try { CheckOrdinary("c1", "c1"); } catch { d1 = true; }
-            try { CheckStateful("c1", "c2"); } catch { d2 = true; }
-            if (!d1 || !d2) throw new InvalidOperationException("ID continuity violation not detected");
+            ExpectMismatch(() => probe.AssertTransportMatched("WebSockets"));
             return Task.CompletedTask;
-        });
-
-        // 7. Silently downgraded transport
-        await RunControlAsync("silently-downgraded-transport", () =>
-        {
-            var probe = new ConnectionProbe();
-            probe.RecordTransport("LongPolling");
-            var detected = false;
-            try { probe.AssertTransportMatched("WebSockets"); } catch { detected = true; }
-            if (!detected) throw new InvalidOperationException("Silent transport downgrade not detected");
-            return Task.CompletedTask;
-        });
+        }));
 
         return outcomes;
     }

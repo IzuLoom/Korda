@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.Http.Connections.Client;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.AspNetCore.SignalR.Protocol;
@@ -30,11 +31,15 @@ public sealed class ConnectionProbe
     public int NegotiateCount => _negotiateCount;
     private int _negotiateCount;
 
+    public bool AdvertisedTextOnlySse { get; private set; }
     public bool LastUseStatefulReconnect { get; private set; }
     public int LastNegotiateVersion { get; private set; }
     public int? LastTokenLifetimeSeconds { get; private set; }
     public string? ObservedTransport { get; private set; }
-    public int ObservedHubVersion { get; private set; } = 1;
+    private readonly ConcurrentQueue<HandshakeRequestMessage> _handshakes = new();
+    public int HandshakeCount => _handshakes.Count;
+    public int ObservedHubVersion => _handshakes.TryPeek(out var first)
+        ? first.Version : throw new InvalidOperationException("Missing Hub handshake");
     public int InboundSequenceCount => _inboundSequenceCount;
     private int _inboundSequenceCount;
     public int OutboundSequenceCount => _outboundSequenceCount;
@@ -60,6 +65,9 @@ public sealed class ConnectionProbe
             {
                 LastNegotiateVersion = iv;
             }
+            AdvertisedTextOnlySse = root.GetProperty("availableTransports").EnumerateArray()
+                .Any(t => t.GetProperty("transport").GetString() == "ServerSentEvents" &&
+                          t.GetProperty("transferFormats").EnumerateArray().Select(f => f.GetString()).SequenceEqual(["Text"]));
             LastUseStatefulReconnect = root.TryGetProperty("useStatefulReconnect", out var sr) && sr.ValueKind == JsonValueKind.True;
             if (root.TryGetProperty("tokenLifetimeSeconds", out var ttl) && ttl.TryGetInt32(out var ttlSec))
             {
@@ -82,9 +90,26 @@ public sealed class ConnectionProbe
         Interlocked.Increment(ref _wsFactoryCalls);
     }
 
-    internal void RecordHubVersion(int version)
+    /// <summary>Decode the initial outbound record on each new logical connection, before ordinary traffic.</summary>
+    internal void RecordHandshake(ReadOnlyMemory<byte> bytes)
     {
-        ObservedHubVersion = version;
+        var input = new ReadOnlySequence<byte>(bytes);
+        if (!HandshakeProtocol.TryParseRequestMessage(ref input, out var request) || !input.IsEmpty)
+            throw new InvalidOperationException("Expected a single complete Hub handshake in the first flush");
+        _handshakes.Enqueue(request);
+    }
+
+    /// <summary>Require all observed starts, including a stop/start cycle, to match the requested codec and version.</summary>
+    public void AssertHandshake(string encoding, int version)
+    {
+        if (_handshakes.IsEmpty)
+            throw new InvalidOperationException("Missing Hub handshake");
+        foreach (var request in _handshakes)
+        {
+            if (request.Protocol != encoding || request.Version != version)
+                throw new InvalidOperationException(
+                    $"Handshake mismatch: expected {encoding} v{version}, got {request.Protocol} v{request.Version}");
+        }
     }
 
     internal void RecordFrame(WireFrameRecord frame, HubMessage message)
@@ -180,7 +205,6 @@ internal sealed class ObservingHubProtocol : IHubProtocol
         _inner = inner;
         _probe = probe;
         _encoding = encoding;
-        _probe.RecordHubVersion(inner.Version);
     }
 
     public string Name => _inner.Name;
@@ -361,6 +385,11 @@ public static class ConnectionFactory
                     return ws;
                 };
             });
+
+        // HubConnection emits the handshake independently of IHubProtocol, before the first Hub message.
+        builder.Services.AddSingleton<HttpConnectionFactory>();
+        builder.Services.AddSingleton<IConnectionFactory>(services =>
+            new HandshakeConnectionFactory(services.GetRequiredService<HttpConnectionFactory>(), probe));
 
         if (opts.Encoding == "messagepack")
         {

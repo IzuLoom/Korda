@@ -82,25 +82,18 @@ public sealed record ScenarioContext(
             cancelled: cancelled);
     }
 
+    /// <summary>Stop and dispose the test connection within the cleanup budget. Fail the case on cleanup errors.</summary>
     public static async Task SafeDisposeAsync(HubConnection? conn)
     {
         if (conn is null) return;
+        using var cts = new CancellationTokenSource(StopTimeout);
         try
         {
-            using var cts = new CancellationTokenSource(StopTimeout);
-            await conn.StopAsync(cts.Token);
+            await conn.StopAsync(cts.Token).WaitAsync(cts.Token);
         }
-        catch
+        finally
         {
-            // Best-effort cleanup
-        }
-        try
-        {
-            await conn.DisposeAsync();
-        }
-        catch
-        {
-            // Best-effort cleanup
+            await conn.DisposeAsync().AsTask().WaitAsync(cts.Token);
         }
     }
 
@@ -160,6 +153,8 @@ public static class ScenariosCore
             await conn.StartAsync(startCts.Token);
 
             probe.AssertTransportMatched(transport);
+            probe.AssertHandshake(encoding, 1);
+            ScenarioContext.AssertEqual(probe.HandshakeCount, 1, "Initial handshake count");
             var id1 = conn.ConnectionId ?? throw new InvalidOperationException("Negotiated ConnectionId must not be null");
             var serverId1 = await conn.InvokeAsync<string>("GetCallerConnectionId", startCts.Token);
             ScenarioContext.AssertEqual(serverId1, id1, "GetCallerConnectionId");
@@ -184,6 +179,8 @@ public static class ScenariosCore
             // Start -> Stop -> Start must produce fresh ID
             await conn.StopAsync(startCts.Token);
             await conn.StartAsync(startCts.Token);
+            probe.AssertHandshake(encoding, 1);
+            ScenarioContext.AssertEqual(probe.HandshakeCount, 2, "Restart handshake count");
             var id2 = conn.ConnectionId ?? throw new InvalidOperationException("Second ConnectionId must not be null");
             if (id2 == id1)
             {
@@ -207,7 +204,7 @@ public static class ScenariosCore
         const string caseId = "SR-I02-negative-sse-msgpack";
         const string variant = "ServerSentEvents-messagepack";
         var tok = await ctx.CreateTokenProviderAsync("userA", ct: ct);
-        var (conn, _) = ConnectionFactory.Build(new ConnectionBuildOptions(
+        var (conn, probe) = ConnectionFactory.Build(new ConnectionBuildOptions(
             Url: ctx.HubUrl("/default"),
             Transport: "ServerSentEvents",
             Encoding: "messagepack",
@@ -222,7 +219,8 @@ public static class ScenariosCore
                 cts.CancelAfter(ScenarioContext.OrdinaryTimeout);
                 await conn.StartAsync(cts.Token);
             }
-            catch (Exception ex)
+            catch (AggregateException ex) when (probe.NegotiateCount == 1 && probe.LastNegotiateVersion == 1 &&
+                                                probe.AdvertisedTextOnlySse && probe.ObservedTransport is null)
             {
                 rejected = true;
                 ctx.Emit(caseId, variant, "connect", "rejected_before_dispatch", "pass",
@@ -278,6 +276,7 @@ public static class ScenariosCore
 
             var expectedFallback = encoding == "json" ? "ServerSentEvents" : "LongPolling";
             probe.AssertTransportMatched(expectedFallback);
+            probe.AssertHandshake(encoding, 1);
             if (probe.WebSocketFactoryCalls < 1)
             {
                 throw new InvalidOperationException("Expected client to attempt WebSockets before falling back");
@@ -320,6 +319,7 @@ public static class ScenariosCore
             cts.CancelAfter(ScenarioContext.OrdinaryTimeout);
             await conn.StartAsync(cts.Token);
 
+            probe.AssertHandshake(encoding, 1);
             ScenarioContext.AssertEqual(probe.NegotiateCount, 0, "Direct WS must not call /negotiate");
             if (conn.ConnectionId is not null)
             {

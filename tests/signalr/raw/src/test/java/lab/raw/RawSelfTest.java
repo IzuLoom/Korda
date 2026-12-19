@@ -433,6 +433,10 @@ public final class RawSelfTest {
                     .invocationId("repeat").build());
                 ws.sendTextBytes(SignalRFrame.handshakeRequest(encoding, 2));
                 require(ws.readNextFrame(3_000).isHandshake(), "Split-record handshake");
+                require(relay.events().stream().filter(event -> "hub_handshake".equals(event.get("kind"))
+                    && encoding.equals(event.get("protocol")) && Integer.valueOf(2).equals(event.get("hubVersion"))
+                    && LoopbackRelay.DIR_CLIENT_TO_SERVER.equals(event.get("direction"))).count() == 1,
+                    "Missing or duplicate handshake observation for " + encoding);
                 ws.setInboundBinaryMode(opcode == 2);
 
                 byte[] omit = SignalRFrame.invocation(encoding, "omit", "Echo", List.of("x".repeat(150)), null);

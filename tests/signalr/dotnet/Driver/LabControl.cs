@@ -90,7 +90,9 @@ public sealed class ReferenceHostControl : IDisposable
         var challenge = root.GetProperty("challenge").GetString() ?? "";
         var runtimeVersions = ReadStringMap(root, "runtimeVersions");
         var libraryHashes = ReadStringMap(root, "libraryHashes");
-        return new HostChallengeInfo(runNonce, pid, role, profile, uri, challenge, runtimeVersions, libraryHashes);
+        return new HostChallengeInfo(runNonce, pid, role, profile, uri, challenge, runtimeVersions, libraryHashes,
+            root.TryGetProperty("httpUri", out var http) ? http.GetString() : null,
+            root.TryGetProperty("httpsUri", out var https) ? https.GetString() : null);
     }
 
     private static Dictionary<string, string> ReadStringMap(JsonElement root, string prop)
@@ -151,6 +153,11 @@ public sealed class ReferenceHostControl : IDisposable
         using var req = CreateRequest(HttpMethod.Post, "/__lab/barrier", payload);
         using var resp = await _http.SendAsync(req, ct);
         resp.EnsureSuccessStatusCode();
+        var result = await resp.Content.ReadFromJsonAsync<JsonElement>(ct);
+        if (!result.GetProperty("ok").GetBoolean() || result.GetProperty("action").GetString() != action ||
+            (name is not null && result.GetProperty("name").GetString() != name) ||
+            (action == "wait" && !result.GetProperty("arrived").GetBoolean()))
+            throw new InvalidOperationException($"Host barrier {action} was not acknowledged");
     }
 
     public async Task<LabObservationsSnapshot> GetObservationsAsync(CancellationToken ct = default)
@@ -225,6 +232,20 @@ public sealed class RelayControl : IDisposable
         return req;
     }
 
+    /// <summary>Require the chosen relay to serve the data URL before trusting its upstream address.</summary>
+    public async Task<Uri> VerifyEndpointAsync(Uri endpoint, CancellationToken ct)
+    {
+        using var req = CreateRequest(HttpMethod.Get, "/__relay/status");
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        var status = await resp.Content.ReadFromJsonAsync<JsonElement>(ct);
+        if (!status.GetProperty("ok").GetBoolean() ||
+            IntegrityVerifier.ValidateLoopbackUri(status.GetProperty("relayUri").GetString()!) != endpoint ||
+            IntegrityVerifier.ValidateLoopbackUri(status.GetProperty("controlUri").GetString()!) != new Uri(_baseUrl))
+            throw new InvalidOperationException("Relay endpoint mismatch");
+        return IntegrityVerifier.ValidateLoopbackUri(status.GetProperty("upstreamUri").GetString()!);
+    }
+
     public async Task ResetAsync(CancellationToken ct = default)
     {
         using var req = CreateRequest(HttpMethod.Post, "/__relay/reset", new { });
@@ -247,6 +268,10 @@ public sealed class RelayControl : IDisposable
         using var req = CreateRequest(HttpMethod.Post, "/__relay/barriers/wait", new { barrierName, timeoutMs });
         using var resp = await _http.SendAsync(req, ct);
         resp.EnsureSuccessStatusCode();
+        var result = await resp.Content.ReadFromJsonAsync<JsonElement>(ct);
+        if (!result.GetProperty("ok").GetBoolean() || !result.GetProperty("reached").GetBoolean() ||
+            result.GetProperty("barrierName").GetString() != barrierName || result.GetProperty("count").GetInt32() < 1)
+            throw new InvalidOperationException("Relay barrier was not reached");
     }
 
     public async Task ReleaseBarrierAsync(string barrierName, string action = "forward", CancellationToken ct = default)
@@ -254,6 +279,10 @@ public sealed class RelayControl : IDisposable
         using var req = CreateRequest(HttpMethod.Post, "/__relay/barriers/release", new { barrierName, action });
         using var resp = await _http.SendAsync(req, ct);
         resp.EnsureSuccessStatusCode();
+        var result = await resp.Content.ReadFromJsonAsync<JsonElement>(ct);
+        if (!result.GetProperty("ok").GetBoolean() || result.GetProperty("barrierName").GetString() != barrierName ||
+            result.GetProperty("releasedCount").GetInt32() < 1)
+            throw new InvalidOperationException("Relay barrier was not released");
     }
 
     public async Task<int> CutConnectionsAsync(string mode = "reset", string direction = "both", int? epoch = null, int? wsEpoch = null, CancellationToken ct = default)
@@ -280,7 +309,9 @@ public sealed class RelayControl : IDisposable
         var json = await resp.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
         var clone = doc.RootElement.Clone();
-        var ok = resp.IsSuccessStatusCode && clone.TryGetProperty("ok", out var okEl) && okEl.GetBoolean();
+        var ok = clone.GetProperty("ok").GetBoolean();
+        if ((int)resp.StatusCode != (ok ? 200 : 409))
+            throw new InvalidOperationException("Unexpected relay verification response");
         return new RelayVerifyResponse(ok, clone);
     }
 

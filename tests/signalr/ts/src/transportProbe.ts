@@ -42,7 +42,7 @@ export class TransportProbe {
     public negotiateCount = 0;
     public lastNegotiate?: NegotiateObservation;
     public observedTransport: string | null = null;
-    public observedHubVersion: number | null = null;
+    public readonly httpHandshakes: Array<{ protocol: string; hubVersion: number }> = [];
     public observedTransferFormat: "Text" | "Binary" | null = null;
     public refreshRequests: Array<{ status: number }> = [];
     public lpGetCount = 0;
@@ -67,10 +67,6 @@ export class TransportProbe {
                 if (this.lpGetCount > 0) {
                     this.observedTransport = "LongPolling";
                 }
-            }
-            const handshakeMatch = safe.match(/handshake.*"version"\s*:\s*(\d+)/i);
-            if (handshakeMatch) {
-                this.observedHubVersion = Number(handshakeMatch[1]);
             }
         },
     };
@@ -136,6 +132,16 @@ export class TransportProbe {
                         }
                     }
                 } else if (method === "POST") {
+                    // SSE and polling send the initial Hub handshake as a JSON text record,
+                    // including when the subsequent Hub messages are binary.
+                    if (probe.httpHandshakes.length < probe.negotiateCount) {
+                        const content = request.content;
+                        if (typeof content !== "string" || !content.endsWith("\u001e")) {
+                            throw new Error("Missing HTTP Hub handshake");
+                        }
+                        const handshake = JSON.parse(content.slice(0, -1));
+                        probe.httpHandshakes.push({ protocol: handshake.protocol, hubVersion: handshake.version });
+                    }
                     probe.postSendCount += 1;
                 }
                 return response;
@@ -215,6 +221,13 @@ export class TransportProbe {
                 return out;
             },
         };
+    }
+
+    public assertEncoding(encoding: "json" | "messagepack"): void {
+        const expected = encoding === "json" ? "Text" : "Binary";
+        if (this.observedTransferFormat !== expected) {
+            throw new Error(`Expected ${expected} for ${encoding}, observed ${this.observedTransferFormat}`);
+        }
     }
 
     public assertTransportMatched(expectedTransport: string): void {

@@ -153,6 +153,20 @@ function parseArgs(argv: string[]): DriverOptions {
         baseUrl = process.env.SERVER_URL;
     }
 
+    if (!["All", "WebSockets", "LongPolling", "ServerSentEvents"].includes(transport)) {
+        throw new Error("Unsupported --transport");
+    }
+    if (!["all", "json", "messagepack"].includes(protocol)) {
+        throw new Error("Unsupported --protocol");
+    }
+    if (!["all", "interop", "negative-controls"].includes(suite)) {
+        throw new Error("Unsupported --suite");
+    }
+    if (controlUrl !== undefined) validateLoopbackUri(controlUrl);
+    if (relayControlUrl !== undefined) validateLoopbackUri(relayControlUrl);
+    if (expectedVectorsDigest !== undefined && !vectorsDir) {
+        throw new Error("--expected-vectors-digest requires --vectors-dir");
+    }
     let primary = "";
     let httpsBaseUrl: string | undefined;
     let httpBaseUrl: string | undefined;
@@ -164,11 +178,15 @@ function parseArgs(argv: string[]): DriverOptions {
         primary = parsed.primary;
         httpsBaseUrl = parsed.httpsUrl;
         httpBaseUrl = parsed.httpUrl;
-        if (controlUrl) {
-            validateLoopbackUri(controlUrl);
-        }
-        if (relayControlUrl) {
-            validateLoopbackUri(relayControlUrl);
+        const complete = !caseFilter || caseFilter.toLowerCase() === "all";
+        const controls = suite === "negative-controls" || (suite === "all" && caseFilter?.toUpperCase() === "SR-I12");
+        if (complete || controls || caseFilter?.toUpperCase() === "SR-I11") {
+            if (!relayControlUrl || !controlUrl) {
+                throw new Error("Complete suites and SR-I12 require --relay-control-url and --control-url");
+            }
+            if (expectedPid === undefined || !expectedChallenge) {
+                throw new Error("Complete suites and SR-I12 require --expected-pid and --expected-challenge");
+            }
         }
     }
 
@@ -236,7 +254,7 @@ async function main(): Promise<void> {
         ? new RelayControl(options.relayControlUrl, relaySecret, options.caCert)
         : undefined;
 
-    const integrity = await verifyPreConnectionIntegrity(options, hostControl);
+    const integrity = await verifyPreConnectionIntegrity(options, hostControl, relayControl);
     if (options.metadataOnly) {
         process.stdout.write(JSON.stringify(integrity, null, 2) + "\n");
         return;

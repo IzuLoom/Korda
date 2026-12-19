@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { DriverOptions, HostChallengeResponse, IntegrityReport } from "./types";
 import { sha256Hex } from "./observation";
-import { ReferenceHostControl } from "./labControl";
+import { ReferenceHostControl, RelayControl } from "./labControl";
 
 const EXPECTED_NODE_VERSION = "24.23.0";
 const EXPECTED_SIGNALR_VERSION = "11.0.0";
@@ -117,26 +117,27 @@ export function verifyHostChallenge(
     }
     validateLoopbackUri(actual.uri);
 
-    if (expected.runNonce && actual.runNonce !== expected.runNonce) {
+    if (expected.runNonce !== undefined && actual.runNonce !== expected.runNonce) {
         throw new Error(`Substituted host detected: runNonce mismatch`);
     }
     if (expected.pid !== undefined && actual.pid !== expected.pid) {
         throw new Error(`Substituted host detected: PID mismatch (expected ${expected.pid}, got ${actual.pid})`);
     }
-    if (expected.role && actual.role !== expected.role) {
+    if (expected.role !== undefined && actual.role !== expected.role) {
         throw new Error(`Substituted host detected: role mismatch (expected '${expected.role}', got '${actual.role}')`);
     }
-    if (expected.profile && actual.profile !== expected.profile) {
+    if (expected.profile !== undefined && actual.profile !== expected.profile) {
         throw new Error(`Substituted host detected: profile mismatch (expected '${expected.profile}', got '${actual.profile}')`);
     }
-    if (expected.challenge && actual.challenge !== expected.challenge) {
+    if (expected.challenge !== undefined && actual.challenge !== expected.challenge) {
         throw new Error("Substituted host detected: 128-bit challenge mismatch");
     }
 }
 
 export async function verifyPreConnectionIntegrity(
     options: DriverOptions,
-    hostControl?: ReferenceHostControl
+    hostControl?: ReferenceHostControl,
+    relayControl?: RelayControl
 ): Promise<IntegrityReport> {
     if (process.versions.node !== EXPECTED_NODE_VERSION) {
         throw new Error(
@@ -198,7 +199,7 @@ export async function verifyPreConnectionIntegrity(
         const vec = computeVectorsDigest(options.vectorsDir);
         vectorsDigest = vec.digest;
         vectorCaseCount = vec.caseCount;
-        if (options.expectedVectorsDigest && vec.digest !== options.expectedVectorsDigest) {
+        if (options.expectedVectorsDigest !== undefined && vec.digest !== options.expectedVectorsDigest) {
             throw new Error(
                 `Vectors digest mismatch: expected ${options.expectedVectorsDigest}, got ${vec.digest}`
             );
@@ -206,7 +207,7 @@ export async function verifyPreConnectionIntegrity(
     }
 
     let hostChallenge: HostChallengeResponse | undefined;
-    if (hostControl && (options.expectedRole || options.expectedPid !== undefined || options.expectedChallenge || options.expectedRunNonce)) {
+    if (hostControl) {
         hostChallenge = await hostControl.getChallenge();
         verifyHostChallenge(hostChallenge, {
             role: options.expectedRole,
@@ -215,9 +216,25 @@ export async function verifyPreConnectionIntegrity(
             runNonce: options.expectedRunNonce,
             profile: options.expectedProfile,
         });
-    } else if (hostControl) {
-        hostChallenge = await hostControl.getChallenge();
-        verifyHostChallenge(hostChallenge, {});
+        if (!options.metadataOnly) {
+            let endpoint = validateLoopbackUri(options.baseUrl).href;
+            if (relayControl) {
+                const status = await relayControl.status();
+                if (status.ok !== true || typeof status.relayUri !== "string" || typeof status.controlUri !== "string" ||
+                    typeof status.upstreamUri !== "string" || validateLoopbackUri(status.relayUri).href !== endpoint ||
+                    validateLoopbackUri(status.controlUri).href !== validateLoopbackUri(options.relayControlUrl!).href) {
+                    throw new Error("Relay endpoint mismatch");
+                }
+                endpoint = validateLoopbackUri(status.upstreamUri).href;
+            }
+            const advertised = [hostChallenge.uri, hostChallenge.httpUri, hostChallenge.httpsUri];
+            if (!advertised.some(uri => uri && validateLoopbackUri(uri).href === endpoint)) {
+                throw new Error("Host challenge endpoint mismatch");
+            }
+        }
+    } else if ([options.expectedRole, options.expectedPid, options.expectedChallenge,
+        options.expectedRunNonce, options.expectedProfile].some(value => value !== undefined)) {
+        throw new Error("Expected host challenge parameters require --control-url");
     }
 
     return {
