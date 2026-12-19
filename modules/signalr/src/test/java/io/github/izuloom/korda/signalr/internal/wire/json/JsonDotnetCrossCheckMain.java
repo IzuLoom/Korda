@@ -57,6 +57,15 @@ public final class JsonDotnetCrossCheckMain {
         int javaToDotnetCount = 0;
         int dotnetToJavaCount = 0;
 
+        // Changing only the F08 result keeps the same message type and frame length.
+        byte[] changed = utf8("{\"type\":3,\"invocationId\":\"i\",\"result\":\"b\"}\u001E");
+        Map<String, Object> decodedChange = runDotnet(
+                codecDll, "decode", "--protocol", "json", "--binder", "string", "--input-hex", toHex(changed));
+        if (!"b".equals(asMap(decodedChange.get("message")).get("result"))
+                || matchesMessage(decodedChange, buildReferenceMessage("F08"), changed.length)) {
+            throw new AssertionError("The .NET comparison missed a changed JSON F08 result");
+        }
+
         // 1. Bidirectional F01..F16 golden octet & semantic checks against live .NET 11.0.1 JsonHubProtocol.
         for (Object item : asList(root.get("cases"))) {
             Map<String, Object> c = asMap(item);
@@ -75,16 +84,8 @@ public final class JsonDotnetCrossCheckMain {
             }
             Map<String, Object> dotnetDec = runDotnet(
                     codecDll, "decode", "--protocol", "json", "--binder", "string", "--input-hex", toHex(javaFramed));
-            if (!Boolean.TRUE.equals(dotnetDec.get("parsed")) || dotnetDec.get("error") != null) {
-                throw new AssertionError(".NET failed to decode Java output for " + caseId + ": " + dotnetDec);
-            }
-            if (((Number) dotnetDec.get("remainingBytes")).longValue() != 0L) {
-                throw new AssertionError(".NET left unread bytes for " + caseId + ": " + dotnetDec);
-            }
-            Map<String, Object> described = asMap(dotnetDec.get("message"));
-            int dotnetType = ((Number) described.get("type")).intValue();
-            if (dotnetType != msg.type()) {
-                throw new AssertionError("Type mismatch for " + caseId + ": expected " + msg.type() + ", got " + dotnetType);
+            if (!matchesMessage(dotnetDec, msg, javaFramed.length)) {
+                throw new AssertionError(".NET mismatch for " + caseId + ": " + dotnetDec);
             }
             javaToDotnetCount++;
 
@@ -209,7 +210,21 @@ public final class JsonDotnetCrossCheckMain {
         System.out.println("JSON_DOTNET_CROSS_CHECK=PASS"
                 + " javaToDotnet=" + javaToDotnetCount
                 + " dotnetToJava=" + dotnetToJavaCount
-                + " corruptedControlsRejected=2");
+                + " corruptedControlsRejected=3");
+    }
+
+    /**
+     * Checks a .NET reader response against the expected message for either wire format.
+     *
+     * @param decoded result of the Codec decode command
+     * @param expected message supplied to the Java encoder
+     * @param frameLength number of bytes in the complete framed input
+     * @return whether the reader consumed the frame and returned the expected message
+     */
+    public static boolean matchesMessage(Map<String, Object> decoded, WireMessage expected, int frameLength) {
+        return Boolean.TRUE.equals(decoded.get("parsed")) && decoded.get("error") == null
+                && ((Number) decoded.get("remainingBytes")).longValue() == 0L
+                && ((Number) asMap(decoded.get("message")).get("type")).intValue() == expected.type();
     }
 
     /**

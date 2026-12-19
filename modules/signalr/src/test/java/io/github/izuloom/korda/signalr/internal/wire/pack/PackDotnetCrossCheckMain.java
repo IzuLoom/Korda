@@ -1,5 +1,6 @@
 package io.github.izuloom.korda.signalr.internal.wire.pack;
 
+import static io.github.izuloom.korda.signalr.internal.wire.json.JsonDotnetCrossCheckMain.matchesMessage;
 import static io.github.izuloom.korda.signalr.internal.wire.pack.PackTestSupport.asMap;
 import static io.github.izuloom.korda.signalr.internal.wire.pack.PackTestSupport.expectedReferenceMessage;
 import static io.github.izuloom.korda.signalr.internal.wire.pack.PackTestSupport.fromHex;
@@ -50,6 +51,15 @@ public final class PackDotnetCrossCheckMain {
         Map<String, String> descriptors = buildReferenceDescriptors();
         int bidirectionalPassed = 0;
 
+        // Changing only the F08 result keeps the same message type and frame length.
+        String changed = "08950380a16903a162";
+        Map<String, Object> decodedChange = runDotnetCodec(
+                codecDll, List.of("decode", "--protocol", "messagepack", "--binder", "string", "--input-hex", changed));
+        if (!"b".equals(asMap(decodedChange.get("message")).get("result"))
+                || matchesMessage(decodedChange, expectedReferenceMessage("F08"), changed.length() / 2)) {
+            throw new AssertionError("The .NET comparison missed a changed MessagePack F08 result");
+        }
+
         for (Map.Entry<String, String> entry : descriptors.entrySet()) {
             String caseId = entry.getKey();
             String jsonDescriptor = entry.getValue();
@@ -81,16 +91,8 @@ public final class PackDotnetCrossCheckMain {
             Map<String, Object> dotnetDec = runDotnetCodec(
                     codecDll,
                     List.of("decode", "--protocol", "messagepack", "--binder", "string", "--input-hex", javaFramedHex));
-            if (!Boolean.TRUE.equals(dotnetDec.get("parsed"))) {
-                throw new AssertionError("Java->Dotnet decode failed for " + caseId + ": " + dotnetDec);
-            }
-            if (((Number) dotnetDec.get("remainingBytes")).longValue() != 0L) {
-                throw new AssertionError("Java->Dotnet left unread bytes for " + caseId + ": " + dotnetDec);
-            }
-            Map<String, Object> decodedMsg = asMap(dotnetDec.get("message"));
-            int dotnetType = ((Number) decodedMsg.get("type")).intValue();
-            if (dotnetType != expected.type()) {
-                throw new AssertionError("Java->Dotnet type mismatch for " + caseId + ": " + dotnetType);
+            if (!matchesMessage(dotnetDec, expected, encoded.payload().length())) {
+                throw new AssertionError(".NET mismatch for " + caseId + ": " + dotnetDec);
             }
             bidirectionalPassed++;
         }
@@ -133,7 +135,7 @@ public final class PackDotnetCrossCheckMain {
         }
 
         System.out.println("SR-PACK DOTNET_CROSS_CHECK=PASS bidirectionalCases=" + bidirectionalPassed
-                + " corruptionControls=3");
+                + " corruptionControls=4");
     }
 
     /**
