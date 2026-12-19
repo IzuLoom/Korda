@@ -148,10 +148,14 @@ public sealed interface WireMessage
          * @param target non-empty target name
          * @param arguments positional arguments
          * @param streamIds upload stream identifiers
+         * @throws NullPointerException if any argument or collection entry is null
+         * @throws IllegalArgumentException if a header name repeats, the target or a stream ID is empty,
+         *     or an envelope string contains an unpaired surrogate
          */
         public Invocation {
             headers = copyHeaders(headers);
-            invocationId = Objects.requireNonNull(invocationId, "invocationId").flatMap(WireMessage::normalizeInvocationId);
+            invocationId = Objects.requireNonNull(invocationId, "invocationId")
+                    .flatMap(WireMessage::normalizeInvocationId);
             target = requireNonEmpty(target, "target");
             Objects.requireNonNull(arguments, "arguments");
             arguments = List.copyOf(arguments);
@@ -207,6 +211,8 @@ public sealed interface WireMessage
          * @param headers metadata headers
          * @param invocationId non-empty invocation ID
          * @param item non-null wire payload
+         * @throws NullPointerException if any argument or header entry is null
+         * @throws IllegalArgumentException if a header name repeats, the ID is empty or a string has an unpaired surrogate
          */
         public StreamItem {
             headers = copyHeaders(headers);
@@ -259,6 +265,8 @@ public sealed interface WireMessage
          * @param headers metadata headers
          * @param invocationId non-empty invocation ID
          * @param outcome discriminated completion outcome
+         * @throws NullPointerException if any argument or header entry is null
+         * @throws IllegalArgumentException if a header name repeats, the ID is empty or a string has an unpaired surrogate
          */
         public Completion {
             headers = copyHeaders(headers);
@@ -398,6 +406,9 @@ public sealed interface WireMessage
          * @param target non-empty target name
          * @param arguments positional arguments
          * @param streamIds upload stream identifiers
+         * @throws NullPointerException if any argument or collection entry is null
+         * @throws IllegalArgumentException if a header name repeats, the target or an ID is empty,
+         *     or an envelope string contains an unpaired surrogate
          */
         public StreamInvocation {
             headers = copyHeaders(headers);
@@ -454,6 +465,8 @@ public sealed interface WireMessage
          *
          * @param headers metadata headers
          * @param invocationId non-empty invocation ID
+         * @throws NullPointerException if any argument or header entry is null
+         * @throws IllegalArgumentException if a header name repeats, the ID is empty or a string has an unpaired surrogate
          */
         public CancelInvocation {
             headers = copyHeaders(headers);

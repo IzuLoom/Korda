@@ -261,6 +261,7 @@ public final class HandshakeCodec {
      *
      * @param unframedBody unframed handshake JSON bytes without the trailing {@code 0x1E}
      * @return syntactically parsed request or typed failure
+     * @throws NullPointerException if the body is null
      */
     public static RequestParseResult parseRequest(byte[] unframedBody) {
         Objects.requireNonNull(unframedBody, "unframedBody");
@@ -366,6 +367,7 @@ public final class HandshakeCodec {
      *
      * @param unframedBody unframed handshake response JSON bytes without the trailing {@code 0x1E}
      * @return syntactically parsed response or typed failure
+     * @throws NullPointerException if the body is null
      */
     public static ResponseParseResult parseResponse(byte[] unframedBody) {
         Objects.requireNonNull(unframedBody, "unframedBody");
@@ -503,6 +505,7 @@ public final class HandshakeCodec {
      *
      * @param error absent for success ({@code 7B 7D 1E}), or present for an error response
      * @return framed handshake response or serialization/size failure
+     * @throws NullPointerException if the optional container is null
      */
     public static WireEncodeResult encodeResponse(Optional<String> error) {
         Objects.requireNonNull(error, "error");

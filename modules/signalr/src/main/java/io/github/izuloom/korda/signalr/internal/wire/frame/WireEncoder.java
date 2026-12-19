@@ -45,6 +45,8 @@ public final class WireEncoder {
      * @param message immutable Hub message to encode
      * @param maxFramedBytes maximum permitted framed output length in bytes
      * @return immutable framed payload or a local failure publishing zero bytes
+     * @throws NullPointerException if the codec or message is null
+     * @throws IllegalArgumentException if the byte ceiling is not positive
      */
     static WireEncodeResult encode(BodyCodec codec, WireMessage message, int maxFramedBytes) {
         Objects.requireNonNull(codec, "codec");

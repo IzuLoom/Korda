@@ -156,6 +156,7 @@ public final class WireDecoder {
      * @param input caller-owned readable buffer
      * @param endOfInput {@code true} if no more bytes will ever arrive on this stream
      * @return next decode step result
+     * @throws NullPointerException if the input buffer is null
      * @throws IllegalStateException if another operation is in progress, the switch is pending or decoding has ended
      */
     public WireDecodeResult feed(ByteBuffer input, boolean endOfInput) {
@@ -179,6 +180,7 @@ public final class WireDecoder {
      * Performs the single allowed transition from {@code HANDSHAKE_PARSED} to active framing with the selected codec.
      *
      * @param codec body codec matching the negotiated {@link HubProtocol}
+     * @throws NullPointerException if the codec is null
      * @throws IllegalStateException if the decoder is busy, not awaiting a switch or the codec does not match
      */
     public void switchTo(BodyCodec codec) {

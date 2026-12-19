@@ -14,7 +14,7 @@ public interface HubArguments {
      * @param codec non-null argument codec
      * @return decoded non-null argument value
      * @throws NullPointerException if {@code codec} is null
-     * @throws IllegalStateException if this cursor has already been closed
+     * @throws IllegalStateException outside the active decode callback or on another thread
      * @throws IllegalArgumentException if no ordinary argument remains or decoding fails
      */
     <T> T next(HubCodec<T> codec);
@@ -26,7 +26,7 @@ public interface HubArguments {
      * @param codec non-null stream item codec
      * @return single-subscriber upload publisher
      * @throws NullPointerException if {@code codec} is null
-     * @throws IllegalStateException if this cursor has already been closed
+     * @throws IllegalStateException outside the active decode callback or on another thread
      * @throws IllegalArgumentException if no upload stream identifier remains
      */
     <T> Flow.Publisher<T> upload(HubCodec<T> codec);
