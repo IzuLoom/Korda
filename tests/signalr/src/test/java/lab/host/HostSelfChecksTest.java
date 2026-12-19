@@ -28,6 +28,15 @@ public final class HostSelfChecksTest {
     /** Creates the SR-HOST fast self-check test suite. */
     public HostSelfChecksTest() {}
 
+    /** Reserves a processor on multi-core runners and never schedules more pairs than clients. */
+    @Test
+    void liveClientSchedulingReservesAProcessor() {
+        assertEquals(1, HostQualificationTest.livePairLimit(1));
+        assertEquals(1, HostQualificationTest.livePairLimit(2));
+        assertEquals(2, HostQualificationTest.livePairLimit(3));
+        assertEquals(2, HostQualificationTest.livePairLimit(16));
+    }
+
     /**
      * Verifies both standalone Spring host projects exist with required Gradle settings, build scripts,
      * lockfiles, verification metadata, and zero forbidden repository or internal-API references.

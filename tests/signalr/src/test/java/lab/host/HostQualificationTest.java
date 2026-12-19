@@ -779,7 +779,7 @@ public final class HostQualificationTest {
      * @throws Exception if client execution or manifest verification fails
      */
     private static void verifyLiveClients(HostBuildRunner.BuiltHost built) throws Exception {
-        try (var clients = Executors.newVirtualThreadPerTaskExecutor()) {
+        try (var clients = Executors.newFixedThreadPool(livePairLimit(Runtime.getRuntime().availableProcessors()))) {
             var dotnet = clients.submit(() -> {
                 verifyDotnetAndRaw(built);
                 return null;
@@ -792,6 +792,16 @@ public final class HostQualificationTest {
         } finally {
             RunManifest.readAndVerify(manifestPath, kordaRoot);
         }
+    }
+
+    /**
+     * Determines the maximum number of concurrent host and client pairs for the two official suites.
+     *
+     * @param processors processor count visible to the test worker
+     * @return number of pairs the worker may start at once
+     */
+    static int livePairLimit(int processors) {
+        return Math.clamp(processors - 1, 1, 2);
     }
 
     /**
