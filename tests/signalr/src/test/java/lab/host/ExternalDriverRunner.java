@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -76,6 +77,8 @@ public final class ExternalDriverRunner {
         env.put("DOTNET_CLI_TELEMETRY_OPTOUT", "1");
         env.put("DOTNET_NOLOGO", "1");
         env.put("DOTNET_GENERATE_ASPNET_CERTIFICATE", "false");
+
+        copyFiltered(kordaRoot.resolve("tests/signalr/vectors"), attemptDir.resolve("vectors"));
 
         // 1. Compile tests/signalr/raw into attemptDir/raw-classes with --release 27.
         Path rawSrc = kordaRoot.resolve("tests/signalr/raw/src/main/java");
@@ -162,6 +165,25 @@ public final class ExternalDriverRunner {
             assertEquals(remaining.remove(suite.get("suite")), suite.get("checksExecuted"));
         }
         assertTrue(remaining.isEmpty(), () -> "Missing raw suites " + remaining.keySet());
+
+        var steps = new HashSet<>(List.of("split-handshake-3", "utf8-4byte-split", "coalesced-json",
+            "coalesced-messagepack", "handshake-version-3", "handshake-version-0", "handshake-version-neg1",
+            "handshake-non-object-42", "handshake-missing-version", "handshake-null-protocol", "handshake-string-version",
+            "handshake-unknown-protocol", "msgpack-over-sse", "neg-omitted", "negotiate-matrix", "sse-format-and-post",
+            "lp-replace-and-echo", "lp-empty-delete", "auth-refresh-matrix", "raw-forged-and-late-dup",
+            "raw-upload-anomalies", "raw-cancel-races", "live-ws-replacement"));
+        for (String line : Files.readAllLines(obsPath)) {
+            var row = JsonStrict.parseObject(line);
+            assertEquals(manifest.runId(), row.get("runId"));
+            assertEquals(attempt, row.get("attempt"));
+            assertEquals(profile, row.get("profile"));
+            assertEquals("raw-peer", row.get("processRole"));
+            String step = (String) row.get("step");
+            assertTrue(steps.remove(step), () -> "Unexpected or duplicate raw step " + step);
+            boolean rejected = step.startsWith("handshake-") || step.equals("msgpack-over-sse");
+            assertEquals(rejected ? "expected_error" : "pass", row.get("outcome"), step);
+        }
+        assertTrue(steps.isEmpty(), () -> "Missing raw observations " + steps);
     }
 
     /**
@@ -284,6 +306,8 @@ public final class ExternalDriverRunner {
             "--expected-pid", Long.toString(ready.pid() + ("PID".equals(substitution) ? 1 : 0)),
             "--expected-challenge", "challenge".equals(substitution) ? RoleChallenge.generateChallengeHex() : ready.challenge(),
             "--expected-run-nonce", ready.runNonce(),
+            "--vectors-dir", attemptDir.resolve("vectors").toString(),
+            "--expected-vectors-digest", manifest.fixtures(),
             "--run-id", manifest.runId(),
             "--attempt", attempt,
             "--profile", ready.profile(),
@@ -296,7 +320,7 @@ public final class ExternalDriverRunner {
             : List.of("--transport", "WebSockets", "--protocol", "json", "--suite", "interop", "--case", "SR-I02"));
         DriverOutcome result = runRaw(cmd, dotnet ? dotnetDir : tsDir, toolEnv, logDir, Duration.ofMinutes(4));
         if (substitution == null) {
-            driver.verify(result, observations, manifest.runId(), attempt, ready.profile());
+            driver.verify(result, observations, manifest, attempt, ready.profile());
         } else {
             result.requireSubstitution("challenge".equals(substitution) ? "128-bit challenge" : substitution);
         }

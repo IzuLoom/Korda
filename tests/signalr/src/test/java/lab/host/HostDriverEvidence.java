@@ -8,9 +8,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import lab.bootstrap.DigestSets;
 import lab.bootstrap.JsonStrict;
+import lab.bootstrap.RunManifest;
 
 /** Independent SR-HOST inventory for the two pinned official client suites. */
 enum HostDriverEvidence {
@@ -101,17 +103,20 @@ enum HostDriverEvidence {
      *
      * @param result completed process
      * @param observations fresh JSON Lines output
-     * @param runId sealed run identity
+     * @param manifest verified run identity and fixture digest
      * @param attempt driver invocation identifier
      * @param profile challenged host profile
      * @throws IOException if evidence cannot be read
      * @throws AssertionError if the driver failed or its evidence is incomplete
      */
-    void verify(ExternalDriverRunner.DriverOutcome result, Path observations, String runId,
+    void verify(ExternalDriverRunner.DriverOutcome result, Path observations, RunManifest manifest,
             String attempt, String profile) throws IOException {
         assertEquals(0, result.exitCode(), result.stderr());
         var summary = JsonStrict.parseObject(result.stderr().strip());
-        assertEquals(runId, summary.get("runId"));
+        assertEquals(manifest.runId(), summary.get("runId"));
+        var integrity = (Map<?, ?>) summary.get("integrity");
+        assertEquals(manifest.fixtures(), integrity.get(this == DOTNET ? "VectorsDigest" : "vectorsDigest"));
+        assertEquals(579L, integrity.get(this == DOTNET ? "VectorCaseCount" : "vectorCaseCount"));
         assertEquals(attempt, summary.get("attempt"));
         assertEquals(profile, summary.get("profile"));
         assertEquals(baseline, summary.get("baselineTotal"));
@@ -125,7 +130,7 @@ enum HostDriverEvidence {
         assertEquals(DigestSets.sha256Hex(observations), summary.get("observationSha256"));
         var rows = Files.readAllLines(observations);
         assertEquals((long) rows.size(), summary.get("observationCount"));
-        verifyRows(rows, runId, attempt, profile);
+        verifyRows(rows, manifest.runId(), attempt, profile);
     }
 
     /**
