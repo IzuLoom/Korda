@@ -38,6 +38,24 @@ public final class ConsumerLayoutSelfCheckTest {
     public ConsumerLayoutSelfCheckTest() {}
 
     /**
+     * Checks what a real JVM observes when started by the consumer runner.
+     *
+     * @param root private root including directories with spaces
+     * @throws IOException if the JVM cannot be launched
+     */
+    @Test
+    void isolatesChildJvmProperties(@TempDir Path root) throws IOException {
+        var env = ConsumerTooling.cleanEnv(root.resolve("private home"), root.resolve("private tmp"));
+        var probe = ConsumerTooling.runProcess(
+            List.of(ConsumerTooling.javaExecutable().toString(), "-XshowSettings:properties", "-version"),
+            root, env, root.resolve("logs"), Duration.ofSeconds(20));
+        assertEquals(0, probe.exitCode(), probe::stderr);
+        var lines = probe.stderr().lines().map(String::trim).toList();
+        assertTrue(lines.contains("user.home = " + env.get("HOME")), probe::stderr);
+        assertTrue(lines.contains("java.io.tmpdir = " + env.get("TMPDIR")), probe::stderr);
+    }
+
+    /**
      * Audits all five standalone consumer projects ({@code core-maven}, {@code adapter-maven},
      * {@code core-gradle}, {@code adapter-gradle}, {@code kotlin}) for directory structure,
      * root-build isolation, zero forbidden shortcuts, strict Gradle Metadata consumption,
@@ -175,6 +193,9 @@ public final class ConsumerLayoutSelfCheckTest {
         assertNull(PackageCentralMirror.normalizeAndValidatePath("/org/foo%5cbar.jar"));
         assertNull(PackageCentralMirror.normalizeAndValidatePath("/org/../korda.jar"));
         assertNull(PackageCentralMirror.normalizeAndValidatePath("/org//foo.jar"));
+        assertNull(PackageCentralMirror.normalizeAndValidatePath("/org/%252e%252e/other.jar"));
+        assertNull(PackageCentralMirror.normalizeAndValidatePath("/org/name%3fother.jar"));
+        assertNull(PackageCentralMirror.normalizeAndValidatePath("/org/name%23other.jar"));
 
         HttpServer redirectUpstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         redirectUpstream.createContext("/", exchange -> {
