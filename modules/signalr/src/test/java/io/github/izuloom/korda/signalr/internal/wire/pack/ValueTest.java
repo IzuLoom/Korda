@@ -72,6 +72,21 @@ final class ValueTest {
     }
 
     /**
+     * The envelope and first argument consume exactly 64 bytes. An exhausted budget must stop the
+     * writer before it tries to bind the next argument. With more room that argument fails on its own.
+     */
+    @Test
+    void stopBeforeUnbindableArgumentAtExactLimit() {
+        int length = 64 - 7 - 2; // Seven envelope bytes and a two-byte str8 header.
+        WireMessage.Invocation call = new WireMessage.Invocation(Map.of(), Optional.empty(), "T",
+                List.of(WireValue.of(new HubValue.Text("x".repeat(length))), WireValue.unbindable("invalid")), List.of());
+        assertEquals(WireErrorCode.FRAME_TOO_LARGE,
+                assertInstanceOf(BodyWriteResult.Failure.class, codec.write(call, 64)).code());
+        assertEquals(WireErrorCode.SERIALIZATION_FAILED,
+                assertInstanceOf(BodyWriteResult.Failure.class, codec.write(call, 128)).code());
+    }
+
+    /**
      * Checks exact byte limits across UTF-8 scalar widths and the fixstr, str8 and str16 header transitions.
      */
     @Test
