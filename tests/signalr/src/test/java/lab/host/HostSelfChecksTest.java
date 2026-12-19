@@ -151,19 +151,31 @@ public final class HostSelfChecksTest {
     }
 
     /**
-     * Locates the Korda repository root by ascending from the current working directory.
+     * Locates the Korda repository root by ascending from the compiled test class location and the working directory.
      *
      * @return absolute normalized Korda checkout root
      */
     static Path locateKordaRoot() {
-        Path cursor = Path.of("").toAbsolutePath().normalize();
-        while (cursor != null) {
-            if (Files.isRegularFile(cursor.resolve("settings.gradle.kts"))
-                    && Files.isDirectory(cursor.resolve("tests/signalr"))) {
-                return cursor;
+        List<Path> candidates = new java.util.ArrayList<>();
+        try {
+            var codeSource = HostSelfChecksTest.class.getProtectionDomain().getCodeSource();
+            if (codeSource != null && codeSource.getLocation() != null) {
+                candidates.add(Path.of(codeSource.getLocation().toURI()).toAbsolutePath().normalize());
             }
-            cursor = cursor.getParent();
+        } catch (Exception ignored) {
+            // Fall through to current working directory lookup.
         }
-        throw new IllegalStateException("Unable to locate Korda repository root from working directory");
+        candidates.add(Path.of("").toAbsolutePath().normalize());
+        for (Path start : candidates) {
+            Path cursor = start;
+            while (cursor != null) {
+                if (Files.isRegularFile(cursor.resolve("settings.gradle.kts"))
+                        && Files.isDirectory(cursor.resolve("tests/signalr"))) {
+                    return cursor;
+                }
+                cursor = cursor.getParent();
+            }
+        }
+        throw new IllegalStateException("Unable to locate Korda repository root from test classpath or working directory");
     }
 }
