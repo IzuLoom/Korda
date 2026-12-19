@@ -426,8 +426,8 @@ public final class PublicationStageVerifier {
     }
 
     /**
-     * Verifies a staged {@code .pom} file with XXE disabled: zero SNAPSHOT, no parent/repository/distribution
-     * sections, exact coordinates, and exact non-optional 4-element direct dependencies and scopes.
+     * Checks a release POM for the exact coordinates and direct dependencies. Forbids inherited,
+     * managed and profile-specific dependencies or repository overrides that change resolution.
      *
      * @param pomFile path to staged {@code .pom}
      * @param artifactId expected artifact ID
@@ -445,7 +445,8 @@ public final class PublicationStageVerifier {
         Map<String, String> expectedDeps = expectedDependencies(adapter, expectedVersion);
         String expectedScope = adapter ? "compile" : "runtime";
         try {
-            for (String forbiddenTag : List.of("parent", "repositories", "pluginRepositories", "distributionManagement")) {
+            for (String forbiddenTag : List.of("parent", "profiles", "dependencyManagement",
+                    "repositories", "pluginRepositories", "distributionManagement")) {
                 int count = xpath.evaluateExpression("count(//" + forbiddenTag + ")", doc, Integer.class);
                 if (count != 0) {
                     throw new IllegalStateException("Forbidden <" + forbiddenTag + "> element in POM: " + pomFile);
@@ -485,7 +486,7 @@ public final class PublicationStageVerifier {
 
     /**
      * Verifies a staged Gradle Module Metadata ({@code .module}) descriptor for zero SNAPSHOT, exact component,
-     * exact four variants, {@code org.gradle.jvm.version=27}, exact variant dependencies, and exact on-disk
+     * four variants with their selection attributes, exact variant dependencies, and exact on-disk
      * file name, URL, size, MD5, SHA-1, SHA-256, and SHA-512 digests.
      *
      * @param moduleFile path to staged {@code .module} file
@@ -533,15 +534,22 @@ public final class PublicationStageVerifier {
             if (!remaining.remove(name)) {
                 throw new IllegalStateException("Unexpected or duplicate variant '" + name + "' in " + moduleFile);
             }
-            if ("apiElements".equals(name) || "runtimeElements".equals(name)) {
-                if (!(variant.get("attributes") instanceof Map<?, ?> attrs)) {
-                    throw new IllegalStateException("Missing attributes on variant '" + name + "' in " + moduleFile);
-                }
-                Object jvmVer = attrs.get("org.gradle.jvm.version");
-                if (!(jvmVer instanceof Long l) || l.longValue() != JvmIdentity.REQUIRED_FEATURE) {
-                    throw new IllegalStateException(
-                        "Variant '" + name + "' in " + moduleFile + " must set org.gradle.jvm.version=27, got " + jvmVer);
-                }
+            boolean library = "apiElements".equals(name) || "runtimeElements".equals(name);
+            Map<String, Object> expectedAttributes = library
+                ? Map.of("org.gradle.category", "library",
+                    "org.gradle.dependency.bundling", "external",
+                    "org.gradle.jvm.version", (long) JvmIdentity.REQUIRED_FEATURE,
+                    "org.gradle.libraryelements", "jar",
+                    "org.gradle.usage", "apiElements".equals(name) ? "java-api" : "java-runtime")
+                : Map.of("org.gradle.category", "documentation",
+                    "org.gradle.dependency.bundling", "external",
+                    "org.gradle.docstype", "sourcesElements".equals(name) ? "sources" : "javadoc",
+                    "org.gradle.usage", "java-runtime");
+            if (!expectedAttributes.equals(variant.get("attributes"))) {
+                throw new IllegalStateException("Unexpected selection attributes on " + name + " in " + moduleFile
+                    + ": expected " + expectedAttributes + ", got " + variant.get("attributes"));
+            }
+            if (library) {
                 Map<String, String> expectedDeps = (!adapter && "apiElements".equals(name))
                     ? Map.of()
                     : expectedDependencies(adapter, expectedVersion);
@@ -552,7 +560,8 @@ public final class PublicationStageVerifier {
                 }
                 Set<String> seenDeps = new HashSet<>();
                 for (Object depObj : deps) {
-                    if (!(depObj instanceof Map<?, ?> dep)) {
+                    if (!(depObj instanceof Map<?, ?> dep)
+                            || !dep.keySet().equals(Set.of("group", "module", "version"))) {
                         throw new IllegalStateException("Malformed dependency entry in " + moduleFile);
                     }
                     String key = dep.get("group") + ":" + dep.get("module");
@@ -563,6 +572,8 @@ public final class PublicationStageVerifier {
                             "Unexpected dependency '" + key + "' on variant '" + name + "' in " + moduleFile);
                     }
                 }
+            } else if (variant.containsKey("dependencies") && !List.of().equals(variant.get("dependencies"))) {
+                throw new IllegalStateException("Unexpected dependencies on " + name + " in " + moduleFile);
             }
 
             if (!(variant.get("files") instanceof List<?> files) || files.size() != 1
@@ -591,7 +602,7 @@ public final class PublicationStageVerifier {
 
     /**
      * Audits a main publication JAR ({@code signalr.jar} or {@code signalr-spring.jar}) for ZIP hygiene,
-     * bytecode version 71.0, absence of forbidden packages/Kotlin metadata, exact public surface,
+     * bytecode version 71.0, class loader paths, package ownership, Kotlin metadata, exact public surface,
      * generic signatures, sealed/record attributes, auto-configuration imports, and constant-pool isolation.
      *
      * @param jarPath staged main JAR path
@@ -602,6 +613,7 @@ public final class PublicationStageVerifier {
     private static int auditMainJar(Path jarPath, String artifactId) throws IOException {
         Set<String> entryNames = auditZipHygiene(jarPath);
         boolean isCore = "signalr".equals(artifactId);
+        String modulePackage = isCore ? "io/github/izuloom/korda/signalr" : "io/github/izuloom/korda/signalr/spring";
 
         int classCount = 0;
         Set<String> publicSurface = new TreeSet<>();
@@ -652,25 +664,20 @@ public final class PublicationStageVerifier {
                 rejectKotlinMetadataAnnotation(model, jarPath, name);
 
                 String internalName = model.thisClass().asInternalName();
-                if (isCore) {
-                    if (isDirectPackageMember(internalName, "io/github/izuloom/korda/signalr")
-                            || isDirectPackageMember(internalName, "io/github/izuloom/korda/signalr/spi")) {
-                        if (!model.flags().has(AccessFlag.PUBLIC)) {
-                            throw new IllegalStateException(
-                                "Non-public class forbidden in SR-API public package: " + internalName);
-                        }
-                        publicSurface.add(internalName);
-                        parsedPublic.put(internalName, model);
+                if (!name.equals(internalName + ".class")) {
+                    throw new IllegalStateException("Class " + internalName + " stored at wrong path " + jarPath + "!/" + name);
+                }
+                if (isDirectPackageMember(internalName, modulePackage)
+                        || (isCore && isDirectPackageMember(internalName, modulePackage + "/spi"))) {
+                    if (!model.flags().has(AccessFlag.PUBLIC)) {
+                        throw new IllegalStateException("Non-public class in " + artifactId + " API: " + internalName);
                     }
-                } else {
-                    if (isDirectPackageMember(internalName, "io/github/izuloom/korda/signalr/spring")) {
-                        if (!model.flags().has(AccessFlag.PUBLIC)) {
-                            throw new IllegalStateException(
-                                "Non-public class forbidden in SR-SPRING public package: " + internalName);
-                        }
-                        publicSurface.add(internalName);
-                        parsedPublic.put(internalName, model);
-                    }
+                    publicSurface.add(internalName);
+                    parsedPublic.put(internalName, model);
+                } else if (!internalName.startsWith(modulePackage + "/internal/")) {
+                    throw new IllegalStateException("Class outside " + artifactId + " packages: " + internalName);
+                }
+                if (!isCore) {
                     verifySpringConstantPoolIsolation(model, jarPath);
                 }
             }
