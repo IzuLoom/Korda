@@ -202,6 +202,48 @@ final class JakartaUpgradeLifecycleTest implements SocketListener {
     }
 
     /**
+     * An abort during a stalled send must also release a close waiting for that send.
+     *
+     * @throws Exception if the deferred close hangs
+     */
+    @Test
+    void abortWhileCloseIsDeferredStillDisposesSession() throws Exception {
+        SocketWriter writer = upgrade().join();
+        var active = writer.send(Format.BINARY, ByteBuffer.allocate(1)).toCompletableFuture();
+        var closing = writer.close(1000, "").toCompletableFuture();
+        hooks.getFirst().run();
+        assertTrue(active.isCompletedExceptionally());
+        assertNotSame(Thread.currentThread(), closeThread.get(5, TimeUnit.SECONDS));
+        closing.get(5, TimeUnit.SECONDS);
+        pending.getFirst().onResult(new SendResult(session));
+        assertTrue(hooks.isEmpty());
+        assertEquals(List.of("open", "error"), events);
+    }
+
+    /**
+     * A duplicate native completion must leave the subsequent send in flight.
+     *
+     * @throws Exception if a completion callback fails to release its send
+     */
+    @Test
+    void staleCallbackDoesNotAdvanceNextSend() throws Exception {
+        SocketWriter writer = upgrade().join();
+        var first = writer.send(Format.BINARY, ByteBuffer.allocate(1)).toCompletableFuture();
+        var second = writer.send(Format.BINARY, ByteBuffer.allocate(1)).toCompletableFuture();
+        var third = writer.send(Format.BINARY, ByteBuffer.allocate(1)).toCompletableFuture();
+        pending.getFirst().onResult(new SendResult(session));
+        first.get(5, TimeUnit.SECONDS);
+        pending.getFirst().onResult(new SendResult(session));
+        assertEquals(2, pending.size());
+        pending.get(1).onResult(new SendResult(session));
+        second.get(5, TimeUnit.SECONDS);
+        pending.get(2).onResult(new SendResult(session));
+        third.get(5, TimeUnit.SECONDS);
+        endpoint.onClose(session, new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE, ""));
+        assertTrue(hooks.isEmpty());
+    }
+
+    /**
      * Verifies forced shutdown schedules native close outside the lifecycle thread.
      *
      * @throws Exception if the I/O worker does not close the session
