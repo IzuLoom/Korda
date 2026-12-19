@@ -62,6 +62,7 @@ if (!dll) {
             if (request.url?.endsWith("/negotiate")) return negotiation(String(++generation));
             if (++sends === 1) return delayed;
             if (sends === 2) throw new Error("retry");
+            if (sends === 3) return new HttpResponse(503);
             return ok;
         });
         const probe = new TransportProbe();
@@ -72,11 +73,14 @@ if (!dll) {
         fail(new Error("stopped"));
         await assert.rejects(stale, /stopped/);
         await assert.rejects(client.post(hub + "?id=2", { content: handshake }), /retry/);
+        const failed = await client.post(hub + "?id=2", { content: handshake });
+        assert.equal(failed.statusCode, 503);
+        assert.equal(probe.postSendCount, 1);
         assert.equal(probe.httpHandshakes.length, 0);
         await client.post(hub + "?id=2", { content: '{"protocol":"messagepack","version":1}\u001e' });
         await client.post(hub + "?id=2", { content: new ArrayBuffer(1) });
         assert.deepEqual(probe.httpHandshakes, [{ protocol: "messagepack", hubVersion: 1 }]);
-        assert.equal(probe.postSendCount, 2);
+        assert.equal(probe.postSendCount, 3);
     });
 
     test("malformed first sends fail instead of being skipped or accepted as HTTP handshakes", async t => {
