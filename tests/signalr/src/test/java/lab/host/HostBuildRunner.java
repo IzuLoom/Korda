@@ -163,8 +163,10 @@ public final class HostBuildRunner {
      * @throws IllegalStateException if resolution did not reject the missing core
      */
     static void requireMissingCore(int exitCode, String diagnostic, String version) {
-        if (exitCode == 0) {
-            throw new IllegalStateException("Gradle accepted a missing core JAR");
+        String expected = "Could not find signalr-" + version + ".jar (io.github.izuloom.korda:signalr:" + version + ").";
+        if (exitCode != 1 || !diagnostic.contains(expected)) {
+            throw new IllegalStateException("Expected Gradle to report the deleted core JAR, got exit "
+                + exitCode + " with " + diagnostic);
         }
     }
 

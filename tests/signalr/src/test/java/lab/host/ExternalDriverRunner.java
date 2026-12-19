@@ -399,8 +399,10 @@ public final class ExternalDriverRunner {
          * @throws IllegalStateException if the expected identity check did not reject the host
          */
         void requireSubstitution(String field) {
-            if (exitCode == 0) {
-                throw new IllegalStateException("Driver accepted substituted " + field);
+            String rejection = "FATAL: System.InvalidOperationException: Substituted host detected: " + field + " mismatch";
+            if (exitCode != 1 || !stderr.startsWith(rejection)) {
+                throw new IllegalStateException("Expected a " + field + " mismatch from the driver, got exit "
+                    + exitCode + " with " + stderr);
             }
         }
     }
