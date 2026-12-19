@@ -1,0 +1,262 @@
+package io.github.izuloom.korda.signalr.spring.internal;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.izuloom.korda.signalr.spi.Format;
+import io.github.izuloom.korda.signalr.spi.SocketListener;
+import io.github.izuloom.korda.signalr.spi.SocketWriter;
+import io.github.izuloom.korda.signalr.spring.SignalRSecurity;
+import jakarta.servlet.ServletContext;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.websocket.CloseReason;
+import jakarta.websocket.Endpoint;
+import jakarta.websocket.RemoteEndpoint;
+import jakarta.websocket.SendHandler;
+import jakarta.websocket.SendResult;
+import jakarta.websocket.Session;
+import jakarta.websocket.server.ServerContainer;
+import jakarta.websocket.server.ServerEndpointConfig;
+import java.io.IOException;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+/** Exercises terminal WebSocket events independently of container scheduling. */
+final class JakartaUpgradeLifecycleTest implements SocketListener {
+
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+    private final List<String> events = new CopyOnWriteArrayList<>();
+    private final List<Runnable> hooks = new CopyOnWriteArrayList<>();
+    private final List<SendHandler> pending = new CopyOnWriteArrayList<>();
+    private final CompletableFuture<Thread> closeThread = new CompletableFuture<>();
+    private final SignalRSecurity security = new SignalRSecurity(Set.of(), false, false);
+    private int status = 200;
+    private boolean committed;
+    private boolean failHandler;
+    private boolean failUpgrade;
+    private boolean rejectUpgrade;
+    private Endpoint endpoint;
+    private final RemoteEndpoint.Async remote = stub(RemoteEndpoint.Async.class, (proxy, method, args) -> {
+        switch (method.getName()) {
+            case "setSendTimeout" -> assertEquals(10_000L, args[0]);
+            case "sendBinary" -> pending.add((SendHandler) args[1]);
+            default -> throw new UnsupportedOperationException(method.getName());
+        }
+        return null;
+    });
+    private final Session session = stub(Session.class, (proxy, method, args) -> switch (method.getName()) {
+        case "getAsyncRemote" -> remote;
+        case "isOpen" -> !closeThread.isDone();
+        case "addMessageHandler" -> {
+            if (failHandler && args[0] == ByteBuffer.class) {
+                throw new IllegalStateException("cannot install binary handler");
+            }
+            yield null;
+        }
+        case "close" -> {
+            closeThread.complete(Thread.currentThread());
+            yield null;
+        }
+        default -> throw new UnsupportedOperationException(method.getName());
+    });
+    private final ServerContainer container = stub(ServerContainer.class, (proxy, method, args) -> {
+        ServerEndpointConfig config = (ServerEndpointConfig) args[2];
+        endpoint = config.getConfigurator().getEndpointInstance(Endpoint.class);
+        if (failUpgrade) {
+            throw new IOException("container upgrade failed");
+        }
+        if (rejectUpgrade) {
+            status = 403;
+            return null;
+        }
+        status = 101;
+        committed = true;
+        endpoint.onOpen(session, config);
+        return null;
+    });
+    private final ServletContext context = stub(ServletContext.class, (proxy, method, args) -> container);
+    private final HttpServletRequest request = stub(HttpServletRequest.class, (proxy, method, args) -> context);
+    private final HttpServletResponse response = stub(HttpServletResponse.class, (proxy, method, args) ->
+            switch (method.getName()) {
+                case "isCommitted" -> committed;
+                case "getStatus" -> status;
+                case "setStatus" -> {
+                    status = (Integer) args[0];
+                    yield null;
+                }
+                case "setHeader", "setContentLengthLong" -> null;
+                default -> throw new UnsupportedOperationException(method.getName());
+            });
+
+    /**
+     * Constructs a typed test double for one container interface.
+     *
+     * @param type container interface class
+     * @param handler deterministic method implementation
+     * @param <T> Jakarta API interface
+     * @return proxy confined to this test
+     */
+    private static <T> T stub(Class<T> type, InvocationHandler handler) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler));
+    }
+
+    /** Stops all per-test workers and discards any remaining timers. */
+    @AfterEach
+    void stopWorkers() {
+        scheduler.shutdownNow();
+        io.shutdownNow();
+    }
+
+    /**
+     * Initiates one synthetic HTTP upgrade.
+     *
+     * @return the adapter stage, independent of whether the container calls onOpen
+     */
+    private CompletableFuture<SocketWriter> upgrade() {
+        return JakartaUpgrade.upgrade(
+                        request, response, "/chat", this, null, security, io, scheduler, hooks::add, hooks::remove)
+                .toCompletableFuture();
+    }
+
+    /** Checks that a synchronous exception leaves no default 200 and preserves a previous commitment. */
+    @Test
+    void containerExceptionOnlyChangesUncommittedResponse() {
+        failUpgrade = true;
+        assertTrue(upgrade().isCompletedExceptionally());
+        assertEquals(500, status);
+        status = 101;
+        committed = true;
+        assertTrue(upgrade().isCompletedExceptionally());
+        assertEquals(101, status);
+        assertTrue(events.isEmpty());
+    }
+
+    /** A refusal returned normally by the container must release the pending upgrade claim. */
+    @Test
+    void containerRefusalSettlesUpgradeWithoutOpening() {
+        rejectUpgrade = true;
+        assertTrue(upgrade().isCompletedExceptionally());
+        assertEquals(403, status);
+        assertTrue(events.isEmpty());
+    }
+
+    /**
+     * Ensures a partially configured endpoint cannot deliver a usable writer or retain a shutdown hook.
+     *
+     * @throws Exception if disposal does not complete in time
+     */
+    @Test
+    void handlerRegistrationFailureDisposesSessionWithoutOpening() throws Exception {
+        failHandler = true;
+        assertTrue(upgrade().isCompletedExceptionally());
+        assertEquals(101, status);
+        assertTrue(events.isEmpty());
+        assertTrue(hooks.isEmpty());
+        assertNotSame(Thread.currentThread(), closeThread.get(5, TimeUnit.SECONDS));
+        endpoint.onError(session, new IOException());
+        assertTrue(events.isEmpty());
+    }
+
+    /** Ensures a peer close wins over the failure of an outstanding send and a stale native success. */
+    @Test
+    void peerCloseFailsActiveAndQueuedSendsBeforeLateSuccess() {
+        SocketWriter writer = upgrade().join();
+        var active = writer.send(Format.BINARY, ByteBuffer.allocate(1)).toCompletableFuture();
+        var queued = writer.send(Format.BINARY, ByteBuffer.allocate(1)).toCompletableFuture();
+        active.whenComplete((ignored, error) -> events.add("send"));
+        endpoint.onClose(session, new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE, ""));
+        assertTrue(active.isCompletedExceptionally());
+        assertTrue(queued.isCompletedExceptionally());
+        pending.getFirst().onResult(new SendResult(session));
+        endpoint.onError(session, new IOException());
+        assertTrue(active.isCompletedExceptionally());
+        assertEquals(List.of("open", "close", "send"), events);
+        assertEquals(1, pending.size());
+        assertTrue(hooks.isEmpty());
+    }
+
+    /** Ensures a transport error fails the active send even if the remote never invokes its callback. */
+    @Test
+    void transportFailureSettlesActiveSendAndRejectsFurtherWrites() {
+        SocketWriter writer = upgrade().join();
+        var active = writer.send(Format.BINARY, ByteBuffer.allocate(1)).toCompletableFuture();
+        endpoint.onError(session, new IOException());
+        assertTrue(active.isCompletedExceptionally());
+        assertTrue(writer.send(Format.BINARY, ByteBuffer.allocate(1)).toCompletableFuture().isCompletedExceptionally());
+        assertEquals(List.of("open", "error"), events);
+        assertTrue(hooks.isEmpty());
+    }
+
+    /**
+     * Verifies forced shutdown schedules native close outside the lifecycle thread.
+     *
+     * @throws Exception if the I/O worker does not close the session
+     */
+    @Test
+    void forcedAbortReleasesPendingSendAndUsesIoPool() throws Exception {
+        SocketWriter writer = upgrade().join();
+        var active = writer.send(Format.BINARY, ByteBuffer.allocate(1)).toCompletableFuture();
+        hooks.getFirst().run();
+        assertTrue(active.isCompletedExceptionally());
+        assertNotSame(Thread.currentThread(), closeThread.get(5, TimeUnit.SECONDS));
+        assertTrue(hooks.isEmpty());
+        assertEquals(List.of("open", "error"), events);
+    }
+
+    /**
+     * Records successful opens.
+     *
+     * @param writer newly opened writer
+     */
+    @Override
+    public void onOpen(SocketWriter writer) {
+        events.add("open");
+    }
+
+    /**
+     * Records unexpected deliveries.
+     *
+     * @param format received format
+     * @param bytes borrowed bytes
+     * @param last final fragment indicator
+     */
+    @Override
+    public void onFragment(Format format, ByteBuffer bytes, boolean last) {
+        events.add("fragment");
+    }
+
+    /**
+     * Records peer closure.
+     *
+     * @param code received close code
+     * @param reason public reason
+     */
+    @Override
+    public void onClose(int code, String reason) {
+        events.add("close");
+    }
+
+    /**
+     * Records post-open errors.
+     *
+     * @param failure underlying container failure
+     */
+    @Override
+    public void onError(Throwable failure) {
+        events.add("error");
+    }
+}
