@@ -40,6 +40,67 @@ final class ValueTest {
     private final MessagePackBodyCodec codec = MessagePackBodyCodec.instance();
 
     /**
+     * Verifies that the byte budget stops traversal of shared subtrees and large values before an invalid tail.
+     * A larger budget exposes the invalid integer, proving that the earlier failure used the first exhausted limit.
+     */
+    @Test
+    void stopAtOutboundBudget() {
+        HubValue shared = HubValue.Null.INSTANCE;
+        for (int level = 0; level < 12; level++) {
+            shared = new HubValue.Sequence(List.of(shared, shared));
+        }
+        HubValue invalid = new HubValue.Int(MAX_UINT64.add(BigInteger.ONE));
+        for (HubValue prefix : List.of(
+                shared,
+                new HubValue.Text("界".repeat(20)),
+                new HubValue.Binary(new byte[64]),
+                new HubValue.ObjectValue(Map.of("k".repeat(64), HubValue.Null.INSTANCE)))) {
+            WireMessage.StreamItem item = new WireMessage.StreamItem(
+                    Map.of(), "i", WireValue.of(new HubValue.Sequence(List.of(prefix, invalid))));
+            assertEquals(WireErrorCode.FRAME_TOO_LARGE,
+                    assertInstanceOf(BodyWriteResult.Failure.class, codec.write(item, 64)).code());
+            assertEquals(WireErrorCode.VALUE_LIMIT_EXCEEDED,
+                    assertInstanceOf(BodyWriteResult.Failure.class, codec.write(item, 16_384)).code());
+        }
+
+        // One budget spans the envelope and every argument, including repeated references to the same value.
+        WireValue text = WireValue.of(new HubValue.Text("x".repeat(28)));
+        WireMessage.Invocation call = new WireMessage.Invocation(
+                Map.of(), Optional.empty(), "T", List.of(text, text, WireValue.of(invalid)), List.of());
+        assertEquals(WireErrorCode.FRAME_TOO_LARGE,
+                assertInstanceOf(BodyWriteResult.Failure.class, codec.write(call, 64)).code());
+    }
+
+    /**
+     * Checks exact byte limits across UTF-8 scalar widths and the fixstr, str8 and str16 header transitions.
+     */
+    @Test
+    void countEncodedTextBytes() {
+        for (int length : new int[] {31, 32, 255, 256, 65_525}) {
+            String text = "😀界" + "x".repeat(length - 7);
+            WireMessage.StreamItem item = new WireMessage.StreamItem(Map.of(), "i", WireValue.of(new HubValue.Text(text)));
+            int budget = 5 + (length < 32 ? 1 : length < 256 ? 2 : 3) + length;
+            byte[] encoded = assertInstanceOf(BodyWriteResult.Encoded.class, codec.write(item, budget)).unframedBytes();
+            assertEquals(budget, encoded.length);
+            assertEquals(new BodyReadResult.Decoded(item), codec.read(ByteBuffer.wrap(encoded)));
+            assertEquals(WireErrorCode.FRAME_TOO_LARGE,
+                    assertInstanceOf(BodyWriteResult.Failure.class, codec.write(item, budget - 1)).code());
+        }
+    }
+
+    /**
+     * Accepts an empty peer error as a distinct Completion outcome and prevents it from being sent as a local failure.
+     */
+    @Test
+    void rejectEmptyOutboundCompletionError() {
+        WireMessage.Completion empty = new WireMessage.Completion(
+                Map.of(), "i", new WireMessage.Completion.Outcome.Error(""));
+        assertEquals(new BodyReadResult.Decoded(empty), codec.read(ByteBuffer.wrap(fromHex("950380a16901a0"))));
+        assertEquals(WireErrorCode.SERIALIZATION_FAILED,
+                assertInstanceOf(BodyWriteResult.Failure.class, codec.write(empty, 64)).code());
+    }
+
+    /**
      * W10: exercises every {@link HubValue} mapping, signed/unsigned 64-bit extrema, decimal representability,
      * non-finite floats, binary vs text non-coercion, extension handling, anti-DoS huge declared counts, depth
      * 63/64/65 in arguments, results, and ignored fields, and exact {@code maxBodyBytes} enforcement.
