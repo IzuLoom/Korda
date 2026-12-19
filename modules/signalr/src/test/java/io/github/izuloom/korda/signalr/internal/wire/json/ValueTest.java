@@ -59,7 +59,7 @@ final class ValueTest {
     @Test
     void compactDecimalTokens() {
         for (String token : List.of("9".repeat(998) + "e1", "-" + "8".repeat(994) + "e1000",
-                "7".repeat(993) + "e-10000", "6".repeat(998) + "0")) {
+                "7".repeat(993) + "e-10000", "6".repeat(998) + "0", "0." + "5".repeat(998) + "0")) {
             BigDecimal value = new BigDecimal(token);
             WireMessage.StreamItem item = new WireMessage.StreamItem(
                     Map.of(), "i", WireValue.of(new HubValue.Decimal(value)));
@@ -107,6 +107,21 @@ final class ValueTest {
         assertEquals(new BodyReadResult.Decoded(failure), CODEC.read(ByteBuffer.wrap(body)));
         BodyWriteResult.Failure refused = assertInstanceOf(BodyWriteResult.Failure.class, CODEC.write(failure, 65_535));
         assertEquals(WireErrorCode.SERIALIZATION_FAILED, refused.code());
+    }
+
+    /**
+     * Keeps the strict JSON grammar when decoding validated UTF-8 into a character stream.
+     * Only ASCII digits are legal in a number and raw control characters are invalid inside strings.
+     */
+    @Test
+    void strictCharacterTokens() {
+        for (String token : List.of("\u0663", "0.\u096b", "1e\uff12", "\"\u0000\"", "\"\t\"", "\"\u001e\"")) {
+            for (String prefix : List.of("{\"type\":6,\"ignored\":", "{\"type\":2,\"invocationId\":\"i\",\"item\":")) {
+                BodyReadResult.Failure failure = assertInstanceOf(
+                        BodyReadResult.Failure.class, CODEC.read(ByteBuffer.wrap(utf8(prefix + token + "}"))));
+                assertEquals(WireErrorCode.MALFORMED_FRAME, failure.code());
+            }
+        }
     }
 
     /**
