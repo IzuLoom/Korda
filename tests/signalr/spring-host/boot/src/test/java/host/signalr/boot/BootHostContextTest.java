@@ -46,6 +46,25 @@ public final class BootHostContextTest {
     public BootHostContextTest() {}
 
     /**
+     * Verifies {@link HostJson} preserves {@link Long} vs {@link Double} types and {@link LabTokenService}
+     * round-trips signed tokens with expiry and scopes cleanly.
+     */
+    @Test
+    void hostJsonNumberTypesAndTokenRoundTrip() {
+        Map<String, Object> parsed = HostJson.parseObject("{\"i\":1797688092,\"f\":1.5}");
+        assertEquals(Long.class, parsed.get("i").getClass());
+        assertEquals(1797688092L, parsed.get("i"));
+        assertEquals(Double.class, parsed.get("f").getClass());
+        LabTokenService tokens = new LabTokenService("0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
+        LabTokenService.MintedToken minted = tokens.mint("userA", "tenant1", List.of("protected", "chat"), 300L, null, null);
+        var validated = tokens.validate(minted.token());
+        assertTrue(validated.isPresent());
+        assertEquals("userA", validated.get().subject());
+        assertEquals("tenant1", validated.get().tenant());
+        assertEquals(List.of("protected", "chat"), validated.get().claims().get("scope"));
+    }
+
+    /**
      * Verifies Boot auto-configuration activates solely via {@code AutoConfiguration.imports} (without
      * {@code @Import(SignalRMvcConfiguration.class)}) at root and {@code /app} with Security 7.2.0 active.
      *

@@ -14,13 +14,17 @@ import io.github.izuloom.korda.signalr.SignalRServer;
 import io.github.izuloom.korda.signalr.spring.SignalRIdentityResolver;
 import io.github.izuloom.korda.signalr.spring.SignalRMvcConfiguration;
 import io.github.izuloom.korda.signalr.spring.SignalRSecurity;
+import jakarta.servlet.ServletContext;
+import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -40,6 +44,25 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 public final class MvcHostContextTest {
     /** Creates the plain MVC context verification test class. */
     public MvcHostContextTest() {}
+
+    /**
+     * Verifies {@link HostJson} preserves {@link Long} vs {@link Double} types and {@link LabTokenService}
+     * round-trips signed tokens with expiry and scopes cleanly.
+     */
+    @Test
+    void hostJsonNumberTypesAndTokenRoundTrip() {
+        Map<String, Object> parsed = HostJson.parseObject("{\"i\":1797688092,\"f\":1.5}");
+        assertEquals(Long.class, parsed.get("i").getClass());
+        assertEquals(1797688092L, parsed.get("i"));
+        assertEquals(Double.class, parsed.get("f").getClass());
+        LabTokenService tokens = new LabTokenService("0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8));
+        LabTokenService.MintedToken minted = tokens.mint("userA", "tenant1", List.of("protected", "chat"), 300L, null, null);
+        Optional<HubIdentity> validated = tokens.validate(minted.token());
+        assertTrue(validated.isPresent());
+        assertEquals("userA", validated.get().subject());
+        assertEquals("tenant1", validated.get().tenant());
+        assertEquals(List.of("protected", "chat"), validated.get().claims().get("scope"));
+    }
 
     /**
      * Verifies startup provenance checks pass, Boot cannot load, single {@code signalRServer} and
@@ -108,33 +131,143 @@ public final class MvcHostContextTest {
     }
 
     /**
-     * Verifies SR-S01 negative startup controls: explicit import with zero endpoints, duplicate paths,
-     * reserved child path collisions, multiple optional beans, and query token mode without a custom resolver.
+     * Verifies SR-S01 negative startup controls: after proving the isolated {@link ServletContext} refresh helper
+     * succeeds on a valid single-hub configuration, asserts that zero endpoints, duplicate paths, reserved child
+     * path collisions, multiple optional beans, and query token mode without a custom resolver each fail with
+     * their intended SignalR cause rather than unrelated wiring or linkage errors.
      */
     @Test
     void negativeStartupControlsFailClosed() {
-        assertThrows(Exception.class, () -> refreshContext(ZeroEndpointsConfig.class));
-        assertThrows(Exception.class, () -> refreshContext(DuplicatePathConfig.class));
-        assertThrows(Exception.class, () -> refreshContext(ReservedChildPathConfig.class));
-        assertThrows(Exception.class, () -> refreshContext(MultipleOptionsConfig.class));
-        assertThrows(Exception.class, () -> refreshContext(MultipleSecurityConfig.class));
-        assertThrows(Exception.class, () -> refreshContext(MultipleResolversConfig.class));
-        assertThrows(Exception.class, () -> refreshContext(QueryTokenWithoutResolverConfig.class));
+        // Positive control proving refreshContext() succeeds on a valid configuration with the ServletContext proxy.
+        refreshContext(ValidSingleHubConfig.class);
+
+        assertStartupFailure(ZeroEndpointsConfig.class, "endpoint");
+        assertStartupFailure(DuplicatePathConfig.class, "duplicate", "collid", "path", "/dup");
+        assertStartupFailure(ReservedChildPathConfig.class, "negotiate", "reserved", "collid", "subroute", "path");
+        assertStartupFailure(MultipleOptionsConfig.class, "serveroptions", "multiple", "at most one", "unique", "expected single");
+        assertStartupFailure(MultipleSecurityConfig.class, "signalrsecurity", "multiple", "at most one", "unique", "expected single");
+        assertStartupFailure(MultipleResolversConfig.class, "signalridentityresolver", "multiple", "at most one", "unique", "expected single");
+        assertStartupFailure(QueryTokenWithoutResolverConfig.class, "query", "resolver");
     }
 
     /**
-     * Refreshes an isolated non-overriding Spring MVC context and closes it immediately.
+     * Refreshes an isolated non-overriding Spring MVC context bound to a minimal {@link ServletContext} proxy
+     * and asserts it fails with a cause matching at least one expected diagnostic token (and never a LinkageError).
+     *
+     * @param configClass negative configuration class to load
+     * @param expectedTokens case-insensitive substrings identifying the intended SignalR rejection cause
+     */
+    private static void assertStartupFailure(Class<?> configClass, String... expectedTokens) {
+        Exception thrown = assertThrows(Exception.class, () -> refreshContext(configClass),
+            "Expected startup rejection for " + configClass.getSimpleName());
+        StringBuilder chain = new StringBuilder();
+        Throwable cur = thrown;
+        while (cur != null) {
+            if (cur instanceof LinkageError) {
+                throw new AssertionError("Startup failure for " + configClass.getSimpleName()
+                    + " caused by unexpected LinkageError: " + cur, cur);
+            }
+            if (cur.getMessage() != null) {
+                chain.append(cur.getMessage()).append(' ');
+            }
+            cur = cur.getCause();
+        }
+        String lower = chain.toString().toLowerCase(Locale.ROOT);
+        boolean matched = false;
+        for (String token : expectedTokens) {
+            if (lower.contains(token.toLowerCase(Locale.ROOT))) {
+                matched = true;
+                break;
+            }
+        }
+        assertTrue(matched, "Unexpected startup failure cause for " + configClass.getSimpleName()
+            + " (expected one of " + List.of(expectedTokens) + "): " + chain);
+    }
+
+    /**
+     * Refreshes an isolated non-overriding Spring MVC context with a minimal {@link ServletContext} proxy
+     * and closes it cleanly.
      *
      * @param configClass configuration class to load
      */
     private static void refreshContext(Class<?> configClass) {
         AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext();
         ctx.setAllowBeanDefinitionOverriding(false);
+        ctx.setServletContext(minimalServletContext());
         ctx.register(configClass);
         try {
             ctx.refresh();
+            assertEquals(1, ctx.getBeansOfType(SignalRServer.class).size());
+            assertNotNull(ctx.getBean("signalRHandlerMapping", HandlerMapping.class));
         } finally {
             ctx.close();
+        }
+    }
+
+    /**
+     * Builds a minimal {@link ServletContext} dynamic proxy sufficient for {@link EnableWebMvc} context refresh
+     * without starting a full container.
+     *
+     * @return minimal servlet context proxy
+     */
+    private static ServletContext minimalServletContext() {
+        Map<String, Object> attrs = new java.util.concurrent.ConcurrentHashMap<>();
+        return (ServletContext) Proxy.newProxyInstance(
+            ServletContext.class.getClassLoader(),
+            new Class<?>[] { ServletContext.class },
+            (proxy, method, args) -> switch (method.getName()) {
+                case "getContextPath" -> "";
+                case "getMajorVersion" -> 6;
+                case "getMinorVersion" -> 1;
+                case "getEffectiveMajorVersion" -> 6;
+                case "getEffectiveMinorVersion" -> 1;
+                case "getServletContextName" -> "mvc-negative-test";
+                case "getClassLoader" -> MvcHostContextTest.class.getClassLoader();
+                case "getAttribute" -> attrs.get(args[0]);
+                case "setAttribute" -> {
+                    attrs.put((String) args[0], args[1]);
+                    yield null;
+                }
+                case "removeAttribute" -> {
+                    attrs.remove(args[0]);
+                    yield null;
+                }
+                case "getAttributeNames" -> Collections.enumeration(attrs.keySet());
+                case "getInitParameterNames" -> Collections.emptyEnumeration();
+                case "getResourcePaths" -> Set.of();
+                case "getVirtualServerName" -> "localhost";
+                default -> {
+                    Class<?> ret = method.getReturnType();
+                    if (ret == boolean.class) {
+                        yield false;
+                    }
+                    if (ret == int.class) {
+                        yield 0;
+                    }
+                    if (ret == long.class) {
+                        yield 0L;
+                    }
+                    yield null;
+                }
+            });
+    }
+
+    /** Positive control fixture registering one valid endpoint at {@code /valid}. */
+    @Configuration(proxyBeanMethods = false)
+    @EnableWebMvc
+    @Import(SignalRMvcConfiguration.class)
+    static class ValidSingleHubConfig {
+        /** Creates the valid single-hub positive control fixture. */
+        ValidSingleHubConfig() {}
+
+        /**
+         * Registers one valid hub endpoint.
+         *
+         * @return hub endpoint
+         */
+        @Bean
+        HubEndpoint validHub() {
+            return minimalEndpoint("/valid");
         }
     }
 

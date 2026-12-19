@@ -356,7 +356,10 @@ public final class HostJson {
                 }
             }
             String token = src.substring(start, pos);
-            return isFloat ? Double.parseDouble(token) : Long.parseLong(token);
+            if (isFloat) {
+                return Double.parseDouble(token);
+            }
+            return Long.parseLong(token);
         }
 
         /**

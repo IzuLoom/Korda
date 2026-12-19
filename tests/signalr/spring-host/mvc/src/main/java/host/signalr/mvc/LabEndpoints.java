@@ -1158,25 +1158,35 @@ public final class LabEndpoints {
                         return;
                     }
                     addDemand(demand, n);
-                    if (!draining.compareAndSet(false, true)) {
-                        return;
-                    }
-                    try {
-                        while (!cancelled.get() && !done[0]) {
-                            if (idx[0] >= items.size()) {
-                                done[0] = true;
-                                reg.close();
-                                subscriber.onComplete();
-                                return;
-                            }
-                            if (demand.get() <= 0) {
-                                return;
-                            }
-                            demand.decrementAndGet();
-                            subscriber.onNext(items.get(idx[0]++));
+                    drain();
+                }
+
+                /** Drains available items in order while rechecking demand after releasing ownership. */
+                private void drain() {
+                    while (true) {
+                        if (!draining.compareAndSet(false, true)) {
+                            return;
                         }
-                    } finally {
-                        draining.set(false);
+                        try {
+                            while (!cancelled.get() && !done[0]) {
+                                if (idx[0] >= items.size()) {
+                                    done[0] = true;
+                                    reg.close();
+                                    subscriber.onComplete();
+                                    return;
+                                }
+                                if (demand.get() <= 0) {
+                                    break;
+                                }
+                                demand.decrementAndGet();
+                                subscriber.onNext(items.get(idx[0]++));
+                            }
+                        } finally {
+                            draining.set(false);
+                        }
+                        if (cancelled.get() || done[0] || (idx[0] < items.size() && demand.get() <= 0)) {
+                            return;
+                        }
                     }
                 }
 
