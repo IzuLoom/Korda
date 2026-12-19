@@ -138,6 +138,8 @@ public final class ExternalDriverRunner {
         String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         List<String> cmd = List.of(
             javaBin,
+            // SR-P08 holds one blocking poll until a second poll replaces it, even on two-CPU runners.
+            "-Djava.util.concurrent.ForkJoinPool.common.parallelism=2",
             "-cp", rawClassesDir.toString(),
             "lab.raw.RawPeerCli",
             "--mode", "live",
