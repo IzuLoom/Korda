@@ -1,0 +1,38 @@
+package io.github.izuloom.korda.signalr;
+
+/**
+ * Explicit application-supplied authorization policy evaluated for hub connections, invocations, and refreshes.
+ */
+public interface HubAccess {
+
+    /**
+     * Evaluates whether a connection attempt to {@code path} by {@code identity} is permitted.
+     *
+     * @param path registered hub path
+     * @param identity verified caller identity
+     * @return {@code true} to allow the connection, {@code false} to deny
+     */
+    boolean allowConnection(String path, HubIdentity identity);
+
+    /**
+     * Evaluates whether {@code call} is permitted to invoke the canonical registered {@code target}.
+     *
+     * @param call current invocation context carrying the authorized identity snapshot
+     * @param target canonical registered target name
+     * @return {@code true} to allow invocation binding and execution, {@code false} to deny
+     */
+    boolean allowInvocation(HubCall call, String target);
+
+    /**
+     * Evaluates whether a credential refresh on {@code path} may transition from {@code previous} to {@code proposed}.
+     *
+     * @param path registered hub path
+     * @param previous current verified identity
+     * @param proposed replacement verified identity
+     * @return {@code true} to accept the replacement identity, {@code false} to reject
+     * @throws NullPointerException if any argument is null
+     */
+    default boolean allowRefresh(String path, HubIdentity previous, HubIdentity proposed) {
+        throw new UnsupportedOperationException("Not yet implemented");
+    }
+}
