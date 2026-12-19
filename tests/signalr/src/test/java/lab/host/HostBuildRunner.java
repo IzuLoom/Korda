@@ -127,10 +127,9 @@ public final class HostBuildRunner {
      * @param attemptDir private attempt output directory
      * @param mirror loopback Central mirror URI
      * @param profile host profile ({@code mvc} or {@code boot})
-     * @return non-zero Gradle exit code confirming failure
      * @throws IOException if preparing disposable directories fails
      */
-    public static int verifyMissingKordaJarFails(
+    public static void verifyMissingKordaJarFails(
             Path kordaRoot,
             RunManifest manifest,
             Path runDir,
@@ -150,8 +149,25 @@ public final class HostBuildRunner {
         Files.createDirectories(emptyHome);
         prepareDisposableCopy(kordaRoot, profile, consumerCopy);
 
-        return executeGradleRaw(consumerCopy, emptyHome, repoCopy.toUri(), manifest.version(), mirror,
+        int rc = executeGradleRaw(consumerCopy, emptyHome, repoCopy.toUri(), manifest.version(), mirror,
             manifest.tools().java(), false, List.of("compileJava"), negRoot.resolve("logs"));
+        requireMissingCore(rc, Files.readString(negRoot.resolve("logs/stderr.log")), manifest.version());
+    }
+
+    /**
+     * Checks the Gradle result after removing the transitive core from a private repository copy.
+     *
+     * @param exitCode Gradle process status
+     * @param diagnostic Gradle standard error
+     * @param version sealed version removed by the control
+     * @throws IllegalStateException if resolution did not reject the missing core
+     */
+    static void requireMissingCore(int exitCode, String diagnostic, String version) {
+        String expected = "Could not find signalr-" + version + ".jar (io.github.izuloom.korda:signalr:" + version + ").";
+        if (exitCode != 1 || !diagnostic.contains(expected)) {
+            throw new IllegalStateException("Expected Gradle to report the deleted core JAR, got exit "
+                + exitCode + " with " + diagnostic);
+        }
     }
 
     /**

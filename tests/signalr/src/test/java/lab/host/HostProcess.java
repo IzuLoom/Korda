@@ -350,7 +350,7 @@ public final class HostProcess implements AutoCloseable {
         if (active instanceof Map<?, ?> map) {
             return map.size();
         }
-        return 0;
+        throw new IllegalStateException("Missing or malformed activeConnections observation");
     }
 
     /**
@@ -421,7 +421,7 @@ public final class HostProcess implements AutoCloseable {
      * @throws IOException if I/O fails
      * @throws InterruptedException if interrupted
      */
-    private Map<String, Object> postControlJson(String path, Map<String, Object> body)
+    Map<String, Object> postControlJson(String path, Map<String, Object> body)
             throws IOException, InterruptedException {
         HttpResponse<String> resp = http.send(
             HttpRequest.newBuilder(URI.create(baseUrl() + path))

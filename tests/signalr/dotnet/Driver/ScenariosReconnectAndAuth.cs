@@ -711,6 +711,38 @@ public static class ScenariosReconnectAndAuth
         var reconnectedTcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         conn.Reconnected += id => { reconnectedTcs.TrySetResult(id); return Task.CompletedTask; };
 
+        // Finish the current GET at the server, then hold its response until the explicit refresh has
+        // updated the client's credential cache or the relay is armed for exactly the next GET.
+        async Task<T> BetweenPollsAsync<T>(Func<Task<T>> action, bool disconnect = false)
+        {
+            if (transport != "LongPolling") return await action();
+            var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Interlocked.Exchange(ref probe.BeforeNextPoll, token =>
+            {
+                reached.TrySetResult();
+                return resume.Task.WaitAsync(token);
+            });
+            Task<string>? echo = null;
+            try
+            {
+                if (disconnect)
+                    // A push wakes the pending poll without leaving an invocation awaiting completion at the cut.
+                    await conn.SendAsync("SendToUser", "userA", "wake-poll", cts.Token);
+                else
+                    echo = conn.InvokeAsync<string>("Echo", "poll-boundary", cts.Token);
+                await reached.Task.WaitAsync(ScenarioContext.OrdinaryTimeout, cts.Token);
+                return await action();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref probe.BeforeNextPoll, null);
+                resume.TrySetResult();
+                if (echo is not null)
+                    ScenarioContext.AssertEqual(await echo, "poll-boundary", "Echo across explicit refresh");
+            }
+        }
+
         try
         {
             await conn.StartAsync(cts.Token);
@@ -720,14 +752,14 @@ public static class ScenariosReconnectAndAuth
             ScenarioContext.AssertEqual(await conn.InvokeAsync<string>("Echo", "hello", cts.Token), "hello", "Echo hello");
             ScenarioContext.AssertEqual(await conn.InvokeAsync<string>("ScopeProtected", cts.Token), "ok", "ScopeProtected initial");
 
-            var ttl = await conn.RefreshAuthenticationAsync(cts.Token);
+            var ttl = await BetweenPollsAsync(() => conn.RefreshAuthenticationAsync(cts.Token));
             if (!ttl.HasValue || ttl.Value <= TimeSpan.Zero)
                 throw new InvalidOperationException($"Expected positive token TTL from RefreshAuthenticationAsync, got {ttl}");
             ScenarioContext.AssertEqual(await conn.InvokeAsync<string>("Echo", "world", cts.Token), "world", "Echo world");
 
             // Drop protected scope -> ScopeProtected fails while Echo works
             currentScopes = ["chat"];
-            await conn.RefreshAuthenticationAsync(cts.Token);
+            await BetweenPollsAsync(() => conn.RefreshAuthenticationAsync(cts.Token));
             var scopeDenied = false;
             try { await conn.InvokeAsync<string>("ScopeProtected", cts.Token); } catch (HubException) { scopeDenied = true; }
             if (!scopeDenied) throw new InvalidOperationException("Expected ScopeProtected to fail after removing scope");
@@ -735,14 +767,21 @@ public static class ScenariosReconnectAndAuth
 
             // Restore protected scope -> ScopeProtected succeeds
             currentScopes = ["protected", "chat"];
-            await conn.RefreshAuthenticationAsync(cts.Token);
+            await BetweenPollsAsync(() => conn.RefreshAuthenticationAsync(cts.Token));
             ScenarioContext.AssertEqual(await conn.InvokeAsync<string>("ScopeProtected", cts.Token), "ok", "ScopeProtected restored");
 
             // UserB rejection (403) preserving userA SendToUser("userA","after")
-            currentSub = "userB";
             var userBRejected = false;
-            try { await conn.RefreshAuthenticationAsync(cts.Token); } catch { userBRejected = true; }
-            currentSub = "userA";
+            try
+            {
+                await BetweenPollsAsync(async () =>
+                {
+                    currentSub = "userB";
+                    try { return await conn.RefreshAuthenticationAsync(cts.Token); }
+                    finally { currentSub = "userA"; }
+                });
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden) { userBRejected = true; }
             if (!userBRejected) throw new InvalidOperationException("Expected userB refresh to be rejected with 403");
             if (!probe.RefreshStatuses.Contains(HttpStatusCode.Forbidden))
                 throw new InvalidOperationException("Expected HTTP 403 status on userB refresh");
@@ -756,7 +795,7 @@ public static class ScenariosReconnectAndAuth
                 await ctx.RelayControl.ResetAsync(cts.Token);
                 if (transport == "LongPolling")
                 {
-                    await ctx.RelayControl.AddRuleAsync(new Dictionary<string, object?>
+                    await BetweenPollsAsync(() => ctx.RelayControl.AddRuleAsync(new Dictionary<string, object?>
                     {
                         ["id"] = "auth-lp-cut",
                         ["required"] = true,
@@ -766,13 +805,30 @@ public static class ScenariosReconnectAndAuth
                         ["pathContains"] = "/authRefreshHub",
                         ["action"] = "fail_http",
                         ["httpStatus"] = 502,
-                    }, cts.Token);
+                    }, cts.Token), disconnect: true);
                 }
-                await ctx.RelayControl.CutConnectionsAsync(mode: "reset", ct: cts.Token);
+                else
+                {
+                    await ctx.RelayControl.CutConnectionsAsync(mode: "reset", ct: cts.Token);
+                }
                 var id2 = await reconnectedTcs.Task.WaitAsync(ScenarioContext.OrdinaryTimeout, cts.Token);
                 if (string.IsNullOrEmpty(id2) || id2 == id1)
                     throw new InvalidOperationException("Expected new ConnectionId on ordinary reconnect");
-                var ttlAfterRec = await conn.RefreshAuthenticationAsync(cts.Token);
+                if (transport == "LongPolling")
+                {
+                    var verified = await ctx.RelayControl.VerifyRulesAsync(cts.Token);
+                    var rule = verified.RawBody.GetProperty("rules").EnumerateArray().Single();
+                    if (!verified.Ok || rule.GetProperty("id").GetString() != "auth-lp-cut" ||
+                        rule.GetProperty("hitCount").GetInt32() != 1)
+                        throw new InvalidOperationException("Expected one failed SR-I10 poll");
+                    var events = (await ctx.RelayControl.GetEventsAsync(cts.Token)).GetProperty("events").EnumerateArray().ToArray();
+                    var fault = events.Single(e => e.GetProperty("kind").GetString() == "fault_applied");
+                    var negotiate = events.First(e => e.GetProperty("target").GetString() == "POST /authRefreshHub/negotiate");
+                    if (events.Any(e => e.GetProperty("kind").GetString() == "manual_cut") ||
+                        fault.GetProperty("seq").GetInt64() >= negotiate.GetProperty("seq").GetInt64())
+                        throw new InvalidOperationException("Expected the failed poll alone to trigger ordinary reconnect");
+                }
+                var ttlAfterRec = await BetweenPollsAsync(() => conn.RefreshAuthenticationAsync(cts.Token));
                 if (!ttlAfterRec.HasValue || ttlAfterRec.Value <= TimeSpan.Zero)
                     throw new InvalidOperationException("Expected positive TTL on refresh after ordinary reconnect");
                 ScenarioContext.AssertEqual(await conn.InvokeAsync<string>("ScopeProtected", cts.Token), "ok", "ScopeProtected post-reconnect");

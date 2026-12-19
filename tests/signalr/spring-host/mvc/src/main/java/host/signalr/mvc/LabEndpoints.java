@@ -880,7 +880,7 @@ public final class LabEndpoints {
     /**
      * Demand-driven integer range publisher emitting {@code 0 .. count - 1} for {@code /default#Stream}.
      */
-    private static final class RangeStreamPublisher implements Flow.Publisher<Integer> {
+    static final class RangeStreamPublisher implements Flow.Publisher<Integer> {
         /** Total item count to emit. */
         private final int count;
         /** Owning call context. */
@@ -897,7 +897,7 @@ public final class LabEndpoints {
          * @param call owning hub call
          * @param state observation store
          */
-        private RangeStreamPublisher(int count, HubCall call, LabState state) {
+        RangeStreamPublisher(int count, HubCall call, LabState state) {
             this.count = Math.max(0, count);
             this.call = call;
             this.state = state;
@@ -933,16 +933,14 @@ public final class LabEndpoints {
         private final LabState state;
         /** Accumulated subscriber demand. */
         private final AtomicLong demand = new AtomicLong();
-        /** Cancellation guard. */
-        private final AtomicBoolean cancelled = new AtomicBoolean();
+        /** Single winner for cancellation, demand failure and completion. */
+        private final AtomicBoolean terminated = new AtomicBoolean();
         /** Single-drainer guard. */
         private final AtomicBoolean draining = new AtomicBoolean();
         /** Next integer index to emit. */
         private int nextIndex;
         /** Whether an inter-item delay is pending. */
         private volatile boolean delayPending;
-        /** Whether terminal completion was signalled. */
-        private volatile boolean completed;
         /** Cooperative cancellation registration. */
         private final CancellationToken.Registration cancelReg;
 
@@ -963,7 +961,7 @@ public final class LabEndpoints {
             this.count = count;
             this.call = call;
             this.state = state;
-            this.cancelReg = call.cancellation().onCancel(this::cancel);
+            this.cancelReg = call.cancellation().onCancel(this::claimCancellation);
         }
 
         /**
@@ -973,11 +971,11 @@ public final class LabEndpoints {
          */
         @Override
         public void request(long n) {
-            if (cancelled.get() || completed) {
+            if (terminated.get()) {
                 return;
             }
             if (n <= 0) {
-                if (cancelled.compareAndSet(false, true)) {
+                if (terminated.compareAndSet(false, true)) {
                     cancelReg.close();
                     subscriber.onError(new IllegalArgumentException("Demand must be positive"));
                 }
@@ -987,15 +985,18 @@ public final class LabEndpoints {
             drain();
         }
 
-        /** Cancels emission and records cancellation observation once. */
+        /** Cancels emission and detaches the token listener on downstream cancellation. */
         @Override
         public void cancel() {
-            if (cancelled.compareAndSet(false, true)) {
-                cancelReg.close();
-                if (!completed) {
-                    state.recordEvent("stream_canceled", "/default",
-                        call.connection().connectionId(), userLabel(call.identity()), "Stream:" + count);
-                }
+            claimCancellation();
+            cancelReg.close();
+        }
+
+        /** Records cancellation once, including inline notification before the registration is assigned. */
+        private void claimCancellation() {
+            if (terminated.compareAndSet(false, true)) {
+                state.recordEvent("stream_canceled", "/default",
+                    call.connection().connectionId(), userLabel(call.identity()), "Stream:" + count);
             }
         }
 
@@ -1006,11 +1007,13 @@ public final class LabEndpoints {
             }
             try {
                 while (true) {
-                    if (cancelled.get() || completed || delayPending) {
+                    if (terminated.get() || delayPending) {
                         return;
                     }
                     if (nextIndex >= count) {
-                        completed = true;
+                        if (!terminated.compareAndSet(false, true)) {
+                            return;
+                        }
                         cancelReg.close();
                         state.recordEvent("stream_complete", "/default",
                             call.connection().connectionId(), userLabel(call.identity()), "Stream:" + count);
@@ -1023,7 +1026,7 @@ public final class LabEndpoints {
                     demand.decrementAndGet();
                     int item = nextIndex++;
                     subscriber.onNext(item);
-                    if (nextIndex < count && !cancelled.get()) {
+                    if (nextIndex < count && !terminated.get()) {
                         delayPending = true;
                         FIVE_MS_DELAY.execute(() -> {
                             delayPending = false;
@@ -1034,7 +1037,7 @@ public final class LabEndpoints {
                 }
             } finally {
                 draining.set(false);
-                if (!cancelled.get() && !completed && !delayPending && (nextIndex >= count || demand.get() > 0)) {
+                if (!terminated.get() && !delayPending && (nextIndex >= count || demand.get() > 0)) {
                     drain();
                 }
             }
@@ -1314,7 +1317,7 @@ public final class LabEndpoints {
      * Asynchronous barrier-gated publisher for {@code /lab#Gate}, awaiting {@code gate:<i>} and {@code gate:all}
      * before emitting each integer {@code 0 .. count - 1}.
      */
-    private static final class GateStreamPublisher implements Flow.Publisher<Integer> {
+    static final class GateStreamPublisher implements Flow.Publisher<Integer> {
         /** Number of gated items to emit. */
         private final int count;
         /** Owning hub call. */
@@ -1331,7 +1334,7 @@ public final class LabEndpoints {
          * @param call owning call
          * @param state barrier and observation state
          */
-        private GateStreamPublisher(int count, HubCall call, LabState state) {
+        GateStreamPublisher(int count, HubCall call, LabState state) {
             this.count = Math.max(0, count);
             this.call = call;
             this.state = state;
@@ -1367,10 +1370,8 @@ public final class LabEndpoints {
         private final LabState state;
         /** Accumulated subscriber demand. */
         private final AtomicLong demand = new AtomicLong();
-        /** Cancellation guard. */
-        private final AtomicBoolean cancelled = new AtomicBoolean();
-        /** Single-disposal event guard. */
-        private final AtomicBoolean disposed = new AtomicBoolean();
+        /** Single winner for cancellation, demand failure and completion. */
+        private final AtomicBoolean terminated = new AtomicBoolean();
         /** Single-drainer guard. */
         private final AtomicBoolean draining = new AtomicBoolean();
         /** Next item index. */
@@ -1379,8 +1380,6 @@ public final class LabEndpoints {
         private volatile boolean barrierPending;
         /** Whether the current index already passed its barriers and awaits demand. */
         private boolean barrierClearedForCurrentIndex;
-        /** Whether normal completion was signalled. */
-        private volatile boolean finished;
         /** Cooperative cancellation registration. */
         private final CancellationToken.Registration cancelReg;
 
@@ -1401,7 +1400,7 @@ public final class LabEndpoints {
             this.count = count;
             this.call = call;
             this.state = state;
-            this.cancelReg = call.cancellation().onCancel(this::cancel);
+            this.cancelReg = call.cancellation().onCancel(this::claimCancellation);
         }
 
         /**
@@ -1411,11 +1410,11 @@ public final class LabEndpoints {
          */
         @Override
         public void request(long n) {
-            if (cancelled.get() || finished) {
+            if (terminated.get()) {
                 return;
             }
             if (n <= 0) {
-                if (cancelled.compareAndSet(false, true)) {
+                if (terminated.compareAndSet(false, true)) {
                     cancelReg.close();
                     recordDisposed(true);
                     subscriber.onError(new IllegalArgumentException("Demand must be positive"));
@@ -1426,14 +1425,17 @@ public final class LabEndpoints {
             drain();
         }
 
-        /** Cancels the stream and records cancellation and disposal observations once. */
+        /** Cancels the gated stream and detaches its token listener on downstream cancellation. */
         @Override
         public void cancel() {
-            if (cancelled.compareAndSet(false, true)) {
-                cancelReg.close();
-                if (!finished) {
-                    recordDisposed(true);
-                }
+            claimCancellation();
+            cancelReg.close();
+        }
+
+        /** Records cancellation and disposal even if the token fires before registration returns. */
+        private void claimCancellation() {
+            if (terminated.compareAndSet(false, true)) {
+                recordDisposed(true);
             }
         }
 
@@ -1444,11 +1446,13 @@ public final class LabEndpoints {
             }
             try {
                 while (true) {
-                    if (cancelled.get() || finished || barrierPending) {
+                    if (terminated.get() || barrierPending) {
                         return;
                     }
                     if (index >= count) {
-                        finished = true;
+                        if (!terminated.compareAndSet(false, true)) {
+                            return;
+                        }
                         cancelReg.close();
                         state.recordEvent("gate_complete", "/lab", call.connection().connectionId(),
                             userLabel(call.identity()), "Gate:" + count);
@@ -1483,7 +1487,7 @@ public final class LabEndpoints {
                         }
                         barrierClearedForCurrentIndex = true;
                     }
-                    if (cancelled.get()) {
+                    if (terminated.get()) {
                         return;
                     }
                     demand.decrementAndGet();
@@ -1495,26 +1499,24 @@ public final class LabEndpoints {
                 }
             } finally {
                 draining.set(false);
-                if (!cancelled.get() && !finished && !barrierPending && (index >= count || demand.get() > 0)) {
+                if (!terminated.get() && !barrierPending && (index >= count || demand.get() > 0)) {
                     drain();
                 }
             }
         }
 
         /**
-         * Records terminal disposal (and optional cancellation) once per subscription.
+         * Records disposal after the caller wins the terminal transition.
          *
          * @param wasCancelled true if terminated by cancellation
          */
         private void recordDisposed(boolean wasCancelled) {
-            if (disposed.compareAndSet(false, true)) {
-                String connId = call.connection().connectionId();
-                String user = userLabel(call.identity());
-                if (wasCancelled) {
-                    state.recordEvent("gate_canceled", "/lab", connId, user, "Gate:" + count);
-                }
-                state.recordEvent("gate_disposed", "/lab", connId, user, "Gate:" + count);
+            String connId = call.connection().connectionId();
+            String user = userLabel(call.identity());
+            if (wasCancelled) {
+                state.recordEvent("gate_canceled", "/lab", connId, user, "Gate:" + count);
             }
+            state.recordEvent("gate_disposed", "/lab", connId, user, "Gate:" + count);
         }
     }
 

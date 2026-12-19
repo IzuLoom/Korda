@@ -28,6 +28,15 @@ public final class HostSelfChecksTest {
     /** Creates the SR-HOST fast self-check test suite. */
     public HostSelfChecksTest() {}
 
+    /** Reserves a processor on multi-core runners and never schedules more pairs than clients. */
+    @Test
+    void liveClientSchedulingReservesAProcessor() {
+        assertEquals(1, HostQualificationTest.livePairLimit(1));
+        assertEquals(1, HostQualificationTest.livePairLimit(2));
+        assertEquals(2, HostQualificationTest.livePairLimit(3));
+        assertEquals(2, HostQualificationTest.livePairLimit(16));
+    }
+
     /**
      * Verifies both standalone Spring host projects exist with required Gradle settings, build scripts,
      * lockfiles, verification metadata, and zero forbidden repository or internal-API references.
@@ -148,6 +157,29 @@ public final class HostSelfChecksTest {
         assertTrue(Files.isRegularFile(ca.serverCertPem()));
         assertTrue(Files.isRegularFile(ca.serverKeyPem()));
         assertTrue(ca.createClientSslContext() != null);
+    }
+
+    /** Checks that only a failure to resolve the removed core JAR satisfies the Gradle control. */
+    @Test
+    void missingCoreControlRejectsUnrelatedGradleFailures() {
+        String failure = "Could not find signalr-1.jar (io.github.izuloom.korda:signalr:1).";
+        HostBuildRunner.requireMissingCore(1, failure, "1");
+        assertThrows(IllegalStateException.class, () -> HostBuildRunner.requireMissingCore(0, failure, "1"));
+        assertThrows(IllegalStateException.class, () -> HostBuildRunner.requireMissingCore(1, failure, "2"));
+        assertThrows(IllegalStateException.class, () -> HostBuildRunner.requireMissingCore(1, "Download failed", "1"));
+    }
+
+    /** Verifies a driver crash or the wrong identity failure cannot satisfy a substitution control. */
+    @Test
+    void substitutionRequiresTheDeliberatelyChangedField() {
+        var rejected = new ExternalDriverRunner.DriverOutcome(1, "",
+            "FATAL: System.InvalidOperationException: Substituted host detected: role mismatch (expected 'reference-host', got 'java-host')");
+        rejected.requireSubstitution("role");
+        assertThrows(IllegalStateException.class, () -> rejected.requireSubstitution("128-bit challenge"));
+        var crashed = new ExternalDriverRunner.DriverOutcome(1, "", "FATAL: connection refused");
+        assertThrows(IllegalStateException.class, () -> crashed.requireSubstitution("role"));
+        var accepted = new ExternalDriverRunner.DriverOutcome(0, "", "");
+        assertThrows(IllegalStateException.class, () -> accepted.requireSubstitution("role"));
     }
 
     /**

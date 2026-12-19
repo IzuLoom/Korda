@@ -254,6 +254,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
             for (int i = 0; i < 4 && (!pollText.toString().contains("\"c1\"") || !pollText.toString().contains("\"c2\"")); i++) {
                 pollText.append(rawHttp(host, false, "GET /authRefreshHub?id=" + privToken + " HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer alice-v1\r\n\r\n", new byte[0]).bodyText());
             }
+            assertEquals(0, state.refreshCalls.get(), "Repeated polls with alice-v1 must preserve the identity revision");
             assertTrue(pollText.toString().contains("rev1:secEmpty=true"), "Expected rev1 and empty SecurityContext on worker: " + pollText);
             assertTrue(pollText.toString().contains("Invocation denied."), "Expected Hub invocation error for AdminOnly: " + pollText);
 
@@ -311,9 +312,11 @@ final class SpringSecurityAndBrowserBoundaryTest {
             assertEquals("Connection ID required", nonRefreshHeader.bodyText());
 
             // Verify updated principal revision rev2 is observed on the next WhoAmI invocation!
+            int afterExplicitRefresh = state.refreshCalls.get();
             String whoAmI2 = "{\"type\":1,\"invocationId\":\"c3\",\"target\":\"WhoAmI\",\"arguments\":[]}" + RS;
             assertEquals(200, rawHttp(host, false, "POST /authRefreshHub?id=" + privToken + " HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer alice-v2-huge-exp\r\nContent-Length: " + whoAmI2.length() + "\r\n\r\n", whoAmI2.getBytes(StandardCharsets.UTF_8)).status());
             String afterRefreshPoll = rawHttp(host, false, "GET /authRefreshHub?id=" + privToken + " HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer alice-v2-huge-exp\r\n\r\n", new byte[0]).bodyText();
+            assertEquals(afterExplicitRefresh, state.refreshCalls.get(), "Polling with alice-v2 must preserve the refreshed revision");
             assertTrue(afterRefreshPoll.contains("rev2:secEmpty=true"), "Expected refreshed rev2 identity: " + afterRefreshPoll);
 
             // 8. Cookie authentication + Spring Security CSRF enforcement on POST & DELETE
@@ -486,6 +489,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
         /** Mutable metrics holder for security assertions. */
         static final class SecurityState {
             final AtomicInteger resolverCalls = new AtomicInteger(0);
+            final AtomicInteger refreshCalls = new AtomicInteger();
             final AtomicReference<Thread> lastResolverThread = new AtomicReference<>();
 
             /** Creates a fresh state holder. */
@@ -553,6 +557,8 @@ final class SpringSecurityAndBrowserBoundaryTest {
          */
         @Bean
         SignalRIdentityResolver signalRIdentityResolver(SecurityState state) {
+            // A credential retains its original expiration when the client presents it on subsequent polls.
+            Instant issuedAt = Instant.now();
             return (request, queryToken) -> {
                 state.resolverCalls.incrementAndGet();
                 state.lastResolverThread.set(Thread.currentThread());
@@ -565,7 +571,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "query-alice",
                                 Optional.of("query-alice"),
                                 Map.of("rev", List.of("query-alice")),
-                                Optional.of(Instant.now().plusSeconds(3600))));
+                                Optional.of(issuedAt.plusSeconds(3600))));
                     }
                     return Optional.empty();
                 }
@@ -583,7 +589,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "alice",
                                 Optional.of("u-alice"),
                                 Map.of("rev", List.of("expired")),
-                                Optional.of(Instant.now().minusSeconds(60))));
+                                Optional.of(issuedAt.minusSeconds(60))));
                         case "banned-user" -> Optional.of(new HubIdentity(
                                 true, "https://iss", "t1", "banned", Optional.of("u-banned"), Map.of(), Optional.empty()));
                         case "alice-v1" -> Optional.of(new HubIdentity(
@@ -593,7 +599,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "alice",
                                 Optional.of("u-alice"),
                                 Map.of("rev", List.of("rev1")),
-                                Optional.of(Instant.now().plusSeconds(3600))));
+                                Optional.of(issuedAt.plusSeconds(3600))));
                         case "alice-v2-huge-exp" -> Optional.of(new HubIdentity(
                                 true,
                                 "https://iss",
@@ -601,7 +607,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "alice",
                                 Optional.of("u-alice"),
                                 Map.of("rev", List.of("rev2")),
-                                Optional.of(Instant.now().plusSeconds(4_000_000_000L))));
+                                Optional.of(issuedAt.plusSeconds(4_000_000_000L))));
                         case "alice-veto" -> Optional.of(new HubIdentity(
                                 true,
                                 "https://iss",
@@ -609,7 +615,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "alice",
                                 Optional.of("u-alice"),
                                 Map.of("rev", List.of("veto")),
-                                Optional.of(Instant.now().plusSeconds(7200))));
+                                Optional.of(issuedAt.plusSeconds(7200))));
                         case "bob-v1" -> Optional.of(new HubIdentity(
                                 true,
                                 "https://iss",
@@ -617,7 +623,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                                 "bob",
                                 Optional.of("u-bob"),
                                 Map.of("rev", List.of("bob")),
-                                Optional.of(Instant.now().plusSeconds(3600))));
+                                Optional.of(issuedAt.plusSeconds(3600))));
                         case "alice-other-tenant" -> Optional.of(new HubIdentity(
                                 true, "https://iss", "t2", "alice", Optional.of("u-alice"), Map.of(), Optional.empty()));
                         case "alice-other-issuer" -> Optional.of(new HubIdentity(
@@ -650,10 +656,11 @@ final class SpringSecurityAndBrowserBoundaryTest {
         /**
          * Registers the refresh-enabled {@code /authRefreshHub} endpoint.
          *
+         * @param state records refresh policy evaluations for repeated credentials
          * @return refresh-enabled hub endpoint
          */
         @Bean
-        HubEndpoint authRefreshHub() {
+        HubEndpoint authRefreshHub(SecurityState state) {
             HubAccess access = new HubAccess() {
                 /** Denies banned subject. @param path path @param id identity @return allowed */
                 @Override
@@ -670,6 +677,7 @@ final class SpringSecurityAndBrowserBoundaryTest {
                 /** Vetoes claims marked {@code veto}, allows {@code rev2} transition. @param path path @param prev prev @param next next @return allowed */
                 @Override
                 public boolean allowRefresh(String path, HubIdentity prev, HubIdentity next) {
+                    state.refreshCalls.incrementAndGet();
                     List<String> revs = next.claims().getOrDefault("rev", List.of());
                     return !revs.contains("veto");
                 }

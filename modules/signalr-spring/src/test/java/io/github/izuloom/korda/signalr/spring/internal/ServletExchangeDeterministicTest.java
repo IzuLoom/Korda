@@ -56,6 +56,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -370,6 +371,166 @@ final class ServletExchangeDeterministicTest {
                 .toCompletableFuture()
                 .get(5, TimeUnit.SECONDS);
         assertEquals(flushesBefore + 1, harness.outputStream.flushCalls.get());
+    }
+
+    /**
+     * Checks the status and body visible to a failed flush observer before its reentrant abort completes
+     * the exchange. A committed response must keep the original bytes and status.
+     */
+    @Test
+    void flushRejectionReplacesOnlyUncommittedOutputBeforeAbort() {
+        ioExecutor.shutdown();
+        for (boolean committed : List.of(false, true)) {
+            FakeServletHarness harness = new FakeServletHarness("GET", "/chat", Map.of());
+            ServletExchange exchange = newExchange(harness, "GET", "/chat", false);
+            exchange.start(200, Map.of("Content-Length", "1")).toCompletableFuture().join();
+            var write = exchange.write(ByteBuffer.wrap(new byte[] {42}), true);
+            AtomicInteger observedStatus = new AtomicInteger();
+            write.whenComplete((ignored, failure) -> {
+                observedStatus.set(harness.status.get());
+                exchange.abort();
+            });
+            harness.committed = committed;
+            harness.outputStream.ready = true;
+            harness.outputStream.fireWritePossible();
+
+            var failure = assertThrows(CompletionException.class, () -> write.toCompletableFuture().join());
+            assertInstanceOf(RejectedExecutionException.class, failure.getCause());
+            assertEquals(committed ? 200 : 503, observedStatus.get());
+            assertEquals(observedStatus.get(), harness.status.get());
+            assertEquals(committed ? "1" : "0", harness.responseHeaders.get("Content-Length"));
+            assertArrayEquals(committed ? new byte[] {42} : new byte[0], harness.outputStream.written.toByteArray());
+            assertEquals(1, harness.asyncContext.completeCalls.get());
+            assertTrue(exchange.disconnected().toCompletableFuture().isDone());
+        }
+    }
+
+    /** Verifies that input readiness observed after cancellation cannot authorize another Servlet read. */
+    @Test
+    void cancellationDuringInputReadinessPreventsReadAndKeepsOutputWritable() {
+        FakeServletHarness harness = new FakeServletHarness("POST", "/chat", Map.of());
+        ServletExchange exchange = newExchange(harness, "POST", "/chat", false);
+        var body = exchange.readBody(65_536);
+        harness.inputStream.enqueueChunk(new byte[] {1});
+        harness.inputStream.ready = true;
+        harness.inputStream.onReadyHook = exchange::cancelRead;
+        harness.inputStream.fireDataAvailable();
+        assertEquals(0, harness.inputStream.readCalls.get());
+        var failure = assertThrows(CompletionException.class, () -> body.toCompletableFuture().join());
+        assertInstanceOf(CancellationException.class, failure.getCause());
+        exchange.start(408, Map.of()).toCompletableFuture().join();
+        exchange.onHandleComplete(null);
+        assertEquals(408, harness.status.get());
+        assertEquals(1, harness.asyncContext.completeCalls.get());
+    }
+
+    /** Verifies that a stale positive readiness result cannot allow a write after cancellation. */
+    @Test
+    void abortDuringWriteReadinessPreventsOutput() {
+        FakeServletHarness harness = new FakeServletHarness("GET", "/chat", Map.of());
+        ServletExchange exchange = newExchange(harness, "GET", "/chat", false);
+        exchange.start(200, Map.of()).toCompletableFuture().join();
+        var write = exchange.write(ByteBuffer.wrap(new byte[] {42}), false);
+        harness.outputStream.ready = true;
+        harness.outputStream.customIsReadyHook = () -> {
+            exchange.abort();
+            return true;
+        };
+        harness.outputStream.fireWritePossible();
+        assertTrue(write.toCompletableFuture().isCompletedExceptionally());
+        assertEquals(0, harness.outputStream.writeCalls.get());
+        assertEquals(1, harness.asyncContext.completeCalls.get());
+    }
+
+    /** Verifies a timeout after container commitment retires the exchange without starting a second response. */
+    @Test
+    void readTimeoutAfterCommitAbortsWithoutASecondStatus() {
+        FakeServletHarness harness = new FakeServletHarness("POST", "/chat", Map.of());
+        ServletExchange exchange = newExchange(harness, "POST", "/chat", false);
+        var read = exchange.readBody(65_536);
+        harness.committed = true;
+        exchange.cancelRead();
+        assertTrue(read.toCompletableFuture().isCompletedExceptionally());
+        var response = exchange.start(408, Map.of("Content-Length", "0"));
+        assertTrue(response.toCompletableFuture().isCompletedExceptionally());
+        assertEquals(200, harness.status.get());
+        assertTrue(harness.responseHeaders.isEmpty());
+        assertTrue(exchange.disconnected().toCompletableFuture().isDone());
+        assertEquals(1, harness.asyncContext.completeCalls.get());
+    }
+
+    /**
+     * Ensures container failure retires the request before the read continuation can initiate another response.
+     *
+     * @throws IOException if the simulated async event fails
+     */
+    @Test
+    void asyncErrorPreventsReentrantResponseBeforeReadFailureDelivery() throws IOException {
+        FakeServletHarness harness = new FakeServletHarness("POST", "/chat", Map.of());
+        ServletExchange exchange = newExchange(harness, "POST", "/chat", false);
+        var read = exchange.readBody(65_536);
+        AtomicBoolean responseRejected = new AtomicBoolean();
+        read.whenComplete((ignored, failure) -> {
+            responseRejected.set(exchange.start(400, Map.of()).toCompletableFuture().isCompletedExceptionally());
+            exchange.onHandleComplete(null);
+        });
+        harness.asyncListeners.getFirst().onError(new AsyncEvent(harness.asyncContext, new IOException("closed")));
+        assertTrue(responseRejected.get());
+        assertEquals(200, harness.status.get());
+        assertTrue(exchange.disconnected().toCompletableFuture().isDone());
+        assertEquals(1, harness.asyncContext.completeCalls.get());
+    }
+
+    /**
+     * Aborts in the I/O worker's readiness probe. No flush may follow the terminal transition.
+     *
+     * @throws InterruptedException if the worker cannot be joined
+     */
+    @Test
+    void abortDuringFlushReadinessPreventsFlush() throws InterruptedException {
+        FakeServletHarness harness = new FakeServletHarness("GET", "/chat", Map.of());
+        ServletExchange exchange = newExchange(harness, "GET", "/chat", false);
+        exchange.start(200, Map.of()).toCompletableFuture().join();
+        var write = exchange.write(ByteBuffer.allocate(0), true);
+        Thread caller = Thread.currentThread();
+        harness.outputStream.ready = true;
+        harness.outputStream.customIsReadyHook = () -> {
+            if (Thread.currentThread() != caller) {
+                exchange.abort();
+            }
+            return true;
+        };
+        harness.outputStream.fireWritePossible();
+        ioExecutor.shutdown();
+        assertTrue(ioExecutor.awaitTermination(5, TimeUnit.SECONDS));
+        assertTrue(write.toCompletableFuture().isCompletedExceptionally());
+        assertEquals(0, harness.outputStream.flushCalls.get());
+        assertEquals(1, harness.asyncContext.completeCalls.get());
+    }
+
+    /**
+     * Ensures abort fails the write immediately but lets an active I/O operation return before Servlet recycling.
+     *
+     * @throws InterruptedException if the worker cannot be joined
+     */
+    @Test
+    void abortDefersContextCompletionUntilFlushReturns() throws InterruptedException {
+        FakeServletHarness harness = new FakeServletHarness("GET", "/chat", Map.of());
+        ServletExchange exchange = newExchange(harness, "GET", "/chat", false);
+        exchange.start(200, Map.of()).toCompletableFuture().join();
+        var write = exchange.write(ByteBuffer.allocate(0), true);
+        AtomicInteger completionsDuringFlush = new AtomicInteger(-1);
+        harness.outputStream.ready = true;
+        harness.outputStream.onFlushHook = () -> {
+            exchange.abort();
+            completionsDuringFlush.set(harness.asyncContext.completeCalls.get());
+        };
+        harness.outputStream.fireWritePossible();
+        ioExecutor.shutdown();
+        assertTrue(ioExecutor.awaitTermination(5, TimeUnit.SECONDS));
+        assertEquals(0, completionsDuringFlush.get());
+        assertTrue(write.toCompletableFuture().isCompletedExceptionally());
+        assertEquals(1, harness.asyncContext.completeCalls.get());
     }
 
     /**
@@ -926,6 +1087,7 @@ final class ServletExchangeDeterministicTest {
         final FakeAsyncContext asyncContext = new FakeAsyncContext(this);
         final HttpServletRequest request;
         final HttpServletResponse response;
+        volatile boolean committed;
         volatile Object serverContainer;
 
         /**
@@ -1007,7 +1169,11 @@ final class ServletExchangeDeterministicTest {
                                 yield null;
                             }
                             case "getOutputStream" -> outputStream;
-                            case "isCommitted" -> false;
+                            case "isCommitted" -> committed;
+                            case "resetBuffer" -> {
+                                outputStream.written.reset();
+                                yield null;
+                            }
                             default -> null;
                         };
                     });
@@ -1129,6 +1295,7 @@ final class ServletExchangeDeterministicTest {
         volatile boolean ready;
         volatile boolean finished;
         volatile ReadListener listener;
+        volatile Runnable onReadyHook;
 
         /**
          * Enqueues a chunk to be returned by subsequent {@link #read(byte[], int, int)} calls.
@@ -1180,6 +1347,9 @@ final class ServletExchangeDeterministicTest {
         /** Returns whether non-blocking reads can proceed immediately. @return whether ready */
         @Override
         public boolean isReady() {
+            if (onReadyHook != null) {
+                onReadyHook.run();
+            }
             return ready && !chunks.isEmpty();
         }
 

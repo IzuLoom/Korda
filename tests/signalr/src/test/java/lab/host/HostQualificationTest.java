@@ -1,8 +1,8 @@
 package lab.host;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,11 +19,13 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -231,12 +233,10 @@ public final class HostQualificationTest {
         RunManifest.readAndVerify(manifestPath, kordaRoot);
 
         // Negative control: deleting signalr JAR from disposable repo MUST fail resolution with 0 external Korda hits.
-        int mvcMissingRc = HostBuildRunner.verifyMissingKordaJarFails(
+        HostBuildRunner.verifyMissingKordaJarFails(
             kordaRoot, manifest, runDir, attemptDir, mirror.baseUri(), "mvc");
-        assertNotEquals(0, mvcMissingRc, "MVC build must fail when sealed signalr JAR is missing");
-        int bootMissingRc = HostBuildRunner.verifyMissingKordaJarFails(
+        HostBuildRunner.verifyMissingKordaJarFails(
             kordaRoot, manifest, runDir, attemptDir, mirror.baseUri(), "boot");
-        assertNotEquals(0, bootMissingRc, "Boot build must fail when sealed signalr JAR is missing");
         assertEquals(0, mirror.kordaExternalRequestCount(),
             "Missing sealed Korda JAR must never trigger external Central requests");
 
@@ -365,6 +365,8 @@ public final class HostQualificationTest {
                      new HostProcess.StartOptions(built.unsecuredClasspath(), built.profile(),
                          List.of("--assert-no-security"), null, built.profile() + "-java-fixtures"))) {
                 URI baseUri = URI.create(host.baseUrl());
+                verifyPollAfterRefresh(host, baseUri, false);
+                verifyPollAfterRefresh(host, baseUri, true);
                 String chatToken = (String) host.mintToken("userA", "tenant1", List.of("chat"), 300L).get("token");
                 String noScopeToken = (String) host.mintToken("userB", "tenant1", List.of("protected"), 300L).get("token");
 
@@ -766,59 +768,83 @@ public final class HostQualificationTest {
     @Order(6)
     void liveOfficialDotnetTsAndRawDriversAgainstMvcAndBoot() throws Exception {
         drivers = ExternalDriverRunner.prepare(kordaRoot, attemptDir);
-        for (HostBuildRunner.BuiltHost built : List.of(builtMvc, builtBoot)) {
-            try (HostProcess host = HostProcess.start(manifest, built, attemptDir,
-                     new HostProcess.StartOptions(built.securedClasspath(), built.profile(),
-                         List.of("--security-enabled"), null, built.profile() + "-live-drivers"));
-                 ExternalDriverRunner.ManagedRelay relay = drivers.startRelay(host, built.profile())) {
+        assertAll("Spring hosts", () -> verifyLiveClients(builtMvc), () -> verifyLiveClients(builtBoot));
+    }
 
-                // 1. RawPeerCli --mode live (SR-P02/P03/P07/P08/P09/I04/I06/I07/P10).
-                Map<String, Object> rawSummary = drivers.runRawPeerLive(
-                    manifest, host, built.profile(), built.profile());
-                assertEquals(Boolean.TRUE, rawSummary.get("ok"), "RawPeerCli live failed: " + rawSummary);
-
-                // 2. Negative substitution control on official .NET driver: wrong role & wrong challenge MUST fail!
-                ExternalDriverRunner.DriverOutcome wrongRole = drivers.runDotnetDriver(
-                    manifest, host, relay, "WebSockets", "json", "SR-I02", "interop",
-                    "reference-host", null, null, built.profile() + "-neg-role");
-                assertNotEquals(0, wrongRole.exitCode(), ".NET driver accepted substituted host role");
-
-                ExternalDriverRunner.DriverOutcome wrongChal = drivers.runDotnetDriver(
-                    manifest, host, relay, "WebSockets", "json", "SR-I02", "interop",
-                    null, null, RoleChallenge.generateChallengeHex(), built.profile() + "-neg-challenge");
-                assertNotEquals(0, wrongChal.exitCode(), ".NET driver accepted substituted host challenge");
-
-                // 3. Official .NET 11.0.1 Driver: WS JSON + WS MessagePack across core interop + auth + reconnect.
-                ExternalDriverRunner.DriverOutcome dotnetWs = drivers.runDotnetDriver(
-                    manifest, host, relay, "WebSockets", "all", "all", "interop",
-                    null, null, null, built.profile() + "-ws-all");
-                assertEquals(0, dotnetWs.exitCode(),
-                    ".NET Driver WebSockets (JSON + MsgPack) failed on " + built.profile() + ":\n" + dotnetWs.stderr());
-
-                // 4. Official .NET 11.0.1 Driver: SSE JSON and LongPolling JSON/MsgPack (SR-I02 + SR-I03 + SR-I05).
-                for (String t : List.of("ServerSentEvents", "LongPolling")) {
-                    String proto = "ServerSentEvents".equals(t) ? "json" : "all";
-                    for (String c : List.of("SR-I02", "SR-I03", "SR-I05")) {
-                        ExternalDriverRunner.DriverOutcome res = drivers.runDotnetDriver(
-                            manifest, host, relay, t, proto, c, "interop",
-                            null, null, null, built.profile() + "-" + t + "-" + c);
-                        assertEquals(0, res.exitCode(),
-                            ".NET Driver " + t + " " + c + " failed on " + built.profile() + ":\n" + res.stderr());
-                    }
-                }
-
-                // 5. Official TypeScript 11.0.0 Driver: WS JSON + WS MessagePack full interop suite.
-                ExternalDriverRunner.DriverOutcome tsWs = drivers.runTsDriver(
-                    manifest, host, relay, "WebSockets", "all", "all", "interop",
-                    built.profile() + "-ws-all");
-                assertEquals(0, tsWs.exitCode(),
-                    "TS Driver WebSockets (JSON + MsgPack) failed on " + built.profile() + ":\n" + tsWs.stderr());
-
-                assertEquals(0, awaitZeroActiveConnections(host),
-                    "Residual active connections after live drivers on " + built.profile());
-                host.shutdownGracefullyAndVerifyExit();
-            }
+    /**
+     * Runs the two independent clients against separate host processes and relays. Both must finish
+     * before checking the sealed inputs again, even if one reports a failed case.
+     *
+     * @param built standalone consumer with verified dependencies
+     * @throws Exception if client execution or manifest verification fails
+     */
+    private static void verifyLiveClients(HostBuildRunner.BuiltHost built) throws Exception {
+        try (var clients = Executors.newFixedThreadPool(livePairLimit(Runtime.getRuntime().availableProcessors()))) {
+            var dotnet = clients.submit(() -> {
+                verifyDotnetAndRaw(built);
+                return null;
+            });
+            var typescript = clients.submit(() -> {
+                verifyTypeScript(built);
+                return null;
+            });
+            assertAll(built.profile(), dotnet::get, typescript::get);
+        } finally {
             RunManifest.readAndVerify(manifestPath, kordaRoot);
+        }
+    }
+
+    /**
+     * Determines the maximum number of concurrent host and client pairs for the two official suites.
+     *
+     * @param processors processor count visible to the test worker
+     * @return number of pairs the worker may start at once
+     */
+    static int livePairLimit(int processors) {
+        return Math.clamp(processors - 1, 1, 2);
+    }
+
+    /**
+     * Runs the raw peer, identity controls and all .NET cases on the HTTP fixture.
+     *
+     * @param built standalone consumer with verified dependencies
+     * @throws Exception if a peer or the host fails
+     */
+    private static void verifyDotnetAndRaw(HostBuildRunner.BuiltHost built) throws Exception {
+        try (HostProcess host = HostProcess.start(manifest, built, attemptDir,
+                 new HostProcess.StartOptions(built.securedClasspath(), built.profile(),
+                     List.of("--security-enabled"), null, built.profile() + "-live-drivers"));
+             ExternalDriverRunner.ManagedRelay relay = drivers.startRelay(host, built.profile(), null)) {
+
+            drivers.runRawPeerLive(manifest, host);
+            for (String field : List.of("role", "PID", "challenge")) {
+                drivers.runDriver(manifest, host, relay, HostDriverEvidence.DOTNET, null, field);
+            }
+            drivers.runDriver(manifest, host, relay, HostDriverEvidence.DOTNET, null, null);
+            assertEquals(0, awaitAfterTransportCuts(host),
+                "Residual active connections after .NET on " + built.profile());
+            host.shutdownGracefullyAndVerifyExit();
+        }
+    }
+
+    /**
+     * Runs all TypeScript cases on a separate TLS fixture with a private test CA.
+     *
+     * @param built standalone consumer with verified dependencies
+     * @throws Exception if a peer or the host fails
+     */
+    private static void verifyTypeScript(HostBuildRunner.BuiltHost built) throws Exception {
+        // Browser-style SSE transports send the query credential only over verified TLS.
+        var tlsOptions = new HostProcess.StartOptions(built.securedClasspath(), built.profile(),
+            List.of("--security-enabled", "--https-only", "--enable-query-token",
+                "--tls-cert", tlsCa.serverCertPem().toString(), "--tls-key", tlsCa.serverKeyPem().toString()),
+            tlsCa, built.profile() + "-live-ts");
+        try (HostProcess host = HostProcess.start(manifest, built, attemptDir, tlsOptions);
+             ExternalDriverRunner.ManagedRelay relay = drivers.startRelay(host, built.profile() + "-tls", tlsCa)) {
+            drivers.runDriver(manifest, host, relay, HostDriverEvidence.TYPESCRIPT, tlsCa, null);
+            assertEquals(0, awaitAfterTransportCuts(host),
+                "Residual active connections after TypeScript on " + built.profile());
+            host.shutdownGracefullyAndVerifyExit();
         }
     }
 
@@ -869,6 +895,50 @@ public final class HostQualificationTest {
             ws.sendText("{\"type\":1,\"invocationId\":\"h1\",\"target\":\"Echo\",\"arguments\":[\"" + payload + "\"]}\u001e");
             String reply = readNonPingFrame(ws);
             assertTrue(reply.contains("\"" + payload + "\""), reply);
+        }
+    }
+
+    /**
+     * Delivers an earlier poll after restoring the protected scope. A stale credential must be
+     * ignored, while changed scopes at an explicitly equal deadline still require a policy decision.
+     *
+     * @param host running fixture issuer
+     * @param baseUri application URI
+     * @param equalDeadline whether both tokens have the same explicit expiration
+     * @throws Exception if a request fails
+     */
+    private static void verifyPollAfterRefresh(HostProcess host, URI baseUri, boolean equalDeadline) throws Exception {
+        String route = "/authRefreshHub";
+        String field = equalDeadline ? "expiresAtUnix" : "lifetimeSeconds";
+        long seconds = equalDeadline ? Instant.now().getEpochSecond() + 300 : 300;
+        var old = host.postControlJson("/__lab/tokens", Map.of("scopes", List.of("chat"), field, seconds));
+        var restored = host.postControlJson("/__lab/tokens",
+            Map.of("scopes", List.of("chat", "protected"), field, seconds));
+        var previous = List.of("Authorization: Bearer " + old.get("token"));
+        var current = List.of("Authorization: Bearer " + restored.get("token"));
+        var empty = new byte[0];
+        var neg = RawWireClient.sendRawHttp(baseUri, null, "POST",
+            route + "/negotiate?negotiateVersion=1", previous, empty, 10_000);
+        assertEquals(200, neg.status());
+        String query = "?id=" + urlEnc((String) JsonStrict.parseObject(neg.bodyText()).get("connectionToken"));
+        String path = route + query;
+        assertEquals(200, RawWireClient.sendRawHttp(baseUri, null, "GET", path, previous, empty, 10_000).status());
+        try {
+            byte[] handshake = "{\"protocol\":\"json\",\"version\":1}\u001e".getBytes(StandardCharsets.UTF_8);
+            assertEquals(200, RawWireClient.sendRawHttp(baseUri, null, "POST", path, previous, handshake, 10_000).status());
+            assertEquals(200, RawWireClient.sendRawHttp(baseUri, null, "POST",
+                route + "/refresh" + query, current, empty, 10_000).status());
+            // Drain the queued handshake with the previous credential before authorizing the call.
+            assertEquals("{}\u001e", RawWireClient.sendRawHttp(baseUri, null, "GET", path, previous, empty, 10_000).bodyText());
+            byte[] call = "{\"type\":1,\"invocationId\":\"1\",\"target\":\"ScopeProtected\",\"arguments\":[]}\u001e"
+                .getBytes(StandardCharsets.UTF_8);
+            assertEquals(200, RawWireClient.sendRawHttp(baseUri, null, "POST", path, current, call, 10_000).status());
+            var reply = RawWireClient.sendRawHttp(baseUri, null, "GET", path, previous, empty, 10_000);
+            assertEquals(200, reply.status());
+            assertTrue(reply.bodyText().contains(equalDeadline ? "\"error\":\"Invocation denied.\"" : "\"result\":\"ok\""),
+                "Unexpected scope decision after a delayed poll, equalDeadline=" + equalDeadline);
+        } finally {
+            assertEquals(202, RawWireClient.sendRawHttp(baseUri, null, "DELETE", path, current, empty, 10_000).status());
         }
     }
 
@@ -1120,11 +1190,57 @@ public final class HostQualificationTest {
      * @throws Exception if querying observations fails
      */
     private static int awaitZeroActiveConnections(HostProcess host) throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        return awaitZeroActiveConnections(host, Duration.ofSeconds(5));
+    }
+
+    /**
+     * Checks cleanup after intentional relay cuts. Inactive connections and detached sockets have
+     * a 15-second window plus the five-second lab allowance. A cut during an attached long poll
+     * can leave its 90-second GET outstanding before the inactivity clock starts. Only the two
+     * routes with explicit poll cuts in the drivers can use that additional budget.
+     *
+     * @param host live host handle
+     * @return final number of active connections
+     * @throws Exception if querying observations fails
+     */
+    private static int awaitAfterTransportCuts(HostProcess host) throws Exception {
+        int pending = awaitZeroActiveConnections(host, Duration.ofSeconds(15).plusSeconds(5));
+        if (pending == 0) {
+            return 0;
+        }
+        Object active = host.observations().get("activeConnections");
+        if (!(active instanceof Map<?, ?> connections)) {
+            throw new IllegalStateException("Missing or malformed activeConnections observation");
+        }
+        for (Object value : connections.values()) {
+            if (!(value instanceof String route)
+                    || !(route.startsWith("/authRefreshHub:") || route.startsWith("/lab:"))) {
+                return pending;
+            }
+        }
+        return awaitZeroActiveConnections(host, Duration.ofSeconds(90));
+    }
+
+    /**
+     * Waits for the host to retire each connection before starting the independent process exit timer.
+     *
+     * @param host live host handle
+     * @param budget maximum time to observe retirement
+     * @return observed final active connection count
+     * @throws Exception if querying observations fails
+     */
+    private static int awaitZeroActiveConnections(HostProcess host, Duration budget) throws Exception {
+        long started = System.nanoTime();
+        long deadline = started + budget.toNanos();
         int count = host.activeConnectionCount();
+        int initial = count;
         while (count > 0 && System.nanoTime() < deadline) {
             TimeUnit.MILLISECONDS.sleep(100);
             count = host.activeConnectionCount();
+        }
+        if (initial > 0) {
+            System.out.printf("Active connections %d -> %d after %d ms%n",
+                initial, count, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         }
         return count;
     }

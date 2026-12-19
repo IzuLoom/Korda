@@ -38,6 +38,24 @@ export interface WireFrameEvent {
     rawBytes?: Uint8Array;
 }
 
+/** Decode the first SSE or polling send without including its raw content in diagnostics. */
+function readHttpHandshake(content: HttpRequest["content"]): { protocol: string; hubVersion: number } {
+    if (typeof content !== "string" || !content.endsWith("\u001e")) {
+        throw new Error("Missing HTTP Hub handshake");
+    }
+    let parsed: { protocol?: unknown; version?: unknown } | null;
+    try {
+        parsed = JSON.parse(content.slice(0, -1));
+    } catch {
+        throw new Error("Malformed HTTP Hub handshake");
+    }
+    if (!parsed || (parsed.protocol !== "json" && parsed.protocol !== "messagepack") ||
+        (parsed.version !== 1 && parsed.version !== 2)) {
+        throw new Error("Invalid HTTP Hub handshake protocol or version");
+    }
+    return { protocol: parsed.protocol, hubVersion: parsed.version };
+}
+
 export class TransportProbe {
     public negotiateCount = 0;
     public lastNegotiate?: NegotiateObservation;
@@ -74,15 +92,40 @@ export class TransportProbe {
     public createHttpClient(): HttpClient {
         const inner = new DefaultHttpClient(this.logger);
         const probe = this;
+        // Keep the private transport ID out of observations. Only the first successful send owns a handshake.
+        let pending: { id: string; sending: boolean } | undefined;
         return new (class ObservingHttpClient extends HttpClient {
             public override async send(request: HttpRequest): Promise<HttpResponse> {
                 const method = (request.method ?? "GET").toUpperCase();
                 const rawUrl = request.url ?? "";
                 let pathname = "";
+                let id: string | null = null;
                 try {
-                    pathname = new URL(rawUrl).pathname;
+                    const url = new URL(rawUrl);
+                    pathname = url.pathname;
+                    id = url.searchParams.get("id");
                 } catch {
                     pathname = rawUrl;
+                }
+
+                if (method === "POST" && !pathname.endsWith("/negotiate") && !pathname.endsWith("/refresh")) {
+                    // A stop POST can finish after the next negotiation. Bind the request before awaiting I/O.
+                    const claim = pending && pending.id === id && !pending.sending ? pending : undefined;
+                    const content = request.content;
+                    if (claim) claim.sending = true;
+                    try {
+                        const response = await inner.send(request);
+                        if (claim && response.statusCode >= 200 && response.statusCode < 300) {
+                            probe.httpHandshakes.push(readHttpHandshake(content));
+                            if (pending === claim) pending = undefined;
+                        }
+                        // Even a rejected HTTP status is a completed send for transport refusal controls.
+                        probe.postSendCount += 1;
+                        return response;
+                    } finally {
+                        // A failed request leaves only its own negotiation available for retry.
+                        if (claim) claim.sending = false;
+                    }
                 }
 
                 const response = await inner.send(request);
@@ -92,6 +135,10 @@ export class TransportProbe {
                     if (response.statusCode === 200 && typeof response.content === "string") {
                         try {
                             const parsed = JSON.parse(response.content) as Record<string, unknown>;
+                            const token = parsed.negotiateVersion === 1 ? parsed.connectionToken : parsed.connectionId;
+                            pending = typeof token === "string" && token.length > 0
+                                ? { id: token, sending: false }
+                                : undefined;
                             probe.lastNegotiate = {
                                 negotiateVersion:
                                     typeof parsed.negotiateVersion === "number" ? parsed.negotiateVersion : 0,
@@ -131,18 +178,6 @@ export class TransportProbe {
                             probe.observedTransport = "LongPolling";
                         }
                     }
-                } else if (method === "POST") {
-                    // SSE and polling send the initial Hub handshake as a JSON text record,
-                    // including when the subsequent Hub messages are binary.
-                    if (probe.httpHandshakes.length < probe.negotiateCount) {
-                        const content = request.content;
-                        if (typeof content !== "string" || !content.endsWith("\u001e")) {
-                            throw new Error("Missing HTTP Hub handshake");
-                        }
-                        const handshake = JSON.parse(content.slice(0, -1));
-                        probe.httpHandshakes.push({ protocol: handshake.protocol, hubVersion: handshake.version });
-                    }
-                    probe.postSendCount += 1;
                 }
                 return response;
             }
