@@ -176,22 +176,19 @@ public final class MessagePackBodyCodec implements BodyCodec {
             throw new IllegalArgumentException("maxBodyBytes must be at least 1");
         }
 
-        BodyWriteResult.Failure validationFailure = validateOutgoing(message);
-        if (validationFailure != null) {
-            return validationFailure;
-        }
-
         BoundedByteArrayOutputStream out = new BoundedByteArrayOutputStream(maxBodyBytes);
         int bufferSize = Math.min(maxBodyBytes, 8192);
         try (MessagePacker packer = MessagePack.DEFAULT_PACKER_CONFIG.newPacker(
                 new OutputStreamBufferOutput(out, bufferSize))) {
-            writeMessage(packer, message);
+            writeMessage(packer, message, maxBodyBytes);
             packer.flush();
             if (out.size() > maxBodyBytes) {
                 return new BodyWriteResult.Failure(
                         WireErrorCode.FRAME_TOO_LARGE, "Encoded MessagePack body exceeds maximum body byte limit");
             }
             return new BodyWriteResult.Encoded(out.toByteArray());
+        } catch (WireFailureException failure) {
+            return new BodyWriteResult.Failure(failure.code, failure.safeDetail);
         } catch (BodyLimitExceededException _) {
             return new BodyWriteResult.Failure(
                     WireErrorCode.FRAME_TOO_LARGE, "Encoded MessagePack body exceeds maximum body byte limit");
@@ -1029,225 +1026,82 @@ public final class MessagePackBodyCodec implements BodyCodec {
     }
 
     /**
-     * Validates an entire outgoing {@link WireMessage} before any bytes are packed, enforcing MessagePack header
-     * non-emptiness, bindable payloads, depth limit 64, and integer/decimal range rules.
-     *
-     * @param message outgoing wire message
-     * @return {@code null} if valid, or a typed {@link BodyWriteResult.Failure}
-     */
-    private static BodyWriteResult.Failure validateOutgoing(WireMessage message) {
-        return switch (message) {
-            case WireMessage.Invocation inv -> {
-                BodyWriteResult.Failure h = validateOutgoingHeaders(inv.headers());
-                if (h != null) {
-                    yield h;
-                }
-                for (WireValue arg : inv.arguments()) {
-                    BodyWriteResult.Failure f = validateOutgoingWireValue(arg, 2);
-                    if (f != null) {
-                        yield f;
-                    }
-                }
-                yield null;
-            }
-            case WireMessage.StreamInvocation sinv -> {
-                BodyWriteResult.Failure h = validateOutgoingHeaders(sinv.headers());
-                if (h != null) {
-                    yield h;
-                }
-                for (WireValue arg : sinv.arguments()) {
-                    BodyWriteResult.Failure f = validateOutgoingWireValue(arg, 2);
-                    if (f != null) {
-                        yield f;
-                    }
-                }
-                yield null;
-            }
-            case WireMessage.StreamItem si -> {
-                BodyWriteResult.Failure h = validateOutgoingHeaders(si.headers());
-                yield h != null ? h : validateOutgoingWireValue(si.item(), 1);
-            }
-            case WireMessage.Completion comp -> {
-                BodyWriteResult.Failure h = validateOutgoingHeaders(comp.headers());
-                if (h != null) {
-                    yield h;
-                }
-                if (comp.outcome() instanceof WireMessage.Completion.Outcome.Result r) {
-                    yield validateOutgoingWireValue(r.value(), 1);
-                }
-                yield null;
-            }
-            case WireMessage.CancelInvocation cancel -> validateOutgoingHeaders(cancel.headers());
-            case WireMessage.Ping _, WireMessage.Close _, WireMessage.Ack _, WireMessage.Sequence _ -> null;
-        };
-    }
-
-    /**
-     * Validates that all MessagePack header keys and values are non-empty strings.
-     *
-     * @param headers outgoing headers map
-     * @return {@code null} if valid, or {@link WireErrorCode#SERIALIZATION_FAILED}
-     */
-    private static BodyWriteResult.Failure validateOutgoingHeaders(Map<String, String> headers) {
-        for (Map.Entry<String, String> entry : headers.entrySet()) {
-            if (entry.getKey().isEmpty() || entry.getValue().isEmpty()) {
-                return new BodyWriteResult.Failure(
-                        WireErrorCode.SERIALIZATION_FAILED,
-                        "MessagePack headers require non-empty keys and values");
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Validates an outgoing {@link WireValue}, rejecting {@link WireValue.Unbindable} and recursively checking its
-     * {@link HubValue} tree.
-     *
-     * @param value outgoing wire value
-     * @param parentDepth enclosing container depth
-     * @return {@code null} if valid, or a typed failure
-     */
-    private static BodyWriteResult.Failure validateOutgoingWireValue(WireValue value, int parentDepth) {
-        if (value instanceof WireValue.Unbindable) {
-            return new BodyWriteResult.Failure(
-                    WireErrorCode.SERIALIZATION_FAILED, "Cannot serialize unbindable WireValue to MessagePack");
-        }
-        return validateOutgoingHubValue(((WireValue.Bound) value).value(), parentDepth);
-    }
-
-    /**
-     * Recursively validates an outgoing {@link HubValue} for depth limit 64, integer range {@code [-2^63, 2^64-1]},
-     * and exact finite {@code float64} representability of decimals.
-     *
-     * @param value outgoing Hub value
-     * @param parentDepth enclosing container depth
-     * @return {@code null} if valid, or a typed failure
-     */
-    private static BodyWriteResult.Failure validateOutgoingHubValue(HubValue value, int parentDepth) {
-        return switch (value) {
-            case HubValue.Null _, HubValue.Bool _, HubValue.Text _, HubValue.Binary _ -> null;
-            case HubValue.Int intVal -> {
-                BigInteger bi = intVal.value();
-                if (bi.compareTo(MIN_INT64) < 0 || bi.compareTo(MAX_UINT64) > 0) {
-                    yield new BodyWriteResult.Failure(
-                            WireErrorCode.VALUE_LIMIT_EXCEEDED,
-                            "Integer exceeds MessagePack signed/unsigned 64-bit range");
-                }
-                yield null;
-            }
-            case HubValue.Decimal decVal -> {
-                BigDecimal bd = decVal.value();
-                double d = bd.doubleValue();
-                if (!Double.isFinite(d) || BigDecimal.valueOf(d).compareTo(bd) != 0) {
-                    yield new BodyWriteResult.Failure(
-                            WireErrorCode.VALUE_LIMIT_EXCEEDED,
-                            "Decimal cannot be represented losslessly as a finite MessagePack float64");
-                }
-                yield null;
-            }
-            case HubValue.Sequence seq -> {
-                int depth = parentDepth + 1;
-                if (depth > MAX_DEPTH) {
-                    yield new BodyWriteResult.Failure(
-                            WireErrorCode.DEPTH_EXCEEDED,
-                            "Outbound MessagePack container nesting exceeded maximum depth of 64");
-                }
-                for (HubValue child : seq.values()) {
-                    BodyWriteResult.Failure f = validateOutgoingHubValue(child, depth);
-                    if (f != null) {
-                        yield f;
-                    }
-                }
-                yield null;
-            }
-            case HubValue.ObjectValue obj -> {
-                int depth = parentDepth + 1;
-                if (depth > MAX_DEPTH) {
-                    yield new BodyWriteResult.Failure(
-                            WireErrorCode.DEPTH_EXCEEDED,
-                            "Outbound MessagePack container nesting exceeded maximum depth of 64");
-                }
-                for (HubValue child : obj.fields().values()) {
-                    BodyWriteResult.Failure f = validateOutgoingHubValue(child, depth);
-                    if (f != null) {
-                        yield f;
-                    }
-                }
-                yield null;
-            }
-        };
-    }
-
-    /**
-     * Writes a pre-validated {@link WireMessage} into {@code packer} in canonical SR-WIRE binary slot order.
+     * Validates each field in canonical slot order while writing to the private, bounded body buffer.
      *
      * @param packer active MessagePack packer
-     * @param message pre-validated wire message
+     * @param message outgoing wire message
+     * @param maxBodyBytes byte budget shared by the whole message
+     * @throws WireFailureException if an outgoing field is invalid
      * @throws IOException if packing or byte-budget enforcement fails
      */
-    private static void writeMessage(MessagePacker packer, WireMessage message) throws IOException {
+    private static void writeMessage(MessagePacker packer, WireMessage message, int maxBodyBytes)
+            throws IOException {
         switch (message) {
             case WireMessage.Invocation inv -> {
                 packer.packArrayHeader(6);
                 packer.packInt(1);
-                writeHeaders(packer, inv.headers());
+                writeHeaders(packer, inv.headers(), maxBodyBytes);
                 if (inv.invocationId().isPresent()) {
-                    packer.packString(inv.invocationId().get());
+                    writeString(packer, inv.invocationId().get(), maxBodyBytes);
                 } else {
                     packer.packNil();
                 }
-                packer.packString(inv.target());
-                writeArguments(packer, inv.arguments());
-                writeStreamIds(packer, inv.streamIds());
+                writeString(packer, inv.target(), maxBodyBytes);
+                writeArguments(packer, inv.arguments(), maxBodyBytes);
+                writeStreamIds(packer, inv.streamIds(), maxBodyBytes);
             }
             case WireMessage.StreamItem si -> {
                 packer.packArrayHeader(4);
                 packer.packInt(2);
-                writeHeaders(packer, si.headers());
-                packer.packString(si.invocationId());
-                writeHubValue(packer, si.item().toHubValue());
+                writeHeaders(packer, si.headers(), maxBodyBytes);
+                writeString(packer, si.invocationId(), maxBodyBytes);
+                writeWireValue(packer, si.item(), 1, maxBodyBytes);
             }
             case WireMessage.Completion comp -> {
                 switch (comp.outcome()) {
                     case WireMessage.Completion.Outcome.Error err -> {
+                        if (err.error().isEmpty()) {
+                            throw new WireFailureException(
+                                    WireErrorCode.SERIALIZATION_FAILED, "Completion error must not be empty");
+                        }
                         packer.packArrayHeader(5);
                         packer.packInt(3);
-                        writeHeaders(packer, comp.headers());
-                        packer.packString(comp.invocationId());
+                        writeHeaders(packer, comp.headers(), maxBodyBytes);
+                        writeString(packer, comp.invocationId(), maxBodyBytes);
                         packer.packInt(COMPLETION_ERROR);
-                        packer.packString(err.error());
+                        writeString(packer, err.error(), maxBodyBytes);
                     }
                     case WireMessage.Completion.Outcome.VoidResult _ -> {
                         packer.packArrayHeader(4);
                         packer.packInt(3);
-                        writeHeaders(packer, comp.headers());
-                        packer.packString(comp.invocationId());
+                        writeHeaders(packer, comp.headers(), maxBodyBytes);
+                        writeString(packer, comp.invocationId(), maxBodyBytes);
                         packer.packInt(COMPLETION_VOID);
                     }
                     case WireMessage.Completion.Outcome.Result res -> {
                         packer.packArrayHeader(5);
                         packer.packInt(3);
-                        writeHeaders(packer, comp.headers());
-                        packer.packString(comp.invocationId());
+                        writeHeaders(packer, comp.headers(), maxBodyBytes);
+                        writeString(packer, comp.invocationId(), maxBodyBytes);
                         packer.packInt(COMPLETION_RESULT);
-                        writeHubValue(packer, res.value().toHubValue());
+                        writeWireValue(packer, res.value(), 1, maxBodyBytes);
                     }
                 }
             }
             case WireMessage.StreamInvocation sinv -> {
                 packer.packArrayHeader(6);
                 packer.packInt(4);
-                writeHeaders(packer, sinv.headers());
-                packer.packString(sinv.invocationId());
-                packer.packString(sinv.target());
-                writeArguments(packer, sinv.arguments());
-                writeStreamIds(packer, sinv.streamIds());
+                writeHeaders(packer, sinv.headers(), maxBodyBytes);
+                writeString(packer, sinv.invocationId(), maxBodyBytes);
+                writeString(packer, sinv.target(), maxBodyBytes);
+                writeArguments(packer, sinv.arguments(), maxBodyBytes);
+                writeStreamIds(packer, sinv.streamIds(), maxBodyBytes);
             }
             case WireMessage.CancelInvocation cancel -> {
                 packer.packArrayHeader(3);
                 packer.packInt(5);
-                writeHeaders(packer, cancel.headers());
-                packer.packString(cancel.invocationId());
+                writeHeaders(packer, cancel.headers(), maxBodyBytes);
+                writeString(packer, cancel.invocationId(), maxBodyBytes);
             }
             case WireMessage.Ping _ -> {
                 packer.packArrayHeader(1);
@@ -1257,7 +1111,7 @@ public final class MessagePackBodyCodec implements BodyCodec {
                 packer.packArrayHeader(3);
                 packer.packInt(7);
                 if (close.error().isPresent()) {
-                    packer.packString(close.error().get());
+                    writeString(packer, close.error().get(), maxBodyBytes);
                 } else {
                     packer.packNil();
                 }
@@ -1280,28 +1134,41 @@ public final class MessagePackBodyCodec implements BodyCodec {
      * Writes an ordered headers map into {@code packer}.
      *
      * @param packer active MessagePack packer
-     * @param headers validated headers map
+     * @param headers outgoing headers map
+     * @param maxBodyBytes byte budget shared by the whole message
+     * @throws WireFailureException if an outgoing field is invalid
      * @throws IOException if packing fails
      */
-    private static void writeHeaders(MessagePacker packer, Map<String, String> headers) throws IOException {
+    private static void writeHeaders(MessagePacker packer, Map<String, String> headers, int maxBodyBytes)
+            throws IOException {
         packer.packMapHeader(headers.size());
         for (Map.Entry<String, String> entry : headers.entrySet()) {
-            packer.packString(entry.getKey());
-            packer.packString(entry.getValue());
+            if (entry.getKey().isEmpty() || entry.getValue().isEmpty()) {
+                throw new WireFailureException(
+                        WireErrorCode.SERIALIZATION_FAILED, "MessagePack headers require non-empty keys and values");
+            }
+            writeString(packer, entry.getKey(), maxBodyBytes);
+            writeString(packer, entry.getValue(), maxBodyBytes);
         }
     }
 
     /**
-     * Writes an ordered list of pre-validated {@link WireValue} invocation arguments.
+     * Writes an ordered list of {@link WireValue} invocation arguments.
      *
      * @param packer active MessagePack packer
      * @param arguments positional invocation arguments
+     * @param maxBodyBytes byte budget shared by the whole message
+     * @throws WireFailureException if an outgoing field is invalid
      * @throws IOException if packing fails
      */
-    private static void writeArguments(MessagePacker packer, List<WireValue> arguments) throws IOException {
+    private static void writeArguments(MessagePacker packer, List<WireValue> arguments, int maxBodyBytes)
+            throws IOException {
         packer.packArrayHeader(arguments.size());
         for (WireValue arg : arguments) {
-            writeHubValue(packer, arg.toHubValue());
+            if (packer.getTotalWrittenBytes() >= maxBodyBytes) {
+                throw new BodyLimitExceededException();
+            }
+            writeWireValue(packer, arg, 2, maxBodyBytes);
         }
     }
 
@@ -1310,47 +1177,128 @@ public final class MessagePackBodyCodec implements BodyCodec {
      *
      * @param packer active MessagePack packer
      * @param streamIds upload stream identifiers
+     * @param maxBodyBytes byte budget shared by the whole message
      * @throws IOException if packing fails
      */
-    private static void writeStreamIds(MessagePacker packer, List<String> streamIds) throws IOException {
+    private static void writeStreamIds(MessagePacker packer, List<String> streamIds, int maxBodyBytes)
+            throws IOException {
         packer.packArrayHeader(streamIds.size());
         for (String streamId : streamIds) {
-            packer.packString(streamId);
+            writeString(packer, streamId, maxBodyBytes);
         }
     }
 
     /**
-     * Writes a pre-validated {@link HubValue} recursively into {@code packer}.
+     * Counts UTF-8 bytes before allocating an encoded copy. The immutable message and value constructors
+     * already guarantee paired surrogates. Each pair contributes four bytes.
      *
      * @param packer active MessagePack packer
-     * @param value validated Hub value
-     * @throws IOException if packing fails
+     * @param text scalar string to encode as a MessagePack str
+     * @param maxBodyBytes byte budget shared by the whole message
+     * @throws IOException if the string cannot fit or the packer fails
      */
-    private static void writeHubValue(MessagePacker packer, HubValue value) throws IOException {
+    private static void writeString(MessagePacker packer, String text, int maxBodyBytes) throws IOException {
+        long remaining = maxBodyBytes - packer.getTotalWrittenBytes();
+        if (text.length() >= remaining) {
+            throw new BodyLimitExceededException();
+        }
+        long bytes = 0;
+        for (int index = 0; index < text.length(); index++) {
+            char c = text.charAt(index);
+            bytes += c <= 0x7f ? 1 : c <= 0x7ff || Character.isSurrogate(c) ? 2 : 3;
+            if (bytes >= remaining) {
+                throw new BodyLimitExceededException();
+            }
+        }
+        packer.packRawStringHeader((int) bytes);
+        if (packer.getTotalWrittenBytes() + bytes > maxBodyBytes) {
+            throw new BodyLimitExceededException();
+        }
+        packer.writePayload(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Writes one argument, item or result and keeps unbindable peer values off the outbound wire.
+     *
+     * @param packer active MessagePack packer
+     * @param value payload to encode
+     * @param parentDepth enclosing container depth
+     * @param maxBodyBytes byte budget shared by the whole message
+     * @throws WireFailureException if the value cannot be represented
+     * @throws IOException if packing or byte-budget enforcement fails
+     */
+    private static void writeWireValue(MessagePacker packer, WireValue value, int parentDepth, int maxBodyBytes)
+            throws IOException {
+        if (value instanceof WireValue.Unbindable) {
+            throw new WireFailureException(
+                    WireErrorCode.SERIALIZATION_FAILED, "Cannot serialize unbindable WireValue to MessagePack");
+        }
+        writeHubValue(packer, value.toHubValue(), parentDepth, maxBodyBytes);
+    }
+
+    /**
+     * Checks each node just before packing it. Every visit consumes at least one byte, so a shared subtree
+     * cannot expand into more visits than the remaining budget allows.
+     *
+     * @param packer active MessagePack packer
+     * @param value outgoing Hub value
+     * @param parentDepth enclosing container depth
+     * @param maxBodyBytes byte budget shared by the whole message
+     * @throws WireFailureException if the depth or numeric representation is invalid
+     * @throws IOException if packing or byte-budget enforcement fails
+     */
+    private static void writeHubValue(MessagePacker packer, HubValue value, int parentDepth, int maxBodyBytes)
+            throws IOException {
+        if (packer.getTotalWrittenBytes() >= maxBodyBytes) {
+            throw new BodyLimitExceededException();
+        }
+        if (parentDepth >= MAX_DEPTH && (value instanceof HubValue.Sequence || value instanceof HubValue.ObjectValue)) {
+            throw new WireFailureException(
+                    WireErrorCode.DEPTH_EXCEEDED, "Outbound MessagePack container nesting exceeded maximum depth of 64");
+        }
         switch (value) {
             case HubValue.Null _ -> packer.packNil();
             case HubValue.Bool bool -> packer.packBoolean(bool.value());
-            case HubValue.Text text -> packer.packString(text.value());
-            case HubValue.Int intVal -> packer.packBigInteger(intVal.value());
-            case HubValue.Decimal decVal -> packer.packDouble(decVal.value().doubleValue());
+            case HubValue.Text text -> writeString(packer, text.value(), maxBodyBytes);
+            case HubValue.Int intVal -> {
+                BigInteger integer = intVal.value();
+                if (integer.compareTo(MIN_INT64) < 0 || integer.compareTo(MAX_UINT64) > 0) {
+                    throw new WireFailureException(
+                            WireErrorCode.VALUE_LIMIT_EXCEEDED, "Integer exceeds MessagePack signed/unsigned 64-bit range");
+                }
+                packer.packBigInteger(integer);
+            }
+            case HubValue.Decimal decVal -> {
+                BigDecimal decimal = decVal.value();
+                double number = decimal.doubleValue();
+                if (!Double.isFinite(number) || BigDecimal.valueOf(number).compareTo(decimal) != 0) {
+                    throw new WireFailureException(
+                            WireErrorCode.VALUE_LIMIT_EXCEEDED,
+                            "Decimal cannot be represented losslessly as a finite MessagePack float64");
+                }
+                packer.packDouble(number);
+            }
             case HubValue.Binary bin -> {
                 byte[] bytes = bin.value();
                 packer.packBinaryHeader(bytes.length);
+                if (packer.getTotalWrittenBytes() + bytes.length > maxBodyBytes) {
+                    throw new BodyLimitExceededException();
+                }
                 packer.writePayload(bytes);
             }
             case HubValue.Sequence seq -> {
                 List<HubValue> values = seq.values();
                 packer.packArrayHeader(values.size());
                 for (HubValue child : values) {
-                    writeHubValue(packer, child);
+                    writeHubValue(packer, child, parentDepth + 1, maxBodyBytes);
                 }
             }
             case HubValue.ObjectValue obj -> {
                 Map<String, HubValue> fields = obj.fields();
                 packer.packMapHeader(fields.size());
                 for (Map.Entry<String, HubValue> entry : fields.entrySet()) {
-                    packer.packString(entry.getKey());
-                    writeHubValue(packer, entry.getValue());
+                    writeString(packer, entry.getKey(), maxBodyBytes);
+                    writeHubValue(packer, entry.getValue(), parentDepth + 1, maxBodyBytes);
                 }
             }
         }

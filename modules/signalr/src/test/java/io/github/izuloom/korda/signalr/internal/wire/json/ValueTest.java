@@ -53,6 +53,93 @@ final class ValueTest {
     }
 
     /**
+     * Preserves the exact decimal value and kind when the usual scientific notation exceeds the token limit.
+     * An integral decimal still needs room for a fraction or an exponent.
+     */
+    @Test
+    void compactDecimalTokens() {
+        for (String token : List.of("9".repeat(998) + "e1", "-" + "8".repeat(994) + "e1000",
+                "7".repeat(993) + "e-10000", "6".repeat(998) + "0", "0." + "5".repeat(998) + "0")) {
+            BigDecimal value = new BigDecimal(token);
+            WireMessage.StreamItem item = new WireMessage.StreamItem(
+                    Map.of(), "i", WireValue.of(new HubValue.Decimal(value)));
+            BodyWriteResult.Encoded encoded = assertInstanceOf(BodyWriteResult.Encoded.class, CODEC.write(item, 65_535));
+            BodyReadResult.Decoded decoded = assertInstanceOf(
+                    BodyReadResult.Decoded.class, CODEC.read(ByteBuffer.wrap(encoded.unframedBytes())));
+            WireMessage.StreamItem roundTrip = assertInstanceOf(WireMessage.StreamItem.class, decoded.message());
+            HubValue.Decimal decimal = assertInstanceOf(HubValue.Decimal.class, roundTrip.item().toHubValue());
+            assertEquals(0, value.compareTo(decimal.value()));
+        }
+
+        WireMessage.StreamItem tooLong = new WireMessage.StreamItem(
+                Map.of(), "i", WireValue.of(new HubValue.Decimal(new BigDecimal("9".repeat(999)))));
+        BodyWriteResult.Failure failure = assertInstanceOf(BodyWriteResult.Failure.class, CODEC.write(tooLong, 65_535));
+        assertEquals(WireErrorCode.VALUE_LIMIT_EXCEEDED, failure.code());
+    }
+
+    /**
+     * An oversized first argument must stop serialization before a later unbindable argument is visited.
+     * Shared subtrees expand once per occurrence in the JSON byte budget.
+     */
+    @Test
+    void stopAtOversizedArgument() {
+        HubValue shared = HubValue.Null.INSTANCE;
+        for (int level = 0; level < 16; level++) {
+            shared = new HubValue.Sequence(List.of(shared, shared));
+        }
+        for (HubValue first : List.of(shared, new HubValue.Text("x".repeat(70_000)),
+                new HubValue.Binary(new byte[60_000]))) {
+            WireMessage.Invocation message = new WireMessage.Invocation(Map.of(), Optional.empty(), "M",
+                    List.of(WireValue.of(first), WireValue.unbindable("unreachable")), List.of());
+            BodyWriteResult.Failure failure = assertInstanceOf(BodyWriteResult.Failure.class, CODEC.write(message, 65_535));
+            assertEquals(WireErrorCode.FRAME_TOO_LARGE, failure.code());
+        }
+    }
+
+    /**
+     * The envelope and first argument consume exactly 64 bytes. An exhausted budget must stop the
+     * writer before it tries to bind the next argument. With more room that argument fails on its own.
+     */
+    @Test
+    void stopBeforeUnbindableArgumentAtExactLimit() {
+        int length = 64 - utf8("{\"type\":1,\"target\":\"T\",\"arguments\":[\"\"").length;
+        WireMessage.Invocation call = new WireMessage.Invocation(Map.of(), Optional.empty(), "T",
+                List.of(WireValue.of(new HubValue.Text("x".repeat(length))), WireValue.unbindable("invalid")), List.of());
+        assertEquals(WireErrorCode.FRAME_TOO_LARGE,
+                assertInstanceOf(BodyWriteResult.Failure.class, CODEC.write(call, 64)).code());
+        assertEquals(WireErrorCode.SERIALIZATION_FAILED,
+                assertInstanceOf(BodyWriteResult.Failure.class, CODEC.write(call, 128)).code());
+    }
+
+    /**
+     * Accepts an empty error from a peer while preventing the server from sending an empty failure description.
+     */
+    @Test
+    void emptyCompletionErrorIsInboundOnly() {
+        byte[] body = utf8("{\"type\":3,\"invocationId\":\"i\",\"error\":\"\"}");
+        WireMessage.Completion failure = new WireMessage.Completion(
+                Map.of(), "i", new WireMessage.Completion.Outcome.Error(""));
+        assertEquals(new BodyReadResult.Decoded(failure), CODEC.read(ByteBuffer.wrap(body)));
+        BodyWriteResult.Failure refused = assertInstanceOf(BodyWriteResult.Failure.class, CODEC.write(failure, 65_535));
+        assertEquals(WireErrorCode.SERIALIZATION_FAILED, refused.code());
+    }
+
+    /**
+     * Keeps the strict JSON grammar when decoding validated UTF-8 into a character stream.
+     * Only ASCII digits are legal in a number and raw control characters are invalid inside strings.
+     */
+    @Test
+    void strictCharacterTokens() {
+        for (String token : List.of("\u0663", "0.\u096b", "1e\uff12", "\"\u0000\"", "\"\t\"", "\"\u001e\"")) {
+            for (String prefix : List.of("{\"type\":6,\"ignored\":", "{\"type\":2,\"invocationId\":\"i\",\"item\":")) {
+                BodyReadResult.Failure failure = assertInstanceOf(
+                        BodyReadResult.Failure.class, CODEC.read(ByteBuffer.wrap(utf8(prefix + token + "}"))));
+                assertEquals(WireErrorCode.MALFORMED_FRAME, failure.code());
+            }
+        }
+    }
+
+    /**
      * Verifies exact container nesting depth cap 64 (including root at depth 1) for arguments, stream items,
      * ignored fields, unknown message types, and outbound writes at depths 63, 64, and 65.
      */

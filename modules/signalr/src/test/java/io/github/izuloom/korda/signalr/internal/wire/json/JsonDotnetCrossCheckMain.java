@@ -23,10 +23,14 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -57,13 +61,23 @@ public final class JsonDotnetCrossCheckMain {
         int javaToDotnetCount = 0;
         int dotnetToJavaCount = 0;
 
-        // 1. Bidirectional F01..F16 golden octet & semantic checks against live .NET 11.0.1 JsonHubProtocol.
+        // Changing only the F08 result keeps the same message type and frame length.
+        byte[] changed = utf8("{\"type\":3,\"invocationId\":\"i\",\"result\":\"b\"}\u001E");
+        Map<String, Object> decodedChange = runDotnet(
+                codecDll, "decode", "--protocol", "json", "--binder", "string", "--input-hex", toHex(changed));
+        checkChangedResult(decodedChange, buildReferenceMessage("F08"), changed.length);
+
+        // Check each F01..F16 exactly once against live .NET 11.0.1 JsonHubProtocol.
+        var checked = new HashSet<String>();
         for (Object item : asList(root.get("cases"))) {
             Map<String, Object> c = asMap(item);
             if (!"json".equals(c.get("variant"))) {
                 continue;
             }
             String caseId = (String) c.get("caseId");
+            if (!checked.add(caseId)) {
+                throw new AssertionError("Repeated JSON case " + caseId);
+            }
             byte[] goldenFramed = fromHex((String) c.get("framedHex"));
             WireMessage msg = buildReferenceMessage(caseId);
 
@@ -75,16 +89,8 @@ public final class JsonDotnetCrossCheckMain {
             }
             Map<String, Object> dotnetDec = runDotnet(
                     codecDll, "decode", "--protocol", "json", "--binder", "string", "--input-hex", toHex(javaFramed));
-            if (!Boolean.TRUE.equals(dotnetDec.get("parsed")) || dotnetDec.get("error") != null) {
-                throw new AssertionError(".NET failed to decode Java output for " + caseId + ": " + dotnetDec);
-            }
-            if (((Number) dotnetDec.get("remainingBytes")).longValue() != 0L) {
-                throw new AssertionError(".NET left unread bytes for " + caseId + ": " + dotnetDec);
-            }
-            Map<String, Object> described = asMap(dotnetDec.get("message"));
-            int dotnetType = ((Number) described.get("type")).intValue();
-            if (dotnetType != msg.type()) {
-                throw new AssertionError("Type mismatch for " + caseId + ": expected " + msg.type() + ", got " + dotnetType);
+            if (!matchesMessage(dotnetDec, msg, javaFramed.length)) {
+                throw new AssertionError(".NET mismatch for " + caseId + ": " + dotnetDec);
             }
             javaToDotnetCount++;
 
@@ -97,29 +103,38 @@ public final class JsonDotnetCrossCheckMain {
                 throw new AssertionError(".NET encoded bytes diverged from golden for " + caseId);
             }
             WireDecoder javaDec = WireDecoder.active(codec, WireDecoder.DEFAULT_MAX_INBOUND_BYTES);
-            WireDecodeResult res = javaDec.feed(ByteBuffer.wrap(dotnetFramed), true);
-            if (!(res instanceof WireDecodeResult.Message m) || !msg.equals(m.message())) {
+            ByteBuffer input = ByteBuffer.wrap(dotnetFramed);
+            WireDecodeResult res = javaDec.feed(input, true);
+            if (!(res instanceof WireDecodeResult.Message m) || !msg.equals(m.message()) || input.hasRemaining()) {
                 throw new AssertionError("Java failed to match .NET output for " + caseId + ": " + res);
             }
             dotnetToJavaCount++;
         }
+        if (checked.size() != 16) {
+            throw new AssertionError("Expected 16 distinct JSON cases, got " + checked);
+        }
 
-        // 2. Additional rich Java -> .NET -> Java typed checks (headers with newlines, decimals, ints, binary Base64,
-        //    non-ASCII UTF-8).
+        // The CLI exposes argument counts. Check the actual strings and headers in the encoded JSON.
         Map<String, String> richHeaders = new LinkedHashMap<>();
         richHeaders.put("Foo", "Bar");
         richHeaders.put("KeyWith\nNew\r\nLines", "Still Works");
+        String richArgument = "מחרוזת-\uD83D\uDE00";
         WireMessage.Invocation richInv = new WireMessage.Invocation(
                 richHeaders,
                 Optional.of("rich-01"),
                 "Echo",
-                List.of(WireValue.of(new HubValue.Text("מחרוזת-\uD83D\uDE00"))),
+                List.of(WireValue.of(new HubValue.Text(richArgument))),
                 List.of("up1"));
         WireEncodeResult.Encoded richEnc = (WireEncodeResult.Encoded) WireEncoder.encode(codec, richInv);
+        byte[] richBytes = richEnc.payload().toByteArray();
         Map<String, Object> richDotnetDec = runDotnet(
-                codecDll, "decode", "--protocol", "json", "--binder", "string",
-                "--input-hex", toHex(richEnc.payload().toByteArray()));
-        if (!Boolean.TRUE.equals(richDotnetDec.get("parsed")) || richDotnetDec.get("error") != null) {
+                codecDll, "decode", "--protocol", "json", "--binder", "string", "--input-hex", toHex(richBytes));
+        Map<String, Object> richBody = asMap(parseVectorJson(
+                new String(richBytes, 0, richBytes.length - 1, StandardCharsets.UTF_8)));
+        if (!matchesMessage(richDotnetDec, richInv, richBytes.length)
+                || !richHeaders.equals(richBody.get("headers"))
+                || !List.of(richArgument).equals(richBody.get("arguments"))
+                || !richInv.streamIds().equals(richBody.get("streamIds"))) {
             throw new AssertionError(".NET failed to decode rich Java Invocation: " + richDotnetDec);
         }
         javaToDotnetCount++;
@@ -132,8 +147,7 @@ public final class JsonDotnetCrossCheckMain {
         Map<String, Object> binDotnetDec = runDotnet(
                 codecDll, "decode", "--protocol", "json", "--binder", "string",
                 "--input-hex", toHex(binEnc.payload().toByteArray()));
-        if (!Boolean.TRUE.equals(binDotnetDec.get("parsed"))
-                || !"AQID".equals(asMap(binDotnetDec.get("message")).get("result"))) {
+        if (!matchesMessage(binDotnetDec, binaryComp, binEnc.payload().length())) {
             throw new AssertionError(".NET failed to decode Base64 binary result as AQID: " + binDotnetDec);
         }
         javaToDotnetCount++;
@@ -146,7 +160,7 @@ public final class JsonDotnetCrossCheckMain {
         Map<String, Object> decDotnetDec = runDotnet(
                 codecDll, "decode", "--protocol", "json", "--binder", "object",
                 "--input-hex", toHex(decEnc.payload().toByteArray()));
-        if (!Boolean.TRUE.equals(decDotnetDec.get("parsed")) || decDotnetDec.get("error") != null) {
+        if (!matchesMessage(decDotnetDec, decimalItem, decEnc.payload().length())) {
             throw new AssertionError(".NET failed to decode decimal StreamItem: " + decDotnetDec);
         }
         javaToDotnetCount++;
@@ -201,7 +215,7 @@ public final class JsonDotnetCrossCheckMain {
         Map<String, Object> biDotnetDec = runDotnet(
                 codecDll, "decode", "--protocol", "json", "--binder", "object",
                 "--input-hex", toHex(biEnc.payload().toByteArray()));
-        if (!Boolean.TRUE.equals(biDotnetDec.get("parsed")) || biDotnetDec.get("error") != null) {
+        if (!matchesMessage(biDotnetDec, bigIntItem, biEnc.payload().length())) {
             throw new AssertionError(".NET failed to decode Long.MIN_VALUE item: " + biDotnetDec);
         }
         javaToDotnetCount++;
@@ -209,7 +223,98 @@ public final class JsonDotnetCrossCheckMain {
         System.out.println("JSON_DOTNET_CROSS_CHECK=PASS"
                 + " javaToDotnet=" + javaToDotnetCount
                 + " dotnetToJava=" + dotnetToJavaCount
-                + " corruptedControlsRejected=2");
+                + " corruptedControlsRejected=3");
+    }
+
+    /**
+     * Requires the .NET reader to recognize the modified completion and distinguish it from F08.
+     *
+     * @param decoded response to the modified frame
+     * @param original expected F08 completion with the original result
+     * @param frameLength byte length shared by both frames
+     * @throws AssertionError if the changed result is misread or matches the original
+     */
+    public static void checkChangedResult(Map<String, Object> decoded, WireMessage original, int frameLength) {
+        var changed = new WireMessage.Completion(Map.of(), "i",
+                new WireMessage.Completion.Outcome.Result(WireValue.of(new HubValue.Text("b"))));
+        if (!matchesMessage(decoded, changed, frameLength) || matchesMessage(decoded, original, frameLength)) {
+            throw new AssertionError("The .NET comparison failed to distinguish the changed F08 result: " + decoded);
+        }
+    }
+
+    /**
+     * Checks every field exposed by the .NET reader for either wire format, including nulls and result presence.
+     * The reader reports counts for arguments and stream IDs. Exact frame comparisons cover their contents.
+     *
+     * @param decoded result of the Codec decode command
+     * @param expected message supplied to the Java encoder
+     * @param frameLength number of bytes in the complete framed input
+     * @return whether the reader consumed the frame and returned the expected message
+     * @throws IllegalArgumentException if a fixture contains an unsupported scalar
+     */
+    public static boolean matchesMessage(Map<String, Object> decoded, WireMessage expected, int frameLength) {
+        String messageType = expected.getClass().getSimpleName() + "Message";
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("class", messageType);
+        fields.put("type", BigInteger.valueOf(expected.type()));
+        switch (expected) {
+            case WireMessage.Invocation call -> {
+                fields.put("invocationId", call.invocationId().orElse(null));
+                fields.put("target", call.target());
+                fields.put("argumentCount", BigInteger.valueOf(call.arguments().size()));
+                fields.put("streamIdCount", BigInteger.valueOf(call.streamIds().size()));
+            }
+            case WireMessage.StreamInvocation call -> {
+                fields.put("invocationId", call.invocationId());
+                fields.put("target", call.target());
+                fields.put("argumentCount", BigInteger.valueOf(call.arguments().size()));
+                fields.put("streamIdCount", BigInteger.valueOf(call.streamIds().size()));
+            }
+            case WireMessage.StreamItem item -> {
+                fields.put("invocationId", item.invocationId());
+                fields.put("item", describedScalar(item.item()));
+            }
+            case WireMessage.Completion completion -> {
+                fields.put("invocationId", completion.invocationId());
+                var outcome = completion.outcome();
+                fields.put("hasResult", outcome instanceof WireMessage.Completion.Outcome.Result);
+                fields.put("result", outcome instanceof WireMessage.Completion.Outcome.Result result
+                        ? describedScalar(result.value()) : null);
+                fields.put("error", outcome instanceof WireMessage.Completion.Outcome.Error error
+                        ? error.error() : null);
+            }
+            case WireMessage.CancelInvocation cancel -> fields.put("invocationId", cancel.invocationId());
+            case WireMessage.Ping ping -> {}
+            case WireMessage.Close close -> {
+                fields.put("error", close.error().orElse(null));
+                fields.put("allowReconnect", close.allowReconnect());
+            }
+            case WireMessage.Ack ack -> fields.put("sequenceId", BigInteger.valueOf(ack.sequenceId()));
+            case WireMessage.Sequence sequence -> fields.put("sequenceId", BigInteger.valueOf(sequence.sequenceId()));
+        }
+        return Boolean.TRUE.equals(decoded.get("parsed")) && decoded.containsKey("error") && decoded.get("error") == null
+                && BigInteger.valueOf(frameLength).equals(decoded.get("consumedBytes"))
+                && BigInteger.ZERO.equals(decoded.get("remainingBytes"))
+                && messageType.equals(decoded.get("messageType"))
+                && fields.equals(decoded.get("message"));
+    }
+
+    /**
+     * Renders the fixture scalar in the form exposed by Codec's item and completion descriptors.
+     *
+     * @param value bindable test value, with binary used only for JSON Base64
+     * @return expected text, or null for a null payload
+     * @throws IllegalArgumentException if the fixture has no supported scalar representation
+     */
+    private static String describedScalar(WireValue value) {
+        return switch (value.toHubValue()) {
+            case HubValue.Null ignored -> null;
+            case HubValue.Text text -> text.value();
+            case HubValue.Int integer -> integer.value().toString();
+            case HubValue.Decimal decimal -> decimal.value().toString();
+            case HubValue.Binary binary -> Base64.getEncoder().encodeToString(binary.value());
+            default -> throw new IllegalArgumentException("Unsupported fixture scalar");
+        };
     }
 
     /**
@@ -229,31 +334,44 @@ public final class JsonDotnetCrossCheckMain {
     }
 
     /**
-     * Invokes {@code dotnet <Codec.dll> <subcommand...>} and parses its single-line JSON response.
+     * Invokes the .NET codec and drains its output streams concurrently. Both protocols share the same
+     * JSON response format. The child is stopped on timeout or interruption before releasing the readers.
      *
      * @param codecDll path to {@code Codec.dll}
      * @param codecArgs subcommand and option arguments
      * @return parsed JSON output map
      * @throws IOException if executing {@code dotnet} fails
      * @throws InterruptedException if waiting for {@code dotnet} is interrupted
+     * @throws AssertionError if the child exceeds 30 seconds or exits unsuccessfully
      */
-    private static Map<String, Object> runDotnet(Path codecDll, String... codecArgs)
+    public static Map<String, Object> runDotnet(Path codecDll, String... codecArgs)
             throws IOException, InterruptedException {
         String[] cmd = new String[codecArgs.length + 2];
         cmd[0] = "dotnet";
         cmd[1] = codecDll.toString();
         System.arraycopy(codecArgs, 0, cmd, 2, codecArgs.length);
-        Process proc = new ProcessBuilder(cmd).start();
-        String stdout = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-        String stderr = new String(proc.getErrorStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-        if (!proc.waitFor(30, TimeUnit.SECONDS)) {
-            proc.destroyForcibly();
-            throw new AssertionError("dotnet Codec timed out");
+        try (var readers = Executors.newVirtualThreadPerTaskExecutor();
+                Process proc = new ProcessBuilder(cmd).start()) {
+            try {
+                var output = readers.submit(proc.getInputStream()::readAllBytes);
+                var diagnostics = readers.submit(proc.getErrorStream()::readAllBytes);
+                if (!proc.waitFor(30, TimeUnit.SECONDS)) {
+                    throw new AssertionError("dotnet Codec timed out");
+                }
+                String stdout = new String(output.get(), StandardCharsets.UTF_8).trim();
+                String stderr = new String(diagnostics.get(), StandardCharsets.UTF_8).trim();
+                if (proc.exitValue() != 0) {
+                    throw new AssertionError("dotnet Codec exited " + proc.exitValue() + ": " + stderr + " " + stdout);
+                }
+                return asMap(parseVectorJson(stdout));
+            } finally {
+                if (proc.isAlive()) {
+                    proc.destroyForcibly();
+                }
+            }
+        } catch (ExecutionException failure) {
+            throw new IOException("Failed to read dotnet Codec output", failure.getCause());
         }
-        if (proc.exitValue() != 0) {
-            throw new AssertionError("dotnet Codec exited " + proc.exitValue() + ": stderr=" + stderr + " stdout=" + stdout);
-        }
-        return asMap(parseVectorJson(stdout));
     }
 
     /**
@@ -261,8 +379,9 @@ public final class JsonDotnetCrossCheckMain {
      *
      * @param caseId reference case identifier ({@code "F01"}..{@code "F16"})
      * @return descriptor JSON string
+     * @throws IllegalArgumentException if the case identifier is unknown
      */
-    private static String buildDotnetDescriptorJson(String caseId) {
+    public static String buildDotnetDescriptorJson(String caseId) {
         return switch (caseId) {
             case "F01" -> "{\"type\":1,\"invocationId\":\"i\",\"target\":\"Echo\",\"arguments\":[\"a\"]}";
             case "F02" -> "{\"type\":1,\"target\":\"Echo\",\"arguments\":[\"a\"]}";

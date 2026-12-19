@@ -13,7 +13,6 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -33,6 +32,7 @@ import tools.jackson.core.ObjectReadContext;
 import tools.jackson.core.ObjectWriteContext;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.StreamWriteConstraints;
 import tools.jackson.core.TokenStreamFactory;
 import tools.jackson.core.exc.StreamConstraintsException;
 import tools.jackson.core.json.JsonFactory;
@@ -75,9 +75,11 @@ public final class JsonBodyCodec implements BodyCodec {
             "sequenceId");
 
     private static final JsonFactory STRICT_JSON_FACTORY = JsonFactory.builder()
-            .disable(TokenStreamFactory.Feature.CHARSET_DETECTION)
+            // Peer-supplied keys must not accumulate in the factory across frames or connections.
+            .disable(TokenStreamFactory.Feature.CANONICALIZE_PROPERTY_NAMES)
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(JsonWriteFeature.COMBINE_UNICODE_SURROGATES_IN_UTF8)
+            .streamWriteConstraints(StreamWriteConstraints.builder().maxNestingDepth(MAX_DEPTH).build())
             .streamReadConstraints(StreamReadConstraints.builder()
                     .maxNestingDepth(MAX_DEPTH + 4)
                     .maxNumberLength(MAX_NUMBER_CHARS + 16)
@@ -120,24 +122,12 @@ public final class JsonBodyCodec implements BodyCodec {
     @Override
     public BodyReadResult read(ByteBuffer unframedBody) {
         Objects.requireNonNull(unframedBody, "unframedBody");
-        int remaining = unframedBody.remaining();
-        if (remaining == 0) {
-            return failRead(WireErrorCode.MALFORMED_FRAME, "JSON Hub body must not be empty");
-        }
-        byte[] bytes = new byte[remaining];
-        unframedBody.get(unframedBody.position(), bytes, 0, remaining);
-
-        if (!JsonTextValidator.isValidBomFreeUtf8(bytes)) {
+        String json = JsonTextValidator.decodeBomFreeUtf8(unframedBody);
+        if (json == null) {
             return failRead(WireErrorCode.INVALID_UTF8, "JSON Hub body contained invalid UTF-8 or a prohibited BOM");
         }
-        if (!JsonTextValidator.hasValidTextContent(bytes)) {
-            return failRead(
-                    WireErrorCode.MALFORMED_FRAME,
-                    "JSON Hub body is blank or contains a prohibited control byte");
-        }
 
-        try (JsonParser parser = STRICT_JSON_FACTORY.createParser(
-                ObjectReadContext.empty(), bytes, 0, bytes.length)) {
+        try (JsonParser parser = STRICT_JSON_FACTORY.createParser(ObjectReadContext.empty(), json)) {
             JsonToken root = parser.nextToken();
             if (root != JsonToken.START_OBJECT) {
                 return failRead(WireErrorCode.MALFORMED_FRAME, "JSON Hub message root must be an object");
@@ -210,10 +200,6 @@ public final class JsonBodyCodec implements BodyCodec {
             throw new IllegalArgumentException("maxBodyBytes must not be negative");
         }
 
-        BodyWriteResult.Failure validationFailure = validateMessageForWrite(message);
-        if (validationFailure != null) {
-            return validationFailure;
-        }
         if (maxBodyBytes == 0) {
             return failWrite(WireErrorCode.FRAME_TOO_LARGE, "Encoded JSON body exceeds byte budget");
         }
@@ -230,27 +216,31 @@ public final class JsonBodyCodec implements BodyCodec {
                         gen.writeStringProperty("invocationId", inv.invocationId().get());
                     }
                     gen.writeStringProperty("target", inv.target());
-                    writeArguments(gen, inv.arguments());
+                    writeArguments(gen, out, inv.arguments());
                     writeStreamIdsIfPresent(gen, inv.streamIds());
                 }
                 case WireMessage.StreamItem item -> {
                     writeHeadersIfPresent(gen, item.headers());
                     gen.writeStringProperty("invocationId", item.invocationId());
                     gen.writeName("item");
-                    writeHubValue(gen, item.item().toHubValue());
+                    writeWireValue(gen, item.item());
                 }
                 case WireMessage.Completion comp -> {
                     writeHeadersIfPresent(gen, comp.headers());
                     gen.writeStringProperty("invocationId", comp.invocationId());
                     switch (comp.outcome()) {
-                        case WireMessage.Completion.Outcome.Error err ->
+                        case WireMessage.Completion.Outcome.Error err -> {
+                            if (err.error().isEmpty()) {
+                                return failWrite(WireErrorCode.SERIALIZATION_FAILED, "Empty completion error");
+                            }
                             gen.writeStringProperty("error", err.error());
+                        }
                         case WireMessage.Completion.Outcome.VoidResult _ -> {
                             // Void completion omits both 'error' and 'result'.
                         }
                         case WireMessage.Completion.Outcome.Result res -> {
                             gen.writeName("result");
-                            writeHubValue(gen, res.value().toHubValue());
+                            writeWireValue(gen, res.value());
                         }
                     }
                 }
@@ -258,7 +248,7 @@ public final class JsonBodyCodec implements BodyCodec {
                     writeHeadersIfPresent(gen, sinv.headers());
                     gen.writeStringProperty("invocationId", sinv.invocationId());
                     gen.writeStringProperty("target", sinv.target());
-                    writeArguments(gen, sinv.arguments());
+                    writeArguments(gen, out, sinv.arguments());
                     writeStreamIdsIfPresent(gen, sinv.streamIds());
                 }
                 case WireMessage.CancelInvocation cancel -> {
@@ -281,13 +271,14 @@ public final class JsonBodyCodec implements BodyCodec {
             }
             gen.writeEndObject();
             gen.flush();
+        } catch (WriteFailure failure) {
+            return failWrite(failure.code, failure.getMessage());
+        } catch (StreamConstraintsException e) {
+            return failWrite(WireErrorCode.DEPTH_EXCEEDED, safeDetailFor(WireErrorCode.DEPTH_EXCEEDED));
         } catch (JacksonException e) {
             return failWrite(WireErrorCode.SERIALIZATION_FAILED, "Failed to serialize JSON Hub message");
         }
 
-        if (out.isOverflowed()) {
-            return failWrite(WireErrorCode.FRAME_TOO_LARGE, "Encoded JSON body exceeds byte budget");
-        }
         return new BodyWriteResult.Encoded(out.toByteArray());
     }
 
@@ -850,122 +841,6 @@ public final class JsonBodyCodec implements BodyCodec {
     }
 
     /**
-     * Validates every payload value in {@code message} against unbindability, depth, numeric length/scale, and
-     * Unicode scalar rules before emitting any JSON bytes.
-     *
-     * @param message immutable Hub message to validate
-     * @return {@code null} when valid, or the first {@link BodyWriteResult.Failure}
-     */
-    private static BodyWriteResult.Failure validateMessageForWrite(WireMessage message) {
-        return switch (message) {
-            case WireMessage.Invocation inv -> validateWireValueListForWrite(inv.arguments(), 2);
-            case WireMessage.StreamInvocation sinv -> validateWireValueListForWrite(sinv.arguments(), 2);
-            case WireMessage.StreamItem item -> validateWireValueForWrite(item.item(), 1);
-            case WireMessage.Completion comp -> {
-                if (comp.outcome() instanceof WireMessage.Completion.Outcome.Result res) {
-                    yield validateWireValueForWrite(res.value(), 1);
-                }
-                yield null;
-            }
-            case WireMessage.CancelInvocation _,
-                    WireMessage.Ping _,
-                    WireMessage.Close _,
-                    WireMessage.Ack _,
-                    WireMessage.Sequence _ -> null;
-        };
-    }
-
-    /**
-     * Validates a list of positional {@link WireValue} arguments at the supplied enclosing container depth.
-     *
-     * @param values list of wire values
-     * @param enclosingDepth depth of the enclosing {@code arguments} array (depth 2)
-     * @return {@code null} when valid, or the first write failure
-     */
-    private static BodyWriteResult.Failure validateWireValueListForWrite(List<WireValue> values, int enclosingDepth) {
-        for (WireValue value : values) {
-            BodyWriteResult.Failure failure = validateWireValueForWrite(value, enclosingDepth);
-            if (failure != null) {
-                return failure;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Validates a single {@link WireValue} prior to JSON serialization.
-     *
-     * @param value wire value to validate
-     * @param enclosingDepth depth of the enclosing container
-     * @return {@code null} when valid, or the first write failure
-     */
-    private static BodyWriteResult.Failure validateWireValueForWrite(WireValue value, int enclosingDepth) {
-        if (value instanceof WireValue.Unbindable) {
-            return failWrite(WireErrorCode.SERIALIZATION_FAILED, "Cannot serialize unbindable wire value");
-        }
-        return validateHubValueForWrite(value.toHubValue(), enclosingDepth);
-    }
-
-    /**
-     * Recursively validates a {@link HubValue} against the depth ceiling, numeric length/scale bounds, and scalar rules.
-     *
-     * @param value Hub value to validate
-     * @param enclosingDepth nesting depth of the enclosing container
-     * @return {@code null} when valid, or the first write failure
-     */
-    private static BodyWriteResult.Failure validateHubValueForWrite(HubValue value, int enclosingDepth) {
-        return switch (value) {
-            case HubValue.Null _, HubValue.Bool _, HubValue.Binary _ -> null;
-            case HubValue.Text text -> JsonTextValidator.hasOnlyUnicodeScalars(text.value())
-                    ? null
-                    : failWrite(WireErrorCode.SERIALIZATION_FAILED, "Text value contains invalid surrogates");
-            case HubValue.Int intVal -> {
-                BigInteger bi = intVal.value();
-                if (bi.bitLength() > MAX_DECIMAL_DIGITS_BIT_LENGTH || bi.toString().length() > MAX_NUMBER_CHARS) {
-                    yield failWrite(WireErrorCode.VALUE_LIMIT_EXCEEDED, safeDetailFor(WireErrorCode.VALUE_LIMIT_EXCEEDED));
-                }
-                yield null;
-            }
-            case HubValue.Decimal decVal -> {
-                String formatted = formatDecimalOrNull(decVal.value());
-                if (formatted == null) {
-                    yield failWrite(WireErrorCode.VALUE_LIMIT_EXCEEDED, safeDetailFor(WireErrorCode.VALUE_LIMIT_EXCEEDED));
-                }
-                yield null;
-            }
-            case HubValue.Sequence seq -> {
-                int nextDepth = enclosingDepth + 1;
-                if (nextDepth > MAX_DEPTH) {
-                    yield failWrite(WireErrorCode.DEPTH_EXCEEDED, safeDetailFor(WireErrorCode.DEPTH_EXCEEDED));
-                }
-                for (HubValue elem : seq.values()) {
-                    BodyWriteResult.Failure failure = validateHubValueForWrite(elem, nextDepth);
-                    if (failure != null) {
-                        yield failure;
-                    }
-                }
-                yield null;
-            }
-            case HubValue.ObjectValue obj -> {
-                int nextDepth = enclosingDepth + 1;
-                if (nextDepth > MAX_DEPTH) {
-                    yield failWrite(WireErrorCode.DEPTH_EXCEEDED, safeDetailFor(WireErrorCode.DEPTH_EXCEEDED));
-                }
-                for (Map.Entry<String, HubValue> entry : obj.fields().entrySet()) {
-                    if (!JsonTextValidator.hasOnlyUnicodeScalars(entry.getKey())) {
-                        yield failWrite(WireErrorCode.SERIALIZATION_FAILED, "Object key contains invalid surrogates");
-                    }
-                    BodyWriteResult.Failure failure = validateHubValueForWrite(entry.getValue(), nextDepth);
-                    if (failure != null) {
-                        yield failure;
-                    }
-                }
-                yield null;
-            }
-        };
-    }
-
-    /**
      * Formats a {@link BigDecimal} in compact JSON numeric notation ensuring a decimal point or exponent is always
      * present so numerically integral decimals preserve their {@link HubValue.Decimal} kind across JSON round-trips.
      *
@@ -983,10 +858,23 @@ public final class JsonBodyCodec implements BodyCodec {
         if (!hasDotOrExponent(text)) {
             text = text + ".0";
         }
-        if (text.length() > MAX_NUMBER_CHARS) {
-            return null;
+        if (text.length() <= MAX_NUMBER_CHARS) {
+            return text;
         }
-        return text;
+        // Scientific notation can add a point, a plus sign and a longer exponent.
+        // A coefficient with a scale exponent also keeps integral values decimal.
+        BigDecimal compact = bd.stripTrailingZeros();
+        if (compact.scale() > 0) {
+            text = compact.toString();
+            if (text.length() <= MAX_NUMBER_CHARS) {
+                return text;
+            }
+        }
+        if (compact.scale() < -MAX_DECIMAL_SCALE) {
+            compact = compact.setScale(-MAX_DECIMAL_SCALE);
+        }
+        text = compact.unscaledValue() + "e" + -compact.scale();
+        return text.length() <= MAX_NUMBER_CHARS ? text : null;
     }
 
     /**
@@ -1025,13 +913,18 @@ public final class JsonBodyCodec implements BodyCodec {
     /**
      * Writes the mandatory {@code arguments} array property in positional order.
      *
-     * @param gen active Jackson generator
-     * @param arguments validated positional wire values
+     * @param gen active UTF-8 generator buffering bytes for this frame
+     * @param out private output receiving the generator's flushed bytes
+     * @param arguments positional wire values
+     * @throws WriteFailure if an argument cannot be serialized within the wire limits
      */
-    private static void writeArguments(JsonGenerator gen, List<WireValue> arguments) {
+    private static void writeArguments(JsonGenerator gen, BoundedBuffer out, List<WireValue> arguments) {
         gen.writeArrayPropertyStart("arguments");
         for (WireValue arg : arguments) {
-            writeHubValue(gen, arg.toHubValue());
+            if ((long) out.size() + gen.streamWriteOutputBuffered() >= out.maxBytes) {
+                throw new WriteFailure(WireErrorCode.FRAME_TOO_LARGE, "Encoded JSON body exceeds byte budget");
+            }
+            writeWireValue(gen, arg);
         }
         gen.writeEndArray();
     }
@@ -1054,19 +947,50 @@ public final class JsonBodyCodec implements BodyCodec {
     }
 
     /**
-     * Writes a validated {@link HubValue} tree to {@code gen}.
+     * Rejects unbindable payloads before accessing their value.
+     *
+     * @param gen active Jackson generator writing to the private frame buffer
+     * @param value payload in an invocation, stream item or completion
+     * @throws WriteFailure if the payload cannot be serialized within the wire limits
+     */
+    private static void writeWireValue(JsonGenerator gen, WireValue value) {
+        if (!value.isBindable()) {
+            throw new WriteFailure(WireErrorCode.SERIALIZATION_FAILED, "Cannot serialize unbindable wire value");
+        }
+        writeHubValue(gen, value.toHubValue());
+    }
+
+    /**
+     * Validates numeric bounds during the single traversal of an immutable Unicode scalar tree.
+     * The generator enforces depth and its bounded output stops expansion of shared subtrees.
      *
      * @param gen active Jackson generator
-     * @param value pre-validated Hub value
+     * @param value payload or nested value
+     * @throws WriteFailure if a number or the body exceeds its budget
+     * @throws StreamConstraintsException if a container would exceed the nesting limit
      */
     private static void writeHubValue(JsonGenerator gen, HubValue value) {
         switch (value) {
             case HubValue.Null _ -> gen.writeNull();
             case HubValue.Bool b -> gen.writeBoolean(b.value());
             case HubValue.Text t -> gen.writeString(t.value());
-            case HubValue.Int i -> gen.writeNumber(i.value().toString());
-            case HubValue.Decimal d -> gen.writeNumber(Objects.requireNonNull(formatDecimalOrNull(d.value())));
-            case HubValue.Binary bin -> gen.writeString(Base64.getEncoder().encodeToString(bin.value()));
+            case HubValue.Int i -> {
+                String text = i.value().bitLength() <= MAX_DECIMAL_DIGITS_BIT_LENGTH ? i.value().toString() : null;
+                if (text == null || text.length() > MAX_NUMBER_CHARS) {
+                    throw new WriteFailure(
+                            WireErrorCode.VALUE_LIMIT_EXCEEDED, safeDetailFor(WireErrorCode.VALUE_LIMIT_EXCEEDED));
+                }
+                gen.writeNumber(text);
+            }
+            case HubValue.Decimal d -> {
+                String text = formatDecimalOrNull(d.value());
+                if (text == null) {
+                    throw new WriteFailure(
+                            WireErrorCode.VALUE_LIMIT_EXCEEDED, safeDetailFor(WireErrorCode.VALUE_LIMIT_EXCEEDED));
+                }
+                gen.writeNumber(text);
+            }
+            case HubValue.Binary bin -> gen.writeBinary(bin.value());
             case HubValue.Sequence seq -> {
                 gen.writeStartArray();
                 for (HubValue elem : seq.values()) {
@@ -1168,12 +1092,26 @@ public final class JsonBodyCodec implements BodyCodec {
         }
     }
 
-    /**
-     * Private single-use output buffer enforcing a strict maximum byte ceiling without ever allocating past it.
-     */
+    /** Aborts the private serialization pass without publishing a prefix or exposing payload data. */
+    private static final class WriteFailure extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        private final WireErrorCode code;
+
+        /**
+         * Creates a local serialization failure for translation at the codec boundary.
+         *
+         * @param code typed reason for refusing the frame
+         * @param detail safe diagnostic without peer data
+         */
+        private WriteFailure(WireErrorCode code, String detail) {
+            super(detail, null, false, false);
+            this.code = code;
+        }
+    }
+
+    /** Private single-use output buffer that stops the generator on the first oversized chunk. */
     private static final class BoundedBuffer extends ByteArrayOutputStream {
         private final int maxBytes;
-        private boolean overflow;
 
         /**
          * Creates a bounded buffer capped at {@code maxBytes}.
@@ -1186,40 +1124,31 @@ public final class JsonBodyCodec implements BodyCodec {
         }
 
         /**
-         * Returns whether any write attempt exceeded {@code maxBytes}.
-         *
-         * @return {@code true} if the output byte budget was exceeded
-         */
-        private boolean isOverflowed() {
-            return overflow;
-        }
-
-        /**
-         * Appends one byte if within budget, otherwise marks overflow without growing the backing array.
+         * Appends one byte if within budget.
          *
          * @param b byte to append
+         * @throws WriteFailure if this byte exceeds the body budget
          */
         @Override
         public void write(int b) {
-            if (overflow || count >= maxBytes) {
-                overflow = true;
-                return;
+            if (count >= maxBytes) {
+                throw new WriteFailure(WireErrorCode.FRAME_TOO_LARGE, "Encoded JSON body exceeds byte budget");
             }
             super.write(b);
         }
 
         /**
-         * Appends a byte range if it fits completely within budget, otherwise marks overflow.
+         * Appends a byte range only if it fits completely within budget.
          *
          * @param b source array
          * @param off start offset
          * @param len number of bytes to write
+         * @throws WriteFailure if the range exceeds the remaining body budget
          */
         @Override
         public void write(byte[] b, int off, int len) {
-            if (overflow || len > maxBytes - count) {
-                overflow = true;
-                return;
+            if (len > maxBytes - count) {
+                throw new WriteFailure(WireErrorCode.FRAME_TOO_LARGE, "Encoded JSON body exceeds byte budget");
             }
             super.write(b, off, len);
         }
