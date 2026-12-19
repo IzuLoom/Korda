@@ -12,12 +12,14 @@ import static io.github.izuloom.korda.signalr.internal.wire.frame.FrameTestSuppo
 import static io.github.izuloom.korda.signalr.internal.wire.frame.FrameTestSupport.utf8;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.izuloom.korda.signalr.spi.Format;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -28,6 +30,66 @@ import org.junit.jupiter.api.Test;
  * Verifies SR-WIRE W01, W02, and W03 handshake fragmentation, coalescing, validation, deadline, and transport rules.
  */
 final class HandshakeTest {
+
+    /** Keep the protocol token available to the peer error writer while excluding it from diagnostics. */
+    @Test
+    void redactHandshakeFields() {
+        String token = "private-token";
+        byte[] request = utf8("{\"protocol\":\"private-token\",\"version\":1}");
+        var parsed = HandshakeCodec.parseRequest(request);
+        assertFalse(parsed.toString().contains(token));
+        var response = HandshakeCodec.parseResponse(utf8("{\"error\":\"private-token\"}"));
+        assertFalse(response.toString().contains(token));
+        var rejected = HandshakeCodec.admit(request, EnumSet.allOf(HubProtocol.class), EnumSet.allOf(Format.class));
+        assertFalse(rejected.toString().contains(token));
+        var decoder = new WireDecoder(EnumSet.allOf(Format.class));
+        var failure = assertInstanceOf(WireDecodeResult.Failure.class, decoder.feed(ByteBuffer.wrap(appendRs(request)), true));
+        assertEquals(Optional.of("The protocol 'private-token' is not supported."), failure.handshakeError());
+        assertFalse(failure.toString().contains(token));
+    }
+
+    /** A byte-order mark is not required for Jackson to guess a non-UTF-8 encoding. Never allow that guess. */
+    @Test
+    void rejectAlternateEncodings() {
+        for (var encoding : List.of(StandardCharsets.UTF_16BE, StandardCharsets.UTF_16LE,
+                StandardCharsets.UTF_32BE, StandardCharsets.UTF_32LE)) {
+            byte[] request = "{\"protocol\":\"json\",\"version\":1}".getBytes(encoding);
+            ByteBuffer input = ByteBuffer.wrap(concat(appendRs(request), F01_JSON_FRAMED));
+            WireDecoder decoder = new WireDecoder(EnumSet.allOf(Format.class));
+            var failure = assertInstanceOf(WireDecodeResult.Failure.class, decoder.feed(input, false), encoding.name());
+            assertEquals(WireErrorCode.MALFORMED_HANDSHAKE, failure.code());
+            assertEquals(Optional.of(HandshakeCodec.UNEXPECTED_HANDSHAKE_ERROR), failure.handshakeError());
+            assertEquals(F01_JSON_FRAMED.length, input.remaining());
+            assertThrows(IllegalStateException.class, () -> decoder.feed(input, false));
+            assertInstanceOf(HandshakeCodec.ResponseParseResult.Failure.class,
+                    HandshakeCodec.parseResponse("{}".getBytes(encoding)), encoding.name());
+        }
+    }
+
+    /** Upstream HandshakeProtocol distinguishes a Hub message from a successful handshake by the type field. */
+    @Test
+    void rejectHubMessageAsHandshakeResponse() {
+        for (String name : List.of("type", "\\u0074ype")) {
+            var result = HandshakeCodec.parseResponse(utf8("{\"" + name + "\":6}"));
+            var failure = assertInstanceOf(HandshakeCodec.ResponseParseResult.Failure.class, result);
+            assertEquals(WireErrorCode.MALFORMED_HANDSHAKE, failure.code());
+        }
+        assertInstanceOf(HandshakeCodec.ResponseParseResult.Parsed.class,
+                HandshakeCodec.parseResponse(utf8("{\"extra\":{\"type\":6}}")));
+    }
+
+    /** The configured inbound frame cap also applies to ignored strings and names larger than the outbound cap. */
+    @Test
+    void acceptLargeFieldsWithinConfiguredLimit() {
+        int limit = 128 * 1024;
+        String padding = "a".repeat(80_000);
+        for (String property : List.of("\"x\":\"" + padding + "\"", "\"" + padding + "\":1")) {
+            byte[] request = appendRs(utf8("{\"protocol\":\"json\",\"version\":2," + property + "}"));
+            WireDecoder decoder = new WireDecoder(EnumSet.allOf(HubProtocol.class), EnumSet.allOf(Format.class), limit);
+            assertEquals(new WireDecodeResult.Handshake(HubProtocol.JSON, 2),
+                    decoder.feed(ByteBuffer.wrap(request), false));
+        }
+    }
 
     /**
      * W01: Crosses JSON/MessagePack and versions 1/2 across every single-byte cut, one-byte buffers, and coalesced
@@ -247,9 +309,11 @@ final class HandshakeTest {
                 bothProtocols, bothFormats, WireDecoder.DEFAULT_MAX_INBOUND_BYTES,
                 WireDecoder.DEFAULT_HANDSHAKE_TIMEOUT_NANOS, clockOk);
         assertEquals(WireDecodeResult.NeedMore.INSTANCE, okDecoder.feed(ByteBuffer.wrap(firstPart), false));
+        assertTrue(okDecoder.retainedBufferCapacity() > 0);
         clockOk.advanceMillis(14_999L);
         WireDecodeResult.Handshake accepted = assertInstanceOf(
                 WireDecodeResult.Handshake.class, okDecoder.feed(ByteBuffer.wrap(lastByte), false));
+        assertEquals(0, okDecoder.retainedBufferCapacity());
         assertEquals(HubProtocol.JSON, accepted.protocol());
         assertEquals(1, accepted.version());
 
