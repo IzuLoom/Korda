@@ -41,6 +41,37 @@ final class RequestBoundaryTest {
         }
     }
 
+    /** Separates host availability from the HTTP/1.1 GET that carries a WebSocket upgrade. */
+    @Test
+    void upgradeRequiresAValidRequestEvenWhenTheContainerLacksWebSockets() {
+        for (boolean available : List.of(false, true)) {
+            TransportRequest upgrade = new TransportRequest("GET", "HTTP/1.1", "/chat",
+                    Map.of(), Map.of(), available, true, HubIdentity.anonymous());
+            assertEquals(available, upgrade.webSocketAvailable());
+            for (String method : List.of("POST", "get", "CONNECT")) {
+                assertThrows(IllegalArgumentException.class, () -> new TransportRequest(method, "HTTP/1.1",
+                        "/chat", Map.of(), Map.of(), available, true, HubIdentity.anonymous()));
+            }
+            assertThrows(IllegalArgumentException.class, () -> new TransportRequest("GET", "HTTP/2.0",
+                    "/chat", Map.of(), Map.of(), available, true, HubIdentity.anonymous()));
+        }
+        assertEquals("HTTP/2.0", new TransportRequest("GET", "HTTP/2.0", "/chat",
+                Map.of(), Map.of(), true, false, HubIdentity.anonymous()).httpVersion());
+    }
+
+    /** Rejects malformed header values while retaining legal horizontal whitespace and ordered alternatives. */
+    @Test
+    void rejectsLineBreaksAndNulInHeaderValues() {
+        for (String name : List.of("accept", "content-type")) {
+            for (String value : List.of("a\rb", "a\nb", "a\0b")) {
+                assertThrows(IllegalArgumentException.class, () ->
+                        request("/chat", Map.of(), Map.of(name, List.of("text/plain", value))));
+            }
+        }
+        List<String> accepts = List.of("text/plain,\ttext/event-stream");
+        assertEquals(accepts, request("/chat", Map.of(), Map.of("accept", accepts)).headers().get("accept"));
+    }
+
     /** Prevents a route from acquiring a different meaning through decoding, normalization or query parsing. */
     @Test
     void rejectsAmbiguousRequestPaths() {
