@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Invocation-local single-pass cursor maintaining independent ordinary argument and upload stream indices,
@@ -33,13 +34,15 @@ public final class ArgumentCursor implements HubArguments {
         }
     }
 
-    private final List<HubValue> ordinaryArguments;
-    private final List<String> uploadStreamIds;
-    private final UploadStreamFactory uploadFactory;
+    private List<HubValue> ordinaryArguments;
+    private List<String> uploadStreamIds;
+    private UploadStreamFactory uploadFactory;
     private final List<BoundedUploadPublisher<?>> provisionalUploads = new ArrayList<>();
+    private final AtomicBoolean claimed = new AtomicBoolean();
     private int ordinaryIndex;
     private int uploadIndex;
-    private boolean closed;
+    private volatile Thread decoder;
+    private boolean invalid;
 
     /**
      * Constructs a cursor over ordered ordinary wire values and upload stream identifiers.
@@ -64,15 +67,23 @@ public final class ArgumentCursor implements HubArguments {
      * @param <A> decoded arguments type
      * @param binder non-null explicit argument decoder
      * @return bound arguments and activated upload publishers
+     * @throws NullPointerException if the binder is null
+     * @throws IllegalStateException if binding was already started or the cursor is closed
+     * @throws IllegalArgumentException if a read failed, the result is null or either arity is incorrect
      */
     public <A> BindResult<A> bind(Arguments<A> binder) {
         Objects.requireNonNull(binder, "binder");
-        if (closed) {
-            throw new IllegalStateException("HubArguments cursor is already closed");
+        if (!claimed.compareAndSet(false, true)) {
+            throw new IllegalStateException("HubArguments cursor cannot be reused");
         }
         boolean succeeded = false;
         try {
+            decoder = Thread.currentThread();
             A decoded = binder.decode(this);
+            decoder = null;
+            if (invalid) {
+                throw new IllegalArgumentException("Argument binding failed");
+            }
             if (decoded == null) {
                 throw new IllegalArgumentException("Arguments.decode returned null");
             }
@@ -85,15 +96,21 @@ public final class ArgumentCursor implements HubArguments {
             for (BoundedUploadPublisher<?> upload : provisionalUploads) {
                 upload.activate();
             }
+            BindResult<A> result = new BindResult<>(decoded, provisionalUploads);
             succeeded = true;
-            return new BindResult<>(decoded, List.copyOf(provisionalUploads));
+            return result;
         } finally {
-            closed = true;
+            close();
+            // A retained, closed cursor must not keep the payload or the upload owner alive.
+            ordinaryArguments = List.of();
+            uploadStreamIds = List.of();
+            uploadFactory = null;
             if (!succeeded) {
                 for (BoundedUploadPublisher<?> upload : provisionalUploads) {
                     upload.disposeProvisional();
                 }
             }
+            provisionalUploads.clear();
         }
     }
 
@@ -103,22 +120,27 @@ public final class ArgumentCursor implements HubArguments {
      * @param <T> decoded argument type
      * @param codec non-null argument codec
      * @return decoded non-null argument value
+     * @throws IllegalStateException outside the synchronous decoding callback
+     * @throws NullPointerException if the codec is null
+     * @throws IllegalArgumentException if no scalar remains or decoding fails
      */
     @Override
     public <T> T next(HubCodec<T> codec) {
-        if (closed) {
-            throw new IllegalStateException("HubArguments cursor is closed");
+        requireDecoder();
+        try {
+            Objects.requireNonNull(codec, "codec");
+            if (ordinaryIndex >= ordinaryArguments.size()) {
+                throw new IllegalArgumentException("Missing ordinary hub argument");
+            }
+            T decoded = codec.decode(ordinaryArguments.get(ordinaryIndex++));
+            if (decoded == null) {
+                throw new IllegalArgumentException("Argument codec returned null");
+            }
+            return decoded;
+        } catch (RuntimeException | Error failure) {
+            invalid = true;
+            throw failure;
         }
-        Objects.requireNonNull(codec, "codec");
-        if (ordinaryIndex >= ordinaryArguments.size()) {
-            throw new IllegalArgumentException("Missing ordinary hub argument");
-        }
-        HubValue raw = ordinaryArguments.get(ordinaryIndex++);
-        T decoded = codec.decode(raw);
-        if (decoded == null) {
-            throw new IllegalArgumentException("Argument codec returned null");
-        }
-        return decoded;
     }
 
     /**
@@ -127,27 +149,45 @@ public final class ArgumentCursor implements HubArguments {
      * @param <T> decoded stream item type
      * @param codec non-null stream item codec
      * @return provisionally gated upload publisher
+     * @throws IllegalStateException outside the synchronous decoding callback
+     * @throws NullPointerException if the codec or factory result is null
+     * @throws IllegalArgumentException if no upload remains
      */
     @Override
     public <T> Flow.Publisher<T> upload(HubCodec<T> codec) {
-        if (closed) {
-            throw new IllegalStateException("HubArguments cursor is closed");
+        requireDecoder();
+        try {
+            Objects.requireNonNull(codec, "codec");
+            if (uploadIndex >= uploadStreamIds.size()) {
+                throw new IllegalArgumentException("Missing upload stream argument");
+            }
+            String streamId = uploadStreamIds.get(uploadIndex++);
+            BoundedUploadPublisher<T> publisher = Objects.requireNonNull(
+                    uploadFactory.create(streamId, codec), "uploadFactory returned null");
+            provisionalUploads.add(publisher);
+            return publisher;
+        } catch (RuntimeException | Error failure) {
+            invalid = true;
+            throw failure;
         }
-        Objects.requireNonNull(codec, "codec");
-        if (uploadIndex >= uploadStreamIds.size()) {
-            throw new IllegalArgumentException("Missing upload stream argument");
+    }
+
+    /**
+     * Restricts both indices to the active synchronous callback.
+     *
+     * @throws IllegalStateException on access from another thread or outside the callback
+     */
+    private void requireDecoder() {
+        if (Thread.currentThread() != decoder) {
+            throw new IllegalStateException("HubArguments requires an active decoding callback");
         }
-        String streamId = uploadStreamIds.get(uploadIndex++);
-        BoundedUploadPublisher<T> publisher = Objects.requireNonNull(
-                uploadFactory.create(streamId, codec), "uploadFactory returned null");
-        provisionalUploads.add(publisher);
-        return publisher;
     }
 
     /**
      * Permanently closes this cursor so any subsequent retained access throws {@link IllegalStateException}.
      */
     public void close() {
-        closed = true;
+        claimed.set(true);
+        decoder = null;
     }
 }
