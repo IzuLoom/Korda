@@ -5,9 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.izuloom.korda.signalr.HubIdentity;
 import io.github.izuloom.korda.signalr.spi.Format;
 import io.github.izuloom.korda.signalr.spi.SocketListener;
 import io.github.izuloom.korda.signalr.spi.SocketWriter;
+import io.github.izuloom.korda.signalr.spi.TransportRequest;
 import io.github.izuloom.korda.signalr.spring.SignalRSecurity;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,6 +27,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -34,6 +37,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -46,6 +50,7 @@ final class JakartaUpgradeLifecycleTest implements SocketListener {
     private final List<Runnable> hooks = new CopyOnWriteArrayList<>();
     private final List<SendHandler> pending = new CopyOnWriteArrayList<>();
     private final CompletableFuture<Thread> closeThread = new CompletableFuture<>();
+    private final AtomicInteger closeCalls = new AtomicInteger();
     private final SignalRSecurity security = new SignalRSecurity(Set.of(), false, false);
     private int status = 200;
     private boolean committed;
@@ -71,6 +76,7 @@ final class JakartaUpgradeLifecycleTest implements SocketListener {
             yield null;
         }
         case "close" -> {
+            closeCalls.incrementAndGet();
             closeThread.complete(Thread.currentThread());
             yield null;
         }
@@ -259,6 +265,32 @@ final class JakartaUpgradeLifecycleTest implements SocketListener {
         assertTrue(active.isCompletedExceptionally());
         assertNotSame(Thread.currentThread(), closeThread.get(5, TimeUnit.SECONDS));
         assertTrue(hooks.isEmpty());
+        assertEquals(List.of("open", "error"), events);
+    }
+
+    /**
+     * Verifies the core abort path retires the upgraded socket once even with late send and close callbacks.
+     *
+     * @throws Exception if a native close does not reach the I/O worker
+     */
+    @Test
+    void exchangeAbortRetiresNativeSocketOnce() throws Exception {
+        TransportRequest snapshot = new TransportRequest(
+                "GET", "HTTP/1.1", "/chat", Map.of(), Map.of(), true, true, HubIdentity.anonymous());
+        ServletExchange exchange = new ServletExchange(
+                request, response, snapshot, null, security, io, scheduler, hooks::add, hooks::remove);
+        SocketWriter writer = exchange.upgrade(this).toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertEquals(1, hooks.size());
+        var active = writer.send(Format.BINARY, ByteBuffer.allocate(1)).toCompletableFuture();
+        exchange.abort();
+        exchange.abort();
+        assertTrue(active.isCompletedExceptionally());
+        assertTrue(exchange.disconnected().toCompletableFuture().isDone());
+        assertNotSame(Thread.currentThread(), closeThread.get(5, TimeUnit.SECONDS));
+        pending.getFirst().onResult(new SendResult(session));
+        endpoint.onClose(session, new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE, ""));
+        assertTrue(hooks.isEmpty());
+        assertEquals(1, closeCalls.get());
         assertEquals(List.of("open", "error"), events);
     }
 
