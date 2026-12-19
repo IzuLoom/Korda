@@ -442,6 +442,45 @@ final class ServletExchangeDeterministicTest {
         assertEquals(1, harness.asyncContext.completeCalls.get());
     }
 
+    /** Verifies a timeout after container commitment retires the exchange without starting a second response. */
+    @Test
+    void readTimeoutAfterCommitAbortsWithoutASecondStatus() {
+        FakeServletHarness harness = new FakeServletHarness("POST", "/chat", Map.of());
+        ServletExchange exchange = newExchange(harness, "POST", "/chat", false);
+        var read = exchange.readBody(65_536);
+        harness.committed = true;
+        exchange.cancelRead();
+        assertTrue(read.toCompletableFuture().isCompletedExceptionally());
+        var response = exchange.start(408, Map.of("Content-Length", "0"));
+        assertTrue(response.toCompletableFuture().isCompletedExceptionally());
+        assertEquals(200, harness.status.get());
+        assertTrue(harness.responseHeaders.isEmpty());
+        assertTrue(exchange.disconnected().toCompletableFuture().isDone());
+        assertEquals(1, harness.asyncContext.completeCalls.get());
+    }
+
+    /**
+     * Ensures container failure retires the request before the read continuation can initiate another response.
+     *
+     * @throws IOException if the simulated async event fails
+     */
+    @Test
+    void asyncErrorPreventsReentrantResponseBeforeReadFailureDelivery() throws IOException {
+        FakeServletHarness harness = new FakeServletHarness("POST", "/chat", Map.of());
+        ServletExchange exchange = newExchange(harness, "POST", "/chat", false);
+        var read = exchange.readBody(65_536);
+        AtomicBoolean responseRejected = new AtomicBoolean();
+        read.whenComplete((ignored, failure) -> {
+            responseRejected.set(exchange.start(400, Map.of()).toCompletableFuture().isCompletedExceptionally());
+            exchange.onHandleComplete(null);
+        });
+        harness.asyncListeners.getFirst().onError(new AsyncEvent(harness.asyncContext, new IOException("closed")));
+        assertTrue(responseRejected.get());
+        assertEquals(200, harness.status.get());
+        assertTrue(exchange.disconnected().toCompletableFuture().isDone());
+        assertEquals(1, harness.asyncContext.completeCalls.get());
+    }
+
     /**
      * Aborts in the I/O worker's readiness probe. No flush may follow the terminal transition.
      *
