@@ -767,52 +767,28 @@ public final class HostQualificationTest {
             try (HostProcess host = HostProcess.start(manifest, built, attemptDir,
                      new HostProcess.StartOptions(built.securedClasspath(), built.profile(),
                          List.of("--security-enabled"), null, built.profile() + "-live-drivers"));
-                 ExternalDriverRunner.ManagedRelay relay = drivers.startRelay(host, built.profile())) {
+                 ExternalDriverRunner.ManagedRelay relay = drivers.startRelay(host, built.profile(), null)) {
 
-                // 1. RawPeerCli --mode live (SR-P02/P03/P07/P08/P09/I04/I06/I07/P10).
-                Map<String, Object> rawSummary = drivers.runRawPeerLive(
-                    manifest, host, built.profile(), built.profile());
-                assertEquals(Boolean.TRUE, rawSummary.get("ok"), "RawPeerCli live failed: " + rawSummary);
-
-                // 2. Negative substitution control on official .NET driver: wrong role & wrong challenge MUST fail!
-                ExternalDriverRunner.DriverOutcome wrongRole = drivers.runDotnetDriver(
-                    manifest, host, relay, "WebSockets", "json", "SR-I02", "interop",
-                    "reference-host", null, null, built.profile() + "-neg-role");
-                wrongRole.requireSubstitution("role");
-
-                ExternalDriverRunner.DriverOutcome wrongChal = drivers.runDotnetDriver(
-                    manifest, host, relay, "WebSockets", "json", "SR-I02", "interop",
-                    null, null, RoleChallenge.generateChallengeHex(), built.profile() + "-neg-challenge");
-                wrongChal.requireSubstitution("128-bit challenge");
-
-                // 3. Official .NET 11.0.1 Driver: WS JSON + WS MessagePack across core interop + auth + reconnect.
-                ExternalDriverRunner.DriverOutcome dotnetWs = drivers.runDotnetDriver(
-                    manifest, host, relay, "WebSockets", "all", "all", "interop",
-                    null, null, null, built.profile() + "-ws-all");
-                assertEquals(0, dotnetWs.exitCode(),
-                    ".NET Driver WebSockets (JSON + MsgPack) failed on " + built.profile() + ":\n" + dotnetWs.stderr());
-
-                // 4. Official .NET 11.0.1 Driver: SSE JSON and LongPolling JSON/MsgPack (SR-I02 + SR-I03 + SR-I05).
-                for (String t : List.of("ServerSentEvents", "LongPolling")) {
-                    String proto = "ServerSentEvents".equals(t) ? "json" : "all";
-                    for (String c : List.of("SR-I02", "SR-I03", "SR-I05")) {
-                        ExternalDriverRunner.DriverOutcome res = drivers.runDotnetDriver(
-                            manifest, host, relay, t, proto, c, "interop",
-                            null, null, null, built.profile() + "-" + t + "-" + c);
-                        assertEquals(0, res.exitCode(),
-                            ".NET Driver " + t + " " + c + " failed on " + built.profile() + ":\n" + res.stderr());
-                    }
+                drivers.runRawPeerLive(manifest, host);
+                for (String field : List.of("role", "PID", "challenge")) {
+                    drivers.runDriver(manifest, host, relay, HostDriverEvidence.DOTNET, null, field);
                 }
-
-                // 5. Official TypeScript 11.0.0 Driver: WS JSON + WS MessagePack full interop suite.
-                ExternalDriverRunner.DriverOutcome tsWs = drivers.runTsDriver(
-                    manifest, host, relay, "WebSockets", "all", "all", "interop",
-                    built.profile() + "-ws-all");
-                assertEquals(0, tsWs.exitCode(),
-                    "TS Driver WebSockets (JSON + MsgPack) failed on " + built.profile() + ":\n" + tsWs.stderr());
-
+                drivers.runDriver(manifest, host, relay, HostDriverEvidence.DOTNET, null, null);
                 assertEquals(0, awaitZeroActiveConnections(host),
-                    "Residual active connections after live drivers on " + built.profile());
+                    "Residual active connections after .NET on " + built.profile());
+                host.shutdownGracefullyAndVerifyExit();
+            }
+
+            // Browser-style SSE transports send the query credential only over verified TLS.
+            var tlsOptions = new HostProcess.StartOptions(built.securedClasspath(), built.profile(),
+                List.of("--security-enabled", "--https-only", "--enable-query-token",
+                    "--tls-cert", tlsCa.serverCertPem().toString(), "--tls-key", tlsCa.serverKeyPem().toString()),
+                tlsCa, built.profile() + "-live-ts");
+            try (HostProcess host = HostProcess.start(manifest, built, attemptDir, tlsOptions);
+                 ExternalDriverRunner.ManagedRelay relay = drivers.startRelay(host, built.profile() + "-tls", tlsCa)) {
+                drivers.runDriver(manifest, host, relay, HostDriverEvidence.TYPESCRIPT, tlsCa, null);
+                assertEquals(0, awaitZeroActiveConnections(host),
+                    "Residual active connections after TypeScript on " + built.profile());
                 host.shutdownGracefullyAndVerifyExit();
             }
             RunManifest.readAndVerify(manifestPath, kordaRoot);
