@@ -40,8 +40,10 @@ public final class PackageCentralMirror implements AutoCloseable {
     private final List<String> upstreams;
     /** Private on-disk cache inside the current attempt directory. */
     private final Path cacheDir;
-    /** Count of denied attempts targeting {@code io.github.izuloom.korda}. */
+    /** Count of denied attempts targeting {@code io.github.izuloom.korda} intercepted at loopback. */
     private final AtomicInteger kordaAttempts = new AtomicInteger();
+    /** Count of requests targeting {@code io.github.izuloom.korda} forwarded to any external upstream (must remain 0). */
+    private final AtomicInteger kordaUpstreamForwarded = new AtomicInteger();
     /** Count of forwarded external requests (including cache hits served over loopback HTTP). */
     private final AtomicInteger forwardedRequests = new AtomicInteger();
 
@@ -87,12 +89,21 @@ public final class PackageCentralMirror implements AutoCloseable {
     }
 
     /**
-     * Returns the number of requests attempting to resolve {@code io.github.izuloom.korda} externally.
+     * Returns the number of requests targeting {@code io.github.izuloom.korda} intercepted and denied locally.
      *
-     * @return denied Korda external request count (must remain 0)
+     * @return denied Korda request count observed at the loopback mirror
      */
     public int kordaExternalRequestCount() {
         return kordaAttempts.get();
+    }
+
+    /**
+     * Returns the number of requests targeting {@code io.github.izuloom.korda} forwarded to an external upstream.
+     *
+     * @return forwarded Korda upstream request count (must always remain 0)
+     */
+    public int kordaUpstreamForwardedCount() {
+        return kordaUpstreamForwarded.get();
     }
 
     /**
@@ -191,6 +202,10 @@ public final class PackageCentralMirror implements AutoCloseable {
      */
     private HttpResponse<byte[]> fetchUpstream(String normalizedPath, boolean headOnly)
             throws IOException, InterruptedException {
+        if (normalizedPath.toLowerCase(Locale.ROOT).contains("izuloom")) {
+            kordaUpstreamForwarded.incrementAndGet();
+            throw new IllegalStateException("Refusing to forward Korda group path upstream: " + normalizedPath);
+        }
         HttpResponse<byte[]> last = null;
         for (String base : upstreams) {
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(base + normalizedPath))

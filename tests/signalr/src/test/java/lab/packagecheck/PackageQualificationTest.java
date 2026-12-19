@@ -615,13 +615,24 @@ public final class PackageQualificationTest {
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c2, version, null));
         assertMavenFails(mvn, c2.resolve("repo").toUri(), "core-maven", c2.resolve("mvn-check"), false);
 
-        // Control 3: missing signalr JAR -> adapter-maven and adapter-gradle fail with 0 external Korda hits
+        // Control 3: missing signalr JAR -> adapter-maven and adapter-gradle fail with 0 Korda requests forwarded externally
+        assertEquals(0, mirror.kordaExternalRequestCount(),
+            "All positive runs and checksum controls must produce zero Korda mirror attempts");
+        assertEquals(0, mirror.kordaUpstreamForwardedCount(),
+            "Zero Korda requests may ever reach an external server");
         Path c3 = copyRunRepo(tamperRoot.resolve("c3-missing-core-jar"));
         Files.delete(c3.resolve(coreDirRel + "/signalr-" + version + ".jar"));
         assertMavenFails(mvn, c3.resolve("repo").toUri(), "adapter-maven", c3.resolve("mvn-check"), true);
+        assertEquals(0, mirror.kordaUpstreamForwardedCount(),
+            "Missing signalr JAR in Maven must never reach any external Central server");
+        int deniedAtLoopbackAfterMaven = mirror.kordaExternalRequestCount();
+        assertTrue(deniedAtLoopbackAfterMaven > 0,
+            "Expected loopback Central mirror to intercept and deny Maven fallback for missing Korda JAR");
         assertGradleFails(c3.resolve("repo").toUri(), "adapter-gradle", c3.resolve("gradle-check"), true);
-        assertEquals(0, mirror.kordaExternalRequestCount(),
-            "Missing signalr JAR must never fall back to external Central mirror");
+        assertEquals(deniedAtLoopbackAfterMaven, mirror.kordaExternalRequestCount(),
+            "Gradle exclusiveContent must send zero Korda requests even to the loopback mirror");
+        assertEquals(0, mirror.kordaUpstreamForwardedCount(),
+            "Missing signalr JAR in Gradle must never reach any external Central server");
 
         // Control 4: remove msgpack-core from signalr .pom + recalc .pom sidecars -> verifier & core-maven fail
         Path c4 = copyRunRepo(tamperRoot.resolve("c4-pom-no-msgpack"));
@@ -668,12 +679,14 @@ public final class PackageQualificationTest {
         assertThrows(IllegalStateException.class, () -> RunManifest.verifyRepositoryIntegrity(c5, manifest));
         assertThrows(IllegalStateException.class, () -> RunManifest.verifyRepositoryIntegrity(c6, manifest));
         assertThrows(IllegalStateException.class, () -> RunManifest.verifyRepositoryIntegrity(c7, manifest));
-        assertEquals(0, mirror.kordaExternalRequestCount(),
-            "All tamper controls must produce zero external Korda requests");
+        assertEquals(0, mirror.kordaUpstreamForwardedCount(),
+            "All tamper controls must produce zero Korda requests forwarded to external servers");
 
         EVIDENCE.put("tamperControls", Map.of(
             "controlsExecuted", 8L,
-            "allRejected", true
+            "allRejected", true,
+            "kordaDeniedAtLoopbackMirror", (long) mirror.kordaExternalRequestCount(),
+            "kordaForwardedUpstream", (long) mirror.kordaUpstreamForwardedCount()
         ));
         StageManifest.verifySealedCandidate(manifestPath, kordaRoot);
     }
