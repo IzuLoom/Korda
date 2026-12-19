@@ -123,13 +123,14 @@ final class JakartaUpgrade {
             if (failure instanceof VirtualMachineError vmError) {
                 throw vmError;
             }
-            if (endpoint.failPreOpen(failure)) {
-                if (!response.isCommitted() && response.getStatus() == HttpServletResponse.SC_OK) {
-                    ServletExchange.writeSynchronousError(response, 500, approvedOrigin, security);
-                }
-            } else {
+            if (!endpoint.failPreOpen(failure)) {
                 endpoint.deliverTerminalError(failure);
             }
+        }
+        // A container can call onError before returning or throwing from the synchronous upgrade.
+        if (upgradeFuture.isCompletedExceptionally() && !response.isCommitted()
+                && response.getStatus() == HttpServletResponse.SC_OK) {
+            ServletExchange.writeSynchronousError(response, 500, approvedOrigin, security);
         }
         return upgradeFuture.minimalCompletionStage();
     }
@@ -932,7 +933,9 @@ final class JakartaUpgrade {
          * @param sharedFuture shared close completion future
          */
         private void scheduleCloseHandshake(int code, String reason, CompletableFuture<Void> sharedFuture) {
+            AtomicBoolean started = new AtomicBoolean();
             FutureTask<Void> closeTask = new FutureTask<>(() -> {
+                started.set(true);
                 try {
                     if (session.isOpen()) {
                         session.close(new CloseReason(CloseReason.CloseCodes.getCloseCode(code), reason));
@@ -948,7 +951,10 @@ final class JakartaUpgrade {
                 ScheduledFuture<?> timer = scheduler.schedule(() -> {
                     TimeoutException timeout = new TimeoutException("WebSocket close grace expired");
                     if (sharedFuture.completeExceptionally(timeout)) {
-                        closeTask.cancel(true);
+                        // Bound a blocked native call without cancelling disposal still waiting for capacity.
+                        if (started.get()) {
+                            closeTask.cancel(true);
+                        }
                         endpoint.deliverTerminalError(timeout);
                     }
                 }, CLOSE_GRACE_MILLIS, TimeUnit.MILLISECONDS);
@@ -960,14 +966,14 @@ final class JakartaUpgrade {
         }
 
         /**
-         * Retries a saturated I/O queue within the close grace. A scheduler thread may only
-         * resubmit the same single-use task, never perform a second native close.
+         * Retries the same single-use close until it can enter the I/O queue or the pool shuts down.
+         * Grace expiry ends the caller's wait. Disposal continues at a lower retry rate.
          *
          * @param closeTask one native close attempt
-         * @param outcome shared completion that also stops retries at the deadline
+         * @param outcome shared completion used to detect a peer close or expired grace
          */
         private void submitClose(FutureTask<Void> closeTask, CompletableFuture<Void> outcome) {
-            if (outcome.isDone()) {
+            if (closeTask.isDone() || (outcome.isDone() && !outcome.isCompletedExceptionally())) {
                 return;
             }
             try {
@@ -979,7 +985,8 @@ final class JakartaUpgrade {
                     return;
                 }
                 try {
-                    scheduler.schedule(() -> submitClose(closeTask, outcome), 25L, TimeUnit.MILLISECONDS);
+                    long delayMillis = outcome.isDone() ? 250L : 25L;
+                    scheduler.schedule(() -> submitClose(closeTask, outcome), delayMillis, TimeUnit.MILLISECONDS);
                 } catch (RejectedExecutionException stopped) {
                     outcome.completeExceptionally(stopped);
                     endpoint.deliverTerminalError(stopped);
