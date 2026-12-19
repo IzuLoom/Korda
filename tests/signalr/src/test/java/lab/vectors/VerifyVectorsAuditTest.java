@@ -168,6 +168,9 @@ public final class VerifyVectorsAuditTest {
         assertTrue(verify.output().contains("family.wire_f_binary_proper_prefixes=141"), verify.output());
         assertTrue(verify.output().contains("family.sr_wire_gates=12"), verify.output());
         assertTrue(verify.output().contains("family.upstream_roster_total=579"), verify.output());
+        assertTrue(verify.output().lines().anyMatch("codec.roundtrip-exact=113"::equals), verify.output());
+        assertTrue(verify.output().lines().anyMatch("codec.parse-exact=6"::equals), verify.output());
+        assertTrue(verify.output().lines().anyMatch("codec.raw-result-roundtrip-ok=8"::equals), verify.output());
     }
 
     /**
@@ -194,7 +197,8 @@ public final class VerifyVectorsAuditTest {
         List<String> lines = new ArrayList<>(Files.readAllLines(missingRoster, StandardCharsets.UTF_8));
         lines.remove(lines.size() - 1);
         Files.write(missingRoster, lines, StandardCharsets.UTF_8);
-        assertTamperRejected(dotnetDir, missingRow, "missing-row");
+        VectorInventoryTest.recomputeManifestFileHash(missingRow, "upstream-roster.jsonl");
+        assertTamperRejected(dotnetDir, missingRow, "familyCounts mismatch");
 
         // 2. Duplicate sourceKey tamper
         Path dupKey = copyVectorsTo(vectorsDir, tempDir.resolve("dup-key"));
@@ -202,7 +206,8 @@ public final class VerifyVectorsAuditTest {
         List<String> dupLines = new ArrayList<>(Files.readAllLines(dupRoster, StandardCharsets.UTF_8));
         dupLines.add(dupLines.getFirst());
         Files.write(dupRoster, dupLines, StandardCharsets.UTF_8);
-        assertTamperRejected(dotnetDir, dupKey, "dup-key");
+        VectorInventoryTest.recomputeManifestFileHash(dupKey, "upstream-roster.jsonl");
+        assertTamperRejected(dotnetDir, dupKey, "Duplicate sourceKey");
 
         // 3. Altered blob OID tamper
         Path badBlob = copyVectorsTo(vectorsDir, tempDir.resolve("bad-blob"));
@@ -211,7 +216,7 @@ public final class VerifyVectorsAuditTest {
         Files.writeString(badManifest,
             mText.replaceFirst("\"0ac92cb6a41d745019f468aaddf3f66929a40a6c\"", "\"ffffffffffffffffffffffffffffffffffffffff\""),
             StandardCharsets.UTF_8);
-        assertTamperRejected(dotnetDir, badBlob, "bad-blob");
+        assertTamperRejected(dotnetDir, badBlob, "Git blob OID mismatch");
 
         // 4. Altered SHA-256 tamper
         Path badSha = copyVectorsTo(vectorsDir, tempDir.resolve("bad-sha"));
@@ -220,7 +225,8 @@ public final class VerifyVectorsAuditTest {
             Files.readString(wirePath, StandardCharsets.UTF_8).replaceFirst("\"framedSha256\": \"[0-9a-f]{64}\"",
                 "\"framedSha256\": \"1111111111111111111111111111111111111111111111111111111111111111\""),
             StandardCharsets.UTF_8);
-        assertTamperRejected(dotnetDir, badSha, "bad-sha");
+        VectorInventoryTest.recomputeManifestFileHash(badSha, "wire-f-cases.json");
+        assertTamperRejected(dotnetDir, badSha, "Framed SHA-256 mismatch");
 
         // 5. Invalid disposition tamper
         Path badDisp = copyVectorsTo(vectorsDir, tempDir.resolve("bad-disp"));
@@ -228,7 +234,26 @@ public final class VerifyVectorsAuditTest {
         Files.writeString(gatesPath,
             Files.readString(gatesPath, StandardCharsets.UTF_8).replaceFirst("\"disposition\": \"execute\"", "\"disposition\": \"ignored\""),
             StandardCharsets.UTF_8);
-        assertTamperRejected(dotnetDir, badDisp, "bad-disp");
+        VectorInventoryTest.recomputeManifestFileHash(badDisp, "sr-wire-gates.json");
+        assertTamperRejected(dotnetDir, badDisp, "Invalid disposition");
+
+        Path reclassified = copyVectorsTo(vectorsDir, tempDir.resolve("reclassified"));
+        VectorInventoryTest.replaceRosterField(reclassified, "disposition", "execute", "upstream-internal");
+        assertTamperRejected(dotnetDir, reclassified, "frozen manifest");
+
+        // A complete frame can parse to a binding failure. It cannot count as a successful invocation.
+        Path wrongArity = copyVectorsTo(vectorsDir, tempDir.resolve("wrong-arity"));
+        VectorInventoryTest.replaceRosterField(wrongArity, "rowName",
+            "InvocationWithNoHeadersNoIdAndArrayOfCustomObjectArgs", "InvocationWithNoHeadersNoIdAndSingleIntArg");
+        assertTamperRejected(dotnetDir, wrongArity, "InvocationBindingFailureMessage");
+
+        Path wrongResult = copyVectorsTo(vectorsDir, tempDir.resolve("wrong-result"));
+        VectorInventoryTest.replaceRosterField(wrongResult, "rowName", "SimpleResult", "ComplexResult");
+        assertTamperRejected(dotnetDir, wrongResult, "Typed result mismatch");
+
+        Path wrongHandshake = copyVectorsTo(vectorsDir, tempDir.resolve("wrong-handshake"));
+        VectorInventoryTest.replaceRosterField(wrongHandshake, "microsoftExpectation", "secondProtocol", "firstProtocol");
+        assertTamperRejected(dotnetDir, wrongHandshake, "Handshake request mismatch");
     }
 
     /**
@@ -282,15 +307,16 @@ public final class VerifyVectorsAuditTest {
      *
      * @param dotnetDir working directory containing {@code Codec/Codec.csproj}
      * @param tamperedDir isolated tampered vectors directory
-     * @param label diagnostic tamper label
+     * @param diagnostic required cause of rejection so unrelated failures cannot pass the test
      * @throws Exception if launching the process fails
      */
-    private static void assertTamperRejected(Path dotnetDir, Path tamperedDir, String label) throws Exception {
+    private static void assertTamperRejected(Path dotnetDir, Path tamperedDir, String diagnostic) throws Exception {
         ProcessOutcome outcome = runProcess(dotnetDir, List.of(
             "dotnet", "run", "--project", "Codec/Codec.csproj", "--no-build", "--",
             "verify", "--source", upstreamRoot.toString(), "--inventory", tamperedDir.toString()
         ));
-        assertNotEquals(0, outcome.exitCode(), "Expected Codec verify to reject tamper '" + label + "', but exited 0:\n" + outcome.output());
+        assertNotEquals(0, outcome.exitCode(), "Codec accepted " + tamperedDir.getFileName() + ":\n" + outcome.output());
+        assertTrue(outcome.output().contains(diagnostic), "Expected " + diagnostic + ":\n" + outcome.output());
     }
 
     /**

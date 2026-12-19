@@ -8,6 +8,7 @@
     "node": "24.23.0"
   },
   "scripts": {
+    "test": "node --test dist/driverCli.test.js",
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/index.js"

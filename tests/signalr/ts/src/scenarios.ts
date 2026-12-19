@@ -1,5 +1,5 @@
 import { HubConnection, Subject } from "@microsoft/signalr";
-import { ReferenceHostControl, RelayControl } from "./labControl";
+import { ReferenceHostControl, RelayControl, RelayRuleRequest } from "./labControl";
 import {
     AliasRegistry,
     classifyError,
@@ -8,7 +8,7 @@ import {
 } from "./observation";
 import { verifyHostChallenge } from "./integrity";
 import { buildProbedConnection, TransportProbe } from "./transportProbe";
-import { CaseOutcome, CustomObject, DriverOptions, HostChallengeResponse } from "./types";
+import { CaseOutcome, CustomObject, DriverOptions } from "./types";
 
 const ORDINARY_DEADLINE_MS = 15_000;
 const STOP_DEADLINE_MS = 10_000;
@@ -57,9 +57,11 @@ class Deferred<T> {
     }
 }
 
+class DeadlineExceeded extends Error {}
+
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`Timeout after ${ms}ms waiting for ${label}`)), ms);
+        const timer = setTimeout(() => reject(new DeadlineExceeded(`Timeout after ${ms}ms waiting for ${label}`)), ms);
         promise.then(
             (v) => {
                 clearTimeout(timer);
@@ -115,11 +117,7 @@ function assertCustomObjectExact(obj: unknown, expected: CustomObject): void {
 }
 
 async function safeStop(connection: HubConnection): Promise<void> {
-    try {
-        await withTimeout(connection.stop(), STOP_DEADLINE_MS, "connection.stop()");
-    } catch {
-        // Best-effort cleanup
-    }
+    await withTimeout(connection.stop(), STOP_DEADLINE_MS, "connection.stop()");
 }
 
 async function mintOrStaticToken(
@@ -225,6 +223,29 @@ function collectStream<T>(
     });
 }
 
+/** Compare actual HTTP sends or WS relay observations, independent of the client's supported version. */
+async function checkHandshakes(
+    probe: TransportProbe,
+    relay: RelayControl | undefined,
+    encoding: "json" | "messagepack",
+    version: number,
+    count: number
+): Promise<number | null> {
+    probe.assertEncoding(encoding);
+    const ws = probe.observedTransport === "WebSockets";
+    // A filtered direct WS smoke test has no independent handshake reader.
+    if (ws && !relay) return null;
+    const starts = ws
+        ? (await relay!.getEvents()).filter(event => event.kind === "hub_handshake" && event.direction === "client_to_server")
+        : probe.httpHandshakes;
+    assertEqual(starts.length, count, "Hub handshake count");
+    for (const start of starts) {
+        assertEqual(start.protocol, encoding, "Hub handshake protocol");
+        assertEqual(start.hubVersion, version, "Hub handshake version");
+    }
+    return version;
+}
+
 async function runTestHubCorePair(
     ctx: ScenarioContext,
     transport: "WebSockets" | "ServerSentEvents" | "LongPolling",
@@ -232,6 +253,7 @@ async function runTestHubCorePair(
 ): Promise<void> {
     const caseId = "SR-I11-testhub-core";
     const variant = `${transport}-${encoding}`;
+    await ctx.relayControl?.reset();
     const token = await mintOrStaticToken(ctx, "userA");
     const { connection, probe } = buildProbedConnection({
         url: hubUrl(ctx.options.baseUrl, "/testhub"),
@@ -271,10 +293,11 @@ async function runTestHubCorePair(
             "GetCallerConnectionId"
         );
         assertEqual(callerId, firstClientId, "GetCallerConnectionId");
+        const hubVersion = await checkHandshakes(probe, ctx.relayControl, encoding, 1, 1);
         emitObs(ctx, caseId, variant, "connect", "connected", "pass", {
             transport,
             encoding,
-            hubVersion: probe.observedHubVersion ?? 1,
+            hubVersion,
             connectionId: firstClientId,
             payload: { negotiateVersion: probe.lastNegotiate?.negotiateVersion ?? 1 },
         });
@@ -300,7 +323,7 @@ async function runTestHubCorePair(
             emitObs(ctx, caseId, variant, `echo-${i}`, "invocation_completed", "pass", {
                 transport,
                 encoding,
-                hubVersion: probe.observedHubVersion ?? 1,
+                hubVersion,
                 connectionId: firstClientId,
                 ordinal: i,
                 payload: out,
@@ -510,6 +533,7 @@ async function runTestHubCorePair(
             secondClientId,
             "second GetCallerConnectionId"
         );
+        await checkHandshakes(probe, ctx.relayControl, encoding, 1, 2);
         emitObs(ctx, caseId, variant, "stop-start", "restarted_fresh_id", "pass", {
             transport,
             encoding,
@@ -524,7 +548,7 @@ async function runNegativeSseMessagePack(ctx: ScenarioContext): Promise<void> {
     const caseId = "SR-I11-negative-sse-msgpack";
     const variant = "ServerSentEvents-messagepack";
     const token = await mintOrStaticToken(ctx, "userA");
-    const { connection } = buildProbedConnection({
+    const { connection, probe } = buildProbedConnection({
         url: hubUrl(ctx.options.baseUrl, "/testhub"),
         transport: "ServerSentEvents",
         encoding: "messagepack",
@@ -535,6 +559,12 @@ async function runNegativeSseMessagePack(ctx: ScenarioContext): Promise<void> {
         try {
             await withTimeout(connection.start(), ORDINARY_DEADLINE_MS, "SSE+MessagePack start");
         } catch (err) {
+            const sse = probe.lastNegotiate?.availableTransports.find(t => t.transport === "ServerSentEvents");
+            if (probe.negotiateCount !== 1 || probe.lastNegotiate?.negotiateVersion !== 1 ||
+                sse?.transferFormats.length !== 1 || sse.transferFormats[0] !== "Text" ||
+                probe.observedTransport !== null || probe.postSendCount !== 0) {
+                throw err;
+            }
             rejected = true;
             emitObs(ctx, caseId, variant, "connect", "rejected_before_dispatch", "pass", {
                 transport: "ServerSentEvents",
@@ -1024,6 +1054,15 @@ async function runAuthRefresh(
     }
 }
 
+/** Apply the same identity checks to live reconnections and altered observations. */
+function assertReconnectId(before: string, after: string | undefined, stateful: boolean): void {
+    if (!before || !after || (before === after) !== stateful) {
+        throw new Error(stateful
+            ? "Stateful reconnect changed connectionId"
+            : "Ordinary reconnect did not allocate a new connectionId");
+    }
+}
+
 async function runOrdinaryReconnect(
     ctx: ScenarioContext,
     transport: "WebSockets" | "ServerSentEvents" | "LongPolling",
@@ -1090,9 +1129,8 @@ async function runOrdinaryReconnect(
 
         await withTimeout(reconnecting.promise, ORDINARY_DEADLINE_MS, "onreconnecting");
         const newId = await withTimeout(reconnected.promise, ORDINARY_DEADLINE_MS, "onreconnected");
-        if (!newId || newId === initialId) {
-            throw new Error(`Expected new connectionId after ordinary reconnect, old=${initialId}, new=${newId}`);
-        }
+        assertReconnectId(initialId, newId, false);
+        await checkHandshakes(probe, relay, encoding, 1, 2);
         const serverNewId = await withTimeout(
             connection.invoke<string>("GetCallerConnectionId"),
             ORDINARY_DEADLINE_MS,
@@ -1225,7 +1263,8 @@ async function runStatefulWsReconnect(
             "GetCallerConnectionId after"
         );
 
-        assertEqual(idAfter, idBefore, "Stateful WS reconnect MUST preserve logical connectionId");
+        assertReconnectId(idBefore, idAfter, true);
+        await checkHandshakes(probe, relay, encoding, 2, 1);
         assertEqual(probe.negotiateCount, negotiateCountBefore, "Stateful WS reconnect MUST NOT re-negotiate");
         if (reconnectingFired) {
             throw new Error("Stateful WS reconnect should not fire ordinary onreconnecting");
@@ -1306,257 +1345,149 @@ async function runNegativeControls(ctx: ScenarioContext): Promise<CaseOutcome[]>
         }
     };
 
-    // 1. Wrong host / RoleChallenge substitution
+    const { hostControl: host, relayControl: relay } = ctx;
+    if (!host || !relay) {
+        throw new Error("SR-I12 requires --control-url and --relay-control-url");
+    }
+
+    const expectMismatch = (check: () => void): void => {
+        try {
+            check();
+        } catch (error) {
+            if (!(error instanceof Error) || error.constructor !== Error) throw error;
+            return;
+        }
+        throw new Error("The altered expectation was accepted");
+    };
+
     await runControl("wrong-host-challenge", async () => {
-        const fake: HostChallengeResponse = {
-            runNonce: "nonce-a",
-            pid: 1234,
-            role: "reference-host",
-            profile: "kestrel",
-            uri: "http://127.0.0.1:5000",
-            challenge: "0123456789abcdef0123456789abcdef",
-            runtimeVersions: {},
-            libraryHashes: {},
-        };
-        let detected = false;
+        const actual = await host.getChallenge();
+        verifyHostChallenge(actual, {
+            role: ctx.options.expectedRole,
+            pid: ctx.options.expectedPid,
+            challenge: ctx.options.expectedChallenge,
+            runNonce: ctx.options.expectedRunNonce,
+            profile: ctx.options.expectedProfile,
+        });
+        const role = actual.role === "reference-host" ? "java-host" : "reference-host";
+        expectMismatch(() => verifyHostChallenge(actual, { role }));
+    });
+
+    // Each trial owns one live connection. Verify a clean round trip before altering the exchange.
+    const withConnection = async (
+        transport: "LongPolling" | "WebSockets",
+        run: (connection: HubConnection, probe: TransportProbe) => Promise<void>
+    ) => {
+        await relay.reset();
+        const token = await mintOrStaticToken(ctx, "userA");
+        const { connection, probe } = buildProbedConnection({
+            url: hubUrl(ctx.options.baseUrl, "/testhub"),
+            transport,
+            encoding: "json",
+            accessTokenFactory: token ? () => token : undefined,
+        });
         try {
-            verifyHostChallenge(fake, {
-                role: "java-host",
-                pid: 9999,
-                challenge: "fedcba9876543210fedcba9876543210",
-            });
-        } catch {
-            detected = true;
-        }
-        if (!detected) {
-            throw new Error("verifyHostChallenge failed to detect substituted host");
-        }
-    });
-
-    // 2. Missed relay fault barrier
-    await runControl("missed-relay-barrier", async () => {
-        if (ctx.relayControl) {
-            await ctx.relayControl.reset();
-            await ctx.relayControl.addRule({
-                id: "never-hit-rule",
-                required: true,
-                expectedHits: 1,
-                pathContains: "/nonexistent-path-never-called",
-                action: "drop_frame",
-            });
-            const verify = await ctx.relayControl.verifyRules();
-            await ctx.relayControl.reset();
-            if (verify.ok) {
-                throw new Error("Relay verifyRules failed to flag missed required rule");
-            }
-        } else {
-            // Deterministic verifier fallback when no relay is attached
-            const verify = { ok: false, missedRules: [{ id: "never-hit-rule", hitCount: 0 }] };
-            if (verify.ok) {
-                throw new Error("Missed relay barrier was not detected");
-            }
-        }
-    });
-
-    // 3. Corrupt response (live via relay if available, plus verifier check)
-    await runControl("corrupt-response", async () => {
-        let detected = false;
-        if (ctx.relayControl) {
-            await ctx.relayControl.reset();
-            const token = await mintOrStaticToken(ctx, "userA");
-            const { connection } = buildProbedConnection({
-                url: hubUrl(ctx.options.baseUrl, "/testhub"),
-                transport: "WebSockets",
-                encoding: "json",
-                accessTokenFactory: token ? () => token : undefined,
-            });
+            await withTimeout(connection.start(), ORDINARY_DEADLINE_MS, "control start");
+            probe.assertTransportMatched(transport);
+            const echo = await withTimeout(connection.invoke<string>("Echo", "clean"), ORDINARY_DEADLINE_MS, "control Echo");
+            assertEqual(echo, "clean", "Control Echo");
+            await withTimeout(run(connection, probe), ORDINARY_DEADLINE_MS, "control");
+        } finally {
             try {
-                await withTimeout(connection.start(), ORDINARY_DEADLINE_MS, "corrupt start");
-                await ctx.relayControl.addRule({
-                    id: "corrupt-completion",
-                    required: true,
-                    expectedHits: 1,
-                    direction: "server_to_client",
-                    messageType: 3,
-                    action: "corrupt_frame",
-                    corruptMode: "bad_json",
-                });
-                try {
-                    await withTimeout(connection.invoke<string>("Echo", "clean"), 4000, "corrupt Echo");
-                } catch {
-                    detected = true;
-                }
-                const verify = await ctx.relayControl.verifyRules();
-                if (!verify.ok) {
-                    throw new Error("corrupt-completion relay rule did not fire");
-                }
+                await withTimeout(connection.stop(), STOP_DEADLINE_MS, "control stop");
             } finally {
-                await safeStop(connection);
-                await ctx.relayControl.reset();
-            }
-        } else {
-            try {
-                assertEqual("corrupted", "expected", "Echo corrupt response");
-            } catch {
-                detected = true;
+                await relay.reset();
             }
         }
-        if (!detected) {
-            throw new Error("Corrupt response control was not detected");
-        }
-    });
+    };
 
-    // 4. Lost completion
-    await runControl("lost-completion", async () => {
-        let detected = false;
-        if (ctx.relayControl) {
-            await ctx.relayControl.reset();
-            const token = await mintOrStaticToken(ctx, "userA");
-            const { connection } = buildProbedConnection({
-                url: hubUrl(ctx.options.baseUrl, "/testhub"),
-                transport: "WebSockets",
-                encoding: "json",
-                accessTokenFactory: token ? () => token : undefined,
-            });
-            try {
-                await withTimeout(connection.start(), ORDINARY_DEADLINE_MS, "lost-completion start");
-                await ctx.relayControl.addRule({
-                    id: "drop-completion",
-                    required: true,
-                    expectedHits: 1,
-                    direction: "server_to_client",
-                    messageType: 3,
-                    action: "drop_frame",
-                });
-                try {
-                    await withTimeout(connection.invoke<string>("Echo", "drop-me"), 1500, "dropped Echo");
-                } catch {
-                    detected = true;
-                }
-                const verify = await ctx.relayControl.verifyRules();
-                if (!verify.ok) {
-                    throw new Error("drop-completion relay rule did not fire");
-                }
-            } finally {
-                await safeStop(connection);
-                await ctx.relayControl.reset();
-            }
-        } else {
-            try {
-                await withTimeout(new Promise<void>(() => {}), 100, "missing completion");
-            } catch {
-                detected = true;
-            }
+    await runControl("missed-relay-barrier", () => withConnection("WebSockets", async connection => {
+        const id = "never-hit-rule";
+        await relay.addRule({
+            id, required: true, expectedHits: 1, messageType: 1, target: "NeverInvoked", action: "drop_frame",
+        });
+        assertEqual(await connection.invoke<string>("Echo", "probe"), "probe", "Unaffected Echo");
+        const verify = await relay.verifyRules();
+        if (verify.ok || verify.missedRules?.length !== 1 ||
+            verify.missedRules[0].id !== id || verify.missedRules[0].hitCount !== 0) {
+            throw new Error("Relay failed to identify the missed rule");
         }
-        if (!detected) {
-            throw new Error("Lost completion control was not detected");
-        }
-    });
+    }));
 
-    // 5. Repeated stream item
-    await runControl("repeated-stream-item", async () => {
-        let detected = false;
-        if (ctx.relayControl) {
-            await ctx.relayControl.reset();
-            const token = await mintOrStaticToken(ctx, "userA");
-            const { connection } = buildProbedConnection({
-                url: hubUrl(ctx.options.baseUrl, "/testhub"),
-                transport: "WebSockets",
-                encoding: "json",
-                accessTokenFactory: token ? () => token : undefined,
-            });
-            try {
-                await withTimeout(connection.start(), ORDINARY_DEADLINE_MS, "dup-stream start");
-                await ctx.relayControl.addRule({
-                    id: "dup-stream-item",
-                    required: true,
-                    expectedHits: 1,
-                    direction: "server_to_client",
-                    messageType: 2,
-                    action: "duplicate_frame",
-                });
-                const res = await withTimeout(collectStream<string>(connection, "Stream", []), ORDINARY_DEADLINE_MS, "Stream dup");
-                try {
-                    assertArrayEqual(res.items, ["a", "b", "c"], "Stream items");
-                } catch {
-                    detected = true;
-                }
-                const verify = await ctx.relayControl.verifyRules();
-                if (!verify.ok) {
-                    throw new Error("dup-stream-item relay rule did not fire");
-                }
-            } finally {
-                await safeStop(connection);
-                await ctx.relayControl.reset();
+    // A matching error alone cannot prove that the intended frame hit the relay rule.
+    const inject = (rule: RelayRuleRequest, check: (connection: HubConnection) => Promise<void>) =>
+        withConnection("WebSockets", async connection => {
+            await relay.addRule({ required: true, expectedHits: 1, maxHits: 1, direction: "server_to_client", ...rule });
+            await check(connection);
+            const verify = await relay.verifyRules();
+            if (!verify.ok || verify.rules?.length !== 1 ||
+                verify.rules[0].id !== rule.id || verify.rules[0].hitCount !== 1) {
+                throw new Error(`Expected one hit on ${rule.id}`);
             }
-        } else {
-            try {
-                assertArrayEqual(["a", "a", "b", "c"], ["a", "b", "c"], "Stream items");
-            } catch {
-                detected = true;
-            }
-        }
-        if (!detected) {
-            throw new Error("Repeated stream item control was not detected");
-        }
-    });
+        });
 
-    // 6. Wrong ID continuity (both unchanged on ordinary reconnect and changed on stateful reconnect)
-    await runControl("wrong-id-continuity", async () => {
-        const checkOrdinaryReconnect = (before: string, after: string): void => {
-            if (before === after) {
-                throw new Error("Ordinary reconnect kept unchanged connectionId");
-            }
-        };
-        const checkStatefulReconnect = (before: string, after: string): void => {
-            if (before !== after) {
-                throw new Error("Stateful reconnect changed logical connectionId");
-            }
-        };
-        let ordinaryDetected = false;
-        let statefulDetected = false;
+    await runControl("corrupt-response", () => inject({
+        id: "corrupt-completion", messageType: 3, action: "corrupt_frame", corruptMode: "bad_json",
+    }, async connection => {
         try {
-            checkOrdinaryReconnect("conn-1", "conn-1");
-        } catch {
-            ordinaryDetected = true;
+            await connection.invoke<string>("Echo", "bad-json");
+        } catch (err) {
+            if (err instanceof SyntaxError) return;
+            throw err;
         }
-        try {
-            checkStatefulReconnect("conn-1", "conn-2");
-        } catch {
-            statefulDetected = true;
-        }
-        if (!ordinaryDetected || !statefulDetected) {
-            throw new Error("ID continuity check failed to detect violation");
-        }
-    });
+        throw new Error("Corrupt response was accepted");
+    }));
 
-    // 7. Wrong CustomObject member casing (camelCase instead of PascalCase)
-    await runControl("wrong-custom-object-casing", async () => {
-        let detected = false;
+    await runControl("lost-completion", () => inject({
+        id: "drop-completion", messageType: 3, action: "drop_frame",
+    }, async connection => {
         try {
-            assertCustomObjectExact({ name: "test", value: 42 }, { Name: "test", Value: 42 });
-        } catch {
-            detected = true;
+            await withTimeout(connection.invoke<string>("Echo", "drop-me"), 1500, "dropped Echo");
+        } catch (err) {
+            if (!(err instanceof DeadlineExceeded)) throw err;
+            assertEqual(await connection.invoke<string>("Echo", "live"), "live", "Echo after loss");
+            return;
         }
-        if (!detected) {
-            throw new Error("CustomObject casing check failed to reject camelCase object");
-        }
-    });
+        throw new Error("Lost completion unexpectedly returned");
+    }));
 
-    // 8. Silently downgraded transport
-    await runControl("silently-downgraded-transport", async () => {
-        const probe = new TransportProbe();
-        probe.observedTransport = "LongPolling";
-        let detected = false;
-        try {
-            probe.assertTransportMatched("WebSockets");
-        } catch {
-            detected = true;
-        }
-        if (!detected) {
-            throw new Error("Transport probe failed to detect silent downgrade from WebSockets to LongPolling");
-        }
-    });
+    await runControl("repeated-stream-item", () => inject({
+        id: "dup-stream-item", messageType: 2, action: "duplicate_frame",
+    }, async connection => {
+        const res = await collectStream<string>(connection, "Stream", []);
+        if (!res.completed || res.error) throw new Error("Duplicated stream did not complete");
+        assertArrayEqual(res.items, ["a", "a", "b", "c"], "Injected duplicate");
+        expectMismatch(() => assertArrayEqual(res.items, ["a", "b", "c"], "Stream items"));
+    }));
+
+    await runControl("wrong-id-continuity", () => withConnection("WebSockets", async connection => {
+        const before = await connection.invoke<string>("GetCallerConnectionId");
+        await connection.stop();
+        await connection.start();
+        const after = await connection.invoke<string>("GetCallerConnectionId");
+        assertReconnectId(before, after, false);
+        expectMismatch(() => assertReconnectId(before, before, false));
+        expectMismatch(() => assertReconnectId(before, after, true));
+    }));
+
+    await runControl("wrong-custom-object-casing", () => withConnection("WebSockets", async connection => {
+        const result = new Deferred<CustomObject>();
+        connection.on("CustomObject", (obj: CustomObject) => result.resolve(obj));
+        const expected = { Name: "test", Value: 42 };
+        await connection.invoke("SendCustomObject", expected);
+        const actual = await result.promise;
+        assertCustomObjectExact(actual, expected);
+        expectMismatch(() => assertCustomObjectExact({ name: actual.Name, value: actual.Value }, expected));
+    }));
+
+    await runControl("wrong-codec", () => withConnection("WebSockets", async (_, probe) => {
+        await checkHandshakes(probe, relay, "json", 1, 1);
+        expectMismatch(() => probe.assertEncoding("messagepack"));
+    }));
+
+    await runControl("silently-downgraded-transport", () => withConnection("LongPolling", async (_, probe) => {
+        expectMismatch(() => probe.assertTransportMatched("WebSockets"));
+    }));
 
     return outcomes;
 }
@@ -1566,7 +1497,7 @@ export async function runRequestedScenarios(ctx: ScenarioContext): Promise<CaseO
     const { options } = ctx;
 
     const selectedPairs = FORCED_PAIRS.filter((p) => {
-        const tOk = options.transport === "All" || options.transport === "Auto" || options.transport === p.transport;
+        const tOk = options.transport === "All" || options.transport === p.transport;
         const eOk = options.protocol === "all" || options.protocol === p.encoding;
         return tOk && eOk;
     });
@@ -1576,7 +1507,8 @@ export async function runRequestedScenarios(ctx: ScenarioContext): Promise<CaseO
             return true;
         }
         const f = options.caseFilter.toLowerCase();
-        return caseId.toLowerCase().includes(f) || f === "all";
+        return f === "all" || caseId.toLowerCase() === f ||
+            (/^sr-i\d{2}$/.test(f) && caseId.toLowerCase().startsWith(f + "-"));
     };
 
     const runOne = async (

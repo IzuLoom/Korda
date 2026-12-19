@@ -238,7 +238,9 @@ export class ReferenceHostControl {
             this.caPem,
             (req.timeoutMs ?? 15000) + 5000
         );
-        if (res.status < 200 || res.status >= 300) {
+        if (res.status !== 200 || res.data.ok !== true || res.data.action !== req.action ||
+            (req.name !== undefined && res.data.name !== req.name) ||
+            (req.action === "wait" && res.data.arrived !== true)) {
             throw new Error(`POST /__lab/barrier (${req.action} ${req.name ?? ""}) failed with HTTP ${res.status}`);
         }
         return res.data;
@@ -343,7 +345,8 @@ export class RelayControl {
             this.caPem,
             timeoutMs + 5000
         );
-        if (res.status !== 200) {
+        if (res.status !== 200 || res.data.ok !== true || res.data.reached !== true ||
+            res.data.barrierName !== barrierName || typeof res.data.count !== "number" || res.data.count < 1) {
             throw new Error(`Relay barrier '${barrierName}' wait failed with HTTP ${res.status}`);
         }
         return res.data;
@@ -361,7 +364,8 @@ export class RelayControl {
             { barrierName, action },
             this.caPem
         );
-        if (res.status !== 200) {
+        if (res.status !== 200 || res.data.ok !== true || res.data.barrierName !== barrierName ||
+            typeof res.data.releasedCount !== "number" || res.data.releasedCount < 1) {
             throw new Error(`Relay barrier '${barrierName}' release failed with HTTP ${res.status}`);
         }
         return res.data;
@@ -396,14 +400,10 @@ export class RelayControl {
             {},
             this.caPem
         );
-        if (res.status === 200 && res.data.ok) {
+        if ((res.status === 200 && res.data.ok === true) || (res.status === 409 && res.data.ok === false)) {
             return res.data;
         }
-        return {
-            ok: false,
-            missedRules: res.data.missedRules,
-            rules: res.data.rules,
-        };
+        throw new Error(`Unexpected relay verification response (HTTP ${res.status})`);
     }
 
     public async getEvents(): Promise<Array<Record<string, unknown>>> {

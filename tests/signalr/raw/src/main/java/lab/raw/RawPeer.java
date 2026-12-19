@@ -957,6 +957,9 @@ public final class RawPeer {
                 if (opcode == 1 || opcode == 2) {
                     lastServerDataOpcode = opcode;
                 }
+                if (opcode == 2) {
+                    reassembler.expectBinaryAfterHandshake();
+                }
                 List<SignalRFrame> decoded = reassembler.feed(payload);
                 pendingFrames.addAll(decoded);
             }

@@ -1,6 +1,7 @@
 package lab.vectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -167,6 +168,41 @@ public final class VectorInventoryTest {
     }
 
     /**
+     * A recognized disposition on the wrong row must fail even after regenerating all dependent hashes.
+     *
+     * @param tempDir isolated parent of the modified inventory
+     * @throws IOException if the fixture cannot be copied or updated
+     */
+    @Test
+    void rejectsRehashedDispositionChange(@TempDir Path tempDir) throws IOException {
+        Path copy = copyVectors(tempDir);
+        replaceRosterField(copy, "disposition", "execute", "upstream-internal");
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+            () -> VectorInventoryValidator.validateInventory(copy));
+        assertTrue(failure.getMessage().contains("frozen manifest"), failure.getMessage());
+    }
+
+    /**
+     * Changes a single string field in the first matching row and recomputes the clone's local hashes.
+     *
+     * @param copy writable inventory clone owned by this test
+     * @param field exact string key in the compact roster
+     * @param from original value
+     * @param to replacement value
+     * @throws IOException if reading or updating the clone fails
+     */
+    static void replaceRosterField(Path copy, String field, String from, String to) throws IOException {
+        Path roster = copy.resolve("upstream-roster.jsonl");
+        String before = Files.readString(roster, StandardCharsets.UTF_8);
+        String pair = "\"%s\":\"%s\"";
+        String after = before.replaceFirst(java.util.regex.Pattern.quote(pair.formatted(field, from)),
+            java.util.regex.Matcher.quoteReplacement(pair.formatted(field, to)));
+        assertNotEquals(before, after, "Missing expected value for " + field);
+        Files.writeString(roster, after, StandardCharsets.UTF_8);
+        recomputeManifestFileHash(copy, roster.getFileName().toString());
+    }
+
+    /**
      * Verifies that dropping an uninventoried extra file into the vectors directory is rejected.
      *
      * @param tempDir isolated temporary directory for mutation testing
@@ -223,7 +259,7 @@ public final class VectorInventoryTest {
      * @param changedFile filename inside {@code vectorsCopy} that was mutated
      * @throws IOException if reading or writing files fails
      */
-    private static void recomputeManifestFileHash(Path vectorsCopy, String changedFile) throws IOException {
+    static void recomputeManifestFileHash(Path vectorsCopy, String changedFile) throws IOException {
         Path manifestPath = vectorsCopy.resolve("manifest.json");
         String manifestText = Files.readString(manifestPath, StandardCharsets.UTF_8);
         List<String> files = List.of("fixture-deviations.json", "sr-wire-gates.json", "upstream-roster.jsonl", "wire-f-cases.json");

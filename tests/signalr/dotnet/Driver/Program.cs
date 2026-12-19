@@ -26,7 +26,7 @@ try
     using var cts = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
 
-    var integrity = await IntegrityVerifier.VerifyPreConnectionAsync(options, hostControl, cts.Token);
+    var integrity = await IntegrityVerifier.VerifyPreConnectionAsync(options, hostControl, relayControl, cts.Token);
     if (options.MetadataOnly)
     {
         Console.Out.WriteLine(JsonSerializer.Serialize(integrity, new JsonSerializerOptions { WriteIndented = true }));
@@ -54,7 +54,9 @@ try
         {
             return true;
         }
-        return caseId.Contains(options.CaseFilter, StringComparison.OrdinalIgnoreCase);
+        return caseId.Equals(options.CaseFilter, StringComparison.OrdinalIgnoreCase) ||
+               (options.CaseFilter.Length == "SR-I00".Length &&
+                caseId.StartsWith(options.CaseFilter + "-", StringComparison.OrdinalIgnoreCase));
     }
 
     var selectedPairs = ScenariosCore.ForcedPairs.Where(p =>

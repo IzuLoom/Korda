@@ -30,7 +30,7 @@ public sealed class HostOptionsConfig
     public string? TlsPassword { get; set; }
     public bool HttpsOnly { get; set; }
     public int MinNegotiateVersion { get; set; } = 0;
-    public int StatefulReconnectWindowMs { get; set; } = 30_000;
+    public int? StatefulReconnectWindowMs { get; set; }
     public long StatefulReconnectBufferBytes { get; set; } = 100_000;
     public HashSet<HttpTransportType> DisabledTransportsOnNoWs { get; } = new();
     public Dictionary<string, HashSet<HttpTransportType>> DisabledTransportsByRoute { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -41,6 +41,12 @@ public static class HostRunner
 {
     public static WebApplication BuildApp(HostOptionsConfig cfg, LabState state, LabTokenService tokens)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(cfg.ControlToken);
+        if (cfg.HttpsOnly && string.IsNullOrWhiteSpace(cfg.TlsCertPath))
+            throw new ArgumentException("--https-only requires --tls-cert");
+        if (cfg.StatefulReconnectWindowMs is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(cfg.StatefulReconnectWindowMs));
+
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
@@ -57,7 +63,7 @@ public static class HostRunner
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.AddServerHeader = false;
-            if (!cfg.HttpsOnly || tlsCert is null)
+            if (!cfg.HttpsOnly)
             {
                 kestrel.Listen(IPAddress.Loopback, 0);
             }
@@ -77,6 +83,9 @@ public static class HostRunner
             o.EnableDetailedErrors = false;
             o.StatefulReconnectBufferSize = cfg.StatefulReconnectBufferBytes;
         }).AddMessagePackProtocol();
+        // Keep Microsoft's default disconnect timeout unless a trial selects a window.
+        if (cfg.StatefulReconnectWindowMs is int windowMs)
+            builder.Services.Configure<ConnectionOptions>(o => o.DisconnectTimeout = TimeSpan.FromMilliseconds(windowMs));
 
         builder.Services.AddAuthentication(LabTokenService.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, LabTokenAuthHandler>(LabTokenService.SchemeName, _ => { });
@@ -195,6 +204,8 @@ public static class HostRunner
             var body = await JsonNode.ParseAsync(ctx.Request.Body, cancellationToken: ctx.RequestAborted) as JsonObject ?? new JsonObject();
             var sub = body["sub"]?.GetValue<string>() ?? "userA";
             var tenant = body["tenant"]?.GetValue<string>() ?? "tenant1";
+            if (!LabTokenService.IsSubject(sub) || tenant is not ("tenant1" or "tenant2"))
+                return Results.BadRequest(new { error = "invalid_fixture_identity" });
             var scopes = body["scopes"] is JsonArray arr
                 ? arr.Select(n => n!.GetValue<string>()).ToArray()
                 : Array.Empty<string>();
@@ -275,12 +286,12 @@ public static class HostRunner
                 case "wait":
                     var timeoutMs = body["timeoutMs"]?.GetValue<int>() ?? 15_000;
                     var arrived = await state.WaitForBarrierHitAsync(name, timeoutMs, ctx.RequestAborted);
-                    return Results.Text(new JsonObject { ["ok"] = arrived, ["action"] = "wait", ["name"] = name, ["arrived"] = arrived }.ToJsonString(), "application/json");
+                    return Results.Json(new { ok = arrived, action, name, arrived }, statusCode: arrived ? 200 : 409);
                 case "release":
                     var count = body["count"]?.GetValue<int>() ?? 1;
                     var disarm = body["disarm"]?.GetValue<bool>() ?? false;
                     var released = state.ReleaseBarrier(name, count, disarm);
-                    return Results.Text(new JsonObject { ["ok"] = released, ["action"] = "release", ["name"] = name, ["count"] = count }.ToJsonString(), "application/json");
+                    return Results.Json(new { ok = released, action, name, count }, statusCode: released ? 200 : 409);
                 case "reset":
                     state.ResetBarriers();
                     return Results.Text("{\"ok\":true,\"action\":\"reset\"}", "application/json");
@@ -372,6 +383,8 @@ public static class HostRunner
     /// </summary>
     public static async Task<int> RunSelfVerifyAsync(HostOptionsConfig cfg)
     {
+        await HostChecks.VerifyConfigurationAsync();
+        await HostChecks.VerifyBarriersAsync();
         var state = new LabState();
         var tokens = new LabTokenService(cfg.AuthSecret);
         await using var app = BuildApp(cfg, state, tokens);
@@ -380,6 +393,8 @@ public static class HostRunner
         try
         {
             var (primaryUri, _, _) = ResolveAddresses(app);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var wsBase = new UriBuilder(primaryUri) { Scheme = primaryUri.StartsWith("https:", StringComparison.Ordinal) ? "wss" : "ws" }.Uri;
             var readiness = BuildReadinessObject(cfg, primaryUri);
             if (readiness.Count != 8)
                 throw new InvalidOperationException($"Readiness JSON must have exactly 8 keys, got {readiness.Count}");
@@ -401,6 +416,8 @@ public static class HostRunner
                 throw new InvalidOperationException("Challenge endpoint verification failed");
             }
 
+            await HostChecks.VerifyControlsAsync(http);
+
             // Mint valid userA token
             var (validToken, _) = tokens.Mint("userA", "tenant1", ["protected"], lifetimeSeconds: 3600);
 
@@ -415,14 +432,14 @@ public static class HostRunner
 
                 using var ws = new ClientWebSocket();
                 ws.Options.SetRequestHeader("Authorization", $"Bearer {validToken}");
-                var wsUri = new Uri(primaryUri.Replace("http://", "ws://") + $"/default?id={Uri.EscapeDataString(connToken)}");
-                await ws.ConnectAsync(wsUri, CancellationToken.None);
+                var wsUri = new Uri(wsBase, $"/default?id={Uri.EscapeDataString(connToken)}");
+                await ws.ConnectAsync(wsUri, deadline.Token);
 
                 var badHandshake = Encoding.UTF8.GetBytes("{\"protocol\":\"bogus-proto\",\"version\":1}\u001e");
-                await ws.SendAsync(badHandshake, WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
+                await ws.SendAsync(badHandshake, WebSocketMessageType.Text, endOfMessage: true, deadline.Token);
 
                 var buf = new byte[4096];
-                var recv = await ws.ReceiveAsync(buf, CancellationToken.None);
+                var recv = await ws.ReceiveAsync(buf, deadline.Token);
                 var replyText = Encoding.UTF8.GetString(buf, 0, recv.Count);
                 if (!replyText.Contains("\"error\"", StringComparison.Ordinal) || !replyText.Contains("bogus-proto", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Expected handshake protocol error, got: {replyText}");
@@ -446,20 +463,20 @@ public static class HostRunner
 
                 using var ws = new ClientWebSocket();
                 ws.Options.SetRequestHeader("Authorization", $"Bearer {validToken}");
-                await ws.ConnectAsync(new Uri(primaryUri.Replace("http://", "ws://") + $"/lab?id={Uri.EscapeDataString(connToken)}"), CancellationToken.None);
+                await ws.ConnectAsync(new Uri(wsBase, $"/lab?id={Uri.EscapeDataString(connToken)}"), deadline.Token);
 
-                await ws.SendAsync(Encoding.UTF8.GetBytes("{\"protocol\":\"json\",\"version\":1}\u001e"), WebSocketMessageType.Text, true, CancellationToken.None);
+                await ws.SendAsync(Encoding.UTF8.GetBytes("{\"protocol\":\"json\",\"version\":1}\u001e"), WebSocketMessageType.Text, true, deadline.Token);
                 var buf = new byte[4096];
-                var hsRecv = await ws.ReceiveAsync(buf, CancellationToken.None);
+                var hsRecv = await ws.ReceiveAsync(buf, deadline.Token);
                 if (!buf.AsSpan(0, hsRecv.Count).SequenceEqual(new byte[] { 0x7B, 0x7D, 0x1E }))
                     throw new InvalidOperationException("Expected 7b7d1e handshake reply on /lab");
 
                 // Invoke Counted("dropped-call") and drop socket while held at barrier
                 await ws.SendAsync(
                     Encoding.UTF8.GetBytes("{\"type\":1,\"invocationId\":\"drop1\",\"target\":\"Counted\",\"arguments\":[\"dropped-call\"]}\u001e"),
-                    WebSocketMessageType.Text, true, CancellationToken.None);
+                    WebSocketMessageType.Text, true, deadline.Token);
 
-                var hit = await state.WaitForBarrierHitAsync("counted:dropped-call", 5000, CancellationToken.None);
+                var hit = await state.WaitForBarrierHitAsync("counted:dropped-call", 5000, deadline.Token);
                 if (!hit)
                     throw new InvalidOperationException("Host barrier counted:dropped-call was not hit");
 
@@ -497,10 +514,10 @@ public static class HostRunner
                 // Open WS so connection is active
                 using var ws = new ClientWebSocket();
                 ws.Options.SetRequestHeader("Authorization", $"Bearer {validToken}");
-                await ws.ConnectAsync(new Uri(primaryUri.Replace("http://", "ws://") + $"/authRefreshHub?id={Uri.EscapeDataString(connToken)}"), CancellationToken.None);
-                await ws.SendAsync(Encoding.UTF8.GetBytes("{\"protocol\":\"json\",\"version\":1}\u001e"), WebSocketMessageType.Text, true, CancellationToken.None);
+                await ws.ConnectAsync(new Uri(wsBase, $"/authRefreshHub?id={Uri.EscapeDataString(connToken)}"), deadline.Token);
+                await ws.SendAsync(Encoding.UTF8.GetBytes("{\"protocol\":\"json\",\"version\":1}\u001e"), WebSocketMessageType.Text, true, deadline.Token);
                 var buf = new byte[1024];
-                _ = await ws.ReceiveAsync(buf, CancellationToken.None);
+                _ = await ws.ReceiveAsync(buf, deadline.Token);
 
                 // Wrong user refresh -> 403 user_changed (ASP.NET Core 11.0.1 reads X-SignalR-Connection-Token header)
                 var (userBToken, _) = tokens.Mint("userB", "tenant1", ["protected"], lifetimeSeconds: 3600);
@@ -511,6 +528,8 @@ public static class HostRunner
                 var refBBody = await refBResp.Content.ReadAsStringAsync();
                 if (refBResp.StatusCode != HttpStatusCode.Forbidden || !refBBody.Contains("user_changed", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Expected 403 user_changed, got {(int)refBResp.StatusCode}: {refBBody}");
+
+                await HostChecks.VerifyTenantAsync(http, tokens, connToken);
 
                 // Vetoed same-user refresh -> 403 permission_change_rejected
                 state.Policy.VetoRefresh = true;
@@ -534,10 +553,11 @@ public static class HostRunner
                 if (refOkObj["tokenLifetimeSeconds"]?.GetValue<int>() is not > 0)
                     throw new InvalidOperationException("Expected positive tokenLifetimeSeconds on successful refresh");
 
-                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", deadline.Token);
             }
 
-            Console.WriteLine("ReferenceHost --self-verify PASS (challenge, incorrect-protocol, dropped-call, expired-identity, user_changed, permission_change_rejected, refresh-ok)");
+            await HostChecks.VerifyRoutingAsync(primaryUri, tokens);
+            Console.WriteLine("ReferenceHost --self-verify PASS (configuration, barriers, challenge, incorrect-protocol, dropped-call, expired-identity, user_changed, cross-tenant, permission_change_rejected, refresh-ok, tenant-routing)");
             return 0;
         }
         finally

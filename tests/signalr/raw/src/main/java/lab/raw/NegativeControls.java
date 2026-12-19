@@ -95,9 +95,15 @@ public final class NegativeControls {
      * @return {@link Verdict} recording pass or the specific failure defect code
      */
     public static Verdict evaluate(EvidenceBundle bundle, Set<String> expectedKeys) {
-        // 1. Check duplicate vector keys and missing vector rows.
+        // 1. Require a nonempty, exact match in both directions.
+        if (expectedKeys.isEmpty()) {
+            return new Verdict(false, "EMPTY_INVENTORY", "Expected vector inventory cannot be empty");
+        }
         Set<String> seen = new LinkedHashSet<>();
         for (VectorRow row : bundle.vectors()) {
+            if (!expectedKeys.contains(row.key())) {
+                return new Verdict(false, "UNEXPECTED_VECTOR", "Unexpected vector key: " + row.key());
+            }
             if (!seen.add(row.key())) {
                 return new Verdict(false, "DUPLICATE_VECTOR_KEY",
                     "Duplicate vector key detected: " + row.key());

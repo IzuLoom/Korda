@@ -17,7 +17,9 @@ public sealed record HostChallengeInfo(
     string Uri,
     string Challenge,
     Dictionary<string, string> RuntimeVersions,
-    Dictionary<string, string> LibraryHashes
+    Dictionary<string, string> LibraryHashes,
+    string? HttpUri = null,
+    string? HttpsUri = null
 );
 
 public sealed record IntegrityReport(
@@ -33,7 +35,7 @@ public sealed record IntegrityReport(
 
 public static partial class IntegrityVerifier
 {
-    private const string ExpectedRuntimePrefix = "11.0.1";
+    private const string ExpectedRuntimeVersion = "11.0.1";
 
     [GeneratedRegex("^[0-9a-f]{32}$")]
     private static partial Regex ChallengeHexRegex();
@@ -89,7 +91,7 @@ public static partial class IntegrityVerifier
         }
         ValidateLoopbackUri(actual.Uri);
 
-        if (!string.IsNullOrEmpty(expectedRunNonce) && actual.RunNonce != expectedRunNonce)
+        if (expectedRunNonce is not null && actual.RunNonce != expectedRunNonce)
         {
             throw new InvalidOperationException("Substituted host detected: runNonce mismatch");
         }
@@ -97,15 +99,15 @@ public static partial class IntegrityVerifier
         {
             throw new InvalidOperationException($"Substituted host detected: PID mismatch (expected {expectedPid.Value}, got {actual.Pid})");
         }
-        if (!string.IsNullOrEmpty(expectedRole) && actual.Role != expectedRole)
+        if (expectedRole is not null && actual.Role != expectedRole)
         {
             throw new InvalidOperationException($"Substituted host detected: role mismatch (expected '{expectedRole}', got '{actual.Role}')");
         }
-        if (!string.IsNullOrEmpty(expectedProfile) && actual.Profile != expectedProfile)
+        if (expectedProfile is not null && actual.Profile != expectedProfile)
         {
             throw new InvalidOperationException($"Substituted host detected: profile mismatch (expected '{expectedProfile}', got '{actual.Profile}')");
         }
-        if (!string.IsNullOrEmpty(expectedChallenge) && actual.Challenge != expectedChallenge)
+        if (expectedChallenge is not null && actual.Challenge != expectedChallenge)
         {
             throw new InvalidOperationException("Substituted host detected: 128-bit challenge mismatch");
         }
@@ -194,6 +196,7 @@ public static partial class IntegrityVerifier
     public static async Task<IntegrityReport> VerifyPreConnectionAsync(
         DriverOptions options,
         ReferenceHostControl? hostControl,
+        RelayControl? relayControl,
         CancellationToken ct)
     {
         var frameworkDesc = RuntimeInformation.FrameworkDescription;
@@ -201,11 +204,10 @@ public static partial class IntegrityVerifier
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
             ?? Environment.Version.ToString();
         var runtimeSemVer = coreInfoVer.Split('+')[0];
-        if (!runtimeSemVer.Equals(ExpectedRuntimePrefix, StringComparison.Ordinal) &&
-            !frameworkDesc.Contains(ExpectedRuntimePrefix, StringComparison.Ordinal))
+        if (Environment.Version.ToString() != ExpectedRuntimeVersion)
         {
             throw new InvalidOperationException(
-                $"Runtime version mismatch: SR-LAB requires .NET {ExpectedRuntimePrefix}, got {frameworkDesc} ({coreInfoVer})");
+                $"Runtime version mismatch: SR-LAB requires .NET {ExpectedRuntimeVersion}, got {frameworkDesc} ({coreInfoVer})");
         }
 
         // Force load SignalR assemblies and verify versions + binary SHA-256 hashes
@@ -227,10 +229,10 @@ public static partial class IntegrityVerifier
                 ?? asm.GetName().Version?.ToString()
                 ?? "unknown";
             var semVer = infoVer.Split('+')[0];
-            if (!semVer.Equals(ExpectedRuntimePrefix, StringComparison.Ordinal))
+            if (!semVer.Equals(ExpectedRuntimeVersion, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
-                    $"SignalR assembly version mismatch for {name}: expected {ExpectedRuntimePrefix}, got {infoVer}");
+                    $"SignalR assembly version mismatch for {name}: expected {ExpectedRuntimeVersion}, got {infoVer}");
             }
             assemblyVersions[name] = infoVer;
             if (!string.IsNullOrEmpty(asm.Location) && File.Exists(asm.Location))
@@ -239,24 +241,22 @@ public static partial class IntegrityVerifier
             }
         }
 
-        // Verify packages.lock.json when discoverable
+        // Verify the lock used by the independent build.
         var packageLockHashes = new Dictionary<string, string>(StringComparer.Ordinal);
-        var lockPath = FindPackagesLockFile();
-        if (lockPath is not null)
+        var lockPath = FindPackagesLockFile()
+            ?? throw new InvalidOperationException("Missing Driver packages.lock.json");
+        var lockBytes = File.ReadAllBytes(lockPath);
+        packageLockHashes["packages.lock.json"] = PayloadDigests.Sha256Hex(lockBytes);
+        using var lockDoc = JsonDocument.Parse(lockBytes);
+        if (lockDoc.RootElement.TryGetProperty("dependencies", out var depsEl) &&
+            depsEl.TryGetProperty("net11.0", out var tfmEl))
         {
-            var lockBytes = File.ReadAllBytes(lockPath);
-            packageLockHashes["packages.lock.json"] = PayloadDigests.Sha256Hex(lockBytes);
-            using var lockDoc = JsonDocument.Parse(lockBytes);
-            if (lockDoc.RootElement.TryGetProperty("dependencies", out var depsEl) &&
-                depsEl.TryGetProperty("net11.0", out var tfmEl))
-            {
-                VerifyLockedPackage(tfmEl, "Microsoft.AspNetCore.SignalR.Client", ExpectedRuntimePrefix, packageLockHashes);
-                VerifyLockedPackage(tfmEl, "Microsoft.AspNetCore.SignalR.Protocols.MessagePack", ExpectedRuntimePrefix, packageLockHashes);
-            }
-            else
-            {
-                throw new InvalidOperationException($"packages.lock.json missing net11.0 dependencies: {lockPath}");
-            }
+            VerifyLockedPackage(tfmEl, "Microsoft.AspNetCore.SignalR.Client", ExpectedRuntimeVersion, packageLockHashes);
+            VerifyLockedPackage(tfmEl, "Microsoft.AspNetCore.SignalR.Protocols.MessagePack", ExpectedRuntimeVersion, packageLockHashes);
+        }
+        else
+        {
+            throw new InvalidOperationException($"packages.lock.json missing net11.0 dependencies: {lockPath}");
         }
 
         string? vectorsDigest = null;
@@ -266,8 +266,7 @@ public static partial class IntegrityVerifier
             var (digest, count) = ComputeVectorsDigest(options.VectorsDir);
             vectorsDigest = digest;
             vectorCaseCount = count;
-            if (!string.IsNullOrWhiteSpace(options.ExpectedVectorsDigest) &&
-                !string.Equals(digest, options.ExpectedVectorsDigest, StringComparison.OrdinalIgnoreCase))
+            if (options.ExpectedVectorsDigest is not null && digest != options.ExpectedVectorsDigest)
             {
                 throw new InvalidOperationException(
                     $"Vectors digest mismatch: expected {options.ExpectedVectorsDigest}, got {digest}");
@@ -285,11 +284,19 @@ public static partial class IntegrityVerifier
                 options.ExpectedChallenge,
                 options.ExpectedRunNonce,
                 options.ExpectedProfile);
+            if (!options.MetadataOnly)
+            {
+                var endpoint = ValidateLoopbackUri(options.BaseUrl);
+                if (relayControl is not null)
+                    endpoint = await relayControl.VerifyEndpointAsync(endpoint, ct);
+                var advertised = new[] { challenge.Uri, challenge.HttpUri, challenge.HttpsUri };
+                if (!advertised.Any(uri => uri is not null && ValidateLoopbackUri(uri) == endpoint))
+                    throw new InvalidOperationException("Host challenge endpoint mismatch");
+            }
         }
-        else if (!string.IsNullOrEmpty(options.ExpectedRole) ||
-                 options.ExpectedPid.HasValue ||
-                 !string.IsNullOrEmpty(options.ExpectedChallenge) ||
-                 !string.IsNullOrEmpty(options.ExpectedRunNonce))
+        else if (options.ExpectedRole is not null || options.ExpectedPid.HasValue ||
+                 options.ExpectedChallenge is not null || options.ExpectedRunNonce is not null ||
+                 options.ExpectedProfile is not null)
         {
             throw new InvalidOperationException(
                 "Expected host RoleChallenge parameters were provided without --control-url; failing closed");

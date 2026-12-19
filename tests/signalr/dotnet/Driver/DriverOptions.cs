@@ -103,6 +103,17 @@ public sealed record DriverOptions
             }
         }
 
+        if (transport is not ("All" or "Auto" or "WebSockets" or "DirectWebSockets" or "LongPolling" or "ServerSentEvents"))
+            throw new ArgumentException("Unsupported --transport");
+        if (protocol is not ("all" or "json" or "messagepack"))
+            throw new ArgumentException("Unsupported --protocol");
+        if (suite is not ("all" or "interop" or "negative-controls"))
+            throw new ArgumentException("Unsupported --suite");
+        if (controlUrl is not null) IntegrityVerifier.ValidateLoopbackUri(controlUrl);
+        if (relayControlUrl is not null) IntegrityVerifier.ValidateLoopbackUri(relayControlUrl);
+        if (expectedVectorsDigest is not null && string.IsNullOrWhiteSpace(vectorsDir))
+            throw new ArgumentException("--expected-vectors-digest requires --vectors-dir");
+
         if (!metadataOnly)
         {
             if (string.IsNullOrWhiteSpace(baseUrl))
@@ -110,13 +121,15 @@ public sealed record DriverOptions
                 throw new ArgumentException("Missing required --base-url option");
             }
             IntegrityVerifier.ValidateLoopbackUri(baseUrl);
-            if (!string.IsNullOrWhiteSpace(controlUrl))
+            var filter = caseFilter?.ToUpperInvariant();
+            var complete = string.IsNullOrWhiteSpace(filter) || filter == "ALL";
+            var controls = suite == "negative-controls" || (suite == "all" && filter == "SR-I12");
+            if (complete || controls || filter is "SR-I02" or "SR-I08" or "SR-I09" or "SR-I10")
             {
-                IntegrityVerifier.ValidateLoopbackUri(controlUrl);
-            }
-            if (!string.IsNullOrWhiteSpace(relayControlUrl))
-            {
-                IntegrityVerifier.ValidateLoopbackUri(relayControlUrl);
+                if (relayControlUrl is null || controlUrl is null)
+                    throw new ArgumentException("Complete suites and SR-I12 require --relay-control-url and --control-url");
+                if (expectedPid is null || string.IsNullOrWhiteSpace(expectedChallenge))
+                    throw new ArgumentException("Complete suites and SR-I12 require --expected-pid and --expected-challenge");
             }
         }
 

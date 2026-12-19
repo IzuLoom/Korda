@@ -253,8 +253,10 @@ public sealed class AuthRefreshHub : Hub
 
     public Task SendToUser(string userId, string message)
     {
+        if (!LabTokenService.IsSubject(userId)) throw new HubException("test-denied");
+
         _state.RecordEvent("hub_call", "/authRefreshHub", Context.ConnectionId, Context.UserIdentifier, $"SendToUser:{userId}");
-        return Clients.User(userId).SendAsync("Receive", message);
+        return Clients.User(Context.TenantKey(userId)).SendAsync("Receive", message);
     }
 }
 
@@ -442,20 +444,20 @@ public sealed class LabHub : Hub
 
     public async Task Join(string group)
     {
-        await Groups.AddToGroupAsync(Context.ConnectionId, group);
+        await Groups.AddToGroupAsync(Context.ConnectionId, Context.TenantKey(group));
         _state.RecordEvent("group_join", "/lab", Context.ConnectionId, Context.UserIdentifier, group);
     }
 
     public async Task Leave(string group)
     {
-        await Groups.RemoveFromGroupAsync(Context.ConnectionId, group);
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, Context.TenantKey(group));
         _state.RecordEvent("group_leave", "/lab", Context.ConnectionId, Context.UserIdentifier, group);
     }
 
     public async Task Publish(string group, string value)
     {
         _state.RecordEvent("group_publish", "/lab", Context.ConnectionId, Context.UserIdentifier, $"{group}:{value}");
-        await Clients.Group(group).SendAsync("GroupValue", value);
+        await Clients.Group(Context.TenantKey(group)).SendAsync("GroupValue", value);
     }
 }
 
@@ -486,19 +488,30 @@ public sealed class Lab2Hub : Hub
 
     public async Task Join(string group)
     {
-        await Groups.AddToGroupAsync(Context.ConnectionId, group);
+        await Groups.AddToGroupAsync(Context.ConnectionId, Context.TenantKey(group));
         _state.RecordEvent("group_join", "/lab2", Context.ConnectionId, Context.UserIdentifier, group);
     }
 
     public async Task Leave(string group)
     {
-        await Groups.RemoveFromGroupAsync(Context.ConnectionId, group);
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, Context.TenantKey(group));
         _state.RecordEvent("group_leave", "/lab2", Context.ConnectionId, Context.UserIdentifier, group);
     }
 
     public async Task Publish(string group, string value)
     {
         _state.RecordEvent("group_publish", "/lab2", Context.ConnectionId, Context.UserIdentifier, $"{group}:{value}");
-        await Clients.Group(group).SendAsync("GroupValue", value);
+        await Clients.Group(Context.TenantKey(group)).SendAsync("GroupValue", value);
+    }
+}
+
+internal static class FixtureRouting
+{
+    // Hub lifetime managers partition groups by Hub type. A group still needs the
+    // same tenant boundary as a user within that Hub.
+    internal static string TenantKey(this HubCallerContext context, string destination)
+    {
+        var tenant = context.User?.FindFirst("tenant")?.Value ?? throw new HubException("test-denied");
+        return LabTokenService.OwnerKey(tenant, destination);
     }
 }
