@@ -146,6 +146,123 @@ final class ReplayPumpContractTest {
     }
 
     /**
+     * Verifies that controls from a detached socket cannot acknowledge buffered data or close the session
+     * before the replacement socket has arrived.
+     */
+    @Test
+    void detachedControlsCannotEvictUnsentRecordsOrCloseTheSession() {
+        var clock = new ReplayTestHarness.FakeClock();
+        var scheduler = new ReplayTestHarness.FakeScheduler(clock);
+        var failures = new ArrayList<HubFailure.Code>();
+        var window = ReplayWindow.enabled(100_000, clock);
+        var codec = JsonBodyCodec.INSTANCE;
+        var pump = new ReplayPump(window, codec, scheduler, clock, failures::add);
+        pump.attachInitial(1L, new ReplayTestHarness.ScriptedWriter(true));
+        assertTrue(pump.detach(1L));
+        FramedPayload payload = ReplayTestHarness.echoInvocation(codec, "1", "not-yet-sent");
+        pump.submitOutboundTrackable(payload);
+        var before = window.snapshot();
+
+        assertEquals(ReplayWindow.AckResult.Ignored.INSTANCE, pump.onPeerAck(1L, 1L));
+        assertEquals(ReplayWindow.ControlResult.Ignored.INSTANCE, pump.onPeerSequence(1L, 1L));
+        assertEquals(before, window.snapshot());
+        var replacement = new ReplayTestHarness.ScriptedWriter(true);
+        var resume = pump.startReplay(2L, replacement);
+        assertInstanceOf(ReplayWindow.ControlResult.Accepted.class, pump.onPeerSequence(2L, 1L));
+        assertEquals(ReplayPump.ReplayOutcome.COMPLETED, resume.toCompletableFuture().join());
+        assertEquals(2, replacement.sends().size());
+        assertArrayEquals(payload.toByteArray(), replacement.sends().get(1).bytes());
+        assertTrue(failures.isEmpty());
+        pump.close();
+        assertEquals(0, scheduler.activeCount());
+        assertEquals(0, window.snapshot().activeLeases());
+    }
+
+    /**
+     * Cuts the replacement socket from a successful receipt callback. The next reserved replay frame
+     * must never reach that writer, and must still be available for the next replacement.
+     */
+    @Test
+    void detachFromReceiptFencesTheNextReplaySend() {
+        var clock = new ReplayTestHarness.FakeClock();
+        var scheduler = new ReplayTestHarness.FakeScheduler(clock);
+        var failures = new ArrayList<HubFailure.Code>();
+        var window = ReplayWindow.enabled(100_000, clock);
+        var codec = MessagePackBodyCodec.INSTANCE;
+        var pump = new ReplayPump(window, codec, scheduler, clock, failures::add);
+        var original = new ReplayTestHarness.ScriptedWriter(false);
+        pump.attachInitial(1L, original);
+        var first = pump.submitOutboundTrackable(ReplayTestHarness.echoInvocation(codec, "1", "first"));
+        assertTrue(pump.detach(1L));
+        original.flush(0);
+        FramedPayload second = ReplayTestHarness.echoInvocation(codec, "2", "second");
+        pump.submitOutboundTrackable(second);
+        var cut = first.stage().thenApply(ignored -> pump.detach(2L));
+
+        var replacement = new ReplayTestHarness.ScriptedWriter(false);
+        var resume = pump.startReplay(2L, replacement);
+        pump.onPeerSequence(2L, 1L);
+        replacement.flush(0);
+        replacement.flush(1);
+        assertTrue(cut.toCompletableFuture().join());
+        assertEquals(ReplayPump.ReplayOutcome.DETACHED, resume.toCompletableFuture().join());
+        assertEquals(2, replacement.sends().size());
+        assertEquals(0, scheduler.activeCount());
+        assertEquals(0, window.snapshot().activeLeases());
+
+        var latest = new ReplayTestHarness.ScriptedWriter(true);
+        var retry = pump.startReplay(3L, latest);
+        pump.onPeerSequence(3L, 1L);
+        assertEquals(ReplayPump.ReplayOutcome.COMPLETED, retry.toCompletableFuture().join());
+        assertEquals(3, latest.sends().size());
+        assertArrayEquals(second.toByteArray(), latest.sends().get(2).bytes());
+        assertTrue(failures.isEmpty());
+        pump.close();
+        assertEquals(0, scheduler.activeCount());
+        assertEquals(0, window.snapshot().activeLeases());
+    }
+
+    /**
+     * Refuses the progress timer immediately before an Ack or Sequence write. Neither path may issue
+     * an unguarded write after terminal failure or leave an outstanding payload lease.
+     */
+    @Test
+    void rejectedFlushDeadlinesReleaseLeasesWithoutSending() {
+        for (boolean replay : List.of(false, true)) {
+            var clock = new ReplayTestHarness.FakeClock();
+            var scheduler = new ReplayTestHarness.FakeScheduler(clock);
+            var failures = new ArrayList<HubFailure.Code>();
+            var window = ReplayWindow.enabled(100_000, clock);
+            var reject = new java.util.concurrent.atomic.AtomicBoolean(!replay);
+            ReplayPump.TimerScheduler timers = (delay, task) -> {
+                if (reject.get()) {
+                    throw new java.util.concurrent.RejectedExecutionException("flush deadline rejected");
+                }
+                return scheduler.schedule(delay, task);
+            };
+            var pump = new ReplayPump(window, JsonBodyCodec.INSTANCE, timers, clock, failures::add);
+            var writer = new ReplayTestHarness.ScriptedWriter(false);
+            if (replay) {
+                var acquisition = new CompletableFuture<ReplayPump.TransportWriter>();
+                var resume = pump.startReplay(2L, acquisition);
+                reject.set(true);
+                acquisition.complete(writer);
+                assertFailureCode(resume, HubFailure.Code.OVERLOADED);
+            } else {
+                pump.attachInitial(1L, writer);
+                window.classifyInbound(true, true);
+                clock.advanceMillis(1_000);
+                assertFailureCode(pump.sendDueAckIfReady(1L), HubFailure.Code.OVERLOADED);
+            }
+            assertEquals(List.of(HubFailure.Code.OVERLOADED), failures);
+            assertTrue(writer.sends().isEmpty());
+            assertEquals(0, scheduler.activeCount());
+            assertEquals(0, pump.pumpSnapshot().activeTimers());
+            assertEquals(0, window.snapshot().activeLeases());
+        }
+    }
+
+    /**
      * ACK-08: freezes 1..3, stalls replay of 2, submits 4, suppresses Ping, receives A(3), arms a local Ack,
      * and proves wire output is strictly {@code S(1), 1, 2, 3}, then due {@code Ack}, then {@code 4},
      * with full credit applied and zero retained prefix.
