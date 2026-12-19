@@ -38,6 +38,8 @@ import lab.stage.PublicationStageVerifier;
 import lab.stage.StageManifest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Unit tests for {@link StageManifest} and {@link PublicationStageVerifier} covering every SR-LAB
@@ -365,6 +367,56 @@ public final class StageManifestAndVerifierTest {
     }
 
     /**
+     * Rejects transitive dependencies hidden in a Maven profile outside the direct dependency list.
+     *
+     * @param tempDir private scratch root for this copy of the publication
+     * @throws IOException if preparing or inspecting the altered POM fails
+     */
+    @Test
+    void rejectsProfileDependencies(@TempDir Path tempDir) throws IOException {
+        SyntheticStage stage = createValidSyntheticStage(tempDir);
+        Path pom = stage.runDir().resolve("repo/io/github/izuloom/korda/signalr/" + SAMPLE_VERSION)
+            .resolve("signalr-" + SAMPLE_VERSION + ".pom");
+        String profile = """
+            <profiles><profile>
+              <id>extra</id><activation><activeByDefault>true</activeByDefault></activation>
+              <dependencies><dependency>
+                <groupId>org.springframework</groupId><artifactId>spring-webmvc</artifactId><version>7.1.0</version>
+              </dependency></dependencies>
+            </profile></profiles>
+            """;
+        writeWithSidecars(pom, Files.readString(pom).replace("</project>", profile + "</project>")
+            .getBytes(StandardCharsets.UTF_8));
+        var failure = assertThrows(IllegalStateException.class,
+            () -> PublicationStageVerifier.verify(stage.runDir(), SAMPLE_VERSION, null));
+        assertTrue(failure.getMessage().contains("profiles"), failure::getMessage);
+    }
+
+    /**
+     * Changes one Gradle selection attribute without changing the variant name or any artifact.
+     *
+     * @param original attribute value advertised by the producer
+     * @param replacement value for a different variant
+     * @param tempDir private scratch root for the modified metadata
+     * @throws IOException if preparing or inspecting the altered module fails
+     */
+    @ParameterizedTest
+    @CsvSource({"java-api,java-runtime", "java-runtime,java-api", "sources,javadoc", "javadoc,sources",
+        "library,documentation", "external,shadowed", "jar,classes"})
+    void rejectsMislabelledVariants(String original, String replacement, @TempDir Path tempDir) throws IOException {
+        SyntheticStage stage = createValidSyntheticStage(tempDir);
+        Path module = stage.runDir().resolve("repo/io/github/izuloom/korda/signalr/" + SAMPLE_VERSION)
+            .resolve("signalr-" + SAMPLE_VERSION + ".module");
+        String json = Files.readString(module);
+        String changed = json.replaceFirst(":\"" + original + "\"", ":\"" + replacement + "\"");
+        assertTrue(!json.equals(changed), "Missing fixture value " + original);
+        writeWithSidecars(module, changed.getBytes(StandardCharsets.UTF_8));
+        var failure = assertThrows(IllegalStateException.class,
+            () -> PublicationStageVerifier.verify(stage.runDir(), SAMPLE_VERSION, null));
+        assertTrue(failure.getMessage().contains("attributes"), failure::getMessage);
+    }
+
+    /**
      * Verifies negative controls for altered Gradle {@code .module} descriptors: JVM version 25,
      * missing transitive core dependency in {@code signalr-spring}, mismatched variant hash, and swapped classifiers.
      *
@@ -584,6 +636,31 @@ public final class StageManifestAndVerifierTest {
         replaceJarAndRefreshMetadata(wsLeak, "signalr-spring", ".jar", buildZipBytes(wsLeakEntries));
         assertThrows(IllegalStateException.class,
             () -> PublicationStageVerifier.verify(wsLeak.runDir(), SAMPLE_VERSION, null));
+    }
+
+    /**
+     * Moves an otherwise valid public class away from the path used by the Java class loader.
+     *
+     * @param tempDir private scratch root
+     * @throws IOException if writing or checking the archive fails
+     */
+    @Test
+    void rejectsMisplacedPublicClass(@TempDir Path tempDir) throws IOException {
+        assertMutatedCoreJarRejected(tempDir, entries -> entries.put(
+            "io/github/izuloom/korda/signalr/OldCodecs.class",
+            entries.remove("io/github/izuloom/korda/signalr/HubCodecs.class")));
+    }
+
+    /**
+     * Rejects an adapter class bundled into the otherwise complete framework-free core.
+     *
+     * @param tempDir private scratch root
+     * @throws IOException if writing or checking the archive fails
+     */
+    @Test
+    void rejectsBundledAdapterInCore(@TempDir Path tempDir) throws IOException {
+        String adapter = "io/github/izuloom/korda/signalr/spring/SignalRSecurity.class";
+        assertMutatedCoreJarRejected(tempDir, entries -> entries.put(adapter, buildValidSpringJarEntries().get(adapter)));
     }
 
     /**
@@ -887,17 +964,21 @@ public final class StageManifestAndVerifierTest {
             + "{\"group\":\"org.msgpack\",\"module\":\"msgpack-core\",\"version\":{\"requires\":\"0.9.12\"}}]";
         String apiDeps = adapter ? springDeps : "[]";
         String runtimeDeps = adapter ? springDeps : coreRuntimeDeps;
+        String library = "\"org.gradle.category\":\"library\",\"org.gradle.dependency.bundling\":\"external\","
+            + "\"org.gradle.jvm.version\":27,\"org.gradle.libraryelements\":\"jar\",";
+        String documentation = "\"org.gradle.category\":\"documentation\",\"org.gradle.dependency.bundling\":\"external\","
+            + "\"org.gradle.usage\":\"java-runtime\",";
         return "{"
             + "\"formatVersion\":\"1.1\","
             + "\"component\":{\"group\":\"io.github.izuloom.korda\",\"module\":\"" + artifactId + "\",\"version\":\"" + version + "\"},"
             + "\"variants\":["
-            + "{\"name\":\"apiElements\",\"attributes\":{\"org.gradle.jvm.version\":27},\"dependencies\":" + apiDeps
+            + "{\"name\":\"apiElements\",\"attributes\":{" + library + "\"org.gradle.usage\":\"java-api\"},\"dependencies\":" + apiDeps
             + ",\"files\":[" + fileEntryJson(stem + ".jar", mainJar) + "]},"
-            + "{\"name\":\"runtimeElements\",\"attributes\":{\"org.gradle.jvm.version\":27},\"dependencies\":" + runtimeDeps
+            + "{\"name\":\"runtimeElements\",\"attributes\":{" + library + "\"org.gradle.usage\":\"java-runtime\"},\"dependencies\":" + runtimeDeps
             + ",\"files\":[" + fileEntryJson(stem + ".jar", mainJar) + "]},"
-            + "{\"name\":\"sourcesElements\",\"attributes\":{\"org.gradle.docstype\":\"sources\"},\"files\":["
+            + "{\"name\":\"sourcesElements\",\"attributes\":{" + documentation + "\"org.gradle.docstype\":\"sources\"},\"files\":["
             + fileEntryJson(stem + "-sources.jar", sourcesJar) + "]},"
-            + "{\"name\":\"javadocElements\",\"attributes\":{\"org.gradle.docstype\":\"javadoc\"},\"files\":["
+            + "{\"name\":\"javadocElements\",\"attributes\":{" + documentation + "\"org.gradle.docstype\":\"javadoc\"},\"files\":["
             + fileEntryJson(stem + "-javadoc.jar", javadocJar) + "]}"
             + "]}\n";
     }
