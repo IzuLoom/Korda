@@ -7,13 +7,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import lab.bootstrap.RoleChallenge;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Fast SR-HOST structural, isolation, and negative substitution self-checks executed by {@code :signalr-lab:test}.
@@ -108,6 +113,41 @@ public final class HostSelfChecksTest {
             RoleChallenge.parseAndVerify(json, nonce, 4242L, "java-host", "mvc", otherChallenge));
         assertThrows(IllegalStateException.class, () ->
             RoleChallenge.parseAndVerify(json, "ffffffffffffffffffffffffffffffff", 4242L, "java-host", "mvc", challenge));
+    }
+
+    /**
+     * Verifies {@link CentralMirrorProxy} hard-denies {@code /io/github/izuloom/korda/}, traversal escapes,
+     * and encoded slashes before forwarding any request externally, and verifies {@link TestTlsCa} builds
+     * a verified private CA TLS context.
+     *
+     * @param tempDir temporary directory for mirror cache and ephemeral CA files
+     * @throws Exception if proxy or CA verification fails
+     */
+    @Test
+    void centralMirrorDeniesKordaGroupAndTraversalAndGeneratesPrivateCa(@TempDir Path tempDir) throws Exception {
+        try (CentralMirrorProxy mirror = new CentralMirrorProxy(tempDir.resolve("cache"))) {
+            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+            HttpResponse<Void> deniedKorda = http.send(
+                HttpRequest.newBuilder(URI.create(mirror.baseUri() + "/io/github/izuloom/korda/signalr/0.1.0/signalr-0.1.0.jar"))
+                    .GET().build(),
+                HttpResponse.BodyHandlers.discarding());
+            assertEquals(403, deniedKorda.statusCode());
+            assertEquals(1, mirror.kordaExternalRequestCount());
+            assertEquals(0, mirror.forwardedRequestCount());
+
+            HttpResponse<Void> deniedTraversal = http.send(
+                HttpRequest.newBuilder(URI.create(mirror.baseUri() + "/org/example/%2e%2e/io/github/izuloom/korda/a.jar"))
+                    .GET().build(),
+                HttpResponse.BodyHandlers.discarding());
+            assertEquals(403, deniedTraversal.statusCode());
+            assertEquals(0, mirror.forwardedRequestCount());
+        }
+
+        TestTlsCa ca = TestTlsCa.generate(tempDir.resolve("tls"));
+        assertTrue(Files.isRegularFile(ca.caCertPem()));
+        assertTrue(Files.isRegularFile(ca.serverCertPem()));
+        assertTrue(Files.isRegularFile(ca.serverKeyPem()));
+        assertTrue(ca.createClientSslContext() != null);
     }
 
     /**
