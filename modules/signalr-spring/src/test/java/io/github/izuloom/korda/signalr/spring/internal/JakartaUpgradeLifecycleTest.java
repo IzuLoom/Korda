@@ -1,6 +1,7 @@
 package io.github.izuloom.korda.signalr.spring.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,11 +26,13 @@ import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +40,7 @@ import org.junit.jupiter.api.Test;
 /** Exercises terminal WebSocket events independently of container scheduling. */
 final class JakartaUpgradeLifecycleTest implements SocketListener {
 
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService io = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1));
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private final List<String> events = new CopyOnWriteArrayList<>();
     private final List<Runnable> hooks = new CopyOnWriteArrayList<>();
@@ -257,6 +260,35 @@ final class JakartaUpgradeLifecycleTest implements SocketListener {
         assertNotSame(Thread.currentThread(), closeThread.get(5, TimeUnit.SECONDS));
         assertTrue(hooks.isEmpty());
         assertEquals(List.of("open", "error"), events);
+    }
+
+    /**
+     * Fills the single worker and its queue so a close cannot be executed immediately.
+     *
+     * @throws Exception if close fails to resume on the I/O worker when capacity returns
+     */
+    @Test
+    void saturatedIoPoolDoesNotRunNativeCloseOnCaller() throws Exception {
+        SocketWriter writer = upgrade().join();
+        CompletableFuture<Thread> worker = new CompletableFuture<>();
+        CompletableFuture<Void> release = new CompletableFuture<>();
+        io.execute(() -> {
+            worker.complete(Thread.currentThread());
+            release.join();
+        });
+        try {
+            worker.get(5, TimeUnit.SECONDS);
+            io.execute(release::join);
+            var closing = writer.close(1000, "").toCompletableFuture();
+            assertFalse(closeThread.isDone());
+            release.complete(null);
+            closing.get(5, TimeUnit.SECONDS);
+            assertEquals(worker.join(), closeThread.get(5, TimeUnit.SECONDS));
+            endpoint.onClose(session, new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE, ""));
+            assertTrue(hooks.isEmpty());
+        } finally {
+            release.complete(null);
+        }
     }
 
     /**
