@@ -1165,6 +1165,9 @@ public final class MessagePackBodyCodec implements BodyCodec {
             throws IOException {
         packer.packArrayHeader(arguments.size());
         for (WireValue arg : arguments) {
+            if (packer.getTotalWrittenBytes() >= maxBodyBytes) {
+                throw new BodyLimitExceededException();
+            }
             writeWireValue(packer, arg, 2, maxBodyBytes);
         }
     }

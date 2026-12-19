@@ -216,7 +216,7 @@ public final class JsonBodyCodec implements BodyCodec {
                         gen.writeStringProperty("invocationId", inv.invocationId().get());
                     }
                     gen.writeStringProperty("target", inv.target());
-                    writeArguments(gen, inv.arguments());
+                    writeArguments(gen, out, inv.arguments());
                     writeStreamIdsIfPresent(gen, inv.streamIds());
                 }
                 case WireMessage.StreamItem item -> {
@@ -248,7 +248,7 @@ public final class JsonBodyCodec implements BodyCodec {
                     writeHeadersIfPresent(gen, sinv.headers());
                     gen.writeStringProperty("invocationId", sinv.invocationId());
                     gen.writeStringProperty("target", sinv.target());
-                    writeArguments(gen, sinv.arguments());
+                    writeArguments(gen, out, sinv.arguments());
                     writeStreamIdsIfPresent(gen, sinv.streamIds());
                 }
                 case WireMessage.CancelInvocation cancel -> {
@@ -913,16 +913,18 @@ public final class JsonBodyCodec implements BodyCodec {
     /**
      * Writes the mandatory {@code arguments} array property in positional order.
      *
-     * @param gen active Jackson generator
+     * @param gen active UTF-8 generator buffering bytes for this frame
+     * @param out private output receiving the generator's flushed bytes
      * @param arguments positional wire values
      * @throws WriteFailure if an argument cannot be serialized within the wire limits
      */
-    private static void writeArguments(JsonGenerator gen, List<WireValue> arguments) {
+    private static void writeArguments(JsonGenerator gen, BoundedBuffer out, List<WireValue> arguments) {
         gen.writeArrayPropertyStart("arguments");
         for (WireValue arg : arguments) {
+            if ((long) out.size() + gen.streamWriteOutputBuffered() >= out.maxBytes) {
+                throw new WriteFailure(WireErrorCode.FRAME_TOO_LARGE, "Encoded JSON body exceeds byte budget");
+            }
             writeWireValue(gen, arg);
-            // Charge the final buffered chunk to the private frame before inspecting the next argument.
-            gen.flush();
         }
         gen.writeEndArray();
     }
