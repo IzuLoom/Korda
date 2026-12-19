@@ -942,24 +942,30 @@ public final class HostQualificationTest {
         assertEquals(200, neg.status());
         String id = (String) JsonStrict.parseObject(neg.bodyText()).get("connectionToken");
 
-        try (var sock = RawWireClient.openSocket(baseUri, ssl, 10_000)) {
-            String req = "GET " + route + "?id=" + urlEnc(id) + " HTTP/1.1\r\n"
-                + "Host: " + baseUri.getHost() + ":" + baseUri.getPort() + "\r\n"
-                + "Accept: text/event-stream\r\n"
-                + "Authorization: Bearer " + token + "\r\n\r\n";
-            sock.getOutputStream().write(req.getBytes(StandardCharsets.ISO_8859_1));
-            sock.getOutputStream().flush();
+        HttpClient.Builder sseClientBuilder = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(5));
+        if (ssl != null) {
+            sseClientBuilder.sslContext(ssl);
+        }
+        HttpClient sseClient = sseClientBuilder.build();
+        HttpRequest sseReq = HttpRequest.newBuilder(URI.create(baseUri.toString() + route + "?id=" + urlEnc(id)))
+            .GET()
+            .header("Accept", "text/event-stream")
+            .header("Authorization", "Bearer " + token)
+            .timeout(Duration.ofSeconds(10))
+            .build();
+        HttpResponse<java.io.InputStream> sseResp = sseClient.send(sseReq, HttpResponse.BodyHandlers.ofInputStream());
+        assertEquals(200, sseResp.statusCode(), "Expected SSE 200");
+        assertTrue(sseResp.headers().firstValue("content-type").orElse("").contains("text/event-stream"),
+            "Expected text/event-stream content-type");
+        assertTrue(sseResp.headers().firstValue("cache-control").orElse("").contains("no-store"),
+            "Expected no-store Cache-Control on SSE");
 
-            var reader = new java.io.BufferedReader(
-                new java.io.InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
-            String status = reader.readLine();
-            assertNotNull(status);
-            assertTrue(status.contains(" 200 "), "Expected SSE 200, got " + status);
-            String hdr;
-            while ((hdr = reader.readLine()) != null && !hdr.isEmpty()) {
-                // Consume response headers.
-            }
-            // Initial comment line ":" (from ":\r\n").
+        try (var bodyStream = sseResp.body();
+             var reader = new java.io.BufferedReader(
+                 new java.io.InputStreamReader(bodyStream, StandardCharsets.UTF_8))) {
+            // Initial comment line ":" (from ":\r\n"), with HTTP/1.1 chunked framing already decoded.
             String comment = reader.readLine();
             assertEquals(":", comment, "Expected initial SSE comment line");
 
