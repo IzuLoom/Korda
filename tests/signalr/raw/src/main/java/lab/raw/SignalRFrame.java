@@ -771,6 +771,16 @@ public final class SignalRFrame {
         }
 
         /**
+         * Selects MessagePack for the bytes after a pending JSON response handshake, including
+         * bytes in the same input chunk. Has no effect after the first record has been read.
+         */
+        void expectBinaryAfterHandshake() {
+            if (expectingHandshake) {
+                binaryMode = true;
+            }
+        }
+
+        /**
          * Reports whether this reassembler currently expects MessagePack binary framing.
          *
          * @return true when in MessagePack varint mode

@@ -345,7 +345,7 @@ public final class RawProbes {
             details.add("SSE initial comment, headers, POST admission, and Echo passed");
         }
 
-        // 2. Long Polling: initial empty 200, POST handshake, poll replacement, DELETE 202/204/404.
+        // 2. Long Polling: activate and complete a Hub call on the replacement poll.
         RawPeer.NegotiateResult negLp = peer.negotiate("/default", "1", false, tokenA);
         String lpAlias = sink.aliasConnection(negLp.connectionId());
         RawPeer.HttpResponseData initPoll = peer.longPollGet("/default", negLp.transportId(), tokenA, 5_000);
@@ -361,39 +361,49 @@ public final class RawProbes {
             "LP handshake poll mismatch: status=" + hsPoll.status() + " hex=" + RawJson.toHex(hsPoll.body()));
         checks++;
 
-        // Hold an empty poll, then replace it with a second concurrent poll (first returns 204 without Content-Length!).
-        CompletableFuture<RawPeer.HttpResponseData> heldPoll1 = CompletableFuture.supplyAsync(() -> {
-            try {
-                return peer.longPollGet("/default", negLp.transportId(), tokenA, 10_000);
-            } catch (IOException ex) {
-                throw new RuntimeException(ex);
-            }
-        });
+        CompletableFuture<RawPeer.HttpResponseData> heldPoll1 = startPoll(negLp.transportId(), tokenA);
         Thread.sleep(150);
-        CompletableFuture<RawPeer.HttpResponseData> heldPoll2 = CompletableFuture.supplyAsync(() -> {
-            try {
-                return peer.longPollGet("/default", negLp.transportId(), tokenA, 10_000);
-            } catch (IOException ex) {
-                throw new RuntimeException(ex);
-            }
-        });
+        CompletableFuture<RawPeer.HttpResponseData> heldPoll2 = startPoll(negLp.transportId(), tokenA);
         RawPeer.HttpResponseData replacedResp = heldPoll1.get(5, TimeUnit.SECONDS);
-        require(replacedResp.status() == 204 && replacedResp.header("content-length") == null,
+        require(replacedResp.status() == 204 && replacedResp.body().length == 0 && replacedResp.header("content-length") == null,
             "Replaced empty LP poll must return 204 without Content-Length, got " + replacedResp.status());
         checks++;
 
-        // Terminate the second active LP poll via DELETE -> 202, active poll returns 204, repeated DELETE -> 404.
+        byte[] echo = SignalRFrame.invocation("json", "lp-1", "Echo", List.of("lp-ok"), null);
+        require(peer.transportPost("/default", negLp.transportId(), echo, tokenA, 5_000).status() == 200,
+            "LP invocation POST failed");
+        RawPeer.HttpResponseData echoPoll = heldPoll2.get(5, TimeUnit.SECONDS);
+        require(echoPoll.status() == 200, "LP replacement poll must deliver the pending Echo");
+        SignalRFrame echoReply = SignalRFrame.parseJsonFrame(echoPoll.body(), false);
+        require("lp-1".equals(echoReply.invocationId()) && "lp-ok".equals(echoReply.completionResult()),
+            "LP replacement poll reply mismatch");
+        require(peer.transportDelete("/default", negLp.transportId(), tokenA, 5_000).status() == 202,
+            "LP DELETE after reading Echo must return 202");
+        emit("SR-P08", "lp-replace-and-echo", "LongPolling", "json", 1, "server_to_client",
+            lpAlias, sink.aliasInvocation("client_to_server", "lp-1"), "lp_echo_ok",
+            echoReply.payloadDigest(), echoReply.frameLength(), null, null, "pass", null);
+        checks++;
+
+        // On a handshaken Hub, DELETE can race a final Hub Close into the pending GET, making it a
+        // nonempty 200. Isolate the empty-poll dispatcher trial before the Hub can write any data.
+        RawPeer.NegotiateResult empty = peer.negotiate("/default", "1", false, tokenA);
+        RawPeer.HttpResponseData initial = peer.longPollGet("/default", empty.transportId(), tokenA, 5_000);
+        require(initial.status() == 200 && initial.body().length == 0, "LP activation must return empty 200");
+        CompletableFuture<RawPeer.HttpResponseData> emptyPoll = startPoll(empty.transportId(), tokenA);
         Thread.sleep(100);
-        RawPeer.HttpResponseData del1 = peer.transportDelete("/default", negLp.transportId(), tokenA, 5_000);
+        require(!emptyPoll.isDone(), "Empty LP poll must remain pending before DELETE");
+        RawPeer.HttpResponseData del1 = peer.transportDelete("/default", empty.transportId(), tokenA, 5_000);
         require(del1.status() == 202, "LP DELETE must return 202, got " + del1.status());
-        RawPeer.HttpResponseData terminatedPoll = heldPoll2.get(5, TimeUnit.SECONDS);
-        require(terminatedPoll.status() == 204, "LP poll after DELETE must return 204, got " + terminatedPoll.status());
-        RawPeer.HttpResponseData del2 = peer.transportDelete("/default", negLp.transportId(), tokenA, 5_000);
+        RawPeer.HttpResponseData terminatedPoll = emptyPoll.get(5, TimeUnit.SECONDS);
+        require(terminatedPoll.status() == 204 && terminatedPoll.body().length == 0
+            && terminatedPoll.header("content-length") == null,
+            "LP poll after DELETE must return empty 204 without Content-Length, got " + terminatedPoll.status());
+        RawPeer.HttpResponseData del2 = peer.transportDelete("/default", empty.transportId(), tokenA, 5_000);
         require(del2.status() == 404, "Repeated LP DELETE must return 404, got " + del2.status());
-        emit("SR-P08", "lp-replace-and-delete", "LongPolling", "json", 1, "server_to_client",
-            lpAlias, null, "lp_delete_ok", null, 0, null, null, "pass", null);
+        emit("SR-P08", "lp-empty-delete", "LongPolling", null, null, "server_to_client",
+            sink.aliasConnection(empty.connectionId()), null, "lp_delete_ok", null, 0, null, null, "pass", null);
         checks += 2;
-        details.add("LP initial empty 200, poll replacement 204, DELETE 202/204/404 passed");
+        details.add("LP initial empty 200, replacement 204 and Echo, empty-poll DELETE 202/204/404 passed");
 
         // 3. Active WS rejects POST (405) and DELETE (400).
         RawPeer.NegotiateResult negWs = peer.negotiate("/default", "1", false, tokenA);
@@ -411,6 +421,23 @@ public final class RawProbes {
         }
 
         return new ProbeReport("SR-P08", true, checks, details);
+    }
+
+    /**
+     * Starts a bounded poll on a separate connection so the caller can overlap a replacement or DELETE.
+     *
+     * @param transportId private transport key for an activated long-polling session
+     * @param token bearer credential for that session
+     * @return pending HTTP response, completed exceptionally on transport failure
+     */
+    private CompletableFuture<RawPeer.HttpResponseData> startPoll(String transportId, String token) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return peer.longPollGet("/default", transportId, token, 10_000);
+            } catch (IOException ex) {
+                throw new java.util.concurrent.CompletionException(ex);
+            }
+        });
     }
 
     /**
@@ -505,6 +532,7 @@ public final class RawProbes {
                 checks++;
             }
 
+            closeStatefulSession(ws);
             emit("SR-P09", "auth-refresh-matrix", "HTTP", "json", 2, "server_to_client",
                 alias, null, "refresh_matrix_ok", null, null, null, null, "pass", null);
         }
@@ -741,6 +769,8 @@ public final class RawProbes {
         String alias = sink.aliasConnection(neg.connectionId());
 
         String idBefore;
+        SignalRFrame c2;
+        SignalRFrame c3;
         try (RawPeer.RawWebSocketSession ws1 = peer.openWebSocket("/default", neg.connectionToken(), tokenA, 10_000)) {
             ws1.sendTextBytes(SignalRFrame.handshakeRequest("json", 2));
             SignalRFrame hs = ws1.readNextFrame(5_000);
@@ -750,7 +780,8 @@ public final class RawProbes {
             ws1.sendTextBytes(SignalRFrame.ping("json"));
             ws1.sendTextBytes(SignalRFrame.invocation("json", "id-1", "GetCallerConnectionId", List.of(), null));
             SignalRFrame idResp = readUntilType(ws1, SignalRFrame.TYPE_COMPLETION, 5_000);
-            require(idResp != null && idResp.completionResult() instanceof String, "Missing GetCallerConnectionId result");
+            require(idResp != null && "id-1".equals(idResp.invocationId())
+                && neg.connectionId().equals(idResp.completionResult()), "Unexpected GetCallerConnectionId result");
             idBefore = (String) idResp.completionResult();
             // Acknowledge server message #1 ONLY (do not ack #2 or #3).
             ws1.sendTextBytes(SignalRFrame.ack("json", 1));
@@ -759,9 +790,10 @@ public final class RawProbes {
             ws1.sendTextBytes(SignalRFrame.invocation("json", "m-2", "Echo", List.of("two"), null));
             ws1.sendTextBytes(SignalRFrame.ping("json"));
             ws1.sendTextBytes(SignalRFrame.invocation("json", "m-3", "Echo", List.of("three"), null));
-            SignalRFrame c2 = readUntilType(ws1, SignalRFrame.TYPE_COMPLETION, 5_000);
-            SignalRFrame c3 = readUntilType(ws1, SignalRFrame.TYPE_COMPLETION, 5_000);
-            require(c2 != null && "two".equals(c2.completionResult()) && c3 != null && "three".equals(c3.completionResult()),
+            c2 = readUntilType(ws1, SignalRFrame.TYPE_COMPLETION, 5_000);
+            c3 = readUntilType(ws1, SignalRFrame.TYPE_COMPLETION, 5_000);
+            require(c2 != null && "m-2".equals(c2.invocationId()) && "two".equals(c2.completionResult())
+                && c3 != null && "m-3".equals(c3.invocationId()) && "three".equals(c3.completionResult()),
                 "Expected completions for m-2 and m-3 before ungraceful cut");
             checks++;
 
@@ -773,24 +805,25 @@ public final class RawProbes {
         try (RawPeer.RawWebSocketSession ws2 = peer.openWebSocket("/default", neg.connectionToken(), tokenA, 10_000)) {
             // Tell server our next outbound sequence starts at 4 (since server processed 1,2,3; or send 1..4).
             ws2.sendTextBytes(SignalRFrame.sequence("json", 4));
-            SignalRFrame seqFromServer = readUntilType(ws2, SignalRFrame.TYPE_SEQUENCE, 5_000);
-            require(seqFromServer != null && Long.valueOf(2L).equals(seqFromServer.sequenceId()),
-                "Expected server Sequence(2) after Ack(1), got " + seqFromServer);
+            SignalRFrame seqFromServer = ws2.readNextFrame(5_000);
+            require(seqFromServer != null && seqFromServer.messageType() == SignalRFrame.TYPE_SEQUENCE
+                && Long.valueOf(2L).equals(seqFromServer.sequenceId()), "First replacement record must be Sequence(2)");
             checks++;
 
             // Expect exact replayed completions for #2 ("two") and #3 ("three")!
             SignalRFrame r2 = readUntilType(ws2, SignalRFrame.TYPE_COMPLETION, 5_000);
             SignalRFrame r3 = readUntilType(ws2, SignalRFrame.TYPE_COMPLETION, 5_000);
-            require(r2 != null && "two".equals(r2.completionResult()) && r3 != null && "three".equals(r3.completionResult()),
-                "Expected exact replay of #2 and #3, got " + r2 + " and " + r3);
+            require(r2 != null && Arrays.equals(c2.rawBytes(), r2.rawBytes()), "Replay #2 changed framed bytes");
+            require(r3 != null && Arrays.equals(c3.rawBytes(), r3.rawBytes()), "Replay #3 changed framed bytes");
             ws2.sendTextBytes(SignalRFrame.ack("json", 3));
             checks++;
 
             // Send fresh invocation #4 (GetCallerConnectionId) and verify SAME logical ID!
             ws2.sendTextBytes(SignalRFrame.invocation("json", "id-4", "GetCallerConnectionId", List.of(), null));
             SignalRFrame id4Resp = readUntilType(ws2, SignalRFrame.TYPE_COMPLETION, 5_000);
-            require(id4Resp != null && idBefore.equals(id4Resp.completionResult()),
-                "Logical connection ID changed across stateful WS replacement: before=" + idBefore + " after=" + id4Resp);
+            require(id4Resp != null && "id-4".equals(id4Resp.invocationId()) && idBefore.equals(id4Resp.completionResult()),
+                "Logical connection ID or invocation changed across stateful WS replacement");
+            closeStatefulSession(ws2);
             checks++;
 
             emit("SR-P10", "live-ws-replacement", "WebSockets", "json", 2, "server_to_client",
@@ -855,6 +888,23 @@ public final class RawProbes {
     }
 
     /**
+     * Ends a stateful trial with a WebSocket Close exchange so socket disposal cannot start another replay window.
+     *
+     * @param ws still-open session owned and subsequently disposed by this trial
+     * @throws IOException if the peer does not complete the close handshake within five seconds
+     */
+    private static void closeStatefulSession(RawPeer.RawWebSocketSession ws) throws IOException {
+        ws.sendWsCloseNormal();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!ws.wsCloseReceived()) {
+            long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remaining <= 0 || (ws.readNextFrame((int) remaining) == null && !ws.wsCloseReceived())) {
+                throw new IOException("Missing WebSocket Close on stateful session cleanup");
+            }
+        }
+    }
+
+    /**
      * Reads SignalR frames from a WebSocket session until a frame of {@code targetType} arrives (skipping Ping/Ack).
      *
      * @param ws open WebSocket session
@@ -864,9 +914,9 @@ public final class RawProbes {
      * @throws IOException on timeout or socket error
      */
     private static SignalRFrame readUntilType(RawPeer.RawWebSocketSession ws, int targetType, int timeoutMs) throws IOException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         while (true) {
-            long rem = deadline - System.currentTimeMillis();
+            long rem = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
             if (rem <= 0) {
                 throw new IOException("Timed out waiting for SignalR messageType=" + targetType);
             }
@@ -876,6 +926,9 @@ public final class RawProbes {
             }
             if (f.messageType() == targetType) {
                 return f;
+            }
+            if (f.messageType() != SignalRFrame.TYPE_PING && f.messageType() != SignalRFrame.TYPE_ACK) {
+                throw new IOException("Unexpected record type " + f.messageType() + " while waiting for " + targetType);
             }
         }
     }

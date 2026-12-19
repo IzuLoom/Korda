@@ -408,17 +408,20 @@ public final class LoopbackRelay implements AutoCloseable {
                         recordEvent(epoch, 0, DIR_CLIENT_TO_SERVER, "fault_applied",
                             null, pathOnly, null, null, null, httpRule.id(), action, null);
                         writeSimpleHttpResponse(clientOut, httpRule.httpStatus(), reasonPhrase(httpRule.httpStatus()));
+                        httpRule.markApplied();
                         break;
                     }
                     if ("cut_http".equals(action)) {
                         recordEvent(epoch, 0, DIR_CLIENT_TO_SERVER, "fault_applied",
                             null, pathOnly, null, null, null, httpRule.id(), action, null);
+                        httpRule.markApplied();
                         active.abortReset("both");
                         break;
                     }
                     if ("hold_http".equals(action)) {
                         String bName = httpRule.barrierName();
                         httpRule.markBarrierReached();
+                        httpRule.markApplied();
                         recordEvent(epoch, 0, DIR_CLIENT_TO_SERVER, "barrier_reached",
                             null, pathOnly, null, null, null, httpRule.id(), action, bName);
                         String directive = awaitBarrier(bName);
@@ -573,15 +576,14 @@ public final class LoopbackRelay implements AutoCloseable {
         int coalescedCount = 0;
         RelayRule activeCoalesceRule = null;
         int lastDataOpcode = 1;
+        boolean forwardedPrefix = false;
+        boolean retainedPrefix = false;
 
         try {
             while (running.get() && !active.aborted.get()) {
                 WsFrame ws = readWsFrame(in);
                 if (ws == null) {
-                    if (coalescedCount > 0) {
-                        writeWsDataFrame(out, lastDataOpcode, maskOutbound, coalesceBuf.toByteArray());
-                        out.flush();
-                    }
+                    // A partial coalesce is a missed fault. Never flush it after the peer closed.
                     break;
                 }
                 // Forward WS control frames (Close=8, Ping=9, Pong=10) untouched.
@@ -596,64 +598,58 @@ public final class LoopbackRelay implements AutoCloseable {
                 if (ws.opcode == 1 || ws.opcode == 2) {
                     lastDataOpcode = ws.opcode;
                 }
-                if (!firstDataFrameSeen) {
+                if (!firstDataFrameSeen && ws.payload.length > 0) {
                     firstDataFrameSeen = true;
                     // On stateful replacement WS with MessagePack, the first frame is Sequence (not '{' JSON handshake).
-                    if (ws.opcode == 2 && ws.payload.length > 0 && ws.payload[0] != '{') {
+                    if (lastDataOpcode == 2 && ws.payload[0] != '{') {
                         reassembler.setBinaryMode(true);
                         negotiatedBinary.set(true);
                     }
                 }
-                if (negotiatedBinary.get() && !reassembler.isBinaryMode() && DIR_SERVER_TO_CLIENT.equals(direction)) {
-                    // Server handshake reply {}\x1e still uses JSON 0x1E; switch happens right after it completes.
+                if (negotiatedBinary.get() && DIR_SERVER_TO_CLIENT.equals(direction)) {
+                    reassembler.expectBinaryAfterHandshake();
                 }
 
                 List<SignalRFrame> decoded = reassembler.feed(ws.payload);
-                if (decoded.isEmpty()) {
-                    // Partial SignalR frame fragment across WS frames: forward unmodified unless coalescing.
-                    if (activeCoalesceRule == null) {
-                        out.write(ws.rawFrameBytes);
-                        out.flush();
-                    }
-                    continue;
-                }
-
                 for (SignalRFrame frame : decoded) {
                     if (frame.isHandshake() && "messagepack".equalsIgnoreCase(frame.handshakeProtocol())) {
                         negotiatedBinary.set(true);
                     }
-                    if (frame.isHandshake() && DIR_SERVER_TO_CLIENT.equals(direction) && negotiatedBinary.get()) {
-                        reassembler.setBinaryMode(true);
-                    }
                 }
 
-                // Match rules for each decoded SignalR frame.
-                List<RelayRule> matched = new ArrayList<>(decoded.size());
-                boolean anyMatched = false;
-                for (SignalRFrame frame : decoded) {
-                    RelayRule rule = matchFrameRule(active.epoch, active.wsEpoch, direction, frame);
-                    matched.add(rule);
-                    if (rule != null) {
-                        anyMatched = true;
-                    }
+                // Once any prefix has escaped verbatim a newly armed rule cannot retroactively intercept
+                // that record. Conversely, a retained prefix must finish on the rewrite path even if the
+                // rule expires. A WS continuation boundary and a SignalR record boundary are independent.
+                boolean inspect = !forwardedPrefix && (retainedPrefix || activeCoalesceRule != null
+                    || rules.stream().anyMatch(r -> r.acceptsDirection(active.epoch, active.wsEpoch, direction)));
+                boolean partial = !ws.fin || reassembler.bufferedBytes() != 0;
+                boolean rewrite = inspect && (retainedPrefix || partial || activeCoalesceRule != null);
+                retainedPrefix = inspect && partial;
+                forwardedPrefix = !inspect && partial;
+
+                // Claim at dispatch time. A cut, half-close or active coalesce may consume the rest of
+                // the batch, so claiming all matches up front could credit faults that never happened.
+                for (int i = 0; i < decoded.size(); i++) {
+                    SignalRFrame frame = decoded.get(i);
+                    RelayRule rule = inspect && activeCoalesceRule == null
+                        ? matchFrameRule(active.epoch, active.wsEpoch, direction, frame) : null;
                     recordEvent(active.epoch, active.wsEpoch, direction, "signalr_frame",
                         frame.messageType(), frame.target(), frame.invocationId(), frame.sequenceId(),
                         frame.frameLength(), rule != null ? rule.id() : null,
                         rule != null ? rule.action() : null,
                         rule != null ? rule.barrierName() : null);
-                }
-
-                // Fast path: unaffected direction/frames forward exact original WS frame bytes untouched!
-                if (!anyMatched && activeCoalesceRule == null) {
-                    out.write(ws.rawFrameBytes);
-                    out.flush();
-                    continue;
-                }
-
-                // Rule-driven path: emit or mutate each SignalR frame in exact order.
-                for (int i = 0; i < decoded.size(); i++) {
-                    SignalRFrame frame = decoded.get(i);
-                    RelayRule rule = matched.get(i);
+                    if (!rewrite) {
+                        if (rule == null) {
+                            continue;
+                        }
+                        // The first selected record forces us to split an otherwise untouched WS frame.
+                        rewrite = true;
+                        for (int j = 0; j < i; j++) {
+                            SignalRFrame previous = decoded.get(j);
+                            writeWsDataFrame(out, frameOpcode(previous, lastDataOpcode), maskOutbound, previous.rawBytes());
+                        }
+                        out.flush();
+                    }
                     int opcode = frameOpcode(frame, lastDataOpcode);
 
                     if (activeCoalesceRule != null) {
@@ -662,6 +658,7 @@ public final class LoopbackRelay implements AutoCloseable {
                         if (coalescedCount >= activeCoalesceRule.coalesceCount()) {
                             writeWsDataFrame(out, opcode, maskOutbound, coalesceBuf.toByteArray());
                             out.flush();
+                            activeCoalesceRule.markApplied();
                             coalesceBuf.reset();
                             coalescedCount = 0;
                             activeCoalesceRule = null;
@@ -679,6 +676,7 @@ public final class LoopbackRelay implements AutoCloseable {
                         case "hold_frame", "hold_ack", "hold_completion" -> {
                             String bName = rule.barrierName();
                             rule.markBarrierReached();
+                            rule.markApplied();
                             recordEvent(active.epoch, active.wsEpoch, direction, "barrier_reached",
                                 frame.messageType(), frame.target(), frame.invocationId(), frame.sequenceId(),
                                 frame.frameLength(), rule.id(), rule.action(), bName);
@@ -695,22 +693,23 @@ public final class LoopbackRelay implements AutoCloseable {
                                 out.flush();
                             }
                         }
-                        case "drop_frame" -> {
-                            // Intentionally omit this frame.
-                        }
+                        case "drop_frame" -> rule.markApplied();
                         case "duplicate_frame" -> {
                             writeWsDataFrame(out, opcode, maskOutbound, frame.rawBytes());
                             writeWsDataFrame(out, opcode, maskOutbound, frame.rawBytes());
                             out.flush();
+                            rule.markApplied();
                         }
                         case "corrupt_frame" -> {
                             byte[] corrupted = corruptFrameBytes(frame, rule);
                             writeWsDataFrame(out, opcode, maskOutbound, corrupted);
                             out.flush();
+                            rule.markApplied();
                         }
                         case "fragment_bytes" -> {
                             writeFragmentedWsPayload(out, opcode, maskOutbound, frame.rawBytes(), rule);
                             out.flush();
+                            rule.markApplied();
                         }
                         case "coalesce_frames" -> {
                             coalesceBuf.write(frame.rawBytes());
@@ -720,13 +719,15 @@ public final class LoopbackRelay implements AutoCloseable {
                         case "half_close" -> {
                             writeWsDataFrame(out, opcode, maskOutbound, frame.rawBytes());
                             out.flush();
-                            active.halfClose(DIR_CLIENT_TO_SERVER.equals(direction) ? "upstream" : "client");
+                            // The duplex pump's finally block shuts down this output exactly once.
+                            rule.markApplied();
                             return;
                         }
                         case "cut_before_frame" -> {
                             recordEvent(active.epoch, active.wsEpoch, direction, "fault_cut_before",
                                 frame.messageType(), frame.target(), frame.invocationId(), frame.sequenceId(),
                                 frame.frameLength(), rule.id(), rule.action(), rule.barrierName());
+                            rule.markApplied();
                             active.abortReset("both");
                             return;
                         }
@@ -736,6 +737,7 @@ public final class LoopbackRelay implements AutoCloseable {
                             recordEvent(active.epoch, active.wsEpoch, direction, "fault_cut_after",
                                 frame.messageType(), frame.target(), frame.invocationId(), frame.sequenceId(),
                                 frame.frameLength(), rule.id(), rule.action(), rule.barrierName());
+                            rule.markApplied();
                             active.abortReset("both");
                             return;
                         }
@@ -744,6 +746,10 @@ public final class LoopbackRelay implements AutoCloseable {
                             out.flush();
                         }
                     }
+                }
+                if (!rewrite) {
+                    out.write(ws.rawFrameBytes);
+                    out.flush();
                 }
             }
         } catch (IOException | InterruptedException ex) {
@@ -1616,7 +1622,7 @@ public final class LoopbackRelay implements AutoCloseable {
          * @param socket target socket
          */
         private static void halfCloseOrClose(Socket socket) {
-            if (socket == null || socket.isClosed()) {
+            if (socket == null || socket.isClosed() || socket.isOutputShutdown()) {
                 return;
             }
             if (socket instanceof SSLSocket) {

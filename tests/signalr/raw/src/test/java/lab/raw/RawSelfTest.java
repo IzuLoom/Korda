@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -54,6 +55,9 @@ public final class RawSelfTest {
         run("LoopbackTls strict loopback enforcement", RawSelfTest::testLoopbackEnforcement);
         run("LoopbackRelay HTTP WS-upgrade rejection & control auth", RawSelfTest::testRelayWsUpgradeRejectAndAuth);
         run("LoopbackRelay frame barriers, drop, duplicate, corrupt, fragment, coalesce", RawSelfTest::testRelayFrameFaultsAndBarriers);
+        run("LoopbackRelay split and batched records in both encodings", RawSelfTest::testRelaySplitRecords);
+        run("Binary handshake and immediate MessagePack suffix", RawSelfTest::testBinaryHandshakeSuffix);
+        run("LoopbackRelay applied and missed faults in one batch", RawSelfTest::testRelayBatchAccounting);
         run("LoopbackRelay cut-before, cut-after, half-close & fail-closed missed rule", RawSelfTest::testRelayCutsAndFailClosedAccounting);
         run("SR-P10 deterministic replay state machine", RawSelfTest::testSrP10StateMachine);
         run("SR-P12 verdict-can-fail negative controls", RawSelfTest::testSrP12NegativeControls);
@@ -122,6 +126,18 @@ public final class RawSelfTest {
             "{\"type\":1,\"target\":\"Echo\",\"arguments\":[\"a\"]}",
             SignalRFrame.invocation("messagepack", null, "Echo", List.of("a"), null),
             "0d960180c0a44563686f91a16190");
+        Map<String, Object> withHeaders = new LinkedHashMap<>();
+        withHeaders.put("type", 1);
+        withHeaders.put("headers", Map.of("h", "v"));
+        withHeaders.put("invocationId", "i");
+        withHeaders.put("target", "Echo");
+        withHeaders.put("arguments", List.of("a"));
+        withHeaders.put("streamIds", List.of("u"));
+        verifyExactFrame("F03",
+            SignalRFrame.encodeJsonRecord(withHeaders),
+            "{\"type\":1,\"headers\":{\"h\":\"v\"},\"invocationId\":\"i\",\"target\":\"Echo\",\"arguments\":[\"a\"],\"streamIds\":[\"u\"]}",
+            RawMsgPack.encodeFramed(List.of(1, Map.of("h", "v"), "i", "Echo", List.of("a"), List.of("u"))),
+            "14960181a168a176a169a44563686f91a16191a175");
         verifyExactFrame("F04",
             SignalRFrame.streamItem("json", "i", "a"),
             "{\"type\":2,\"invocationId\":\"i\",\"item\":\"a\"}",
@@ -400,6 +416,130 @@ public final class RawSelfTest {
     }
 
     /**
+     * Ensures faults consume full SignalR records across WS boundaries without losing the adjacent records.
+     *
+     * @throws Exception if the peer receives a fragment, drops a neighbor or misses a rule
+     */
+    private static void testRelaySplitRecords() throws Exception {
+        for (String encoding : List.of("json", "messagepack")) {
+            int opcode = "json".equals(encoding) ? 1 : 2;
+            try (MockSignalRServer mock = new MockSignalRServer();
+                 LoopbackRelay relay = LoopbackRelay.startCleartext(mock.baseUri());
+                 RawPeer.RawWebSocketSession ws = new RawPeer(relay.relayUri(), null)
+                     .openWebSocket("/default", "split", null, 5_000)) {
+                relay.addRule(RelayRule.builder("omit", "drop_frame").direction(LoopbackRelay.DIR_CLIENT_TO_SERVER)
+                    .invocationId("omit").build());
+                relay.addRule(RelayRule.builder("repeat", "duplicate_frame").direction(LoopbackRelay.DIR_CLIENT_TO_SERVER)
+                    .invocationId("repeat").build());
+                ws.sendTextBytes(SignalRFrame.handshakeRequest(encoding, 2));
+                require(ws.readNextFrame(3_000).isHandshake(), "Split-record handshake");
+                ws.setInboundBinaryMode(opcode == 2);
+
+                byte[] omit = SignalRFrame.invocation(encoding, "omit", "Echo", List.of("x".repeat(150)), null);
+                byte[] repeat = SignalRFrame.invocation(encoding, "repeat", "Echo", List.of("twice"), null);
+                byte[] keep = SignalRFrame.invocation(encoding, "keep", "Echo", List.of("last"), null);
+                // A prefix in a non-final WS frame must never escape before the drop is decided.
+                ws.sendFragmented(opcode, omit, 1, 3);
+                // A complete selected record and the next record's prefix share one WS message.
+                ws.sendWsFrame(true, opcode, concat(repeat, Arrays.copyOf(keep, 5)));
+                ws.sendWsFrame(true, opcode, Arrays.copyOfRange(keep, 5, keep.length));
+                for (String expected : List.of("repeat", "repeat", "keep")) {
+                    SignalRFrame reply = ws.readNextFrame(3_000);
+                    require(reply != null && expected.equals(reply.invocationId()),
+                        "Unexpected reply to " + encoding + " split record, expected " + expected);
+                }
+                relay.verifyAllRulesHit();
+            }
+        }
+    }
+
+    /**
+     * Checks the peer and relay independently when a binary WS message contains the JSON handshake
+     * and a MessagePack completion whose integer result happens to equal the JSON delimiter.
+     *
+     * @throws Exception if the combined payload is misread or the relay misses the completion
+     */
+    private static void testBinaryHandshakeSuffix() throws Exception {
+        try (MockSignalRServer mock = new MockSignalRServer();
+             LoopbackRelay relay = LoopbackRelay.startCleartext(mock.baseUri())) {
+            relay.addRule(RelayRule.builder("repeat-binary", "duplicate_frame")
+                .direction(LoopbackRelay.DIR_SERVER_TO_CLIENT).invocationId("binary").build());
+            for (URI uri : List.of(mock.baseUri(), relay.relayUri())) {
+                try (RawPeer.RawWebSocketSession ws = new RawPeer(uri, null)
+                        .openWebSocket("/bundled", "binary", null, 5_000)) {
+                    ws.sendTextBytes(SignalRFrame.handshakeRequest("messagepack", 2));
+                    require(ws.readNextFrame(3_000).isHandshake(), "Expected a JSON handshake");
+                    int expected = uri.equals(mock.baseUri()) ? 1 : 2;
+                    for (int i = 0; i < expected; i++) {
+                        SignalRFrame reply = ws.readNextFrame(3_000);
+                        require(reply != null && Long.valueOf(30).equals(reply.completionResult()),
+                            "Binary suffix must be decoded immediately after the handshake");
+                    }
+                }
+            }
+            relay.verifyAllRulesHit();
+        }
+    }
+
+    /**
+     * Verifies a coalesce consumes its whole batch and a half-close leaves later rules unclaimed.
+     *
+     * @throws Exception if a swallowed fault is counted, the response order changes or the peer fails to close
+     */
+    private static void testRelayBatchAccounting() throws Exception {
+        try (MockSignalRServer mock = new MockSignalRServer();
+             LoopbackRelay relay = LoopbackRelay.startCleartext(mock.baseUri());
+             RawPeer.RawWebSocketSession ws = new RawPeer(relay.relayUri(), null)
+                 .openWebSocket("/default", "batch", null, 5_000)) {
+            ws.sendTextBytes(SignalRFrame.handshakeRequest("json", 2));
+            require(ws.readNextFrame(3_000).isHandshake(), "Batch handshake");
+            for (String action : List.of("coalesce_frames", "drop_frame", "half_close", "duplicate_frame")) {
+                relay.addRule(RelayRule.builder(action, action).direction(LoopbackRelay.DIR_CLIENT_TO_SERVER)
+                    .invocationId(action).build());
+            }
+            ByteArrayOutputStream batch = new ByteArrayOutputStream();
+            for (RelayRule rule : relay.rules()) {
+                batch.writeBytes(SignalRFrame.invocation("json", rule.id(), "Echo", List.of(rule.id()), null));
+            }
+            ws.sendTextBytes(batch.toByteArray());
+            for (String id : List.of("coalesce_frames", "drop_frame", "half_close")) {
+                SignalRFrame reply = ws.readNextFrame(3_000);
+                require(reply != null && id.equals(reply.completionResult()), "Expected ordered Echo for " + id);
+            }
+            require(ws.readNextFrame(3_000) == null, "Half-close must end input after the selected record");
+            require(relay.findMissedRules().stream().map(RelayRule::id).toList()
+                .equals(List.of("drop_frame", "duplicate_frame")), "Subsumed and unreachable rules must be missed");
+            expectThrows(relay::verifyAllRulesHit, "A batch cannot claim faults that never ran");
+        }
+        try (MockSignalRServer mock = new MockSignalRServer();
+             LoopbackRelay relay = LoopbackRelay.startCleartext(mock.baseUri());
+             RawPeer.RawWebSocketSession ws = new RawPeer(relay.relayUri(), null)
+                 .openWebSocket("/default", "incomplete", null, 5_000)) {
+            relay.addRule(RelayRule.builder("short", "coalesce_frames")
+                .direction(LoopbackRelay.DIR_CLIENT_TO_SERVER).messageType(SignalRFrame.TYPE_INVOCATION).build());
+            ws.sendTextBytes(SignalRFrame.handshakeRequest("json", 2));
+            require(ws.readNextFrame(3_000).isHandshake(), "Incomplete coalesce handshake");
+            ws.sendTextBytes(SignalRFrame.invocation("json", "first", "Echo", List.of("one"), null));
+            ws.sendWsCloseNormal();
+            require(ws.readNextFrame(3_000) == null, "One held record must not satisfy a two-record coalesce");
+            expectThrows(relay::verifyAllRulesHit, "Incomplete coalesce must not count as applied");
+        }
+    }
+
+    /**
+     * Joins two byte slices into one WS message payload.
+     *
+     * @param left first slice
+     * @param right second slice
+     * @return new array containing both slices in order
+     */
+    private static byte[] concat(byte[] left, byte[] right) {
+        byte[] both = Arrays.copyOf(left, left.length + right.length);
+        System.arraycopy(right, 0, both, left.length, right.length);
+        return both;
+    }
+
+    /**
      * Verifies {@link LoopbackRelay} {@code cut_before_frame}, {@code cut_after_frame}, {@code half_close},
      * and fail-closed HTTP 409 detection of missed fault rules.
      *
@@ -463,6 +603,18 @@ public final class RawSelfTest {
     private static void testSrP12NegativeControls() {
         List<String> lines = NegativeControls.runAllNegativeControls();
         require(lines.size() == 10, "Expected 9 SR-P12 negative rejections + 1 clean pass");
+        byte[] ping = SignalRFrame.ping("json");
+        var expected = new NegativeControls.VectorRow("F12-json", ping, RawJson.sha256Hex(ping), ping.length);
+        var extra = new NegativeControls.VectorRow("unexpected", ping, RawJson.sha256Hex(ping), ping.length);
+        SignalRFrame completion = SignalRFrame.parseJsonFrame(SignalRFrame.completionVoid("json", "i"), false);
+        var expanded = new NegativeControls.EvidenceBundle(List.of(expected, extra), completion, "void",
+            List.of(1), List.of(1), "writer", "writer", 404, true, true);
+        require("UNEXPECTED_VECTOR".equals(NegativeControls.evaluate(expanded, Set.of(expected.key())).defectCode()),
+            "An additional well-formed unexpected row must invalidate the inventory");
+        var empty = new NegativeControls.EvidenceBundle(List.of(), completion, "void",
+            List.of(1), List.of(1), "writer", "writer", 404, true, true);
+        require("EMPTY_INVENTORY".equals(NegativeControls.evaluate(empty, Set.of()).defectCode()),
+            "An empty inventory cannot establish a successful run");
     }
 
     /**
@@ -626,7 +778,7 @@ public final class RawSelfTest {
                         + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
                     out.write(resp.getBytes(StandardCharsets.ISO_8859_1));
                     out.flush();
-                    handleWsEcho(in, out);
+                    handleWsEcho(in, out, lines[0].startsWith("GET /bundled?"));
                 }
             } catch (Exception ignored) {
                 // Connection closed or aborted by relay fault test.
@@ -638,9 +790,10 @@ public final class RawSelfTest {
          *
          * @param in client input stream
          * @param out client output stream
+         * @param bundleCompletion whether to include a binary completion in the handshake reply
          * @throws IOException on disconnect
          */
-        private static void handleWsEcho(InputStream in, OutputStream out) throws IOException {
+        private static void handleWsEcho(InputStream in, OutputStream out, boolean bundleCompletion) throws IOException {
             SignalRFrame.StreamReassembler reassembler = new SignalRFrame.StreamReassembler(false, true, 0);
             String encoding = "json";
             while (true) {
@@ -651,7 +804,11 @@ public final class RawSelfTest {
                 for (SignalRFrame f : reassembler.feed(payload)) {
                     if (f.isHandshake()) {
                         encoding = f.handshakeProtocol() == null ? "json" : f.handshakeProtocol().toLowerCase(Locale.ROOT);
-                        writeServerWs(out, "messagepack".equals(encoding) ? 2 : 1, SignalRFrame.handshakeSuccess());
+                        byte[] response = SignalRFrame.handshakeSuccess();
+                        if (bundleCompletion) {
+                            response = concat(response, SignalRFrame.completionWithResult(encoding, "binary", 30));
+                        }
+                        writeServerWs(out, "messagepack".equals(encoding) ? 2 : 1, response);
                     } else if (f.messageType() == SignalRFrame.TYPE_INVOCATION && "Echo".equalsIgnoreCase(f.target())) {
                         Object arg = f.arguments().isEmpty() ? null : f.arguments().get(0);
                         byte[] reply = SignalRFrame.completionWithResult(encoding, f.invocationId(), arg);

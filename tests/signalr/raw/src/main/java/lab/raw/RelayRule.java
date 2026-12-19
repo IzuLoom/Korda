@@ -63,6 +63,8 @@ public final class RelayRule {
 
     /** Total number of candidates matching filters (including skipped {@link #afterMatches}). */
     private final AtomicInteger matchCount = new AtomicInteger();
+    /** Firing budget reserved by the pumps, including incomplete actions that cannot count as hits. */
+    private final AtomicInteger claimedCount = new AtomicInteger();
     /** Total number of times this rule actually fired. */
     private final AtomicInteger hitCount = new AtomicInteger();
     /** Whether a barrier associated with this rule has been reached. */
@@ -184,7 +186,7 @@ public final class RelayRule {
      * @param method HTTP method
      * @param path request path without query string
      * @param isWsUpgrade whether the request requests a WebSocket upgrade
-     * @return true if this rule matches and fires on this request
+     * @return true if the caller claimed this request and must record application via {@link #markApplied()}
      */
     public boolean tryMatchHttp(int currentEpoch, String method, String path, boolean isWsUpgrade) {
         if (!isHttpAction() || !hasRemainingHits()) {
@@ -212,19 +214,10 @@ public final class RelayRule {
      * @param currentWsEpoch WebSocket connection epoch
      * @param currentDirection direction ({@code client_to_server} or {@code server_to_client})
      * @param frame decoded SignalR frame
-     * @return true if this rule matches and fires on this frame
+     * @return true if the caller claimed this frame and must record application via {@link #markApplied()}
      */
     public boolean tryMatchFrame(int currentEpoch, int currentWsEpoch, String currentDirection, SignalRFrame frame) {
-        if (!isFrameAction() || !hasRemainingHits()) {
-            return false;
-        }
-        if (!"any".equals(direction) && !direction.equalsIgnoreCase(currentDirection)) {
-            return false;
-        }
-        if (epoch != null && epoch != currentEpoch) {
-            return false;
-        }
-        if (wsEpoch != null && wsEpoch != currentWsEpoch) {
+        if (!acceptsDirection(currentEpoch, currentWsEpoch, currentDirection)) {
             return false;
         }
         if (messageType != null && messageType != frame.messageType()) {
@@ -243,12 +236,27 @@ public final class RelayRule {
     }
 
     /**
+     * Checks whether the pump must retain partial records for this rule without consuming its budget.
+     *
+     * @param currentEpoch physical TCP epoch
+     * @param currentWsEpoch WebSocket epoch
+     * @param currentDirection traffic direction
+     * @return true when the rule could select a record on this pump
+     */
+    boolean acceptsDirection(int currentEpoch, int currentWsEpoch, String currentDirection) {
+        return isFrameAction() && hasRemainingHits()
+            && ("any".equals(direction) || direction.equalsIgnoreCase(currentDirection))
+            && (epoch == null || epoch == currentEpoch)
+            && (wsEpoch == null || wsEpoch == currentWsEpoch);
+    }
+
+    /**
      * Checks whether this rule still has remaining firing budget.
      *
-     * @return true when {@code maxHits < 0} or {@code hitCount < maxHits}
+     * @return true if the limit is unbounded or another action can be claimed
      */
     public boolean hasRemainingHits() {
-        return maxHits < 0 || hitCount.get() < maxHits;
+        return maxHits < 0 || claimedCount.get() < maxHits;
     }
 
     /**
@@ -261,11 +269,16 @@ public final class RelayRule {
         if (m <= afterMatches) {
             return false;
         }
-        if (maxHits >= 0 && hitCount.get() >= maxHits) {
+        if (!hasRemainingHits()) {
             return false;
         }
-        hitCount.incrementAndGet();
+        claimedCount.incrementAndGet();
         return true;
+    }
+
+    /** Credits one reserved action once the owning pump applies it, never while a batch is incomplete. */
+    void markApplied() {
+        hitCount.incrementAndGet();
     }
 
     /** Marks this rule's barrier as reached. */
