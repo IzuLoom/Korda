@@ -404,11 +404,24 @@ public final class ReplayWindow {
      * @return {@code true} if installed, or {@code false} if stale ({@code newEpoch <= currentEpoch}), disabled, or closed
      */
     public boolean beginReplacement(long newEpoch) {
+        ReplacementOutcome outcome = beginReplacementDeferred(newEpoch);
+        outcome.effects().settle();
+        return outcome.installed();
+    }
+
+    /**
+     * Installs an explicit strictly newer replacement epoch while returning deferred receipt and waiter settlements
+     * so callers holding an outer lock can settle all futures outside every lock.
+     *
+     * @param newEpoch strictly increasing replacement epoch identifier
+     * @return installation flag paired with deferred settlements
+     */
+    ReplacementOutcome beginReplacementDeferred(long newEpoch) {
         List<RetainedEntry> evicted = null;
         CreditWaiter woken = null;
         synchronized (lock) {
             if (!enabled || closed || newEpoch <= currentEpoch) {
-                return false;
+                return new ReplacementOutcome(false, DeferredEffects.NONE);
             }
             if (replayActive) {
                 evicted = applyDeferredAckLocked();
@@ -426,9 +439,7 @@ public final class ReplayWindow {
             }
             woken = pollEligibleWaiterLocked();
         }
-        completeEvictedReceipts(evicted);
-        completeWaiter(woken);
-        return true;
+        return new ReplacementOutcome(true, new DeferredEffects(evicted, woken, null));
     }
 
     /**
@@ -630,34 +641,53 @@ public final class ReplayWindow {
      * @return acknowledgment processing outcome
      */
     public AckResult onAck(long ackId) {
+        AckOutcome outcome = onAckDeferred(ackId);
+        outcome.effects().settle();
+        return outcome.result();
+    }
+
+    /**
+     * Processes an inbound {@code Ack(ackId)} control frame and returns deferred receipt and waiter settlements so
+     * callers holding an outer lock can settle all futures outside every lock.
+     *
+     * @param ackId peer-reported cumulative acknowledgment number
+     * @return acknowledgment result paired with deferred settlements
+     */
+    AckOutcome onAckDeferred(long ackId) {
         List<RetainedEntry> evicted = null;
         CreditWaiter woken = null;
         AckResult result;
         synchronized (lock) {
             if (!enabled) {
-                return AckResult.Ignored.INSTANCE;
+                return new AckOutcome(AckResult.Ignored.INSTANCE, DeferredEffects.NONE);
             }
             if (closed) {
-                return new AckResult.Rejected(HubFailure.Code.DISCONNECTED, "Replay window is closed");
+                return new AckOutcome(
+                        new AckResult.Rejected(HubFailure.Code.DISCONNECTED, "Replay window is closed"),
+                        DeferredEffects.NONE);
             }
             if (expectingSequence) {
-                return new AckResult.Rejected(
-                        HubFailure.Code.PROTOCOL, "Expected peer Sequence message before Ack on replacement");
+                return new AckOutcome(
+                        new AckResult.Rejected(
+                                HubFailure.Code.PROTOCOL, "Expected peer Sequence message before Ack on replacement"),
+                        DeferredEffects.NONE);
             }
             long upperBound = replayActive ? replayCeiling : sent;
             if (ackId < 0L || ackId > upperBound) {
-                return new AckResult.Rejected(
-                        HubFailure.Code.PROTOCOL, "Ack sequence ID outside permitted outbound domain");
+                return new AckOutcome(
+                        new AckResult.Rejected(
+                                HubFailure.Code.PROTOCOL, "Ack sequence ID outside permitted outbound domain"),
+                        DeferredEffects.NONE);
             }
             if (replayActive) {
                 if (ackId <= acked || ackId <= pendingDeferredAck) {
-                    return AckResult.NoOp.INSTANCE;
+                    return new AckOutcome(AckResult.NoOp.INSTANCE, DeferredEffects.NONE);
                 }
                 pendingDeferredAck = ackId;
-                return new AckResult.Deferred(ackId);
+                return new AckOutcome(new AckResult.Deferred(ackId), DeferredEffects.NONE);
             }
             if (ackId <= acked) {
-                return AckResult.NoOp.INSTANCE;
+                return new AckOutcome(AckResult.NoOp.INSTANCE, DeferredEffects.NONE);
             }
             long bytesBefore = bytes;
             evicted = evictThroughLocked(ackId);
@@ -665,9 +695,7 @@ public final class ReplayWindow {
             woken = pollEligibleWaiterLocked();
             result = new AckResult.Applied(acked, evicted.size(), creditedBytes, woken != null);
         }
-        completeEvictedReceipts(evicted);
-        completeWaiter(woken);
-        return result;
+        return new AckOutcome(result, new DeferredEffects(evicted, woken, null));
     }
 
     /**
@@ -770,6 +798,19 @@ public final class ReplayWindow {
      * @throws IllegalStateException if called during an active replay pass or while over byte/entry capacity
      */
     public RecordResult recordOutbound(FramedPayload payload) {
+        RecordOutcome outcome = recordOutboundDeferred(payload);
+        outcome.effects().settle();
+        return outcome.result();
+    }
+
+    /**
+     * Records an immutable framed outbound payload in the replay ledger while returning deferred buffered-receipt and
+     * waiter settlements so callers holding an outer lock can settle all futures outside every lock.
+     *
+     * @param payload immutable framed payload ({@code 1 <= length <= 65,536})
+     * @return record result paired with deferred settlements
+     */
+    RecordOutcome recordOutboundDeferred(FramedPayload payload) {
         Objects.requireNonNull(payload, "payload");
         int length = payload.length();
         if (length < 1 || length > WireEncoder.MAX_OUTBOUND_FRAMED_BYTES) {
@@ -781,10 +822,12 @@ public final class ReplayWindow {
         CreditWaiter nextWoken;
         synchronized (lock) {
             if (!enabled) {
-                return new RecordResult.Unretained(payload);
+                return new RecordOutcome(new RecordResult.Unretained(payload), DeferredEffects.NONE);
             }
             if (closed) {
-                return new RecordResult.Rejected(HubFailure.Code.DISCONNECTED, "Replay window is closed");
+                return new RecordOutcome(
+                        new RecordResult.Rejected(HubFailure.Code.DISCONNECTED, "Replay window is closed"),
+                        DeferredEffects.NONE);
             }
             if (replayActive) {
                 throw new IllegalStateException("Cannot number new outbound frames while replay is active");
@@ -793,8 +836,10 @@ public final class ReplayWindow {
                 throw new IllegalStateException("Outbound credit unavailable; caller must wait for credit first");
             }
             if (sent + 1L >= MAX_SAFE_SEQUENCE) {
-                return new RecordResult.Rejected(
-                        HubFailure.Code.PROTOCOL, "Outbound sequence counter reached safe-integer sentinel");
+                return new RecordOutcome(
+                        new RecordResult.Rejected(
+                                HubFailure.Code.PROTOCOL, "Outbound sequence counter reached safe-integer sentinel"),
+                        DeferredEffects.NONE);
             }
             sent++;
             bytes += length;
@@ -803,11 +848,9 @@ public final class ReplayWindow {
             markBuffered = detached;
             nextWoken = pollEligibleWaiterLocked();
         }
-        if (markBuffered) {
-            entry.markBuffered();
-        }
-        completeWaiter(nextWoken);
-        return new RecordResult.Recorded(entry);
+        return new RecordOutcome(
+                new RecordResult.Recorded(entry),
+                new DeferredEffects(null, nextWoken, markBuffered ? entry : null));
     }
 
     /**
@@ -1111,6 +1154,70 @@ public final class ReplayWindow {
             woken.completeNormally();
         }
     }
+
+    /**
+     * Deferred completion side effects returned to package-local callers so all external futures settle outside every
+     * lock.
+     */
+    static final class DeferredEffects {
+
+        /** Shared no-op deferred effects instance. */
+        static final DeferredEffects NONE = new DeferredEffects(null, null, null);
+
+        private final List<RetainedEntry> evicted;
+        private final CreditWaiter woken;
+        private final RetainedEntry bufferedEntry;
+
+        /**
+         * Creates a deferred settlement bundle.
+         *
+         * @param evicted cumulatively acknowledged entries to mark flushed, possibly null
+         * @param woken eligible credit waiter to complete normally, possibly null
+         * @param bufferedEntry detached entry to mark buffered, possibly null
+         */
+        private DeferredEffects(
+                List<RetainedEntry> evicted, CreditWaiter woken, RetainedEntry bufferedEntry) {
+            this.evicted = evicted;
+            this.woken = woken;
+            this.bufferedEntry = bufferedEntry;
+        }
+
+        /**
+         * Settles all deferred receipts and waiter stages outside any synchronization lock.
+         */
+        void settle() {
+            if (bufferedEntry != null) {
+                bufferedEntry.markBuffered();
+            }
+            completeEvictedReceipts(evicted);
+            completeWaiter(woken);
+        }
+    }
+
+    /**
+     * Package-local result of {@link #beginReplacementDeferred(long)} bundling installation status and deferred effects.
+     *
+     * @param installed whether the replacement epoch was installed
+     * @param effects deferred receipt and waiter settlements to run outside locks
+     */
+    record ReplacementOutcome(boolean installed, DeferredEffects effects) {}
+
+    /**
+     * Package-local result of {@link #onAckDeferred(long)} bundling the Ack outcome and deferred effects.
+     *
+     * @param result Ack processing result
+     * @param effects deferred receipt and waiter settlements to run outside locks
+     */
+    record AckOutcome(AckResult result, DeferredEffects effects) {}
+
+    /**
+     * Package-local result of {@link #recordOutboundDeferred(FramedPayload)} bundling the record result and deferred
+     * effects.
+     *
+     * @param result outbound recording result
+     * @param effects deferred receipt and waiter settlements to run outside locks
+     */
+    record RecordOutcome(RecordResult result, DeferredEffects effects) {}
 
     /**
      * Point-in-time snapshot of all seven SR-ACK fields, entry count, waiter count, lease count, and flags.

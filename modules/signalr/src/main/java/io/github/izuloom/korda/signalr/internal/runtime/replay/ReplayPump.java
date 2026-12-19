@@ -461,6 +461,7 @@ public final class ReplayPump {
         TimerHandle seqArrivalHandle = null;
         TimerHandle acqHandle;
         boolean armPeerSeqTimer;
+        ReplayWindow.DeferredEffects replacementEffects = ReplayWindow.DeferredEffects.NONE;
 
         synchronized (lock) {
             if (closed || window.isClosed()) {
@@ -494,7 +495,7 @@ public final class ReplayPump {
 
             // Advance window epoch (which also applies any deferred Ack credit from an interrupted replay pass).
             if (window.currentEpoch() < epoch) {
-                window.beginReplacement(epoch);
+                replacementEffects = window.beginReplacementDeferred(epoch).effects();
             }
             ReplayWindow.ReplaySnapshot snapshot = window.freezeSnapshot();
             run = new ReplayRun(epoch, snapshot);
@@ -511,6 +512,7 @@ public final class ReplayPump {
 
         // Release all external side effects outside lock.
         cancelRegistrations(toCancel);
+        replacementEffects.settle();
         if (previousRun != null) {
             previousRun.resumeStage.complete(ReplayOutcome.DETACHED);
         }
@@ -574,6 +576,7 @@ public final class ReplayPump {
         if (fencedAckStage != null) {
             fencedAckStage.complete(null);
         }
+        drainWriterLane();
         return true;
     }
 
@@ -624,6 +627,7 @@ public final class ReplayPump {
      */
     public ReplayWindow.AckResult onPeerAck(long epoch, long ackId) {
         ReplayWindow.AckResult result;
+        ReplayWindow.DeferredEffects effects = ReplayWindow.DeferredEffects.NONE;
         synchronized (lock) {
             if (closed) {
                 return new ReplayWindow.AckResult.Rejected(HubFailure.Code.DISCONNECTED, "Replay pump is closed");
@@ -631,8 +635,11 @@ public final class ReplayPump {
             if (epoch != currentEpoch) {
                 return ReplayWindow.AckResult.Ignored.INSTANCE;
             }
-            result = window.onAck(ackId);
+            ReplayWindow.AckOutcome outcome = window.onAckDeferred(ackId);
+            result = outcome.result();
+            effects = outcome.effects();
         }
+        effects.settle();
         if (result instanceof ReplayWindow.AckResult.Rejected rejected) {
             terminate(rejected.code(), rejected.reason());
         } else if (result instanceof ReplayWindow.AckResult.Applied applied && applied.waiterWoken()) {
@@ -816,19 +823,20 @@ public final class ReplayPump {
      */
     private OutboundSubmission submitInternal(FramedPayload payload, boolean trackable) {
         OutboundSubmission submission = new OutboundSubmission(this, payload, trackable);
+        boolean rejectedClosed = false;
         boolean tryDrain = false;
         ReplayWindow.RecordResult detachedRecord = null;
+        ReplayWindow.DeferredEffects detachedEffects = ReplayWindow.DeferredEffects.NONE;
         boolean attachWaiter = false;
 
         synchronized (lock) {
             if (closed || window.isClosed()) {
-                submission.stage.completeExceptionally(
-                        new ReplayException(HubFailure.Code.DISCONNECTED, "Replay pump is closed"));
-                return submission;
-            }
-            if (detached && activeReplay == null && trackable && window.isEnabled() && pendingWrites.isEmpty()) {
+                rejectedClosed = true;
+            } else if (detached && activeReplay == null && trackable && window.isEnabled() && pendingWrites.isEmpty()) {
                 if (window.canAdmitOutbound()) {
-                    detachedRecord = window.recordOutbound(payload);
+                    ReplayWindow.RecordOutcome outcome = window.recordOutboundDeferred(payload);
+                    detachedRecord = outcome.result();
+                    detachedEffects = outcome.effects();
                 } else {
                     pendingWrites.addLast(submission);
                     attachWaiter = true;
@@ -839,13 +847,21 @@ public final class ReplayPump {
             }
         }
 
+        if (rejectedClosed) {
+            submission.stage.completeExceptionally(
+                    new ReplayException(HubFailure.Code.DISCONNECTED, "Replay pump is closed"));
+            return submission;
+        }
         if (detachedRecord != null) {
             if (detachedRecord instanceof ReplayWindow.RecordResult.Recorded recorded) {
                 submission.bindEntry(recorded.entry());
+                detachedEffects.settle();
             } else if (detachedRecord instanceof ReplayWindow.RecordResult.Rejected rejected) {
+                detachedEffects.settle();
                 submission.stage.completeExceptionally(new ReplayException(rejected.code(), rejected.reason()));
                 terminate(rejected.code(), rejected.reason());
             } else {
+                detachedEffects.settle();
                 submission.stage.complete(null);
             }
             return submission;
@@ -1158,65 +1174,107 @@ public final class ReplayPump {
             TimerHandle ackTimer = null;
             OutboundSubmission nextWrite = null;
             TransportWriter writer = null;
-            long epoch;
+            long epoch = 0L;
             ReplayWindow.FrameLease writeLease = null;
             ReplayWindow.RecordResult recordResult = null;
+            ReplayWindow.DeferredEffects recordEffects = ReplayWindow.DeferredEffects.NONE;
+            boolean detachedBuffered = false;
             boolean waitForCredit = false;
 
             synchronized (lock) {
                 pendingWriterDrain = false;
-                if (closed || activeReplay != null || detached || activeWriter == null || writerBusy || ackFlushInFlight) {
+                if (closed || activeReplay != null) {
                     drainingWriter = false;
                     return;
                 }
-                epoch = currentEpoch;
-                writer = activeWriter;
-
-                // Priority 1: drain any due / deferred cumulative Ack ahead of FIFO application writes.
-                Optional<ReplayWindow.DueAck> dueOpt = window.pollDueAck();
-                if (dueOpt.isPresent()) {
-                    dueAck = dueOpt.get();
-                    ackFlushInFlight = true;
-                    writerBusy = true;
-                    ackStage = new CompletableFuture<>();
-                    activeAckStage = ackStage;
-                    ackTimer = createTimerLocked();
-                    ackFlushTimer = ackTimer;
-                } else {
-                    // Priority 2: drain queued FIFO outbound writes.
+                if (detached) {
+                    // While detached, drain any qualifying trackable writes into the replay ledger in FIFO order.
                     while (!pendingWrites.isEmpty()) {
                         OutboundSubmission head = pendingWrites.peekFirst();
                         if (head.cancelled.get() || head.stage.isDone()) {
                             pendingWrites.pollFirst();
                             continue;
                         }
-                        if (head.trackable && window.isEnabled() && !head.isNumbered()) {
-                            if (head.creditWaiter != null) {
-                                if (!head.creditWaiter.isDone()) {
-                                    waitForCredit = true;
-                                    break;
-                                }
-                                if (head.creditWaiter.stage().toCompletableFuture().isCompletedExceptionally()) {
-                                    pendingWrites.pollFirst();
-                                    head.creditWaiter = null;
-                                    continue;
-                                }
-                                head.creditWaiter = null;
-                            } else if (!window.canAdmitOutbound()) {
+                        if (!head.trackable || !window.isEnabled()) {
+                            break;
+                        }
+                        if (head.creditWaiter != null) {
+                            if (!head.creditWaiter.isDone()) {
                                 waitForCredit = true;
                                 break;
                             }
-                            recordResult = window.recordOutbound(head.payload);
-                            if (recordResult instanceof ReplayWindow.RecordResult.Rejected) {
+                            if (head.creditWaiter.stage().toCompletableFuture().isCompletedExceptionally()) {
                                 pendingWrites.pollFirst();
-                                nextWrite = head;
-                                break;
+                                head.creditWaiter = null;
+                                continue;
                             }
+                            head.creditWaiter = null;
+                        } else if (!window.canAdmitOutbound()) {
+                            waitForCredit = true;
+                            break;
                         }
+                        ReplayWindow.RecordOutcome outcome = window.recordOutboundDeferred(head.payload);
+                        recordResult = outcome.result();
+                        recordEffects = outcome.effects();
                         nextWrite = pendingWrites.pollFirst();
-                        writerBusy = true;
-                        writeLease = window.acquireLease(nextWrite.payload);
+                        detachedBuffered = true;
                         break;
+                    }
+                } else if (activeWriter == null || writerBusy || ackFlushInFlight) {
+                    drainingWriter = false;
+                    return;
+                } else {
+                    epoch = currentEpoch;
+                    writer = activeWriter;
+
+                    // Priority 1: drain any due / deferred cumulative Ack ahead of FIFO application writes.
+                    Optional<ReplayWindow.DueAck> dueOpt = window.pollDueAck();
+                    if (dueOpt.isPresent()) {
+                        dueAck = dueOpt.get();
+                        ackFlushInFlight = true;
+                        writerBusy = true;
+                        ackStage = new CompletableFuture<>();
+                        activeAckStage = ackStage;
+                        ackTimer = createTimerLocked();
+                        ackFlushTimer = ackTimer;
+                    } else {
+                        // Priority 2: drain queued FIFO outbound writes.
+                        while (!pendingWrites.isEmpty()) {
+                            OutboundSubmission head = pendingWrites.peekFirst();
+                            if (head.cancelled.get() || head.stage.isDone()) {
+                                pendingWrites.pollFirst();
+                                continue;
+                            }
+                            if (head.trackable && window.isEnabled() && !head.isNumbered()) {
+                                if (head.creditWaiter != null) {
+                                    if (!head.creditWaiter.isDone()) {
+                                        waitForCredit = true;
+                                        break;
+                                    }
+                                    if (head.creditWaiter.stage().toCompletableFuture().isCompletedExceptionally()) {
+                                        pendingWrites.pollFirst();
+                                        head.creditWaiter = null;
+                                        continue;
+                                    }
+                                    head.creditWaiter = null;
+                                } else if (!window.canAdmitOutbound()) {
+                                    waitForCredit = true;
+                                    break;
+                                }
+                                ReplayWindow.RecordOutcome outcome = window.recordOutboundDeferred(head.payload);
+                                recordResult = outcome.result();
+                                recordEffects = outcome.effects();
+                                if (recordResult instanceof ReplayWindow.RecordResult.Rejected) {
+                                    pendingWrites.pollFirst();
+                                    nextWrite = head;
+                                    break;
+                                }
+                            }
+                            nextWrite = pendingWrites.pollFirst();
+                            writerBusy = true;
+                            writeLease = window.acquireLease(nextWrite.payload);
+                            break;
+                        }
                     }
                 }
             }
@@ -1232,8 +1290,27 @@ public final class ReplayPump {
                     }
                 }
                 continue;
+            } else if (detachedBuffered) {
+                if (recordResult instanceof ReplayWindow.RecordResult.Rejected rejected) {
+                    recordEffects.settle();
+                    nextWrite.stage.completeExceptionally(new ReplayException(rejected.code(), rejected.reason()));
+                    terminate(rejected.code(), rejected.reason());
+                    synchronized (lock) {
+                        drainingWriter = false;
+                    }
+                    return;
+                }
+                if (recordResult instanceof ReplayWindow.RecordResult.Recorded recorded) {
+                    nextWrite.bindEntry(recorded.entry());
+                    recordEffects.settle();
+                } else {
+                    recordEffects.settle();
+                    nextWrite.stage.complete(null);
+                }
+                continue;
             } else if (nextWrite != null) {
                 if (recordResult instanceof ReplayWindow.RecordResult.Rejected rejected) {
+                    recordEffects.settle();
                     nextWrite.stage.completeExceptionally(new ReplayException(rejected.code(), rejected.reason()));
                     terminate(rejected.code(), rejected.reason());
                     synchronized (lock) {
@@ -1244,6 +1321,7 @@ public final class ReplayPump {
                 if (recordResult instanceof ReplayWindow.RecordResult.Recorded recorded) {
                     nextWrite.bindEntry(recorded.entry());
                 }
+                recordEffects.settle();
                 dispatchNormalWrite(epoch, writer, nextWrite, writeLease);
             } else {
                 synchronized (lock) {
@@ -1659,7 +1737,20 @@ public final class ReplayPump {
     private void scheduleTimer(TimerHandle handle, Runnable onExpired) {
         long remaining = handle.deadlineNanos - nanoClock.getAsLong();
         long delay = Math.max(1L, remaining);
-        TimerRegistration registration = scheduler.schedule(delay, () -> onTimerFired(handle, onExpired));
+        TimerRegistration registration;
+        try {
+            registration = scheduler.schedule(delay, () -> onTimerFired(handle, onExpired));
+        } catch (RuntimeException ex) {
+            synchronized (lock) {
+                if (handle.active) {
+                    handle.active = false;
+                    handle.registration = null;
+                    activeTimerCount--;
+                }
+            }
+            terminate(HubFailure.Code.OVERLOADED, "Replay timer scheduling rejected");
+            return;
+        }
         boolean cancelImmediately = false;
         synchronized (lock) {
             if (!handle.active || closed) {

@@ -822,6 +822,97 @@ final class ReplayPumpContractTest {
     }
 
     /**
+     * Verifies that ReplayPump never holds its internal lock while settling receipt or credit-waiter stages,
+     * handles rejected timer scheduling without leaking activeTimerCount, and drains detached writes after
+     * head-waiter cancellation or deferred Ack credit.
+     */
+    @Test
+    void noLockHeldAcrossFutureSettlementSchedulerRejectionAndDetachedDrain() throws Exception {
+        // 1. Callback attached to receipt/submission stage runs strictly outside ReplayPump.lock on onPeerAck.
+        {
+            ReplayTestHarness.FakeClock clock = new ReplayTestHarness.FakeClock();
+            ReplayTestHarness.FakeScheduler scheduler = new ReplayTestHarness.FakeScheduler(clock);
+            List<HubFailure.Code> failures = new ArrayList<>();
+            ReplayWindow window = ReplayWindow.enabled(100_000, clock);
+            ReplayPump pump = new ReplayPump(window, JsonBodyCodec.INSTANCE, scheduler, clock, failures::add);
+            ReplayTestHarness.ScriptedWriter writer = new ReplayTestHarness.ScriptedWriter(false);
+            pump.attachInitial(1L, writer);
+
+            ReplayPump.OutboundSubmission sub =
+                    pump.submitOutboundTrackable(ReplayTestHarness.echoInvocation(JsonBodyCodec.INSTANCE, "1", "a"));
+            assertFalse(sub.stage().toCompletableFuture().isDone());
+
+            CompletableFuture<Boolean> crossThreadProbe = new CompletableFuture<>();
+            sub.stage().whenComplete((ignored, err) -> {
+                Thread probe = new Thread(() -> {
+                    ReplayPump.PumpSnapshot snap = pump.pumpSnapshot();
+                    crossThreadProbe.complete(snap.currentEpoch() == 1L);
+                });
+                probe.start();
+                try {
+                    probe.join(2_000L);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+
+            // Acknowledging entry 1 settles sub.stage(); if ReplayPump.lock were held, probe thread would deadlock.
+            assertInstanceOf(ReplayWindow.AckResult.Applied.class, pump.onPeerAck(1L, 1L));
+            assertTrue(crossThreadProbe.getNow(false), "Receipt settlement must run outside ReplayPump.lock");
+            assertTrue(failures.isEmpty());
+        }
+
+        // 2. RejectedExecutionException from scheduler terminates cleanly with OVERLOADED and zero leaked timers.
+        {
+            ReplayTestHarness.FakeClock clock = new ReplayTestHarness.FakeClock();
+            ReplayPump.TimerScheduler rejectingScheduler = (delayNanos, task) -> {
+                throw new java.util.concurrent.RejectedExecutionException("scheduler saturated");
+            };
+            List<HubFailure.Code> failures = new ArrayList<>();
+            ReplayWindow window = ReplayWindow.enabled(100_000, clock);
+            ReplayPump pump = new ReplayPump(window, JsonBodyCodec.INSTANCE, rejectingScheduler, clock, failures::add);
+            ReplayTestHarness.ScriptedWriter writer = new ReplayTestHarness.ScriptedWriter(true);
+
+            CompletionStage<ReplayPump.ReplayOutcome> stage = pump.startReplay(2L, writer);
+            assertFailureCode(stage, HubFailure.Code.OVERLOADED);
+            assertEquals(List.of(HubFailure.Code.OVERLOADED), failures);
+            assertTrue(window.isClosed());
+            assertEquals(0, pump.pumpSnapshot().activeTimers());
+        }
+
+        // 3. Detached pending writes drain into ledger when deferred Ack frees credit on detach, and re-arm on cancel.
+        {
+            ReplayTestHarness.FakeClock clock = new ReplayTestHarness.FakeClock();
+            ReplayTestHarness.FakeScheduler scheduler = new ReplayTestHarness.FakeScheduler(clock);
+            List<HubFailure.Code> failures = new ArrayList<>();
+            ReplayWindow window = ReplayWindow.enabled(100, clock);
+            ReplayPump pump = new ReplayPump(window, JsonBodyCodec.INSTANCE, scheduler, clock, failures::add);
+
+            // Fill above B=100 (40 + 60 + 40 = 140), start replay on epoch 2, receive deferred Ack(2) leaving 40 < 100.
+            window.recordOutbound(ReplayTestHarness.sizedPayload(40, (byte) 1));
+            window.recordOutbound(ReplayTestHarness.sizedPayload(60, (byte) 2));
+            window.recordOutbound(ReplayTestHarness.sizedPayload(40, (byte) 3));
+            ReplayTestHarness.ScriptedWriter writer2 = new ReplayTestHarness.ScriptedWriter(false);
+            CompletionStage<ReplayPump.ReplayOutcome> stage2 = pump.startReplay(2L, writer2);
+            assertInstanceOf(ReplayWindow.ControlResult.Accepted.class, pump.onPeerSequence(2L, 1L));
+            assertInstanceOf(ReplayWindow.AckResult.Deferred.class, pump.onPeerAck(2L, 2L));
+
+            // Queue write 4 behind replay barrier, then detach epoch 2 mid-replay:
+            // deferred Ack(2) frees credit (bytes=40 < 100) so write 4 immediately numbers and buffers while detached!
+            ReplayPump.OutboundSubmission sub4 =
+                    pump.submitOutboundTrackable(ReplayTestHarness.sizedPayload(30, (byte) 4));
+            assertFalse(sub4.isNumbered());
+            assertTrue(pump.detach(2L));
+            assertEquals(ReplayPump.ReplayOutcome.DETACHED, stage2.toCompletableFuture().get());
+            assertTrue(sub4.isNumbered(), "Detached write should drain into ledger once credit opens");
+            assertEquals(4L, sub4.sequenceId());
+            assertTrue(sub4.stage().toCompletableFuture().isDone());
+            assertEquals(70L, window.snapshot().bytes());
+            assertTrue(failures.isEmpty());
+        }
+    }
+
+    /**
      * Asserts that {@code stage} completed exceptionally with a {@link ReplayException} carrying {@code TIMEOUT}.
      *
      * @param stage replay stage to inspect
