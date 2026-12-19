@@ -146,16 +146,8 @@ fun main(args: Array<String>) {
     val runtimeVersion = Runtime.version()
     check(runtimeVersion.feature() == 27) { "Expected JDK feature 27, got ${runtimeVersion.feature()}" }
     check(runtimeVersion.pre().isEmpty) { "Expected GA JDK 27 without pre-release tag: $runtimeVersion" }
-    if (expectedJava.isNotEmpty()) {
-        val actualFull = "${System.getProperty("java.vendor")} $runtimeVersion"
-        if (' ' in expectedJava) {
-            check(expectedJava == actualFull) { "Expected JDK '$expectedJava', got '$actualFull'" }
-        } else {
-            check(expectedJava == runtimeVersion.toString()) {
-                "Expected JDK '$expectedJava', got '$runtimeVersion'"
-            }
-        }
-    }
+    val actualFull = "${System.getProperty("java.vendor")} $runtimeVersion"
+    check(expectedJava == actualFull) { "Producer JDK mismatch: $actualFull" }
 
     // 2. Verify SignalRServer code source resolves inside localRepoDir with expected version and SHA-256
     val resolvedCoreJar = Path.of(SignalRServer::class.java.protectionDomain.codeSource.location.toURI()).toRealPath()
@@ -235,7 +227,7 @@ fun main(args: Array<String>) {
 
         chatBridge.sendText("""{"type":1,"invocationId":"k1","target":"Echo","arguments":["kotlin-27-ok"]}$RS""")
         val echoReply = chatBridge.awaitTextFrame()
-        check(echoReply.contains(""""invocationId":"k1"""") && echoReply.contains(""""result":"kotlin-27-ok"""")) {
+        check(echoReply == """{"type":3,"invocationId":"k1","result":"kotlin-27-ok"}$RS""") {
             "Unexpected Echo reply: $echoReply"
         }
 
@@ -244,11 +236,11 @@ fun main(args: Array<String>) {
         chatBridge.sendText("""{"type":3,"invocationId":"u1"}$RS""")
 
         val mirrorItem = chatBridge.awaitTextFrame()
-        check(mirrorItem.contains(""""type":2""") && mirrorItem.contains(""""item":"mirror-kotlin"""")) {
+        check(mirrorItem == """{"type":2,"invocationId":"m1","item":"mirror-kotlin"}$RS""") {
             "Unexpected Mirror stream item: $mirrorItem"
         }
         val mirrorDone = chatBridge.awaitTextFrame()
-        check(mirrorDone.contains(""""type":3""") && mirrorDone.contains(""""invocationId":"m1"""")) {
+        check(mirrorDone == """{"type":3,"invocationId":"m1"}$RS""") {
             "Unexpected Mirror completion: $mirrorDone"
         }
         chatBridge.peerClose(1000, "done")
@@ -263,7 +255,7 @@ fun main(args: Array<String>) {
         check(samBridge.awaitTextFrame() == "{}$RS")
         samBridge.sendText("""{"type":1,"invocationId":"s1","target":"SamEcho","arguments":["probe"]}$RS""")
         val samReply = samBridge.awaitTextFrame()
-        check(samReply.contains(""""invocationId":"s1"""") && samReply.contains(""""result":"sam:probe"""")) {
+        check(samReply == """{"type":3,"invocationId":"s1","result":"sam:probe"}$RS""") {
             "Unexpected SAM Echo reply: $samReply"
         }
         samBridge.peerClose(1000, "done")

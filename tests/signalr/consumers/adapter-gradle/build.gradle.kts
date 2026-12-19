@@ -15,9 +15,13 @@ val srVersion = providers.gradleProperty("srVersion").orNull?.takeIf { it.isNotB
     ?: throw GradleException("Missing required -PsrVersion=0.1.0-sr.<40-hex> matching the sealed manifest")
 val srCentralMirror = providers.gradleProperty("srCentralMirror").orNull?.takeIf { it.isNotBlank() }
 val srExpectedJava = providers.gradleProperty("srExpectedJava").orNull?.takeIf { it.isNotBlank() }
+    ?: throw GradleException("Missing required -PsrExpectedJava for sealed consumption")
 val srExpectedCoreSha256 = providers.gradleProperty("srExpectedCoreSha256").orNull?.takeIf { it.isNotBlank() }
+    ?: throw GradleException("Missing required -PsrExpectedCoreSha256 for sealed consumption")
 val srExpectedSpringSha256 = providers.gradleProperty("srExpectedSpringSha256").orNull?.takeIf { it.isNotBlank() }
+    ?: throw GradleException("Missing required -PsrExpectedSpringSha256 for sealed consumption")
 val srGradleHome = providers.gradleProperty("srGradleHome").orNull?.takeIf { it.isNotBlank() }
+    ?: throw GradleException("Missing required -PsrGradleHome for sealed consumption")
 
 require(srRepo.startsWith("file:")) { "Sealed Korda repository -PsrRepo must use file:// scheme, got: $srRepo" }
 
@@ -94,11 +98,9 @@ fun validateGa27Jvm(
     if (daemonHome != toolHome) {
         throw GradleException("$toolName rejected: daemon JDK ($daemonHome) must match toolchain JDK ($toolHome)")
     }
-    if (srExpectedJava != null) {
-        val actual = "${System.getProperty("java.vendor", "")} ${System.getProperty("java.runtime.version", daemonVersion.toString())}"
-        if (actual != srExpectedJava) {
-            throw GradleException("$toolName rejected: expected JDK '$srExpectedJava', got '$actual'")
-        }
+    val actual = "${System.getProperty("java.vendor", "")} ${System.getProperty("java.runtime.version", daemonVersion.toString())}"
+    if (actual != srExpectedJava) {
+        throw GradleException("$toolName rejected: expected JDK '$srExpectedJava', got '$actual'")
     }
 }
 
@@ -158,15 +160,16 @@ val verifyConsumerBytecode = tasks.register("verifyConsumerBytecode") {
     }
 }
 
-val verifyTransitiveResolution = tasks.register("verifyTransitiveResolution") {
+val expectedCoreName = "signalr-$srVersion.jar"
+val expectedSpringName = "signalr-spring-$srVersion.jar"
+
+// Missing core API metadata must be diagnosed before the resulting runtime lock failure.
+val verifyTransitiveApi = tasks.register("verifyTransitiveApi") {
     group = "verification"
-    description = "Verify signalr resolves strictly transitively from signalr-spring and record sealed Korda JAR hashes."
+    description = "Verify that signalr-spring exposes the matching signalr API transitively."
     val implDeps = configurations.implementation.get().dependencies.map { "${it.group}:${it.name}" }
     val compileFiles = configurations.compileClasspath
-    val runtimeFiles = configurations.runtimeClasspath
-    val outFile = layout.buildDirectory.file("resolved-korda.properties")
-    inputs.files(compileFiles, runtimeFiles)
-    outputs.file(outFile)
+    inputs.files(compileFiles)
     doLast {
         if ("io.github.izuloom.korda:signalr-spring" !in implDeps) {
             throw GradleException("implementation dependencies must declare io.github.izuloom.korda:signalr-spring, got: $implDeps")
@@ -175,9 +178,6 @@ val verifyTransitiveResolution = tasks.register("verifyTransitiveResolution") {
             throw GradleException("implementation dependencies must NEVER declare io.github.izuloom.korda:signalr directly")
         }
 
-        val expectedCoreName = "signalr-$srVersion.jar"
-        val expectedSpringName = "signalr-spring-$srVersion.jar"
-
         val compileNames = compileFiles.get().files.map { it.name }.toSet()
         if (expectedCoreName !in compileNames || expectedSpringName !in compileNames) {
             throw GradleException(
@@ -185,6 +185,18 @@ val verifyTransitiveResolution = tasks.register("verifyTransitiveResolution") {
             )
         }
 
+    }
+}
+
+val verifyTransitiveResolution = tasks.register("verifyTransitiveResolution") {
+    group = "verification"
+    description = "Verify the adapter runtime dependencies and record sealed Korda JAR hashes."
+    dependsOn(verifyTransitiveApi)
+    val runtimeFiles = configurations.runtimeClasspath
+    val outFile = layout.buildDirectory.file("resolved-korda.properties")
+    inputs.files(runtimeFiles)
+    outputs.file(outFile)
+    doLast {
         val runtimeResolved = runtimeFiles.get().files
         val runtimeNames = runtimeResolved.map { it.name }.toSet()
         val requiredRuntime = setOf(
@@ -208,12 +220,12 @@ val verifyTransitiveResolution = tasks.register("verifyTransitiveResolution") {
 
         val coreSha256 = sha256Hex(coreJar.toPath())
         val springSha256 = sha256Hex(springJar.toPath())
-        if (srExpectedCoreSha256 != null && coreSha256 != srExpectedCoreSha256) {
+        if (coreSha256 != srExpectedCoreSha256) {
             throw GradleException(
                 "Resolved $expectedCoreName SHA-256 mismatch: expected $srExpectedCoreSha256, got $coreSha256"
             )
         }
-        if (srExpectedSpringSha256 != null && springSha256 != srExpectedSpringSha256) {
+        if (springSha256 != srExpectedSpringSha256) {
             throw GradleException(
                 "Resolved $expectedSpringName SHA-256 mismatch: expected $srExpectedSpringSha256, got $springSha256"
             )
@@ -236,18 +248,10 @@ tasks.withType<Test>().configureEach {
     failOnNoDiscoveredTests.set(true)
     systemProperty("sr.version", srVersion)
     systemProperty("sr.repo", Path.of(uri(srRepo)).toRealPath().toString())
-    if (srExpectedJava != null) {
-        systemProperty("sr.expectedJava", srExpectedJava)
-    }
-    if (srExpectedCoreSha256 != null) {
-        systemProperty("sr.expectedCoreSha256", srExpectedCoreSha256)
-    }
-    if (srExpectedSpringSha256 != null) {
-        systemProperty("sr.expectedSpringSha256", srExpectedSpringSha256)
-    }
-    if (srGradleHome != null) {
-        systemProperty("sr.gradleHome", srGradleHome)
-    }
+    systemProperty("sr.expectedJava", srExpectedJava)
+    systemProperty("sr.expectedCoreSha256", srExpectedCoreSha256)
+    systemProperty("sr.expectedSpringSha256", srExpectedSpringSha256)
+    systemProperty("sr.gradleHome", srGradleHome)
     addTestListener(object : TestListener {
         override fun afterSuite(suite: TestDescriptor, result: TestResult) {
             if (suite.parent == null && (result.testCount == 0L || result.skippedTestCount != 0L)) {
@@ -267,6 +271,11 @@ tasks.withType<Test>().configureEach {
     }
 }
 
+// Verify the resolved bytes before javac can load a modified dependency.
+tasks.compileJava {
+    dependsOn(verifyTransitiveResolution)
+}
+
 tasks.check {
-    dependsOn(verifyConsumerBytecode, verifyTransitiveResolution)
+    dependsOn(verifyConsumerBytecode)
 }

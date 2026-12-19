@@ -85,52 +85,25 @@ public final class AdapterGradleConsumerTest {
         for (String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
             assertFalse(arg.contains("--enable-preview"), "--enable-preview is forbidden");
         }
-        String expectedJava = System.getProperty("sr.expectedJava");
-        if (expectedJava != null && !expectedJava.isBlank()) {
-            String actualJava = System.getProperty("java.vendor", "") + " " + runtimeVer;
-            assertEquals(expectedJava, actualJava, "Runtime JDK identity must match sealed manifest");
-        }
-
-        Path coreJar = resolveSealedJar(SignalRServer.class, "signalr");
-        Path springJar = resolveSealedJar(SignalRAutoConfiguration.class, "signalr-spring");
-        assertNotEquals(coreJar, springJar, "signalr and signalr-spring must load from distinct JARs");
+        String actualJava = System.getProperty("java.vendor") + " " + runtimeVer;
+        assertEquals(System.getProperty("sr.expectedJava"), actualJava, "Runtime JDK identity must match sealed manifest");
 
         String expectedVersion = System.getProperty("sr.version");
-        if (expectedVersion != null && !expectedVersion.isBlank()) {
-            assertEquals("signalr-" + expectedVersion + ".jar", coreJar.getFileName().toString());
-            assertEquals("signalr-spring-" + expectedVersion + ".jar", springJar.getFileName().toString());
-        }
+        Path repo = Path.of(System.getProperty("sr.repo")).toRealPath();
+        Path home = Path.of(System.getProperty("sr.gradleHome")).toRealPath();
+        Path coreJar = resolveSealedJar(SignalRServer.class, "signalr");
+        assertEquals("signalr-" + expectedVersion + ".jar", coreJar.getFileName().toString());
+        assertTrue(coreJar.startsWith(repo) || coreJar.startsWith(home), "Unexpected signalr origin: " + coreJar);
+        assertEquals(System.getProperty("sr.expectedCoreSha256"), sha256Hex(coreJar), "Sealed signalr JAR SHA-256 mismatch");
 
-        String repoProp = System.getProperty("sr.repo");
-        Path repoReal = (repoProp != null && !repoProp.isBlank()) ? Path.of(repoProp).toRealPath() : null;
-        String gradleHome = System.getProperty("sr.gradleHome");
-        Path homeReal = (gradleHome != null && !gradleHome.isBlank()) ? Path.of(gradleHome).toRealPath() : null;
-        if (repoReal != null || homeReal != null) {
-            boolean coreOk = (repoReal != null && coreJar.startsWith(repoReal))
-                || (homeReal != null && coreJar.startsWith(homeReal));
-            boolean springOk = (repoReal != null && springJar.startsWith(repoReal))
-                || (homeReal != null && springJar.startsWith(homeReal));
-            assertTrue(coreOk, "Expected signalr JAR under sealed repo (" + repoReal + ") or Gradle home ("
-                + homeReal + "), got " + coreJar);
-            assertTrue(springOk, "Expected signalr-spring JAR under sealed repo (" + repoReal + ") or Gradle home ("
-                + homeReal + "), got " + springJar);
-        }
-        if (homeReal != null) {
-            Path bootJar = resolveSealedJar(SpringApplication.class, "spring-boot");
-            assertTrue(bootJar.startsWith(homeReal),
-                "Expected Spring Boot JAR under Gradle home " + homeReal + ", got " + bootJar);
-        }
+        Path springJar = resolveSealedJar(SignalRAutoConfiguration.class, "signalr-spring");
+        assertNotEquals(coreJar, springJar, "signalr and signalr-spring must load from distinct JARs");
+        assertEquals("signalr-spring-" + expectedVersion + ".jar", springJar.getFileName().toString());
+        assertTrue(springJar.startsWith(repo) || springJar.startsWith(home), "Unexpected signalr-spring origin: " + springJar);
+        assertEquals(System.getProperty("sr.expectedSpringSha256"), sha256Hex(springJar), "Sealed signalr-spring JAR SHA-256 mismatch");
 
-        String coreSha256 = sha256Hex(coreJar);
-        String springSha256 = sha256Hex(springJar);
-        String expectedCoreSha256 = System.getProperty("sr.expectedCoreSha256");
-        if (expectedCoreSha256 != null && !expectedCoreSha256.isBlank()) {
-            assertEquals(expectedCoreSha256, coreSha256, "Sealed signalr JAR SHA-256 mismatch");
-        }
-        String expectedSpringSha256 = System.getProperty("sr.expectedSpringSha256");
-        if (expectedSpringSha256 != null && !expectedSpringSha256.isBlank()) {
-            assertEquals(expectedSpringSha256, springSha256, "Sealed signalr-spring JAR SHA-256 mismatch");
-        }
+        Path bootJar = resolveSealedJar(SpringApplication.class, "spring-boot");
+        assertTrue(bootJar.startsWith(home), "Expected Spring Boot JAR under Gradle home " + home + ", got " + bootJar);
 
         ClassLoader cl = AdapterGradleConsumerTest.class.getClassLoader();
         assertThrows(ClassNotFoundException.class, () -> Class.forName("kotlin.Unit", false, cl),
@@ -161,24 +134,21 @@ public final class AdapterGradleConsumerTest {
 
         int boundPort;
         ConfigurableApplicationContext ctx = app.run();
-        try {
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
             assertEquals(1, ctx.getBeansOfType(SignalRAutoConfiguration.class).size(),
                 "SignalRAutoConfiguration must activate automatically");
             assertEquals(1, ctx.getBeansOfType(SignalRServer.class).size(),
                 "Expected strictly one SignalRServer bean");
-            assertTrue(ctx.containsBean("signalRHandlerMapping"),
-                "Expected signalRHandlerMapping bean registered by auto-configuration");
-            assertNotNull(ctx.getBean("signalRHandlerMapping", HandlerMapping.class));
-            long matchingMappings = ctx.getBeansOfType(HandlerMapping.class).keySet().stream()
-                .filter("signalRHandlerMapping"::equals)
+            HandlerMapping mapping = ctx.getBean("signalRHandlerMapping", HandlerMapping.class);
+            long matchingMappings = ctx.getBeansOfType(HandlerMapping.class).values().stream()
+                .filter(mapping.getClass()::isInstance)
                 .count();
-            assertEquals(1L, matchingMappings, "Expected strictly one signalRHandlerMapping bean");
+            assertEquals(1L, matchingMappings, "Expected exactly one SignalR mapping across all bean names");
 
             WebServerApplicationContext webCtx = (WebServerApplicationContext) ctx;
             boundPort = webCtx.getWebServer().getPort();
             assertTrue(boundPort > 0, "Expected ephemeral loopback Tomcat port > 0");
 
-            HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
             String baseHttp = "http://127.0.0.1:" + boundPort;
             String baseWs = "ws://127.0.0.1:" + boundPort;
 
@@ -189,10 +159,7 @@ public final class AdapterGradleConsumerTest {
                 jsonWs.sendText(
                     "{\"type\":1,\"invocationId\":\"b-json\",\"target\":\"Echo\",\"arguments\":[\"boot-gradle-json\"]}\u001E");
                 String reply = jsonWs.awaitJsonFrame(5000);
-                assertTrue(reply.contains("\"type\":3")
-                    && reply.contains("\"invocationId\":\"b-json\"")
-                    && reply.contains("\"result\":\"boot-gradle-json\""),
-                    "Unexpected JSON Echo response: " + reply);
+                assertEquals("{\"type\":3,\"invocationId\":\"b-json\",\"result\":\"boot-gradle-json\"}", reply);
             }
 
             // 2. Live negotiate + WebSocket MessagePack Echo("boot-gradle-pack")
@@ -202,15 +169,13 @@ public final class AdapterGradleConsumerTest {
                 packWs.sendBinary(MsgPackCodec.frame(
                     MsgPackCodec.invocation("b-pack", "Echo", List.of("boot-gradle-pack"))));
                 List<Object> comp = packWs.awaitMsgPackFrame(5000);
-                assertEquals(3, comp.get(0));
-                assertEquals("b-pack", comp.get(2));
-                assertEquals(3, comp.get(3));
-                assertEquals("boot-gradle-pack", comp.get(4));
+                assertEquals(List.of(3, Map.of(), "b-pack", 3, "boot-gradle-pack"), comp);
             }
 
             // 3. Denial: missing Authorization -> HTTP 401
             HttpResponse<String> unauth = http.send(
                 HttpRequest.newBuilder(URI.create(baseHttp + "/chat/negotiate?negotiateVersion=1"))
+                    .timeout(Duration.ofSeconds(5))
                     .header("Origin", ALLOWED_ORIGIN)
                     .POST(HttpRequest.BodyPublishers.noBody())
                     .build(),
@@ -220,6 +185,7 @@ public final class AdapterGradleConsumerTest {
             // 4. Denial: disallowed Origin -> HTTP 403
             HttpResponse<String> evilOrigin = http.send(
                 HttpRequest.newBuilder(URI.create(baseHttp + "/chat/negotiate?negotiateVersion=1"))
+                    .timeout(Duration.ofSeconds(5))
                     .header("Authorization", "Bearer chat-ok")
                     .header("Origin", "https://evil.example")
                     .POST(HttpRequest.BodyPublishers.noBody())
@@ -234,10 +200,7 @@ public final class AdapterGradleConsumerTest {
                 deniedWs.sendText(
                     "{\"type\":1,\"invocationId\":\"b-denied\",\"target\":\"Echo\",\"arguments\":[\"blocked\"]}\u001E");
                 String deniedReply = deniedWs.awaitJsonFrame(5000);
-                assertTrue(deniedReply.contains("\"type\":3")
-                    && deniedReply.contains("\"invocationId\":\"b-denied\"")
-                    && deniedReply.contains("\"error\":\"Invocation denied.\""),
-                    "Expected Invocation denied. completion error, got: " + deniedReply);
+                assertEquals("{\"type\":3,\"invocationId\":\"b-denied\",\"error\":\"Invocation denied.\"}", deniedReply);
             }
         } finally {
             ctx.close();
@@ -265,6 +228,7 @@ public final class AdapterGradleConsumerTest {
             throws Exception {
         HttpResponse<String> resp = http.send(
             HttpRequest.newBuilder(URI.create(baseHttp + "/chat/negotiate?negotiateVersion=1"))
+                .timeout(Duration.ofSeconds(5))
                 .header("Authorization", authorization)
                 .header("Origin", origin)
                 .POST(HttpRequest.BodyPublishers.noBody())
@@ -665,6 +629,9 @@ public final class AdapterGradleConsumerTest {
         private static List<Object> decodeArray(byte[] buf, int offset, int len) {
             Cursor cursor = new Cursor(buf, offset, offset + len);
             Object root = readValue(cursor);
+            if (cursor.pos != cursor.end) {
+                throw new IllegalStateException("Trailing bytes in MessagePack frame");
+            }
             if (!(root instanceof List<?> list)) {
                 throw new IllegalStateException("Expected root MessagePack array, got: " + root);
             }

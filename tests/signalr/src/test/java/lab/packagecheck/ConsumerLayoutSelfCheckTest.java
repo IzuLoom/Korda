@@ -3,6 +3,7 @@ package lab.packagecheck;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
@@ -36,6 +37,38 @@ public final class ConsumerLayoutSelfCheckTest {
 
     /** Creates the fast SR-PACKAGE consumer layout and mirror self-check suite. */
     public ConsumerLayoutSelfCheckTest() {}
+
+    /** Rejects unrelated build failures, including the old unreadable-ZIP result for a checksum control. */
+    @Test
+    void negativeControlsRequireTheIntendedFailure() {
+        var expected = List.of("Dependency verification failed", "One artifact failed verification: signalr-v.jar");
+        var wrongCause = new ConsumerTooling.ProcessResult(1, "", "signalr-v.jar: zip END header not found");
+        var wrongArtifact = new ConsumerTooling.ProcessResult(1, "", "Dependency verification failed for other.jar");
+        var valid = new ConsumerTooling.ProcessResult(1, expected.getFirst(), expected.getLast());
+        var success = new ConsumerTooling.ProcessResult(0, valid.stdout(), valid.stderr());
+        for (var result : List.of(wrongCause, wrongArtifact, success)) {
+            assertThrows(AssertionError.class, () -> PackageQualificationTest.requireFailure("gradle", result, expected));
+        }
+        PackageQualificationTest.requireFailure("gradle", valid, expected);
+    }
+
+    /**
+     * Checks what a real JVM observes when started by the consumer runner.
+     *
+     * @param root private root including directories with spaces
+     * @throws IOException if the JVM cannot be launched
+     */
+    @Test
+    void isolatesChildJvmProperties(@TempDir Path root) throws IOException {
+        var env = ConsumerTooling.cleanEnv(root.resolve("private home"), root.resolve("private tmp"));
+        var probe = ConsumerTooling.runProcess(
+            List.of(ConsumerTooling.javaExecutable().toString(), "-XshowSettings:properties", "-version"),
+            root, env, root.resolve("logs"), Duration.ofSeconds(20));
+        assertEquals(0, probe.exitCode(), probe::stderr);
+        var lines = probe.stderr().lines().map(String::trim).toList();
+        assertTrue(lines.contains("user.home = " + env.get("HOME")), probe::stderr);
+        assertTrue(lines.contains("java.io.tmpdir = " + env.get("TMPDIR")), probe::stderr);
+    }
 
     /**
      * Audits all five standalone consumer projects ({@code core-maven}, {@code adapter-maven},
@@ -175,6 +208,9 @@ public final class ConsumerLayoutSelfCheckTest {
         assertNull(PackageCentralMirror.normalizeAndValidatePath("/org/foo%5cbar.jar"));
         assertNull(PackageCentralMirror.normalizeAndValidatePath("/org/../korda.jar"));
         assertNull(PackageCentralMirror.normalizeAndValidatePath("/org//foo.jar"));
+        assertNull(PackageCentralMirror.normalizeAndValidatePath("/org/%252e%252e/other.jar"));
+        assertNull(PackageCentralMirror.normalizeAndValidatePath("/org/name%3fother.jar"));
+        assertNull(PackageCentralMirror.normalizeAndValidatePath("/org/name%23other.jar"));
 
         HttpServer redirectUpstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         redirectUpstream.createContext("/", exchange -> {

@@ -155,6 +155,7 @@ public final class PackageQualificationTest {
         }
 
         manifest = StageManifest.verifySealedCandidate(manifestPath, kordaRoot);
+        verifyOriginalInputs();
         expectedCoreSha256 = StageManifest.lookupArtifact(manifest, "signalr", ".jar").sha256();
         expectedSpringSha256 = StageManifest.lookupArtifact(manifest, "signalr-spring", ".jar").sha256();
         mirror = new PackageCentralMirror(attemptDir.resolve("mirror-cache"));
@@ -288,9 +289,12 @@ public final class PackageQualificationTest {
         coreProps.put("sr.expectedJava", manifest.tools().java());
         coreProps.put("sr.localRepo", coreM2.toAbsolutePath().normalize().toString());
 
+        verifyOriginalInputs();
         ConsumerTooling.ProcessResult coreCold = ConsumerTooling.runMaven(
-            mvn, coreProject, coreSettings, coreM2, false, coreProps, List.of("test"), coreRoot.resolve("logs-cold"));
+            mvn, coreProject, coreSettings, coreM2, false, coreProps, List.of("verify"), coreRoot.resolve("logs-cold"));
+        verifyOriginalInputs();
         assertZeroExit("core-maven cold", coreCold);
+        recordConsumer("core-maven", coreProject, false);
 
         String coreDeps = Files.readString(coreProject.resolve("target/resolved-dependencies.txt"), StandardCharsets.UTF_8);
         assertTrue(coreDeps.contains("io.github.izuloom.korda:signalr:jar:" + manifest.version()),
@@ -318,10 +322,13 @@ public final class PackageQualificationTest {
         adapterProps.put("sr.expectedJava", manifest.tools().java());
         adapterProps.put("sr.localRepo", adapterM2.toAbsolutePath().normalize().toString());
 
+        verifyOriginalInputs();
         ConsumerTooling.ProcessResult adapterCold = ConsumerTooling.runMaven(
-            mvn, adapterProject, adapterSettings, adapterM2, false, adapterProps, List.of("test"),
+            mvn, adapterProject, adapterSettings, adapterM2, false, adapterProps, List.of("verify"),
             adapterRoot.resolve("logs-cold"));
+        verifyOriginalInputs();
         assertZeroExit("adapter-maven cold", adapterCold);
+        recordConsumer("adapter-maven", adapterProject, false);
 
         String adapterDeps = Files.readString(
             adapterProject.resolve("target/resolved-dependencies.txt"), StandardCharsets.UTF_8);
@@ -346,16 +353,22 @@ public final class PackageQualificationTest {
         ConsumerTooling.deleteRecursively(coreProject.resolve("target"));
         ConsumerTooling.deleteRecursively(adapterProject.resolve("target"));
 
+        verifyOriginalInputs();
         ConsumerTooling.ProcessResult coreOffline = ConsumerTooling.runMaven(
-            mvn, coreProject, coreSettings, coreM2, true, coreProps, List.of("test"), coreRoot.resolve("logs-offline"));
+            mvn, coreProject, coreSettings, coreM2, true, coreProps, List.of("verify"), coreRoot.resolve("logs-offline"));
+        verifyOriginalInputs();
         assertZeroExit("core-maven offline", coreOffline);
+        recordConsumer("core-maven", coreProject, true);
         ConsumerTooling.verifyDirectoryClassesVersion71(coreProject.resolve("target/classes"));
         ConsumerTooling.verifyDirectoryClassesVersion71(coreProject.resolve("target/test-classes"));
 
+        verifyOriginalInputs();
         ConsumerTooling.ProcessResult adapterOffline = ConsumerTooling.runMaven(
-            mvn, adapterProject, adapterSettings, adapterM2, true, adapterProps, List.of("test"),
+            mvn, adapterProject, adapterSettings, adapterM2, true, adapterProps, List.of("verify"),
             adapterRoot.resolve("logs-offline"));
+        verifyOriginalInputs();
         assertZeroExit("adapter-maven offline", adapterOffline);
+        recordConsumer("adapter-maven", adapterProject, true);
         ConsumerTooling.verifyDirectoryClassesVersion71(adapterProject.resolve("target/classes"));
         ConsumerTooling.verifyDirectoryClassesVersion71(adapterProject.resolve("target/test-classes"));
 
@@ -389,7 +402,7 @@ public final class PackageQualificationTest {
         Path coreRoot = attemptDir.resolve("consumers/core-gradle");
         Path coreProject = coreRoot.resolve("project");
         Path coreGradleHome = coreRoot.resolve("gradle-home");
-        ConsumerTooling.prepareGradleConsumerCopy(kordaRoot, "core-gradle", coreProject);
+        ConsumerTooling.prepareGradleConsumerCopy(kordaRoot, "core-gradle", coreProject, manifest, null);
 
         Map<String, String> coreProps = new LinkedHashMap<>();
         coreProps.put("srRepo", sealedRepoUri.toString());
@@ -399,9 +412,12 @@ public final class PackageQualificationTest {
         coreProps.put("srExpectedCoreSha256", expectedCoreSha256);
         coreProps.put("srGradleHome", coreGradleHome.toAbsolutePath().normalize().toString());
 
+        verifyOriginalInputs();
         ConsumerTooling.ProcessResult coreCold = ConsumerTooling.runGradle(
             coreProject, coreGradleHome, coreProps, false, List.of("check"), coreRoot.resolve("logs-cold"));
+        verifyOriginalInputs();
         assertZeroExit("core-gradle cold", coreCold);
+        recordConsumer("core-gradle", coreProject, false);
         populatedGradleHome = coreGradleHome;
 
         Properties coreResolved = loadProperties(coreProject.resolve("build/resolved-korda.properties"));
@@ -413,7 +429,7 @@ public final class PackageQualificationTest {
         Path adapterRoot = attemptDir.resolve("consumers/adapter-gradle");
         Path adapterProject = adapterRoot.resolve("project");
         Path adapterGradleHome = adapterRoot.resolve("gradle-home");
-        ConsumerTooling.prepareGradleConsumerCopy(kordaRoot, "adapter-gradle", adapterProject);
+        ConsumerTooling.prepareGradleConsumerCopy(kordaRoot, "adapter-gradle", adapterProject, manifest, null);
 
         Map<String, String> adapterProps = new LinkedHashMap<>();
         adapterProps.put("srRepo", sealedRepoUri.toString());
@@ -424,9 +440,12 @@ public final class PackageQualificationTest {
         adapterProps.put("srExpectedSpringSha256", expectedSpringSha256);
         adapterProps.put("srGradleHome", adapterGradleHome.toAbsolutePath().normalize().toString());
 
+        verifyOriginalInputs();
         ConsumerTooling.ProcessResult adapterCold = ConsumerTooling.runGradle(
             adapterProject, adapterGradleHome, adapterProps, false, List.of("check"), adapterRoot.resolve("logs-cold"));
+        verifyOriginalInputs();
         assertZeroExit("adapter-gradle cold", adapterCold);
+        recordConsumer("adapter-gradle", adapterProject, false);
 
         Properties adapterResolved = loadProperties(adapterProject.resolve("build/resolved-korda.properties"));
         assertEquals(expectedCoreSha256, adapterResolved.getProperty("signalr.sha256"),
@@ -437,16 +456,24 @@ public final class PackageQualificationTest {
         assertEquals(0, mirror.kordaExternalRequestCount(),
             "Zero io.github.izuloom.korda requests may hit the Central mirror during Gradle cold runs");
 
-        // 3. Offline replay (--offline --no-build-cache --rerun-tasks)
+        // Force fresh reports and classes even when an offline task is accidentally disabled.
+        ConsumerTooling.deleteRecursively(coreProject.resolve("build"));
+        ConsumerTooling.deleteRecursively(adapterProject.resolve("build"));
         int forwardedBeforeOffline = mirror.forwardedRequestCount();
+        verifyOriginalInputs();
         ConsumerTooling.ProcessResult coreOffline = ConsumerTooling.runGradle(
             coreProject, coreGradleHome, coreProps, true, List.of("check"), coreRoot.resolve("logs-offline"));
+        verifyOriginalInputs();
         assertZeroExit("core-gradle offline", coreOffline);
+        recordConsumer("core-gradle", coreProject, true);
         ConsumerTooling.verifyDirectoryClassesVersion71(coreProject.resolve("build/classes"));
 
+        verifyOriginalInputs();
         ConsumerTooling.ProcessResult adapterOffline = ConsumerTooling.runGradle(
             adapterProject, adapterGradleHome, adapterProps, true, List.of("check"), adapterRoot.resolve("logs-offline"));
+        verifyOriginalInputs();
         assertZeroExit("adapter-gradle offline", adapterOffline);
+        recordConsumer("adapter-gradle", adapterProject, true);
         ConsumerTooling.verifyDirectoryClassesVersion71(adapterProject.resolve("build/classes"));
 
         assertEquals(forwardedBeforeOffline, mirror.forwardedRequestCount(),
@@ -535,8 +562,8 @@ public final class PackageQualificationTest {
         Files.createDirectories(badOut);
         ConsumerTooling.ProcessResult ktCompileBad = compileKotlin27(
             kt, kotlinProject, compileCp, badOut, List.of(badKt), kotlinRoot.resolve("logs-ktc-negative"));
-        assertNotEquals(0, ktCompileBad.exitCode(),
-            "Kotlin generic type mismatch (String codec vs Int return) must fail K2JVMCompiler");
+        requireFailure("Kotlin handler mismatch", ktCompileBad, List.of(
+            "BadGenericConsumer.kt:", "error: return type mismatch: expected 'CompletionStage<String!>!', actual 'CompletableFuture<Int!>!'"));
 
         Path sealedCoreJar = runDir.resolve(StageManifest.lookupArtifact(manifest, "signalr", ".jar").path());
         Path sealedSpringJar = runDir.resolve(StageManifest.lookupArtifact(manifest, "signalr-spring", ".jar").path());
@@ -548,7 +575,9 @@ public final class PackageQualificationTest {
         assertTrue(probeCold.stdout().contains("KOTLIN_CONSUMER_OK"),
             "Expected KOTLIN_CONSUMER_OK from cold Kotlin probe:\n" + probeCold.stdout());
 
-        // Offline replay: zero new mirror requests!
+        verifyOriginalInputs();
+
+        // Resolve again into a clean target and use the offline result for compilation and execution.
         int forwardedBeforeOffline = mirror.forwardedRequestCount();
         ConsumerTooling.deleteRecursively(kotlinProject.resolve("target"));
         ConsumerTooling.ProcessResult resolveOffline = ConsumerTooling.runMaven(
@@ -556,10 +585,13 @@ public final class PackageQualificationTest {
         assertZeroExit("kotlin maven resolution offline", resolveOffline);
 
         String offlineCp = Files.readString(kotlinProject.resolve("target/runtime.classpath"), StandardCharsets.UTF_8).trim();
+        assertEquals(runtimeClasspath, offlineCp, "Offline Kotlin classpath drift");
+        Path offlineCore = findResolvedJar(offlineCp, "signalr-" + manifest.version() + ".jar");
+        assertEquals(expectedCoreSha256, DigestSets.sha256Hex(offlineCore));
         Path classesOffline = kotlinProject.resolve("target/classes-offline");
         Files.createDirectories(classesOffline);
         ConsumerTooling.ProcessResult ktCompileOffline = compileKotlin27(
-            kt, kotlinProject, compileCp, classesOffline, List.of(exampleKt, probeKt), kotlinRoot.resolve("logs-ktc-offline"));
+            kt, kotlinProject, offlineCore + ":" + kt.stdlibJar(), classesOffline, List.of(exampleKt, probeKt), kotlinRoot.resolve("logs-ktc-offline"));
         assertZeroExit("K2JVMCompiler offline", ktCompileOffline);
         ConsumerTooling.verifyDirectoryClassesVersion71(classesOffline);
 
@@ -569,6 +601,7 @@ public final class PackageQualificationTest {
         assertZeroExit("KotlinConsumerProbe offline", probeOffline);
         assertTrue(probeOffline.stdout().contains("KOTLIN_CONSUMER_OK"),
             "Expected KOTLIN_CONSUMER_OK from offline Kotlin probe:\n" + probeOffline.stdout());
+        verifyOriginalInputs();
 
         assertEquals(forwardedBeforeOffline, mirror.forwardedRequestCount(),
             "Kotlin consumer offline replay must trigger zero mirror requests");
@@ -608,21 +641,27 @@ public final class PackageQualificationTest {
         // Control 1: 1-byte JAR mutation -> RunManifest, PublicationStageVerifier, Maven, and Gradle all fail
         Path c1 = copyRunRepo(tamperRoot.resolve("c1-jar-1byte"));
         Path c1Jar = c1.resolve(coreDirRel + "/signalr-" + version + ".jar");
-        flipLastByte(c1Jar);
+        // Toggle the first local header's DOS time. Class files and the ZIP directory stay readable.
+        byte[] jarBytes = Files.readAllBytes(c1Jar);
+        jarBytes[10] ^= 1;
+        Files.write(c1Jar, jarBytes);
         assertThrows(IllegalStateException.class, () -> RunManifest.verifyRepositoryIntegrity(c1, manifest));
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c1, version, null));
         assertMavenFails(mvn, c1.resolve("repo").toUri(), "core-maven", c1.resolve("mvn-check"), false,
-            List.of("Checksum validation failed", "checksum"));
+            List.of("Could not transfer artifact io.github.izuloom.korda:signalr:jar:" + version + " from/to sealed",
+                "Checksum validation failed, expected"));
         assertGradleFails(c1.resolve("repo").toUri(), "core-gradle", c1.resolve("gradle-check"), false,
-            List.of("checksum", "sha512", "sha256", "signalr-" + version + ".jar"));
+            null, List.of("Dependency verification failed for configuration",
+                "One artifact failed verification: signalr-" + version + ".jar (io.github.izuloom.korda:signalr:" + version + ")"));
 
         // Control 2: 1-byte POM mutation -> PublicationStageVerifier and Maven fail
         Path c2 = copyRunRepo(tamperRoot.resolve("c2-pom-1byte"));
         Path c2Pom = c2.resolve(coreDirRel + "/signalr-" + version + ".pom");
-        flipLastByte(c2Pom);
+        changeTrailingWhitespace(c2Pom);
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c2, version, null));
         assertMavenFails(mvn, c2.resolve("repo").toUri(), "core-maven", c2.resolve("mvn-check"), false,
-            List.of("Checksum validation failed", "checksum"));
+            List.of("Could not transfer artifact io.github.izuloom.korda:signalr:pom:" + version + " from/to sealed",
+                "Checksum validation failed, expected"));
 
         // Control 3: missing signalr JAR -> adapter-maven and adapter-gradle fail with 0 Korda requests forwarded externally
         int deniedBeforeMissingControl = mirror.kordaExternalRequestCount();
@@ -631,14 +670,14 @@ public final class PackageQualificationTest {
         Path c3 = copyRunRepo(tamperRoot.resolve("c3-missing-core-jar"));
         Files.delete(c3.resolve(coreDirRel + "/signalr-" + version + ".jar"));
         assertMavenFails(mvn, c3.resolve("repo").toUri(), "adapter-maven", c3.resolve("mvn-check"), true,
-            List.of("Could not find artifact io.github.izuloom.korda:signalr", "Could not resolve dependencies"));
+            List.of("Could not find artifact io.github.izuloom.korda:signalr:jar:" + version + " in sealed"));
         assertEquals(0, mirror.kordaUpstreamForwardedCount(),
             "Missing signalr JAR in Maven must never reach any external Central server");
         int deniedAfterMavenMissing = mirror.kordaExternalRequestCount();
         assertTrue(deniedAfterMavenMissing > deniedBeforeMissingControl,
             "Expected loopback Central mirror to intercept and deny Maven fallback for missing Korda JAR");
         assertGradleFails(c3.resolve("repo").toUri(), "adapter-gradle", c3.resolve("gradle-check"), true,
-            List.of("Could not find signalr-" + version + ".jar (io.github.izuloom.korda:signalr:" + version + ")"));
+            null, List.of("Could not find signalr-" + version + ".jar (io.github.izuloom.korda:signalr:" + version + ")"));
         assertEquals(deniedAfterMavenMissing, mirror.kordaExternalRequestCount(),
             "Gradle exclusiveContent must send zero Korda requests even to the loopback mirror");
         assertEquals(0, mirror.kordaUpstreamForwardedCount(),
@@ -653,7 +692,7 @@ public final class PackageQualificationTest {
         writeWithRecalculatedSidecars(c4Pom, c4Mutated);
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c4, version, null));
         assertMavenFails(mvn, c4.resolve("repo").toUri(), "core-maven", c4.resolve("mvn-check"), false,
-            List.of("msgpack", "NoClassDefFoundError"));
+            List.of("Missing msgpack-core 0.9.12 runtime dependency"));
 
         // Control 5: remove msgpack-core from signalr .module + recalc .module sidecars -> verifier & core-gradle fail
         Path c5 = copyRunRepo(tamperRoot.resolve("c5-module-no-msgpack"));
@@ -664,7 +703,7 @@ public final class PackageQualificationTest {
         writeWithRecalculatedSidecars(c5Mod, c5Mutated);
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c5, version, null));
         assertGradleFails(c5.resolve("repo").toUri(), "core-gradle", c5.resolve("gradle-check"), false,
-            List.of("msgpack-core", "msgpack"));
+            c5Mod, List.of("Did not resolve 'org.msgpack:msgpack-core:0.9.12' which is part of the dependency lock state"));
 
         // Control 6: remove signalr from signalr-spring .pom ONLY + recalc .pom sidecars -> verifier & adapter-maven fail
         Path c6 = copyRunRepo(tamperRoot.resolve("c6-spring-pom-no-core"));
@@ -675,7 +714,7 @@ public final class PackageQualificationTest {
         writeWithRecalculatedSidecars(c6Pom, c6Mutated);
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c6, version, null));
         assertMavenFails(mvn, c6.resolve("repo").toUri(), "adapter-maven", c6.resolve("mvn-check"), true,
-            List.of("io.github.izuloom.korda.signalr", "signalr"));
+            List.of("package io.github.izuloom.korda.signalr does not exist"));
 
         // Control 7: remove signalr from signalr-spring .module ONLY + recalc .module sidecars -> verifier & adapter-gradle fail
         Path c7 = copyRunRepo(tamperRoot.resolve("c7-spring-module-no-core"));
@@ -686,7 +725,8 @@ public final class PackageQualificationTest {
         writeWithRecalculatedSidecars(c7Mod, c7Mutated);
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c7, version, null));
         assertGradleFails(c7.resolve("repo").toUri(), "adapter-gradle", c7.resolve("gradle-check"), true,
-            List.of("io.github.izuloom.korda.signalr", "signalr-" + version + ".jar"));
+            c7Mod, List.of("Expected compileClasspath to resolve both signalr-" + version
+                + ".jar and signalr-spring-" + version + ".jar"));
 
         // Control 8: RunManifest.verifyRepositoryIntegrity rejects synthetic mutated copies against real manifest
         assertThrows(IllegalStateException.class, () -> RunManifest.verifyRepositoryIntegrity(c4, manifest));
@@ -703,6 +743,55 @@ public final class PackageQualificationTest {
             "kordaForwardedUpstream", (long) mirror.kordaUpstreamForwardedCount()
         ));
         StageManifest.verifySealedCandidate(manifestPath, kordaRoot);
+    }
+
+    /**
+     * Checks the original input bytes on both sides of each consumer invocation.
+     *
+     * @throws IOException if the manifest or a staged file cannot be read
+     * @throws IllegalStateException if the repository differs from the original inventory
+     */
+    private static void verifyOriginalInputs() throws IOException {
+        assertEquals(System.getProperty("sr.manifestSha256"), DigestSets.sha256Hex(manifestPath),
+            "Manifest changed during package qualification");
+        RunManifest.verifyRepositoryIntegrity(runDir, manifest);
+    }
+
+    /**
+     * Records the exact passed methods and checks that the offline resolver selected the cold dependencies.
+     *
+     * @param name registered consumer directory
+     * @param project disposable project with fresh test reports
+     * @param offline whether to compare against the earlier cold run
+     * @throws IOException if the test inventory or dependency report is missing or invalid
+     */
+    private static void recordConsumer(String name, Path project, boolean offline) throws IOException {
+        List<String> tests = ConsumerReports.verify(project, name);
+        Path resolution = project.resolve(name.endsWith("-maven")
+            ? "target/resolved-dependencies.txt" : "build/resolved-korda.properties");
+        String key = name + "ResolutionSha256";
+        String digest = DigestSets.sha256Hex(resolution);
+        if (offline) {
+            assertEquals(EVIDENCE.get(key), digest, name + " offline resolution drift");
+        } else {
+            EVIDENCE.put(key, digest);
+        }
+        EVIDENCE.put(name + (offline ? "Offline" : "Cold"), tests);
+    }
+
+    /**
+     * Accepts a negative control only when the tool failed for the designated reason.
+     *
+     * @param label consumer or compiler under test
+     * @param result captured tool output and exit status
+     * @param diagnostics required evidence for this specific mutation
+     * @throws AssertionError if the process succeeded or its diagnostics do not establish the cause
+     */
+    static void requireFailure(String label, ConsumerTooling.ProcessResult result, List<String> diagnostics) {
+        String output = result.stdout() + "\n" + result.stderr();
+        assertNotEquals(0, result.exitCode(), () -> label + " unexpectedly succeeded:\n" + output);
+        assertTrue(!diagnostics.isEmpty() && diagnostics.stream().allMatch(output::contains),
+            () -> label + " expected " + diagnostics + ", got:\n" + output);
     }
 
     /**
@@ -825,14 +914,14 @@ public final class PackageQualificationTest {
 
     /**
      * Runs a Maven consumer against a mutated disposable repository and asserts non-zero exit code
-     * accompanied by at least one expected diagnostic cause fragment.
+     * accompanied by the expected cause for this mutation.
      *
      * @param mvn verified Maven 3.10.2 install
      * @param mutatedRepoUri disposable mutated {@code file://.../repo} URI
      * @param consumerName {@code core-maven} or {@code adapter-maven}
      * @param workRoot disposable working root
      * @param adapter whether to pass {@code sr.expectedSpringSha256}
-     * @param expectedFragments required diagnostic substrings (at least one must appear in stdout/stderr)
+     * @param expectedFragments diagnostics that must all appear in the process output
      * @throws IOException if copying or running Maven fails
      */
     private static void assertMavenFails(
@@ -858,26 +947,21 @@ public final class PackageQualificationTest {
         props.put("sr.localRepo", m2Dir.toAbsolutePath().normalize().toString());
 
         ConsumerTooling.ProcessResult res = ConsumerTooling.runMaven(
-            mvn, projectDir, settingsFile, m2Dir, false, props, List.of("test"), workRoot.resolve("logs"));
-        assertNotEquals(0, res.exitCode(),
-            "Expected " + consumerName + " to fail against mutated repo " + mutatedRepoUri
-                + "\nSTDOUT:\n" + res.stdout() + "\nSTDERR:\n" + res.stderr());
-        String combined = res.stdout() + "\n" + res.stderr();
-        assertTrue(expectedFragments.stream().anyMatch(combined::contains),
-            "Expected " + consumerName + " failure diagnostic containing one of " + expectedFragments
-                + ", got:\n" + combined);
+            mvn, projectDir, settingsFile, m2Dir, false, props, List.of("verify"), workRoot.resolve("logs"));
+        requireFailure(consumerName, res, expectedFragments);
     }
 
     /**
      * Runs a Gradle consumer against a mutated disposable repository with an empty dependency cache
      * (reusing only the Gradle wrapper distribution if already downloaded) and asserts non-zero exit code
-     * accompanied by at least one expected diagnostic cause fragment.
+     * accompanied by the expected cause for this mutation.
      *
      * @param mutatedRepoUri disposable mutated {@code file://.../repo} URI
      * @param consumerName {@code core-gradle} or {@code adapter-gradle}
      * @param workRoot disposable working root
      * @param adapter whether to pass {@code srExpectedSpringSha256}
-     * @param expectedFragments required diagnostic substrings (at least one must appear in stdout/stderr)
+     * @param alteredModule rewritten descriptor for a dependency-removal control, otherwise null
+     * @param expectedFragments diagnostics that must all appear in the process output
      * @throws IOException if copying or running Gradle fails
      */
     private static void assertGradleFails(
@@ -885,10 +969,11 @@ public final class PackageQualificationTest {
             String consumerName,
             Path workRoot,
             boolean adapter,
+            Path alteredModule,
             List<String> expectedFragments) throws IOException {
         Path projectDir = workRoot.resolve("project");
         Path gradleHome = workRoot.resolve("gradle-home");
-        ConsumerTooling.prepareGradleConsumerCopy(kordaRoot, consumerName, projectDir);
+        ConsumerTooling.prepareGradleConsumerCopy(kordaRoot, consumerName, projectDir, manifest, alteredModule);
         seedWrapperDistsOnly(gradleHome);
 
         Map<String, String> props = new LinkedHashMap<>();
@@ -904,13 +989,7 @@ public final class PackageQualificationTest {
 
         ConsumerTooling.ProcessResult res = ConsumerTooling.runGradle(
             projectDir, gradleHome, props, false, List.of("check"), workRoot.resolve("logs"));
-        assertNotEquals(0, res.exitCode(),
-            "Expected " + consumerName + " to fail against mutated repo " + mutatedRepoUri
-                + "\nSTDOUT:\n" + res.stdout() + "\nSTDERR:\n" + res.stderr());
-        String combined = res.stdout() + "\n" + res.stderr();
-        assertTrue(expectedFragments.stream().anyMatch(combined::contains),
-            "Expected " + consumerName + " failure diagnostic containing one of " + expectedFragments
-                + ", got:\n" + combined);
+        requireFailure(consumerName, res, expectedFragments);
     }
 
     /**
@@ -930,14 +1009,15 @@ public final class PackageQualificationTest {
     }
 
     /**
-     * Flips the final byte of {@code targetFile} in place to simulate a 1-byte tampering corruption.
+     * Changes the final line break of the disposable POM to a space, preserving a valid XML document.
      *
      * @param targetFile disposable file to mutate
      * @throws IOException if reading or writing fails
      */
-    private static void flipLastByte(Path targetFile) throws IOException {
+    private static void changeTrailingWhitespace(Path targetFile) throws IOException {
         byte[] bytes = Files.readAllBytes(targetFile);
-        bytes[bytes.length - 1] = (byte) (bytes[bytes.length - 1] ^ 0x01);
+        assertEquals((byte) '\n', bytes[bytes.length - 1]);
+        bytes[bytes.length - 1] = ' ';
         Files.write(targetFile, bytes);
     }
 
