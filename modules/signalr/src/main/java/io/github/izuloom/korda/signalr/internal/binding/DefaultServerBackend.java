@@ -217,7 +217,7 @@ public final class DefaultServerBackend implements ServerBackend {
             Objects.requireNonNull(timeout, "timeout");
             Objects.requireNonNull(cancellation, "cancellation");
 
-            ValueChecks.requireNonEmptyWithoutIsoControl(connectionId, "connectionId");
+            ValueChecks.requireNonEmptyScalarString(connectionId, "connectionId");
             ValueChecks.requireNonEmptyScalarString(target, "target");
             ValueChecks.requireIntegralMillis(timeout, "timeout");
 
@@ -249,7 +249,7 @@ public final class DefaultServerBackend implements ServerBackend {
         public CompletionStage<Void> add(String connectionId, String group) {
             Objects.requireNonNull(connectionId, "connectionId");
             Objects.requireNonNull(group, "group");
-            ValueChecks.requireNonEmptyWithoutIsoControl(connectionId, "connectionId");
+            ValueChecks.requireNonEmptyScalarString(connectionId, "connectionId");
             ValueChecks.requireRoutingId(group, "group");
             if (isShutdown()) {
                 return failedStage(HubFailure.Code.DISCONNECTED, "Server is shutting down.");
@@ -269,7 +269,7 @@ public final class DefaultServerBackend implements ServerBackend {
         public CompletionStage<Void> remove(String connectionId, String group) {
             Objects.requireNonNull(connectionId, "connectionId");
             Objects.requireNonNull(group, "group");
-            ValueChecks.requireNonEmptyWithoutIsoControl(connectionId, "connectionId");
+            ValueChecks.requireNonEmptyScalarString(connectionId, "connectionId");
             ValueChecks.requireRoutingId(group, "group");
             if (isShutdown()) {
                 return failedStage(HubFailure.Code.DISCONNECTED, "Server is shutting down.");

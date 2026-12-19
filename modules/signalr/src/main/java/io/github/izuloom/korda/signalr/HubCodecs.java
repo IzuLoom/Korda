@@ -59,6 +59,8 @@ public final class HubCodecs {
 
     /**
      * Returns a codec for {@link HubValue.Binary} values and canonical standard padded Base64 {@link HubValue.Text}.
+     * Encoding snapshots the caller's bytes. Each decode returns an independent array. Noncanonical text,
+     * including omitted required padding or nonzero unused bits, fails with {@link IllegalArgumentException}.
      *
      * @return reusable binary codec
      */

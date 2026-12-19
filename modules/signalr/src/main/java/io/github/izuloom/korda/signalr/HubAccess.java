@@ -1,9 +1,11 @@
 package io.github.izuloom.korda.signalr;
 
+import io.github.izuloom.korda.signalr.internal.binding.ValueChecks;
 import java.util.Objects;
 
 /**
  * Explicit application-supplied authorization policy evaluated for hub connections, invocations, and refreshes.
+ * Implementations must be thread-safe, bounded and nonblocking. The server treats a thrown exception as denial.
  */
 public interface HubAccess {
 
@@ -35,11 +37,13 @@ public interface HubAccess {
      * @param proposed replacement verified identity
      * @return {@code true} to accept the replacement identity, {@code false} to reject
      * @throws NullPointerException if any argument is null
+     * @throws IllegalArgumentException if the path violates the endpoint syntax
      */
     default boolean allowRefresh(String path, HubIdentity previous, HubIdentity proposed) {
         Objects.requireNonNull(path, "path");
         Objects.requireNonNull(previous, "previous");
         Objects.requireNonNull(proposed, "proposed");
+        ValueChecks.requireEndpointPath(path);
         return previous.authenticated()
                 && proposed.authenticated()
                 && previous.issuer().equals(proposed.issuer())

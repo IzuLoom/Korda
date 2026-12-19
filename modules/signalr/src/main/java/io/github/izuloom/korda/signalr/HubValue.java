@@ -220,7 +220,8 @@ public sealed interface HubValue permits HubValue.Null, HubValue.Bool, HubValue.
          * Validates non-null map, keys, and values first, checks Unicode scalar keys, and copies entries in iteration order.
          *
          * @throws NullPointerException if {@code fields} or any key or value is null
-         * @throws IllegalArgumentException if any key contains an unpaired UTF-16 surrogate
+         * @throws IllegalArgumentException if a key contains an unpaired UTF-16 surrogate or two keys
+         *         compare equal under {@link String#equals(Object)}
          */
         public ObjectValue {
             fields = ValueChecks.copyHubValueMap(fields, "fields");

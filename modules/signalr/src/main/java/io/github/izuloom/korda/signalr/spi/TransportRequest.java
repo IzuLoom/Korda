@@ -11,8 +11,8 @@ import java.util.Objects;
  *
  * @param method non-empty RFC 9110 HTTP method token
  * @param httpVersion non-empty servlet protocol string without whitespace or control characters
- * @param path canonical application-relative request path starting with {@code "/"}
- * @param query immutable map of allowed lowercase query parameter names ({@code id}, {@code negotiateversion}, {@code usestatefulreconnect}) to ordered values
+ * @param path canonical hub or reserved route consisting of slash-separated ASCII segments
+ * @param query immutable map of allowed lowercase query parameter names ({@code id}, {@code negotiateversion}, {@code usestatefulreconnect}) to a single value per key
  * @param headers immutable map of allowed lowercase header names ({@code accept}, {@code content-type}) to ordered values
  * @param webSocketAvailable whether the host container supports WebSocket upgrades on this request
  * @param webSocketUpgrade whether this request is a validated HTTP/1.1 WebSocket upgrade attempt
@@ -33,19 +33,25 @@ public record TransportRequest(
      * order, and enforces RFC 9110 token, version, path, and allowlisted query/header constraints.
      *
      * @throws NullPointerException if any reference field or nested map key, value list, or element is null
-     * @throws IllegalArgumentException if any field violates HTTP token, version, path, or allowlist rules
+     * @throws IllegalArgumentException if the method, version or path is invalid, names collide, a reserved
+     *         query key lacks exactly one value, or a query or header name is outside its allowlist
      */
     public TransportRequest {
         Objects.requireNonNull(method, "method");
         Objects.requireNonNull(httpVersion, "httpVersion");
         Objects.requireNonNull(path, "path");
-        query = ValueChecks.copyStringMultiMapNonNull(query, "query");
-        headers = ValueChecks.copyStringMultiMapNonNull(headers, "headers");
+        var querySnapshot = ValueChecks.copyStringMultiMapNonNull(query, "query");
+        var headerSnapshot = ValueChecks.copyStringMultiMapNonNull(headers, "headers");
         Objects.requireNonNull(identity, "identity");
 
         ValueChecks.requireHttpToken(method);
         ValueChecks.requireHttpVersion(httpVersion);
-        ValueChecks.requireRequestPath(path);
+        ValueChecks.requireEndpointPath(path);
+        if (querySnapshot.size() != query.size() || headerSnapshot.size() != headers.size()) {
+            throw new IllegalArgumentException("Duplicate query or header name");
+        }
+        query = querySnapshot;
+        headers = headerSnapshot;
         ValueChecks.validateAllowedQuery(query);
         ValueChecks.validateAllowedHeaders(headers);
     }
