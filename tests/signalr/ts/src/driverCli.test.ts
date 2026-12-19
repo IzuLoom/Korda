@@ -4,6 +4,8 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
+import { DefaultHttpClient, HttpRequest, HttpResponse } from "@microsoft/signalr";
+import { TransportProbe } from "./transportProbe";
 
 // By default test the independently built Node client. Pass SR_DOTNET_DRIVER
 // to repeat the identical black-box checks against the locked .NET build.
@@ -11,6 +13,85 @@ const dll = process.env.SR_DOTNET_DRIVER;
 const executable = dll ? "dotnet" : process.execPath;
 const driver = dll || join(__dirname, "index.js");
 const sseCase = (dll ? "SR-I02" : "SR-I11") + "-negative-sse-msgpack";
+
+if (!dll) {
+    const hub = "http://127.0.0.1/testhub";
+    const handshake = '{"protocol":"json","version":1}\u001e';
+    const close = '{"type":7}\u001e';
+    const ok = new HttpResponse(200);
+
+    /** Return a distinct private HTTP transport ID for each simulated negotiation. */
+    function negotiation(id: string): HttpResponse {
+        return new HttpResponse(200, "OK", JSON.stringify({
+            negotiateVersion: 1, connectionId: "public-" + id, connectionToken: id,
+        }));
+    }
+
+    test("a late SSE stop POST cannot consume the next start's handshake", async t => {
+        let release!: (response: HttpResponse) => void;
+        const delayed = new Promise<HttpResponse>(resolve => { release = resolve; });
+        let generation = 0;
+        t.mock.method(DefaultHttpClient.prototype, "send", async (request: HttpRequest) => {
+            if (request.url?.endsWith("/negotiate")) return negotiation(String(++generation));
+            return request.content === close ? delayed : ok;
+        });
+        const probe = new TransportProbe();
+        const client = probe.createHttpClient();
+        await client.post(hub + "/negotiate");
+        await client.post(hub + "?id=1", { content: handshake });
+        const stopping = client.post(hub + "?id=1", { content: close });
+        await client.post(hub + "/negotiate");
+        release(ok);
+        await stopping;
+        assert.deepEqual(probe.httpHandshakes, [{ protocol: "json", hubVersion: 1 }]);
+        await client.post(hub + "?id=1", { content: close });
+        await client.post(hub + "?id=2", { content: handshake });
+        assert.equal(probe.negotiateCount, 2);
+        assert.equal(probe.postSendCount, 4);
+        assert.deepEqual(probe.httpHandshakes, [
+            { protocol: "json", hubVersion: 1 }, { protocol: "json", hubVersion: 1 },
+        ]);
+    });
+
+    test("failed HTTP sends cannot publish a handshake or disarm a later negotiation", async t => {
+        let fail!: (error: Error) => void;
+        const delayed = new Promise<HttpResponse>((_, reject) => { fail = reject; });
+        let generation = 0;
+        let sends = 0;
+        t.mock.method(DefaultHttpClient.prototype, "send", async (request: HttpRequest) => {
+            if (request.url?.endsWith("/negotiate")) return negotiation(String(++generation));
+            if (++sends === 1) return delayed;
+            if (sends === 2) throw new Error("retry");
+            return ok;
+        });
+        const probe = new TransportProbe();
+        const client = probe.createHttpClient();
+        await client.post(hub + "/negotiate");
+        const stale = client.post(hub + "?id=1", { content: handshake });
+        await client.post(hub + "/negotiate");
+        fail(new Error("stopped"));
+        await assert.rejects(stale, /stopped/);
+        await assert.rejects(client.post(hub + "?id=2", { content: handshake }), /retry/);
+        assert.equal(probe.httpHandshakes.length, 0);
+        await client.post(hub + "?id=2", { content: '{"protocol":"messagepack","version":1}\u001e' });
+        await client.post(hub + "?id=2", { content: new ArrayBuffer(1) });
+        assert.deepEqual(probe.httpHandshakes, [{ protocol: "messagepack", hubVersion: 1 }]);
+        assert.equal(probe.postSendCount, 2);
+    });
+
+    test("malformed first sends fail instead of being skipped or accepted as HTTP handshakes", async t => {
+        t.mock.method(DefaultHttpClient.prototype, "send", async (request: HttpRequest) =>
+            request.url?.endsWith("/negotiate") ? negotiation("token") : ok);
+        for (const content of [close, '{"protocol":"json"}\u001e', '{"protocol":1,"version":1}\u001e',
+            '{"protocol":"json","version":"1"}\u001e', handshake.slice(0, -1), new ArrayBuffer(1)]) {
+            const probe = new TransportProbe();
+            const client = probe.createHttpClient();
+            await client.post(hub + "/negotiate");
+            await assert.rejects(client.post(hub + "?id=token", { content }), /HTTP Hub handshake/);
+            assert.deepEqual(probe.httpHandshakes, []);
+        }
+    });
+}
 
 async function run(...args: string[]): Promise<string> {
     const result = await promisify(execFile)(executable, [driver, ...args], { timeout: 10_000 });

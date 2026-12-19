@@ -772,6 +772,20 @@ public static class ScenariosReconnectAndAuth
                 var id2 = await reconnectedTcs.Task.WaitAsync(ScenarioContext.OrdinaryTimeout, cts.Token);
                 if (string.IsNullOrEmpty(id2) || id2 == id1)
                     throw new InvalidOperationException("Expected new ConnectionId on ordinary reconnect");
+                if (transport == "LongPolling")
+                {
+                    var verified = await ctx.RelayControl.VerifyRulesAsync(cts.Token);
+                    var rule = verified.RawBody.GetProperty("rules").EnumerateArray().Single();
+                    if (!verified.Ok || rule.GetProperty("id").GetString() != "auth-lp-cut" ||
+                        rule.GetProperty("hitCount").GetInt32() != 1)
+                        throw new InvalidOperationException("Expected one failed SR-I10 poll");
+                    var events = (await ctx.RelayControl.GetEventsAsync(cts.Token)).GetProperty("events").EnumerateArray().ToArray();
+                    var fault = events.Single(e => e.GetProperty("kind").GetString() == "fault_applied");
+                    var negotiate = events.First(e => e.GetProperty("target").GetString() == "POST /authRefreshHub/negotiate");
+                    if (events.Any(e => e.GetProperty("kind").GetString() == "manual_cut") ||
+                        fault.GetProperty("seq").GetInt64() >= negotiate.GetProperty("seq").GetInt64())
+                        throw new InvalidOperationException("Expected the failed poll alone to trigger ordinary reconnect");
+                }
                 var ttlAfterRec = await conn.RefreshAuthenticationAsync(cts.Token);
                 if (!ttlAfterRec.HasValue || ttlAfterRec.Value <= TimeSpan.Zero)
                     throw new InvalidOperationException("Expected positive TTL on refresh after ordinary reconnect");
