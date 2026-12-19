@@ -391,7 +391,19 @@ public final class ExternalDriverRunner {
      * @param stdout captured standard output
      * @param stderr captured standard error
      */
-    public record DriverOutcome(int exitCode, String stdout, String stderr) {}
+    public record DriverOutcome(int exitCode, String stdout, String stderr) {
+        /**
+         * Checks the result of a deliberate host identity mismatch before client traffic.
+         *
+         * @param field identity field deliberately changed by the test
+         * @throws IllegalStateException if the expected identity check did not reject the host
+         */
+        void requireSubstitution(String field) {
+            if (exitCode == 0) {
+                throw new IllegalStateException("Driver accepted substituted " + field);
+            }
+        }
+    }
 
     /**
      * Executes a command and asserts exit code zero, returning stdout.

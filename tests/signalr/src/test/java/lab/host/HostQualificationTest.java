@@ -2,7 +2,6 @@ package lab.host;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -231,12 +230,10 @@ public final class HostQualificationTest {
         RunManifest.readAndVerify(manifestPath, kordaRoot);
 
         // Negative control: deleting signalr JAR from disposable repo MUST fail resolution with 0 external Korda hits.
-        int mvcMissingRc = HostBuildRunner.verifyMissingKordaJarFails(
+        HostBuildRunner.verifyMissingKordaJarFails(
             kordaRoot, manifest, runDir, attemptDir, mirror.baseUri(), "mvc");
-        assertNotEquals(0, mvcMissingRc, "MVC build must fail when sealed signalr JAR is missing");
-        int bootMissingRc = HostBuildRunner.verifyMissingKordaJarFails(
+        HostBuildRunner.verifyMissingKordaJarFails(
             kordaRoot, manifest, runDir, attemptDir, mirror.baseUri(), "boot");
-        assertNotEquals(0, bootMissingRc, "Boot build must fail when sealed signalr JAR is missing");
         assertEquals(0, mirror.kordaExternalRequestCount(),
             "Missing sealed Korda JAR must never trigger external Central requests");
 
@@ -781,12 +778,12 @@ public final class HostQualificationTest {
                 ExternalDriverRunner.DriverOutcome wrongRole = drivers.runDotnetDriver(
                     manifest, host, relay, "WebSockets", "json", "SR-I02", "interop",
                     "reference-host", null, null, built.profile() + "-neg-role");
-                assertNotEquals(0, wrongRole.exitCode(), ".NET driver accepted substituted host role");
+                wrongRole.requireSubstitution("role");
 
                 ExternalDriverRunner.DriverOutcome wrongChal = drivers.runDotnetDriver(
                     manifest, host, relay, "WebSockets", "json", "SR-I02", "interop",
                     null, null, RoleChallenge.generateChallengeHex(), built.profile() + "-neg-challenge");
-                assertNotEquals(0, wrongChal.exitCode(), ".NET driver accepted substituted host challenge");
+                wrongChal.requireSubstitution("128-bit challenge");
 
                 // 3. Official .NET 11.0.1 Driver: WS JSON + WS MessagePack across core interop + auth + reconnect.
                 ExternalDriverRunner.DriverOutcome dotnetWs = drivers.runDotnetDriver(

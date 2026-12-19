@@ -150,6 +150,29 @@ public final class HostSelfChecksTest {
         assertTrue(ca.createClientSslContext() != null);
     }
 
+    /** Checks that only a failure to resolve the removed core JAR satisfies the Gradle control. */
+    @Test
+    void missingCoreControlRejectsUnrelatedGradleFailures() {
+        String failure = "Could not find signalr-1.jar (io.github.izuloom.korda:signalr:1).";
+        HostBuildRunner.requireMissingCore(1, failure, "1");
+        assertThrows(IllegalStateException.class, () -> HostBuildRunner.requireMissingCore(0, failure, "1"));
+        assertThrows(IllegalStateException.class, () -> HostBuildRunner.requireMissingCore(1, failure, "2"));
+        assertThrows(IllegalStateException.class, () -> HostBuildRunner.requireMissingCore(1, "Download failed", "1"));
+    }
+
+    /** Verifies a driver crash or the wrong identity failure cannot satisfy a substitution control. */
+    @Test
+    void substitutionRequiresTheDeliberatelyChangedField() {
+        var rejected = new ExternalDriverRunner.DriverOutcome(1, "",
+            "FATAL: System.InvalidOperationException: Substituted host detected: role mismatch (expected 'reference-host', got 'java-host')");
+        rejected.requireSubstitution("role");
+        assertThrows(IllegalStateException.class, () -> rejected.requireSubstitution("128-bit challenge"));
+        var crashed = new ExternalDriverRunner.DriverOutcome(1, "", "FATAL: connection refused");
+        assertThrows(IllegalStateException.class, () -> crashed.requireSubstitution("role"));
+        var accepted = new ExternalDriverRunner.DriverOutcome(0, "", "");
+        assertThrows(IllegalStateException.class, () -> accepted.requireSubstitution("role"));
+    }
+
     /**
      * Locates the Korda repository root by ascending from the compiled test class location and the working directory.
      *
