@@ -880,7 +880,7 @@ public final class LabEndpoints {
     /**
      * Demand-driven integer range publisher emitting {@code 0 .. count - 1} for {@code /default#Stream}.
      */
-    private static final class RangeStreamPublisher implements Flow.Publisher<Integer> {
+    static final class RangeStreamPublisher implements Flow.Publisher<Integer> {
         /** Total item count to emit. */
         private final int count;
         /** Owning call context. */
@@ -897,7 +897,7 @@ public final class LabEndpoints {
          * @param call owning hub call
          * @param state observation store
          */
-        private RangeStreamPublisher(int count, HubCall call, LabState state) {
+        RangeStreamPublisher(int count, HubCall call, LabState state) {
             this.count = Math.max(0, count);
             this.call = call;
             this.state = state;
@@ -1314,7 +1314,7 @@ public final class LabEndpoints {
      * Asynchronous barrier-gated publisher for {@code /lab#Gate}, awaiting {@code gate:<i>} and {@code gate:all}
      * before emitting each integer {@code 0 .. count - 1}.
      */
-    private static final class GateStreamPublisher implements Flow.Publisher<Integer> {
+    static final class GateStreamPublisher implements Flow.Publisher<Integer> {
         /** Number of gated items to emit. */
         private final int count;
         /** Owning hub call. */
@@ -1331,7 +1331,7 @@ public final class LabEndpoints {
          * @param call owning call
          * @param state barrier and observation state
          */
-        private GateStreamPublisher(int count, HubCall call, LabState state) {
+        GateStreamPublisher(int count, HubCall call, LabState state) {
             this.count = Math.max(0, count);
             this.call = call;
             this.state = state;
