@@ -681,6 +681,189 @@ final class ServletExchangeDeterministicTest {
     }
 
     /**
+     * Regression test for the WriteListener lost-wakeup race: fires {@link WriteListener#onWritePossible()}
+     * synchronously inside {@link ServletOutputStream#isReady()} returning {@code false} during both write pumping
+     * and explicit I/O-pool flush, proving output retries immediately without stalling.
+     *
+     * @throws Exception if writes time out or stall
+     */
+    @Test
+    void writeListenerDoesNotLoseWakeupWhenOnWritePossibleFiresDuringIsReadyFalseOnWriteAndFlush() throws Exception {
+        FakeServletHarness harness = new FakeServletHarness("GET", "/chat", Map.of());
+        ServletExchange exchange = new ServletExchange(
+                harness.request,
+                harness.response,
+                sampleRequest("GET", "/chat", false),
+                null,
+                new SignalRSecurity(Set.of(), false, false),
+                ioExecutor,
+                scheduler,
+                null,
+                null,
+                8);
+        exchange.start(200, Map.of("Content-Type", "application/octet-stream")).toCompletableFuture().join();
+
+        // Inject two lost-wakeup races:
+        // 1) During write drain: isReady() returns false on call #1, firing onWritePossible() synchronously before returning false!
+        // 2) During runFlushOnIoPool: isReady() returns false on call #4, firing onWritePossible() synchronously before returning false!
+        AtomicInteger isReadyChecks = new AtomicInteger(0);
+        harness.outputStream.customIsReadyHook = () -> {
+            int n = isReadyChecks.incrementAndGet();
+            if (n == 1 || n == 4) {
+                harness.outputStream.ready = true;
+                harness.outputStream.fireWritePossible();
+                return false;
+            }
+            return true;
+        };
+
+        byte[] payload = "0123456789ABCDEF".getBytes(StandardCharsets.UTF_8);
+        CompletionStage<Void> writeStage = exchange.write(ByteBuffer.wrap(payload).asReadOnlyBuffer(), true);
+
+        // Kick off initial container onWritePossible()
+        harness.outputStream.ready = true;
+        harness.outputStream.fireWritePossible();
+
+        writeStage.toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertArrayEquals(payload, harness.outputStream.written.toByteArray());
+        assertEquals(1, harness.outputStream.flushCalls.get());
+        assertTrue(isReadyChecks.get() >= 5, "Expected retry loops on both write and flush readiness races");
+    }
+
+    /**
+     * Regression test verifying {@link JakartaUpgrade} delivers {@link SocketListener#onOpen(SocketWriter)} strictly
+     * before a concurrent container {@code onMessage} triggered during {@code addMessageHandler}, and completes a
+     * deferred close handshake outside {@code sendLock} without deadlocking even when {@code ioExecutor} rejects.
+     *
+     * @throws Exception if synchronization times out or deadlocks
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void jakartaUpgradeOrdersOnOpenBeforeConcurrentOnMessageAndClosesOutsideSendLockOnRejection() throws Exception {
+        List<String> events = new CopyOnWriteArrayList<>();
+        AtomicReference<SendHandler> pendingSendHandler = new AtomicReference<>();
+        AtomicReference<Endpoint> endpointRef = new AtomicReference<>();
+        AtomicBoolean sessionOpen = new AtomicBoolean(true);
+
+        ExecutorService rejectingIo = Executors.newSingleThreadExecutor();
+        rejectingIo.shutdown(); // Always rejects execute(...) to exercise fallback closeTask.run()
+
+        RemoteEndpoint.Async fakeAsyncRemote = (RemoteEndpoint.Async) Proxy.newProxyInstance(
+                RemoteEndpoint.Async.class.getClassLoader(),
+                new Class<?>[] {RemoteEndpoint.Async.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "setSendTimeout" -> null;
+                    case "sendText" -> {
+                        pendingSendHandler.set((SendHandler) args[1]);
+                        yield null;
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+
+        Session[] sessionHolder = new Session[1];
+        Session fakeSession = (Session) Proxy.newProxyInstance(
+                Session.class.getClassLoader(),
+                new Class<?>[] {Session.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getAsyncRemote" -> fakeAsyncRemote;
+                    case "isOpen" -> sessionOpen.get();
+                    case "addMessageHandler" -> {
+                        if (args[0] == String.class) {
+                            MessageHandler.Partial<String> h = (MessageHandler.Partial<String>) args[1];
+                            // Fire an inbound message immediately from another thread before onOpen returns!
+                            Thread t = new Thread(() -> h.onMessage("early-msg", true));
+                            t.start();
+                            t.join(2_000);
+                        }
+                        yield null;
+                    }
+                    case "close" -> {
+                        sessionOpen.set(false);
+                        // Invoke onClose from a SEPARATE thread (blocking on join) to prove sendLock is NOT held!
+                        Thread closeCallback = new Thread(() -> endpointRef.get().onClose(
+                                sessionHolder[0], new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE, "")));
+                        closeCallback.start();
+                        closeCallback.join(3_000);
+                        assertFalse(closeCallback.isAlive(), "Deadlock detected: sendLock was held during session.close()");
+                        yield null;
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        sessionHolder[0] = fakeSession;
+
+        ServerContainer fakeContainer = (ServerContainer) Proxy.newProxyInstance(
+                ServerContainer.class.getClassLoader(),
+                new Class<?>[] {ServerContainer.class},
+                (proxy, method, args) -> {
+                    if ("upgradeHttpToWebSocket".equals(method.getName())) {
+                        ServerEndpointConfig cfg = (ServerEndpointConfig) args[2];
+                        Endpoint ep = cfg.getConfigurator().getEndpointInstance(Endpoint.class);
+                        endpointRef.set(ep);
+                        ep.onOpen(fakeSession, cfg);
+                        return null;
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+
+        FakeServletHarness harness = new FakeServletHarness("GET", "/chat", Map.of());
+        harness.serverContainer = fakeContainer;
+
+        SocketListener listener = new SocketListener() {
+            /** Records onOpen ordering. @param writer writer */
+            @Override
+            public void onOpen(SocketWriter writer) {
+                events.add("open");
+            }
+
+            /** Records fragment ordering. @param format format @param bytes payload @param last final flag */
+            @Override
+            public void onFragment(Format format, ByteBuffer bytes, boolean last) {
+                byte[] copy = new byte[bytes.remaining()];
+                bytes.get(copy);
+                events.add("fragment:" + new String(copy, StandardCharsets.UTF_8));
+            }
+
+            /** Records close ordering. @param code code @param reason reason */
+            @Override
+            public void onClose(int code, String reason) {
+                events.add("close:" + code);
+            }
+
+            /** Records unexpected error. @param failure cause */
+            @Override
+            public void onError(Throwable failure) {
+                events.add("error:" + failure.getClass().getSimpleName());
+            }
+        };
+
+        SocketWriter writer = JakartaUpgrade.upgrade(
+                        harness.request,
+                        harness.response,
+                        "/chat",
+                        listener,
+                        null,
+                        new SignalRSecurity(Set.of(), false, false),
+                        rejectingIo,
+                        scheduler,
+                        null,
+                        null)
+                .toCompletableFuture()
+                .get(5, TimeUnit.SECONDS);
+
+        assertEquals(List.of("open", "fragment:early-msg"), events);
+
+        // Start a send, queue close() while send is in flight, then complete send -> dispatchNextSend() closes
+        // on rejectingIo fallback without holding sendLock (cross-thread onClose must not deadlock).
+        CompletionStage<Void> sendStage = writer.send(Format.TEXT, ByteBuffer.wrap("hi".getBytes(StandardCharsets.UTF_8)));
+        CompletionStage<Void> closeStage = writer.close(1000, "");
+        pendingSendHandler.get().onResult(new SendResult(fakeSession));
+
+        sendStage.toCompletableFuture().get(5, TimeUnit.SECONDS);
+        closeStage.toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertEquals(List.of("open", "fragment:early-msg", "close:1000"), events);
+    }
+
+    /**
      * Helper building a {@link ServletExchange} around a {@link FakeServletHarness}.
      *
      * @param harness fake Servlet harness
@@ -1051,6 +1234,7 @@ final class ServletExchangeDeterministicTest {
         volatile boolean ready;
         volatile WriteListener listener;
         volatile Runnable onFlushHook;
+        volatile java.util.function.BooleanSupplier customIsReadyHook;
 
         /**
          * Creates a fake output stream updating {@code installedFlag} when a {@link WriteListener} is attached.
@@ -1075,6 +1259,10 @@ final class ServletExchangeDeterministicTest {
         /** Returns whether non-blocking writes can proceed immediately. @return whether writable */
         @Override
         public boolean isReady() {
+            java.util.function.BooleanSupplier hook = customIsReadyHook;
+            if (hook != null) {
+                return hook.getAsBoolean();
+            }
             return ready;
         }
 

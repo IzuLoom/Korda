@@ -96,6 +96,7 @@ public final class ServletExchange implements Exchange {
     private final ArrayDeque<PendingWrite> writeQueue = new ArrayDeque<>();
     private boolean writeListenerInstalled;
     private boolean waitingForWritePossible;
+    private boolean writePossibleFired;
     private boolean draining;
     private boolean drainAgain;
     private boolean flushInFlight;
@@ -869,6 +870,7 @@ public final class ServletExchange implements Exchange {
                     return;
                 }
                 drainAgain = false;
+                writePossibleFired = false;
                 head = writeQueue.peekFirst();
                 out = outputStream;
                 if (head == null) {
@@ -890,6 +892,14 @@ public final class ServletExchange implements Exchange {
             try {
                 if (!out.isReady()) {
                     synchronized (writeLock) {
+                        if (writeClosed || aborted || asyncCompleted.get()) {
+                            draining = false;
+                            return;
+                        }
+                        if (writePossibleFired) {
+                            writePossibleFired = false;
+                            continue;
+                        }
                         waitingForWritePossible = true;
                         draining = false;
                     }
@@ -949,16 +959,27 @@ public final class ServletExchange implements Exchange {
      * @param out active Servlet output stream
      */
     private void runFlushOnIoPool(PendingWrite head, ServletOutputStream out) {
-        synchronized (writeLock) {
-            if (writeClosed || aborted || asyncCompleted.get()) {
-                flushInFlight = false;
-                return;
-            }
-        }
-
         try {
-            if (!out.isReady()) {
+            while (true) {
                 synchronized (writeLock) {
+                    if (writeClosed || aborted || asyncCompleted.get()) {
+                        flushInFlight = false;
+                        return;
+                    }
+                    writePossibleFired = false;
+                }
+                if (out.isReady()) {
+                    break;
+                }
+                synchronized (writeLock) {
+                    if (writeClosed || aborted || asyncCompleted.get()) {
+                        flushInFlight = false;
+                        return;
+                    }
+                    if (writePossibleFired) {
+                        writePossibleFired = false;
+                        continue;
+                    }
                     flushInFlight = false;
                     waitingForWritePossible = true;
                 }
@@ -1019,6 +1040,7 @@ public final class ServletExchange implements Exchange {
             draining = false;
             flushInFlight = false;
             waitingForWritePossible = false;
+            writePossibleFired = false;
             toFail = List.copyOf(writeQueue);
             writeQueue.clear();
         }
@@ -1297,6 +1319,7 @@ public final class ServletExchange implements Exchange {
                 }
                 waitingForWritePossible = false;
                 if (draining || flushInFlight) {
+                    writePossibleFired = true;
                     drainAgain = true;
                     return;
                 }

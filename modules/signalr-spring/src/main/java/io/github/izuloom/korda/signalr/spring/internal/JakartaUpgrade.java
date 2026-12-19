@@ -303,37 +303,52 @@ final class JakartaUpgrade {
                 onAbortableRegistered.accept(hook);
             }
 
-            wsSession.addMessageHandler(String.class, new MessageHandler.Partial<String>() {
-                /**
-                 * Handles one partial or final UTF-16 text fragment from the container.
-                 *
-                 * @param partialMessage partial text chunk
-                 * @param last {@code true} if this is the final fragment of the message
-                 */
-                @Override
-                public void onMessage(String partialMessage, boolean last) {
-                    handleTextFragment(partialMessage, last);
+            // Reserve callback drainer and enqueue listener.onOpen BEFORE registering message handlers so a
+            // concurrent container onMessage callback can never overtake listener.onOpen.
+            boolean ownDrain;
+            synchronized (callbackLock) {
+                callbackQueue.addLast(() -> {
+                    if (terminalDelivered.get()) {
+                        return;
+                    }
+                    listener.onOpen(socketWriter);
+                });
+                ownDrain = !drainingCallbacks;
+                if (ownDrain) {
+                    drainingCallbacks = true;
                 }
-            });
-            wsSession.addMessageHandler(ByteBuffer.class, new MessageHandler.Partial<ByteBuffer>() {
-                /**
-                 * Copies pooled bytes from one partial or final binary fragment before returning to the container.
-                 *
-                 * @param partialMessage borrowed container buffer
-                 * @param last {@code true} if this is the final fragment of the message
-                 */
-                @Override
-                public void onMessage(ByteBuffer partialMessage, boolean last) {
-                    handleBinaryFragment(partialMessage, last);
-                }
-            });
+            }
 
-            enqueueSerialized(() -> {
-                if (terminalDelivered.get()) {
-                    return;
+            try {
+                wsSession.addMessageHandler(String.class, new MessageHandler.Partial<String>() {
+                    /**
+                     * Handles one partial or final UTF-16 text fragment from the container.
+                     *
+                     * @param partialMessage partial text chunk
+                     * @param last {@code true} if this is the final fragment of the message
+                     */
+                    @Override
+                    public void onMessage(String partialMessage, boolean last) {
+                        handleTextFragment(partialMessage, last);
+                    }
+                });
+                wsSession.addMessageHandler(ByteBuffer.class, new MessageHandler.Partial<ByteBuffer>() {
+                    /**
+                     * Copies pooled bytes from one partial or final binary fragment before returning to the container.
+                     *
+                     * @param partialMessage borrowed container buffer
+                     * @param last {@code true} if this is the final fragment of the message
+                     */
+                    @Override
+                    public void onMessage(ByteBuffer partialMessage, boolean last) {
+                        handleBinaryFragment(partialMessage, last);
+                    }
+                });
+            } finally {
+                if (ownDrain) {
+                    drainSerializedCallbacks();
                 }
-                listener.onOpen(socketWriter);
-            });
+            }
             upgradeFuture.complete(socketWriter);
         }
 
@@ -581,6 +596,13 @@ final class JakartaUpgrade {
                 }
                 drainingCallbacks = true;
             }
+            drainSerializedCallbacks();
+        }
+
+        /**
+         * Drains queued per-socket callbacks in FIFO order outside {@link #callbackLock}.
+         */
+        private void drainSerializedCallbacks() {
             while (true) {
                 Runnable next;
                 synchronized (callbackLock) {
@@ -811,19 +833,26 @@ final class JakartaUpgrade {
          */
         private void dispatchNextSend() {
             QueuedSend current;
+            int closeCode = 0;
+            String closeReason = null;
+            CompletableFuture<Void> closeToDispatch = null;
             synchronized (sendLock) {
                 current = sendQueue.pollFirst();
                 if (current == null) {
                     sendInFlight = false;
                     if (closeFuture != null && !closeDispatched) {
                         closeDispatched = true;
-                        int code = pendingCloseCode;
-                        String reason = pendingCloseReason;
-                        CompletableFuture<Void> cf = closeFuture;
-                        scheduleCloseHandshake(code, reason, cf);
+                        closeCode = pendingCloseCode;
+                        closeReason = pendingCloseReason;
+                        closeToDispatch = closeFuture;
                     }
-                    return;
                 }
+            }
+            if (current == null) {
+                if (closeToDispatch != null) {
+                    scheduleCloseHandshake(closeCode, closeReason, closeToDispatch);
+                }
+                return;
             }
 
             SendHandler handler = new SendHandler() {
