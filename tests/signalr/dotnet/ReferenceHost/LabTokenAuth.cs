@@ -24,6 +24,12 @@ public sealed class LabTokenService
 {
     public const string SchemeName = "LabToken";
 
+    public static bool IsSubject(string subject) => subject is "userA" or "userB" or "userC";
+
+    // The dispatcher and SignalR's default user router both read NameIdentifier.
+    // The private issuer only admits the two fixture tenants.
+    public static string OwnerKey(string tenant, string subject) => $"{tenant}:{subject}";
+
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -74,7 +80,7 @@ public sealed class LabTokenService
 
     public void RevokeToken(string tokenId) => _revokedTokenIds[tokenId] = 1;
 
-    public void RevokeSubject(string sub, string tenant) => _revokedSubjects[$"{tenant}:{sub}"] = 1;
+    public void RevokeSubject(string sub, string tenant) => _revokedSubjects[OwnerKey(tenant, sub)] = 1;
 
     public void ClearRevocations()
     {
@@ -130,13 +136,13 @@ public sealed class LabTokenService
             return false;
         }
 
-        if (payload is null || string.IsNullOrWhiteSpace(payload.Sub) || string.IsNullOrWhiteSpace(payload.Tenant))
+        if (payload is null || !IsSubject(payload.Sub) || payload.Tenant is not ("tenant1" or "tenant2"))
         {
-            failureReason = "missing_subject";
+            failureReason = "invalid_fixture_identity";
             return false;
         }
 
-        if (_revokedTokenIds.ContainsKey(payload.TokenId) || _revokedSubjects.ContainsKey($"{payload.Tenant}:{payload.Sub}"))
+        if (_revokedTokenIds.ContainsKey(payload.TokenId) || _revokedSubjects.ContainsKey(OwnerKey(payload.Tenant, payload.Sub)))
         {
             failureReason = "token_revoked";
             return false;
@@ -212,7 +218,7 @@ public sealed class LabTokenAuthHandler : AuthenticationHandler<AuthenticationSc
 
         var claims = new List<Claim>
         {
-            new(ClaimTypes.NameIdentifier, payload.Sub),
+            new(ClaimTypes.NameIdentifier, LabTokenService.OwnerKey(payload.Tenant, payload.Sub)),
             new(ClaimTypes.Name, payload.Sub),
             new("tenant", payload.Tenant),
             new("jti", payload.TokenId),

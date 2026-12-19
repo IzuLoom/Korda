@@ -20,6 +20,7 @@ public sealed class LabBarrier
 {
     private readonly SemaphoreSlim _arrived = new(0, int.MaxValue);
     private readonly SemaphoreSlim _release = new(0, int.MaxValue);
+    private readonly CancellationTokenSource _retired = new();
     private int _hitCount;
 
     public int HitCount => Volatile.Read(ref _hitCount);
@@ -28,21 +29,30 @@ public sealed class LabBarrier
     {
         Interlocked.Increment(ref _hitCount);
         _arrived.Release();
-        await _release.WaitAsync(cancellationToken);
+        await WaitAsync(_release, Timeout.Infinite, cancellationToken);
     }
 
-    public async Task<bool> WaitForArrivalAsync(int timeoutMs, CancellationToken cancellationToken)
-    {
-        return await _arrived.WaitAsync(timeoutMs, cancellationToken);
-    }
+    public Task<bool> WaitForArrivalAsync(int timeoutMs, CancellationToken cancellationToken) =>
+        WaitAsync(_arrived, timeoutMs, cancellationToken);
 
-    public void Release(int count)
+    // Reset unblocks every held handler, but must never count as an arrival.
+    private async Task<bool> WaitAsync(SemaphoreSlim signal, int timeoutMs, CancellationToken cancellationToken)
     {
-        for (var i = 0; i < count; i++)
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _retired.Token);
+        try
         {
-            _release.Release();
+            return await signal.WaitAsync(timeoutMs, linked.Token);
+        }
+        catch (OperationCanceledException) when (_retired.IsCancellationRequested)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return false;
         }
     }
+
+    public void Release(int count) => _release.Release(count);
+
+    public void Retire() => _retired.Cancel();
 }
 
 public sealed class LabState
@@ -114,18 +124,22 @@ public sealed class LabState
 
     public async Task<bool> WaitForBarrierHitAsync(string name, int timeoutMs, CancellationToken cancellationToken)
     {
-        var barrier = _barriers.GetOrAdd(name, _ => new LabBarrier());
-        return await barrier.WaitForArrivalAsync(timeoutMs, cancellationToken);
+        return _barriers.TryGetValue(name, out var barrier)
+            && await barrier.WaitForArrivalAsync(timeoutMs, cancellationToken);
     }
 
     public bool ReleaseBarrier(string name, int count, bool disarm = false)
     {
-        if (!_barriers.TryGetValue(name, out var barrier))
+        if (count <= 0 || !_barriers.TryGetValue(name, out var barrier))
             return false;
-        barrier.Release(count);
         if (disarm)
         {
-            _barriers.TryRemove(name, out _);
+            if (!_barriers.TryRemove(new(name, barrier))) return false;
+            barrier.Retire();
+        }
+        else
+        {
+            barrier.Release(count);
         }
         return true;
     }
@@ -134,9 +148,8 @@ public sealed class LabState
     {
         foreach (var kv in _barriers)
         {
-            kv.Value.Release(100);
+            if (_barriers.TryRemove(kv)) kv.Value.Retire();
         }
-        _barriers.Clear();
     }
 
     public void ResetObservations()
