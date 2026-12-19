@@ -77,6 +77,7 @@ final class ServerStreamSubscriber<T> implements Flow.Subscriber<T> {
     private boolean cancelled;
     private boolean terminalDelivered;
     private boolean creditGranted;
+    private boolean requestRunning;
     private boolean itemRequested;
     private boolean handoffInFlight;
     private boolean activeSignal;
@@ -162,7 +163,6 @@ final class ServerStreamSubscriber<T> implements Flow.Subscriber<T> {
             } else {
                 activeSignal = true;
                 itemRequested = false;
-                creditGranted = false;
                 handoffInFlight = true;
             }
         }
@@ -284,33 +284,57 @@ final class ServerStreamSubscriber<T> implements Flow.Subscriber<T> {
      * asynchronously on {@code applicationExecutor} so recursive re-entry never occurs.
      */
     void onCreditGranted() {
-        Flow.Subscription sub;
         synchronized (lock) {
-            if (cancelled || terminalDelivered || subscription == null || handoffInFlight || itemRequested) {
+            if (cancelled || terminalDelivered || subscription == null
+                    || handoffInFlight || itemRequested || creditGranted) {
                 return;
             }
             creditGranted = true;
-            itemRequested = true;
-            sub = subscription;
+            if (requestRunning) {
+                return;
+            }
         }
+        scheduleRequest();
+    }
+
+    /** Dispatches the sole pending credit to the application executor, failing the call on rejection. */
+    private void scheduleRequest() {
         try {
-            applicationExecutor.execute(() -> {
-                synchronized (lock) {
-                    if (cancelled || terminalDelivered) {
-                        return;
-                    }
-                }
-                try {
-                    sub.request(1L);
-                } catch (VirtualMachineError vme) {
-                    throw vme;
-                } catch (Throwable ignored) {
-                    cancelAndFail();
-                }
-            });
+            applicationExecutor.execute(this::requestOne);
         } catch (RejectedExecutionException rejected) {
             cancelAndFailWith(HubErrorMessages.HUB_BUSY);
         }
+    }
+
+    /**
+     * Converts reserved output space into demand immediately before calling the publisher outside
+     * the lock. Synchronous emission can earn another credit, which waits until this request returns.
+     */
+    private void requestOne() {
+        Flow.Subscription sub;
+        synchronized (lock) {
+            if (cancelled || terminalDelivered) {
+                return;
+            }
+            sub = subscription;
+            creditGranted = false;
+            requestRunning = true;
+            itemRequested = true;
+        }
+        try {
+            sub.request(1L);
+        } catch (VirtualMachineError vme) {
+            throw vme;
+        } catch (Throwable ignored) {
+            cancelAndFail();
+        }
+        synchronized (lock) {
+            requestRunning = false;
+            if (!creditGranted || cancelled || terminalDelivered) {
+                return;
+            }
+        }
+        scheduleRequest();
     }
 
     /**
