@@ -626,7 +626,7 @@ final class HubDirectoryTest {
                 io.github.izuloom.korda.signalr.internal.binding.ServerBackendBridge.withFactory(
                         (catalog, options, appExec, sched, factory) -> {
                             holder[0] = factory;
-                            return new io.github.izuloom.korda.signalr.internal.binding.DefaultServerBackend(
+                            return new io.github.izuloom.korda.signalr.internal.runtime.session.ServerAssembly(
                                     catalog, options, appExec, sched, factory);
                         },
                         () -> io.github.izuloom.korda.signalr.SignalRServer.create(

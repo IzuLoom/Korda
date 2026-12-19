@@ -1,6 +1,7 @@
 package io.github.izuloom.korda.signalr.internal.binding;
 
 import io.github.izuloom.korda.signalr.ServerOptions;
+import io.github.izuloom.korda.signalr.internal.runtime.session.ServerAssembly;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
@@ -13,7 +14,7 @@ import java.util.function.Supplier;
 public final class ServerBackendBridge {
 
     private static final ScopedValue<ServerBackendFactory> SCOPED_FACTORY = ScopedValue.newInstance();
-    private static final ServerBackendFactory DEFAULT_FACTORY = DefaultServerBackend::new;
+    private static final ServerBackendFactory DEFAULT_FACTORY = ServerAssembly::new;
 
     /** Prevents instantiation of this static bridge utility. */
     private ServerBackendBridge() {}

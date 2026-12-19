@@ -7,7 +7,6 @@ import io.github.izuloom.korda.signalr.HubFailure;
 import io.github.izuloom.korda.signalr.HubIdentity;
 import io.github.izuloom.korda.signalr.ServerOptions;
 import io.github.izuloom.korda.signalr.SignalRServer;
-import io.github.izuloom.korda.signalr.internal.binding.DefaultServerBackend;
 import io.github.izuloom.korda.signalr.internal.binding.EndpointDescriptor;
 import io.github.izuloom.korda.signalr.internal.binding.FailureFactory;
 import io.github.izuloom.korda.signalr.internal.binding.ServerBackendBridge;
@@ -220,7 +219,7 @@ final class SessionTestHarness {
             ServerBackendBridge.withFactory(
                     (catalog, options, appExec, scheduler, factory) -> {
                         holder[0] = factory;
-                        return new DefaultServerBackend(catalog, options, appExec, scheduler, factory);
+                        return new ServerAssembly(catalog, options, appExec, scheduler, factory);
                     },
                     () -> SignalRServer.create(List.of(ep), ServerOptions.defaults(), Runnable::run, sched));
         } finally {

@@ -72,10 +72,11 @@ public final class SignalRServer implements AutoCloseable {
     }
 
     /**
-     * Dispatches one host-supplied HTTP or WebSocket upgrade exchange.
-     * This build has no transport or session runtime. While the server is open, the returned stage
-     * fails with {@link HubFailure.Code#INTERNAL} without accepting the exchange. After shutdown
-     * starts, it fails with {@link HubFailure.Code#DISCONNECTED}.
+     * Dispatches one host-supplied HTTP or WebSocket upgrade exchange across negotiation, WebSocket,
+     * Server-Sent Events, Long Polling, and live Hub session routing. For WebSocket upgrade requests,
+     * synchronously chooses either {@link Exchange#start} for pre-upgrade rejection or {@link Exchange#upgrade}
+     * before returning on the caller thread. After shutdown starts, the returned stage fails asynchronously
+     * with {@link HubFailure.Code#DISCONNECTED}.
      *
      * @param exchange non-null host exchange
      * @return observation-only completion stage tracking exchange completion
