@@ -687,6 +687,8 @@ final class AuthRefreshAndCapacityTest {
         ScriptedExchange rejectedNeg = new ScriptedExchange(new TransportRequest(
                 "POST", "HTTP/1.1", "/flow/negotiate", Map.of(), Map.of(), true, false, HubIdentity.anonymous()));
         await(engine.handle(rejectedNeg));
+        assertEquals(500, rejectedNeg.status());
+        assertEquals("", rejectedNeg.bodyUtf8());
         assertEquals(permitsBeforeReject, engine.snapshot().permitsInUse(),
                 "Rejected reservation timer must roll back without leaking permit");
         scheduler.setRejectSubmissions(false);
