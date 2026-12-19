@@ -1,8 +1,10 @@
 package io.github.izuloom.korda.signalr;
 
+import io.github.izuloom.korda.signalr.internal.binding.ValueChecks;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -25,12 +27,61 @@ public record HubIdentity(
         Map<String, List<String>> claims,
         Optional<Instant> expiresAt) {
 
+    private static final HubIdentity ANONYMOUS = new HubIdentity(
+            false, "", "", "", Optional.empty(), Map.of(), Optional.empty());
+
+    /**
+     * Validates nullability of all components and nested claims first, deep-copies claims in iteration order, and
+     * enforces SR-API anonymous and authenticated identity invariants.
+     *
+     * @throws NullPointerException if any component or nested claim key, list, or value is null
+     * @throws IllegalArgumentException if any field violates anonymous or authenticated identity constraints
+     */
+    public HubIdentity {
+        Objects.requireNonNull(issuer, "issuer");
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(subject, "subject");
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(claims, "claims");
+        Objects.requireNonNull(expiresAt, "expiresAt");
+
+        claims = ValueChecks.copyAndValidateClaims(claims);
+
+        if (!authenticated) {
+            ValueChecks.requireScalarString(issuer, "issuer");
+            ValueChecks.requireScalarString(tenant, "tenant");
+            ValueChecks.requireScalarString(subject, "subject");
+            if (!issuer.isEmpty() || !tenant.isEmpty() || !subject.isEmpty()
+                    || userId.isPresent() || !claims.isEmpty() || expiresAt.isPresent()) {
+                throw new IllegalArgumentException(
+                        "Unauthenticated HubIdentity must match HubIdentity.anonymous()");
+            }
+        } else {
+            ValueChecks.requireNonEmptyWithoutIsoControl(issuer, "issuer");
+            ValueChecks.requireScalarWithoutIsoControl(tenant, "tenant");
+            ValueChecks.requireNonEmptyWithoutIsoControl(subject, "subject");
+            if (userId.isPresent()) {
+                ValueChecks.requireRoutingId(userId.get(), "userId");
+            }
+        }
+    }
+
     /**
      * Returns the canonical unauthenticated anonymous identity.
      *
      * @return singleton anonymous identity
      */
     public static HubIdentity anonymous() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return ANONYMOUS;
+    }
+
+    /**
+     * Returns a redacted string representation omitting issuer, tenant, subject, userId, claims, and expiry.
+     *
+     * @return redacted representation
+     */
+    @Override
+    public String toString() {
+        return "HubIdentity[authenticated=" + authenticated + ", REDACTED]";
     }
 }

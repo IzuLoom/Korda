@@ -2,13 +2,24 @@ package io.github.izuloom.korda.signalr.internal.binding;
 
 import io.github.izuloom.korda.signalr.HubAccess;
 import io.github.izuloom.korda.signalr.HubLifecycle;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
  * Immutable frozen descriptor for one hub endpoint and its ASCII-folded target table.
  */
 public final class EndpointDescriptor {
+
+    private final String path;
+    private final HubAccess access;
+    private final HubLifecycle lifecycle;
+    private final boolean statefulReconnect;
+    private final boolean authenticationRefresh;
+    private final boolean closeOnAuthenticationExpiration;
+    private final Map<String, TargetRegistration> targets;
 
     /**
      * Creates an immutable endpoint descriptor snapshot.
@@ -29,7 +40,26 @@ public final class EndpointDescriptor {
             boolean authenticationRefresh,
             boolean closeOnAuthenticationExpiration,
             Map<String, TargetRegistration> targets) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(path, "path");
+        Objects.requireNonNull(access, "access");
+        Objects.requireNonNull(lifecycle, "lifecycle");
+        Objects.requireNonNull(targets, "targets");
+        LinkedHashMap<String, TargetRegistration> copy = new LinkedHashMap<>(targets.size());
+        for (Map.Entry<String, TargetRegistration> entry : targets.entrySet()) {
+            String key = Objects.requireNonNull(entry.getKey(), "targets key");
+            TargetRegistration reg = Objects.requireNonNull(entry.getValue(), "targets value");
+            if (!key.equals(reg.foldedTarget())) {
+                throw new IllegalArgumentException("Target map key does not match folded target name");
+            }
+            copy.put(key, reg);
+        }
+        this.path = ValueChecks.requireEndpointPath(path);
+        this.access = access;
+        this.lifecycle = lifecycle;
+        this.statefulReconnect = statefulReconnect;
+        this.authenticationRefresh = authenticationRefresh;
+        this.closeOnAuthenticationExpiration = closeOnAuthenticationExpiration;
+        this.targets = Collections.unmodifiableMap(copy);
     }
 
     /**
@@ -38,7 +68,7 @@ public final class EndpointDescriptor {
      * @return endpoint path
      */
     public String path() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return path;
     }
 
     /**
@@ -47,7 +77,7 @@ public final class EndpointDescriptor {
      * @return hub access policy
      */
     public HubAccess access() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return access;
     }
 
     /**
@@ -56,7 +86,7 @@ public final class EndpointDescriptor {
      * @return hub lifecycle handler
      */
     public HubLifecycle lifecycle() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return lifecycle;
     }
 
     /**
@@ -65,7 +95,7 @@ public final class EndpointDescriptor {
      * @return {@code true} if stateful reconnect is enabled
      */
     public boolean statefulReconnect() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return statefulReconnect;
     }
 
     /**
@@ -74,7 +104,7 @@ public final class EndpointDescriptor {
      * @return {@code true} if authentication refresh is enabled
      */
     public boolean authenticationRefresh() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return authenticationRefresh;
     }
 
     /**
@@ -83,7 +113,7 @@ public final class EndpointDescriptor {
      * @return {@code true} if connections close on credential expiry
      */
     public boolean closeOnAuthenticationExpiration() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return closeOnAuthenticationExpiration;
     }
 
     /**
@@ -93,7 +123,8 @@ public final class EndpointDescriptor {
      * @return matching target registration, or empty if absent
      */
     public Optional<TargetRegistration> findTarget(String target) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(target, "target");
+        return Optional.ofNullable(targets.get(ValueChecks.foldAscii(target)));
     }
 
     /**
@@ -102,6 +133,6 @@ public final class EndpointDescriptor {
      * @return unmodifiable target map
      */
     public Map<String, TargetRegistration> targets() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return targets;
     }
 }

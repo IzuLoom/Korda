@@ -1,5 +1,7 @@
 package io.github.izuloom.korda.signalr;
 
+import java.util.Objects;
+
 /**
  * Explicit application-supplied authorization policy evaluated for hub connections, invocations, and refreshes.
  */
@@ -25,6 +27,8 @@ public interface HubAccess {
 
     /**
      * Evaluates whether a credential refresh on {@code path} may transition from {@code previous} to {@code proposed}.
+     * The default implementation requires both identities to be authenticated with identical issuer, tenant, subject,
+     * user identifier, and claims.
      *
      * @param path registered hub path
      * @param previous current verified identity
@@ -33,6 +37,15 @@ public interface HubAccess {
      * @throws NullPointerException if any argument is null
      */
     default boolean allowRefresh(String path, HubIdentity previous, HubIdentity proposed) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(path, "path");
+        Objects.requireNonNull(previous, "previous");
+        Objects.requireNonNull(proposed, "proposed");
+        return previous.authenticated()
+                && proposed.authenticated()
+                && previous.issuer().equals(proposed.issuer())
+                && previous.tenant().equals(proposed.tenant())
+                && previous.subject().equals(proposed.subject())
+                && previous.userId().equals(proposed.userId())
+                && previous.claims().equals(proposed.claims());
     }
 }

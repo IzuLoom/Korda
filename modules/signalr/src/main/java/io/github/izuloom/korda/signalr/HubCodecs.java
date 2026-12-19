@@ -1,5 +1,6 @@
 package io.github.izuloom.korda.signalr;
 
+import io.github.izuloom.korda.signalr.internal.binding.BuiltinCodecs;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,7 +18,7 @@ public final class HubCodecs {
      * @return reusable value codec
      */
     public static HubCodec<HubValue> value() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return BuiltinCodecs.value();
     }
 
     /**
@@ -26,7 +27,7 @@ public final class HubCodecs {
      * @return reusable text codec
      */
     public static HubCodec<String> text() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return BuiltinCodecs.text();
     }
 
     /**
@@ -35,7 +36,7 @@ public final class HubCodecs {
      * @return reusable boolean codec
      */
     public static HubCodec<Boolean> bool() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return BuiltinCodecs.bool();
     }
 
     /**
@@ -44,7 +45,7 @@ public final class HubCodecs {
      * @return reusable 32-bit integer codec
      */
     public static HubCodec<Integer> int32() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return BuiltinCodecs.int32();
     }
 
     /**
@@ -53,7 +54,7 @@ public final class HubCodecs {
      * @return reusable 64-bit integer codec
      */
     public static HubCodec<Long> int64() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return BuiltinCodecs.int64();
     }
 
     /**
@@ -62,7 +63,7 @@ public final class HubCodecs {
      * @return reusable binary codec
      */
     public static HubCodec<byte[]> binary() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return BuiltinCodecs.binary();
     }
 
     /**
@@ -76,7 +77,7 @@ public final class HubCodecs {
      * @throws IllegalArgumentException if {@code element} is {@link #value()} or another nullable codec
      */
     public static <T> HubCodec<Optional<T>> nullable(HubCodec<T> element) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return BuiltinCodecs.nullable(element);
     }
 
     /**
@@ -88,6 +89,6 @@ public final class HubCodecs {
      * @throws NullPointerException if {@code element} is null
      */
     public static <T> HubCodec<List<T>> list(HubCodec<T> element) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return BuiltinCodecs.list(element);
     }
 }

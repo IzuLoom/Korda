@@ -1,15 +1,19 @@
 package io.github.izuloom.korda.signalr.internal.binding;
 
 import io.github.izuloom.korda.signalr.ServerOptions;
+import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Supplier;
 
 /**
  * Internal seam connecting {@link io.github.izuloom.korda.signalr.SignalRServer} to the active
- * {@link ServerBackendFactory} without reflection or extra public API members.
+ * {@link ServerBackendFactory} via a thread-scoped JDK 27 {@link ScopedValue} without reflection or global mutation.
  */
 public final class ServerBackendBridge {
+
+    private static final ScopedValue<ServerBackendFactory> SCOPED_FACTORY = ScopedValue.newInstance();
+    private static final ServerBackendFactory DEFAULT_FACTORY = DefaultServerBackend::new;
 
     /** Prevents instantiation of this static bridge utility. */
     private ServerBackendBridge() {}
@@ -30,11 +34,14 @@ public final class ServerBackendBridge {
             Executor applicationExecutor,
             ScheduledExecutorService scheduler,
             FailureFactory failureFactory) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        ServerBackendFactory factory = SCOPED_FACTORY.isBound() ? SCOPED_FACTORY.get() : DEFAULT_FACTORY;
+        return Objects.requireNonNull(
+                factory.create(catalog, options, applicationExecutor, scheduler, failureFactory),
+                "ServerBackendFactory returned null");
     }
 
     /**
-     * Executes {@code action} with a scoped {@link ServerBackendFactory} bound for the current thread.
+     * Executes {@code action} with a scoped {@link ServerBackendFactory} bound for the current execution scope.
      *
      * @param <T> result type of {@code action}
      * @param factory non-null backend factory to bind within {@code action}
@@ -42,6 +49,8 @@ public final class ServerBackendBridge {
      * @return result returned by {@code action}
      */
     public static <T> T withFactory(ServerBackendFactory factory, Supplier<T> action) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(factory, "factory");
+        Objects.requireNonNull(action, "action");
+        return ScopedValue.where(SCOPED_FACTORY, factory).call(action::get);
     }
 }

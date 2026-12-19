@@ -1,12 +1,27 @@
 package io.github.izuloom.korda.signalr;
 
+import io.github.izuloom.korda.signalr.internal.binding.EndpointDescriptor;
+import io.github.izuloom.korda.signalr.internal.binding.TargetRegistration;
+import io.github.izuloom.korda.signalr.internal.binding.ValueChecks;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
 /**
  * Immutable descriptor of a registered SignalR hub endpoint, its options, access policy, lifecycle, and methods.
  */
 public final class HubEndpoint {
 
-    /** Prevents external construction outside {@link Builder#build()}. */
-    private HubEndpoint() {}
+    private final EndpointDescriptor descriptor;
+
+    /**
+     * Wraps a frozen {@link EndpointDescriptor} snapshot produced by {@link Builder#build()}.
+     *
+     * @param descriptor immutable endpoint descriptor
+     */
+    private HubEndpoint(EndpointDescriptor descriptor) {
+        this.descriptor = descriptor;
+    }
 
     /**
      * Creates a thread-confined builder for a hub endpoint at {@code path}.
@@ -18,7 +33,9 @@ public final class HubEndpoint {
      * @throws IllegalArgumentException if {@code path} does not match the required segment grammar
      */
     public static Builder builder(String path, HubAccess access) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(path, "path");
+        Objects.requireNonNull(access, "access");
+        return new Builder(ValueChecks.requireEndpointPath(path), access);
     }
 
     /**
@@ -27,7 +44,7 @@ public final class HubEndpoint {
      * @return registered endpoint path
      */
     public String path() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return descriptor.path();
     }
 
     /**
@@ -36,7 +53,7 @@ public final class HubEndpoint {
      * @return {@code true} if stateful reconnect is enabled
      */
     public boolean statefulReconnect() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return descriptor.statefulReconnect();
     }
 
     /**
@@ -45,7 +62,7 @@ public final class HubEndpoint {
      * @return {@code true} if authentication refresh is enabled
      */
     public boolean authenticationRefresh() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return descriptor.authenticationRefresh();
     }
 
     /**
@@ -54,7 +71,16 @@ public final class HubEndpoint {
      * @return {@code true} if connections close on authentication expiration
      */
     public boolean closeOnAuthenticationExpiration() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return descriptor.closeOnAuthenticationExpiration();
+    }
+
+    /**
+     * Package-private accessor exposing the frozen descriptor to {@link SignalRServer}.
+     *
+     * @return frozen endpoint descriptor
+     */
+    EndpointDescriptor descriptor() {
+        return descriptor;
     }
 
     /**
@@ -62,8 +88,24 @@ public final class HubEndpoint {
      */
     public static final class Builder {
 
-        /** Prevents external construction outside {@link HubEndpoint#builder(String, HubAccess)}. */
-        private Builder() {}
+        private final String path;
+        private final HubAccess access;
+        private boolean statefulReconnect;
+        private boolean authenticationRefresh;
+        private boolean closeOnAuthenticationExpiration;
+        private HubLifecycle lifecycle = ValueChecks.noOpLifecycle();
+        private final Map<String, TargetRegistration> targets = new LinkedHashMap<>();
+
+        /**
+         * Initializes a thread-confined builder for the validated endpoint path and access policy.
+         *
+         * @param path validated canonical endpoint path
+         * @param access validated authorization policy
+         */
+        private Builder(String path, HubAccess access) {
+            this.path = path;
+            this.access = access;
+        }
 
         /**
          * Configures whether negotiated WebSocket stateful reconnect is enabled.
@@ -72,7 +114,8 @@ public final class HubEndpoint {
          * @return this builder
          */
         public Builder statefulReconnect(boolean enabled) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            this.statefulReconnect = enabled;
+            return this;
         }
 
         /**
@@ -82,7 +125,8 @@ public final class HubEndpoint {
          * @return this builder
          */
         public Builder authenticationRefresh(boolean enabled) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            this.authenticationRefresh = enabled;
+            return this;
         }
 
         /**
@@ -92,7 +136,8 @@ public final class HubEndpoint {
          * @return this builder
          */
         public Builder closeOnAuthenticationExpiration(boolean enabled) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            this.closeOnAuthenticationExpiration = enabled;
+            return this;
         }
 
         /**
@@ -103,7 +148,8 @@ public final class HubEndpoint {
          * @throws NullPointerException if {@code lifecycle} is null
          */
         public Builder lifecycle(HubLifecycle lifecycle) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle");
+            return this;
         }
 
         /**
@@ -120,7 +166,9 @@ public final class HubEndpoint {
          * @throws IllegalArgumentException if {@code target} is malformed or duplicates a folded target name
          */
         public <A, R> Builder method(String target, Arguments<A> args, HubCodec<R> result, HubMethod<A, R> method) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            TargetRegistration registration = TargetRegistration.method(target, args, result, method);
+            addTarget(registration);
+            return this;
         }
 
         /**
@@ -135,7 +183,9 @@ public final class HubEndpoint {
          * @throws IllegalArgumentException if {@code target} is malformed or duplicates a folded target name
          */
         public <A> Builder action(String target, Arguments<A> args, HubMethod<A, Void> method) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            TargetRegistration registration = TargetRegistration.action(target, args, method);
+            addTarget(registration);
+            return this;
         }
 
         /**
@@ -152,16 +202,39 @@ public final class HubEndpoint {
          * @throws IllegalArgumentException if {@code target} is malformed or duplicates a folded target name
          */
         public <A, T> Builder stream(String target, Arguments<A> args, HubCodec<T> element, HubStream<A, T> method) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            TargetRegistration registration = TargetRegistration.stream(target, args, element, method);
+            addTarget(registration);
+            return this;
         }
 
         /**
-         * Takes an immutable snapshot of this builder's current configuration.
+         * Takes an immutable snapshot of this builder's current configuration. Subsequent mutations to this builder
+         * do not affect previously built endpoints.
          *
          * @return immutable hub endpoint
          */
         public HubEndpoint build() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            EndpointDescriptor snapshot = new EndpointDescriptor(
+                    path,
+                    access,
+                    lifecycle,
+                    statefulReconnect,
+                    authenticationRefresh,
+                    closeOnAuthenticationExpiration,
+                    targets);
+            return new HubEndpoint(snapshot);
+        }
+
+        /**
+         * Permanently adds a target registration to this builder, rejecting folded duplicates across all method kinds.
+         *
+         * @param registration validated target registration
+         */
+        private void addTarget(TargetRegistration registration) {
+            if (targets.containsKey(registration.foldedTarget())) {
+                throw new IllegalArgumentException("Duplicate hub target name under ASCII case folding");
+            }
+            targets.put(registration.foldedTarget(), registration);
         }
     }
 }

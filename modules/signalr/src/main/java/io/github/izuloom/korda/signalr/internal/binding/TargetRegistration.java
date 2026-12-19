@@ -6,16 +6,46 @@ import io.github.izuloom.korda.signalr.HubMethod;
 import io.github.izuloom.korda.signalr.HubStream;
 import io.github.izuloom.korda.signalr.HubValue;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Immutable generic hub target registration preserving argument decoder, handler, and output codec without reflection.
  */
 public final class TargetRegistration {
 
+    private final String canonicalTarget;
+    private final String foldedTarget;
+    private final MethodKind kind;
+    private final BinderClosure binderClosure;
+
     /**
-     * Prevents direct instantiation outside static factory methods.
+     * Internal functional closure preserving exact generic type parameters {@code <A, R>} or {@code <A, T>}.
      */
-    private TargetRegistration() {}
+    private interface BinderClosure {
+
+        /**
+         * Binds wire arguments and uploads into a concrete {@link BoundInvocation}.
+         *
+         * @param registration owning registration
+         * @param cursor single-pass argument cursor
+         * @return bound invocation
+         */
+        BoundInvocation bind(TargetRegistration registration, ArgumentCursor cursor);
+    }
+
+    /**
+     * Constructs a target registration with its validated target name, kind, and typed binding closure.
+     *
+     * @param canonicalTarget validated canonical ASCII target name
+     * @param kind invocation kind
+     * @param binderClosure typed binding closure
+     */
+    private TargetRegistration(String canonicalTarget, MethodKind kind, BinderClosure binderClosure) {
+        this.canonicalTarget = canonicalTarget;
+        this.foldedTarget = ValueChecks.foldAscii(canonicalTarget);
+        this.kind = kind;
+        this.binderClosure = binderClosure;
+    }
 
     /**
      * Creates a unary method registration.
@@ -33,7 +63,17 @@ public final class TargetRegistration {
             Arguments<A> args,
             HubCodec<R> resultCodec,
             HubMethod<A, R> handler) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(canonicalTarget, "target");
+        Objects.requireNonNull(args, "args");
+        Objects.requireNonNull(resultCodec, "result");
+        Objects.requireNonNull(handler, "method");
+        ValueChecks.requireTargetName(canonicalTarget);
+        return new TargetRegistration(canonicalTarget, MethodKind.METHOD, (reg, cursor) -> {
+            ArgumentCursor.BindResult<A> bound = cursor.bind(args);
+            A decoded = bound.arguments();
+            return new BoundInvocation.BoundMethod<>(
+                    reg, bound.uploads(), call -> handler.invoke(call, decoded), resultCodec);
+        });
     }
 
     /**
@@ -49,7 +89,16 @@ public final class TargetRegistration {
             String canonicalTarget,
             Arguments<A> args,
             HubMethod<A, Void> handler) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(canonicalTarget, "target");
+        Objects.requireNonNull(args, "args");
+        Objects.requireNonNull(handler, "method");
+        ValueChecks.requireTargetName(canonicalTarget);
+        return new TargetRegistration(canonicalTarget, MethodKind.ACTION, (reg, cursor) -> {
+            ArgumentCursor.BindResult<A> bound = cursor.bind(args);
+            A decoded = bound.arguments();
+            return new BoundInvocation.BoundAction(
+                    reg, bound.uploads(), call -> handler.invoke(call, decoded));
+        });
     }
 
     /**
@@ -68,7 +117,17 @@ public final class TargetRegistration {
             Arguments<A> args,
             HubCodec<T> elementCodec,
             HubStream<A, T> handler) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(canonicalTarget, "target");
+        Objects.requireNonNull(args, "args");
+        Objects.requireNonNull(elementCodec, "element");
+        Objects.requireNonNull(handler, "method");
+        ValueChecks.requireTargetName(canonicalTarget);
+        return new TargetRegistration(canonicalTarget, MethodKind.STREAM, (reg, cursor) -> {
+            ArgumentCursor.BindResult<A> bound = cursor.bind(args);
+            A decoded = bound.arguments();
+            return new BoundInvocation.BoundStream<>(
+                    reg, bound.uploads(), call -> handler.invoke(call, decoded), elementCodec);
+        });
     }
 
     /**
@@ -77,7 +136,7 @@ public final class TargetRegistration {
      * @return canonical target name
      */
     public String canonicalTarget() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return canonicalTarget;
     }
 
     /**
@@ -86,7 +145,7 @@ public final class TargetRegistration {
      * @return ASCII-folded target name
      */
     public String foldedTarget() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return foldedTarget;
     }
 
     /**
@@ -95,7 +154,7 @@ public final class TargetRegistration {
      * @return method kind
      */
     public MethodKind kind() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return kind;
     }
 
     /**
@@ -110,6 +169,7 @@ public final class TargetRegistration {
             List<HubValue> ordinaryArguments,
             List<String> uploadStreamIds,
             UploadStreamFactory uploadFactory) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        ArgumentCursor cursor = new ArgumentCursor(ordinaryArguments, uploadStreamIds, uploadFactory);
+        return binderClosure.bind(this, cursor);
     }
 }

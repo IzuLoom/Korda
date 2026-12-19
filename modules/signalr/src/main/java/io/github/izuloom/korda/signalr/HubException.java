@@ -1,5 +1,7 @@
 package io.github.izuloom.korda.signalr;
 
+import io.github.izuloom.korda.signalr.internal.binding.ValueChecks;
+
 /**
  * Application exception carrying an explicitly approved public single-line error message safe to transmit to clients.
  */
@@ -15,7 +17,6 @@ public final class HubException extends RuntimeException {
      * @throws IllegalArgumentException if {@code safeMessage} is empty, multi-line, or contains control characters or unpaired surrogates
      */
     public HubException(String safeMessage) {
-        super(safeMessage);
-        throw new UnsupportedOperationException("Not yet implemented");
+        super(ValueChecks.requireSafeSingleLineMessage(safeMessage, "safeMessage"));
     }
 }

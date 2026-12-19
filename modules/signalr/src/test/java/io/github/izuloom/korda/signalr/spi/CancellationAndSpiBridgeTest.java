@@ -28,7 +28,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -384,10 +383,25 @@ final class CancellationAndSpiBridgeTest {
 
             // Stale body completion after cancelRead fails with CancellationException and cannot deliver bytes
             timedOutPost.deliverLateBody(ByteBuffer.wrap("late-prefix".getBytes(StandardCharsets.UTF_8)));
-            CompletionException lateEx = assertThrows(CompletionException.class,
-                    () -> timedOutPost.bodyStage.join());
-            assertInstanceOf(CancellationException.class, lateEx.getCause());
+            assertThrows(CancellationException.class, () -> timedOutPost.bodyStage.join());
             assertEquals(0, admittedBytes.get());
+
+            // cancelRead() firing a synchronous callback on readStage cannot claim 200 or release permit twice
+            ScriptedExchange syncCallbackPost = new ScriptedExchange(new TransportRequest(
+                    "POST", "HTTP/1.1", "/ws", Map.of("id", List.of("timeout")), Map.of(), true, false,
+                    HubIdentity.anonymous()), false);
+            AtomicInteger syncCallbackCount = new AtomicInteger();
+            syncCallbackPost.bodyStage.whenComplete((buf, err) -> {
+                if (err instanceof CancellationException) {
+                    syncCallbackCount.incrementAndGet();
+                }
+            });
+            server.handle(syncCallbackPost).toCompletableFuture().join();
+            assertEquals(408, syncCallbackPost.status);
+            assertEquals(1, syncCallbackCount.get());
+            assertFalse(permitHeld.get());
+            syncCallbackPost.abort();
+            syncCallbackPost.disconnected().toCompletableFuture().join();
 
             // Subsequent fresh POST succeeds cleanly with its own permit and bytes
             ScriptedExchange freshPost = new ScriptedExchange(new TransportRequest(

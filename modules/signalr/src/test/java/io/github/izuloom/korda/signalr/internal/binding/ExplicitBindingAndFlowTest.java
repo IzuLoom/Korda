@@ -156,6 +156,8 @@ final class ExplicitBindingAndFlowTest {
         assertEquals(MethodKind.ACTION, catalog.findTarget("/chat", "NOTIFY").orElseThrow().kind());
         assertEquals(MethodKind.STREAM, catalog.findTarget("/chat", "streamout").orElseThrow().kind());
         assertTrue(catalog.findTarget("/chat", "Unknown").isEmpty());
+        assertTrue(catalog.findTarget("/chat", "eChOmEsSaGe\u212A").isEmpty());
+        assertTrue(catalog.findTarget("/chat", "not\u0130fy").isEmpty());
         assertTrue(catalog.findTarget("/Chat", "EchoMessage").isEmpty());
 
         EndpointDescriptor chatNegotiate = new EndpointDescriptor(
@@ -434,6 +436,84 @@ final class ExplicitBindingAndFlowTest {
         assertEquals(0, received.getFirst());
         assertEquals(63, received.getLast());
         assertTrue(done.get());
+
+        // fail(error) delivers already-buffered items before onError
+        BoundedUploadPublisher<String> failAfterBuf = new BoundedUploadPublisher<>("up-6", HubCodecs.text(), 4, failures);
+        assertTrue(failAfterBuf.offer(new HubValue.Text("p1")));
+        assertTrue(failAfterBuf.offer(new HubValue.Text("p2")));
+        HubFailure peerFail = failures.create(HubFailure.Code.CLIENT_ERROR, "Peer stream error.");
+        failAfterBuf.fail(peerFail);
+        RecordingSubscriber<String> failAfterSub = new RecordingSubscriber<>();
+        failAfterBuf.subscribe(failAfterSub);
+        failAfterSub.subscription.request(1);
+        assertEquals(List.of("p1"), failAfterSub.items);
+        assertEquals(null, failAfterSub.error);
+        failAfterSub.subscription.request(1);
+        assertEquals(List.of("p1", "p2"), failAfterSub.items);
+        assertSame(peerFail, failAfterSub.error);
+
+        // abort(error) immediately drops buffered items and terminates with error
+        BoundedUploadPublisher<String> abortPub = new BoundedUploadPublisher<>("up-7", HubCodecs.text(), 4, failures);
+        assertTrue(abortPub.offer(new HubValue.Text("drop-me")));
+        HubFailure abortFail = failures.create(HubFailure.Code.CANCELLED, "Parent cancelled.");
+        abortPub.abort(abortFail);
+        RecordingSubscriber<String> abortSub = new RecordingSubscriber<>();
+        abortPub.subscribe(abortSub);
+        assertEquals(List.of(), abortSub.items);
+        assertSame(abortFail, abortSub.error);
+        assertEquals(0, abortPub.bufferedCount());
+
+        // Throwing subscriber is cancelled locally, buffer cleared, never invoked again
+        AtomicInteger throwingOnNextCalls = new AtomicInteger();
+        AtomicBoolean brokenDisposed = new AtomicBoolean();
+        BoundedUploadPublisher<String> brokenPub = new BoundedUploadPublisher<>(
+                "up-8", HubCodecs.text(), 4, failures, false, () -> brokenDisposed.set(true));
+        assertTrue(brokenPub.offer(new HubValue.Text("boom")));
+        assertTrue(brokenPub.offer(new HubValue.Text("never-seen")));
+        brokenPub.subscribe(new Flow.Subscriber<>() {
+            /**
+             * Requests two items immediately on subscription.
+             *
+             * @param subscription publisher subscription
+             */
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(2);
+            }
+
+            /**
+             * Throws on first item to verify local cancellation and suppression of further callbacks.
+             *
+             * @param item received text
+             */
+            @Override
+            public void onNext(String item) {
+                throwingOnNextCalls.incrementAndGet();
+                throw new RuntimeException("broken subscriber");
+            }
+
+            /**
+             * Fails if called after throwing from {@code onNext}.
+             *
+             * @param throwable unexpected error
+             */
+            @Override
+            public void onError(Throwable throwable) {
+                throw new AssertionError("Broken subscriber must not be called again");
+            }
+
+            /**
+             * Fails if called after throwing from {@code onNext}.
+             */
+            @Override
+            public void onComplete() {
+                throw new AssertionError("Broken subscriber must not be called again");
+            }
+        });
+        assertEquals(1, throwingOnNextCalls.get());
+        assertTrue(brokenPub.isCancelled());
+        assertTrue(brokenDisposed.get());
+        assertEquals(0, brokenPub.bufferedCount());
     }
 
     /**

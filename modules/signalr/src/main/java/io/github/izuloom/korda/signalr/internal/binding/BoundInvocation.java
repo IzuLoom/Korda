@@ -4,8 +4,10 @@ import io.github.izuloom.korda.signalr.HubCall;
 import io.github.izuloom.korda.signalr.HubCodec;
 import io.github.izuloom.korda.signalr.HubValue;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Flow;
+import java.util.function.Function;
 
 /**
  * Type-safe bound hub invocation ready for execution without reflection.
@@ -39,11 +41,28 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
      */
     final class BoundMethod<R> implements BoundInvocation {
 
+        private final TargetRegistration registration;
+        private final List<BoundedUploadPublisher<?>> uploads;
+        private final Function<HubCall, CompletionStage<R>> invoker;
+        private final HubCodec<R> resultCodec;
+
         /**
-         * Creates a bound unary method invocation stub.
+         * Creates a bound unary method invocation capturing its typed handler closure and result codec.
+         *
+         * @param registration owning target registration
+         * @param uploads activated bound upload publishers
+         * @param invoker typed invocation closure
+         * @param resultCodec result codec
          */
-        BoundMethod() {
-            throw new UnsupportedOperationException("Not yet implemented");
+        BoundMethod(
+                TargetRegistration registration,
+                List<BoundedUploadPublisher<?>> uploads,
+                Function<HubCall, CompletionStage<R>> invoker,
+                HubCodec<R> resultCodec) {
+            this.registration = Objects.requireNonNull(registration, "registration");
+            this.uploads = List.copyOf(Objects.requireNonNull(uploads, "uploads"));
+            this.invoker = Objects.requireNonNull(invoker, "invoker");
+            this.resultCodec = Objects.requireNonNull(resultCodec, "resultCodec");
         }
 
         /**
@@ -53,25 +72,27 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
          */
         @Override
         public TargetRegistration registration() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            return registration;
         }
 
         /**
          * Returns bound upload publishers.
          *
-         * @return upload publishers
+         * @return immutable list of upload publishers
          */
         @Override
         public List<BoundedUploadPublisher<?>> uploads() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            return uploads;
         }
 
         /**
-         * Disposes bound upload publishers.
+         * Disposes all bound upload publishers.
          */
         @Override
         public void disposeUploads() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            for (BoundedUploadPublisher<?> upload : uploads) {
+                upload.disposeProvisional();
+            }
         }
 
         /**
@@ -81,7 +102,8 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
          * @return handler completion stage
          */
         public CompletionStage<R> invoke(HubCall call) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            Objects.requireNonNull(call, "call");
+            return invoker.apply(call);
         }
 
         /**
@@ -90,7 +112,7 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
          * @return result codec
          */
         public HubCodec<R> resultCodec() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            return resultCodec;
         }
 
         /**
@@ -100,7 +122,12 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
          * @return encoded non-null wire value
          */
         public HubValue encodeResult(R result) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            Objects.requireNonNull(result, "result");
+            HubValue encoded = resultCodec.encode(result);
+            if (encoded == null) {
+                throw new IllegalArgumentException("Result codec returned null");
+            }
+            return encoded;
         }
     }
 
@@ -109,11 +136,24 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
      */
     final class BoundAction implements BoundInvocation {
 
+        private final TargetRegistration registration;
+        private final List<BoundedUploadPublisher<?>> uploads;
+        private final Function<HubCall, CompletionStage<Void>> invoker;
+
         /**
-         * Creates a bound action invocation stub.
+         * Creates a bound void action invocation capturing its typed handler closure.
+         *
+         * @param registration owning target registration
+         * @param uploads activated bound upload publishers
+         * @param invoker typed invocation closure
          */
-        BoundAction() {
-            throw new UnsupportedOperationException("Not yet implemented");
+        BoundAction(
+                TargetRegistration registration,
+                List<BoundedUploadPublisher<?>> uploads,
+                Function<HubCall, CompletionStage<Void>> invoker) {
+            this.registration = Objects.requireNonNull(registration, "registration");
+            this.uploads = List.copyOf(Objects.requireNonNull(uploads, "uploads"));
+            this.invoker = Objects.requireNonNull(invoker, "invoker");
         }
 
         /**
@@ -123,25 +163,27 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
          */
         @Override
         public TargetRegistration registration() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            return registration;
         }
 
         /**
          * Returns bound upload publishers.
          *
-         * @return upload publishers
+         * @return immutable list of upload publishers
          */
         @Override
         public List<BoundedUploadPublisher<?>> uploads() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            return uploads;
         }
 
         /**
-         * Disposes bound upload publishers.
+         * Disposes all bound upload publishers.
          */
         @Override
         public void disposeUploads() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            for (BoundedUploadPublisher<?> upload : uploads) {
+                upload.disposeProvisional();
+            }
         }
 
         /**
@@ -151,7 +193,8 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
          * @return handler completion stage
          */
         public CompletionStage<Void> invoke(HubCall call) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            Objects.requireNonNull(call, "call");
+            return invoker.apply(call);
         }
     }
 
@@ -162,11 +205,28 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
      */
     final class BoundStream<T> implements BoundInvocation {
 
+        private final TargetRegistration registration;
+        private final List<BoundedUploadPublisher<?>> uploads;
+        private final Function<HubCall, Flow.Publisher<T>> invoker;
+        private final HubCodec<T> elementCodec;
+
         /**
-         * Creates a bound streaming invocation stub.
+         * Creates a bound streaming invocation capturing its typed handler closure and item codec.
+         *
+         * @param registration owning target registration
+         * @param uploads activated bound upload publishers
+         * @param invoker typed stream invocation closure
+         * @param elementCodec stream item codec
          */
-        BoundStream() {
-            throw new UnsupportedOperationException("Not yet implemented");
+        BoundStream(
+                TargetRegistration registration,
+                List<BoundedUploadPublisher<?>> uploads,
+                Function<HubCall, Flow.Publisher<T>> invoker,
+                HubCodec<T> elementCodec) {
+            this.registration = Objects.requireNonNull(registration, "registration");
+            this.uploads = List.copyOf(Objects.requireNonNull(uploads, "uploads"));
+            this.invoker = Objects.requireNonNull(invoker, "invoker");
+            this.elementCodec = Objects.requireNonNull(elementCodec, "elementCodec");
         }
 
         /**
@@ -176,25 +236,27 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
          */
         @Override
         public TargetRegistration registration() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            return registration;
         }
 
         /**
          * Returns bound upload publishers.
          *
-         * @return upload publishers
+         * @return immutable list of upload publishers
          */
         @Override
         public List<BoundedUploadPublisher<?>> uploads() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            return uploads;
         }
 
         /**
-         * Disposes bound upload publishers.
+         * Disposes all bound upload publishers.
          */
         @Override
         public void disposeUploads() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            for (BoundedUploadPublisher<?> upload : uploads) {
+                upload.disposeProvisional();
+            }
         }
 
         /**
@@ -204,7 +266,8 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
          * @return handler publisher
          */
         public Flow.Publisher<T> invoke(HubCall call) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            Objects.requireNonNull(call, "call");
+            return invoker.apply(call);
         }
 
         /**
@@ -213,7 +276,7 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
          * @return element codec
          */
         public HubCodec<T> elementCodec() {
-            throw new UnsupportedOperationException("Not yet implemented");
+            return elementCodec;
         }
 
         /**
@@ -223,7 +286,12 @@ public sealed interface BoundInvocation permits BoundInvocation.BoundMethod, Bou
          * @return encoded non-null wire value
          */
         public HubValue encodeItem(T item) {
-            throw new UnsupportedOperationException("Not yet implemented");
+            Objects.requireNonNull(item, "item");
+            HubValue encoded = elementCodec.encode(item);
+            if (encoded == null) {
+                throw new IllegalArgumentException("Stream item codec returned null");
+            }
+            return encoded;
         }
     }
 }

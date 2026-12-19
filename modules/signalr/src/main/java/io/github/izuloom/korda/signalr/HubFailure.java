@@ -1,5 +1,8 @@
 package io.github.izuloom.korda.signalr;
 
+import io.github.izuloom.korda.signalr.internal.binding.ValueChecks;
+import java.util.Objects;
+
 /**
  * Server-created runtime exception categorizing asynchronous SignalR operation failures without leaking sensitive details.
  */
@@ -35,13 +38,18 @@ public final class HubFailure extends RuntimeException {
         INTERNAL
     }
 
+    /**
+     * Categorized server-side failure code.
+     *
+     * @serial categorized failure code
+     */
     private final Code code;
 
     /**
      * Creates a server-owned failure instance with the specified category and sanitized summary.
      *
-     * @param code non-null failure code
-     * @param safeSummary non-null safe single-line diagnostic summary
+     * @param code validated non-null failure code
+     * @param safeSummary validated safe single-line diagnostic summary
      */
     private HubFailure(Code code, String safeSummary) {
         super(safeSummary);
@@ -49,14 +57,17 @@ public final class HubFailure extends RuntimeException {
     }
 
     /**
-     * Package-private factory supplied to internal runtime components via a method reference.
+     * Package-private factory passed by {@link SignalRServer} as a
+     * {@link io.github.izuloom.korda.signalr.internal.binding.FailureFactory} into internal runtime packages.
      *
      * @param code non-null failure code
      * @param safeSummary non-null safe single-line diagnostic summary
      * @return new hub failure instance
      */
     static HubFailure create(Code code, String safeSummary) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(code, "code");
+        String validatedSummary = ValueChecks.requireSafeSingleLineMessage(safeSummary, "safeSummary");
+        return new HubFailure(code, validatedSummary);
     }
 
     /**

@@ -1,7 +1,13 @@
 package io.github.izuloom.korda.signalr;
 
+import io.github.izuloom.korda.signalr.internal.binding.EndpointCatalog;
+import io.github.izuloom.korda.signalr.internal.binding.EndpointDescriptor;
+import io.github.izuloom.korda.signalr.internal.binding.ServerBackend;
+import io.github.izuloom.korda.signalr.internal.binding.ServerBackendBridge;
 import io.github.izuloom.korda.signalr.spi.Exchange;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
@@ -11,8 +17,16 @@ import java.util.concurrent.ScheduledExecutorService;
  */
 public final class SignalRServer implements AutoCloseable {
 
-    /** Prevents direct construction outside {@link #create(List, ServerOptions, Executor, ScheduledExecutorService)}. */
-    private SignalRServer() {}
+    private final ServerBackend backend;
+
+    /**
+     * Wraps an initialized {@link ServerBackend}.
+     *
+     * @param backend validated server backend
+     */
+    private SignalRServer(ServerBackend backend) {
+        this.backend = backend;
+    }
 
     /**
      * Creates and activates a new server from a non-empty list of non-colliding endpoints, validated options,
@@ -31,7 +45,30 @@ public final class SignalRServer implements AutoCloseable {
             ServerOptions options,
             Executor applicationExecutor,
             ScheduledExecutorService scheduler) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(endpoints, "endpoints");
+        Objects.requireNonNull(options, "options");
+        Objects.requireNonNull(applicationExecutor, "applicationExecutor");
+        Objects.requireNonNull(scheduler, "scheduler");
+
+        List<HubEndpoint> snapshot = List.copyOf(endpoints);
+        if (snapshot.isEmpty()) {
+            throw new IllegalArgumentException("At least one HubEndpoint is required");
+        }
+        if (applicationExecutor == scheduler) {
+            throw new IllegalArgumentException("applicationExecutor and scheduler must be distinct instances");
+        }
+        if (scheduler.isShutdown()) {
+            throw new IllegalArgumentException("scheduler must not be shut down");
+        }
+
+        List<EndpointDescriptor> descriptors = new ArrayList<>(snapshot.size());
+        for (HubEndpoint endpoint : snapshot) {
+            descriptors.add(endpoint.descriptor());
+        }
+        EndpointCatalog catalog = new EndpointCatalog(descriptors);
+        ServerBackend backend = ServerBackendBridge.createBackend(
+                catalog, options, applicationExecutor, scheduler, HubFailure::create);
+        return new SignalRServer(backend);
     }
 
     /**
@@ -42,7 +79,9 @@ public final class SignalRServer implements AutoCloseable {
      * @throws NullPointerException if {@code exchange} or its request snapshot is null
      */
     public CompletionStage<Void> handle(Exchange exchange) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(exchange, "exchange");
+        Objects.requireNonNull(exchange.request(), "exchange.request()");
+        return backend.handle(exchange);
     }
 
     /**
@@ -54,7 +93,8 @@ public final class SignalRServer implements AutoCloseable {
      * @throws IllegalArgumentException if {@code path} is not registered on this server
      */
     public HubClients clients(String path) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(path, "path");
+        return backend.clients(path);
     }
 
     /**
@@ -66,7 +106,8 @@ public final class SignalRServer implements AutoCloseable {
      * @throws IllegalArgumentException if {@code path} is not registered on this server
      */
     public HubGroups groups(String path) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(path, "path");
+        return backend.groups(path);
     }
 
     /**
@@ -75,7 +116,7 @@ public final class SignalRServer implements AutoCloseable {
      * @return observation-only completion stage settling with the shared terminal shutdown outcome
      */
     public CompletionStage<Void> shutdown() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return backend.shutdown();
     }
 
     /**
@@ -83,6 +124,6 @@ public final class SignalRServer implements AutoCloseable {
      */
     @Override
     public void close() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        backend.shutdown();
     }
 }

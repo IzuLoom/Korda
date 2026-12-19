@@ -1,9 +1,13 @@
 package io.github.izuloom.korda.signalr;
 
+import io.github.izuloom.korda.signalr.internal.binding.CancellationState;
+
 /**
  * Thread-safe owner of a cooperative {@link CancellationToken}.
  */
 public final class CancellationSource implements AutoCloseable {
+
+    private final CancellationState state = new CancellationState();
 
     /**
      * Creates a new live cancellation source.
@@ -16,7 +20,7 @@ public final class CancellationSource implements AutoCloseable {
      * @return associated cancellation token
      */
     public CancellationToken token() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return state;
     }
 
     /**
@@ -25,7 +29,7 @@ public final class CancellationSource implements AutoCloseable {
      * @return {@code true} if this call performed the live-to-cancelled transition, {@code false} if already cancelled
      */
     public boolean cancel() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return state.cancel();
     }
 
     /**
@@ -33,6 +37,6 @@ public final class CancellationSource implements AutoCloseable {
      */
     @Override
     public void close() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        state.cancel();
     }
 }
