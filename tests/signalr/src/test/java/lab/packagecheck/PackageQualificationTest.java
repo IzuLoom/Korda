@@ -177,7 +177,8 @@ public final class PackageQualificationTest {
         try {
             if (mirror != null) {
                 EVIDENCE.put("mirrorForwardedRequests", (long) mirror.forwardedRequestCount());
-                EVIDENCE.put("mirrorKordaExternalRequests", (long) mirror.kordaExternalRequestCount());
+                EVIDENCE.put("mirrorKordaLoopbackDeniedRequests", (long) mirror.kordaExternalRequestCount());
+                EVIDENCE.put("mirrorKordaUpstreamForwardedRequests", (long) mirror.kordaUpstreamForwardedCount());
                 mirror.close();
             }
         } finally {
@@ -599,37 +600,46 @@ public final class PackageQualificationTest {
         String coreDirRel = "repo/io/github/izuloom/korda/signalr/" + version;
         String springDirRel = "repo/io/github/izuloom/korda/signalr-spring/" + version;
 
+        assertEquals(0, mirror.kordaExternalRequestCount(),
+            "All positive consumer runs must satisfy Korda artifacts from sealed repo with zero mirror hits");
+        assertEquals(0, mirror.kordaUpstreamForwardedCount(),
+            "Zero Korda requests may ever be forwarded to an external server");
+
         // Control 1: 1-byte JAR mutation -> RunManifest, PublicationStageVerifier, Maven, and Gradle all fail
         Path c1 = copyRunRepo(tamperRoot.resolve("c1-jar-1byte"));
         Path c1Jar = c1.resolve(coreDirRel + "/signalr-" + version + ".jar");
         flipLastByte(c1Jar);
         assertThrows(IllegalStateException.class, () -> RunManifest.verifyRepositoryIntegrity(c1, manifest));
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c1, version, null));
-        assertMavenFails(mvn, c1.resolve("repo").toUri(), "core-maven", c1.resolve("mvn-check"), false);
-        assertGradleFails(c1.resolve("repo").toUri(), "core-gradle", c1.resolve("gradle-check"), false);
+        assertMavenFails(mvn, c1.resolve("repo").toUri(), "core-maven", c1.resolve("mvn-check"), false,
+            List.of("Checksum validation failed", "checksum"));
+        assertGradleFails(c1.resolve("repo").toUri(), "core-gradle", c1.resolve("gradle-check"), false,
+            List.of("checksum", "sha512", "sha256", "signalr-" + version + ".jar"));
 
         // Control 2: 1-byte POM mutation -> PublicationStageVerifier and Maven fail
         Path c2 = copyRunRepo(tamperRoot.resolve("c2-pom-1byte"));
         Path c2Pom = c2.resolve(coreDirRel + "/signalr-" + version + ".pom");
         flipLastByte(c2Pom);
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c2, version, null));
-        assertMavenFails(mvn, c2.resolve("repo").toUri(), "core-maven", c2.resolve("mvn-check"), false);
+        assertMavenFails(mvn, c2.resolve("repo").toUri(), "core-maven", c2.resolve("mvn-check"), false,
+            List.of("Checksum validation failed", "checksum"));
 
         // Control 3: missing signalr JAR -> adapter-maven and adapter-gradle fail with 0 Korda requests forwarded externally
-        assertEquals(0, mirror.kordaExternalRequestCount(),
-            "All positive runs and checksum controls must produce zero Korda mirror attempts");
+        int deniedBeforeMissingControl = mirror.kordaExternalRequestCount();
         assertEquals(0, mirror.kordaUpstreamForwardedCount(),
             "Zero Korda requests may ever reach an external server");
         Path c3 = copyRunRepo(tamperRoot.resolve("c3-missing-core-jar"));
         Files.delete(c3.resolve(coreDirRel + "/signalr-" + version + ".jar"));
-        assertMavenFails(mvn, c3.resolve("repo").toUri(), "adapter-maven", c3.resolve("mvn-check"), true);
+        assertMavenFails(mvn, c3.resolve("repo").toUri(), "adapter-maven", c3.resolve("mvn-check"), true,
+            List.of("Could not find artifact io.github.izuloom.korda:signalr", "Could not resolve dependencies"));
         assertEquals(0, mirror.kordaUpstreamForwardedCount(),
             "Missing signalr JAR in Maven must never reach any external Central server");
-        int deniedAtLoopbackAfterMaven = mirror.kordaExternalRequestCount();
-        assertTrue(deniedAtLoopbackAfterMaven > 0,
+        int deniedAfterMavenMissing = mirror.kordaExternalRequestCount();
+        assertTrue(deniedAfterMavenMissing > deniedBeforeMissingControl,
             "Expected loopback Central mirror to intercept and deny Maven fallback for missing Korda JAR");
-        assertGradleFails(c3.resolve("repo").toUri(), "adapter-gradle", c3.resolve("gradle-check"), true);
-        assertEquals(deniedAtLoopbackAfterMaven, mirror.kordaExternalRequestCount(),
+        assertGradleFails(c3.resolve("repo").toUri(), "adapter-gradle", c3.resolve("gradle-check"), true,
+            List.of("Could not find signalr-" + version + ".jar (io.github.izuloom.korda:signalr:" + version + ")"));
+        assertEquals(deniedAfterMavenMissing, mirror.kordaExternalRequestCount(),
             "Gradle exclusiveContent must send zero Korda requests even to the loopback mirror");
         assertEquals(0, mirror.kordaUpstreamForwardedCount(),
             "Missing signalr JAR in Gradle must never reach any external Central server");
@@ -642,7 +652,8 @@ public final class PackageQualificationTest {
         assertNotEquals(c4Text, c4Mutated, "Expected msgpack-core dependency block in staged signalr.pom");
         writeWithRecalculatedSidecars(c4Pom, c4Mutated);
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c4, version, null));
-        assertMavenFails(mvn, c4.resolve("repo").toUri(), "core-maven", c4.resolve("mvn-check"), false);
+        assertMavenFails(mvn, c4.resolve("repo").toUri(), "core-maven", c4.resolve("mvn-check"), false,
+            List.of("msgpack", "NoClassDefFoundError"));
 
         // Control 5: remove msgpack-core from signalr .module + recalc .module sidecars -> verifier & core-gradle fail
         Path c5 = copyRunRepo(tamperRoot.resolve("c5-module-no-msgpack"));
@@ -652,7 +663,8 @@ public final class PackageQualificationTest {
         assertNotEquals(c5Text, c5Mutated, "Expected msgpack-core dependency in staged signalr.module");
         writeWithRecalculatedSidecars(c5Mod, c5Mutated);
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c5, version, null));
-        assertGradleFails(c5.resolve("repo").toUri(), "core-gradle", c5.resolve("gradle-check"), false);
+        assertGradleFails(c5.resolve("repo").toUri(), "core-gradle", c5.resolve("gradle-check"), false,
+            List.of("msgpack-core", "msgpack"));
 
         // Control 6: remove signalr from signalr-spring .pom ONLY + recalc .pom sidecars -> verifier & adapter-maven fail
         Path c6 = copyRunRepo(tamperRoot.resolve("c6-spring-pom-no-core"));
@@ -662,7 +674,8 @@ public final class PackageQualificationTest {
         assertNotEquals(c6Text, c6Mutated, "Expected signalr dependency block in staged signalr-spring.pom");
         writeWithRecalculatedSidecars(c6Pom, c6Mutated);
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c6, version, null));
-        assertMavenFails(mvn, c6.resolve("repo").toUri(), "adapter-maven", c6.resolve("mvn-check"), true);
+        assertMavenFails(mvn, c6.resolve("repo").toUri(), "adapter-maven", c6.resolve("mvn-check"), true,
+            List.of("io.github.izuloom.korda.signalr", "signalr"));
 
         // Control 7: remove signalr from signalr-spring .module ONLY + recalc .module sidecars -> verifier & adapter-gradle fail
         Path c7 = copyRunRepo(tamperRoot.resolve("c7-spring-module-no-core"));
@@ -672,7 +685,8 @@ public final class PackageQualificationTest {
         assertNotEquals(c7Text, c7Mutated, "Expected signalr dependency in staged signalr-spring.module");
         writeWithRecalculatedSidecars(c7Mod, c7Mutated);
         assertThrows(IllegalStateException.class, () -> PublicationStageVerifier.verify(c7, version, null));
-        assertGradleFails(c7.resolve("repo").toUri(), "adapter-gradle", c7.resolve("gradle-check"), true);
+        assertGradleFails(c7.resolve("repo").toUri(), "adapter-gradle", c7.resolve("gradle-check"), true,
+            List.of("io.github.izuloom.korda.signalr", "signalr-" + version + ".jar"));
 
         // Control 8: RunManifest.verifyRepositoryIntegrity rejects synthetic mutated copies against real manifest
         assertThrows(IllegalStateException.class, () -> RunManifest.verifyRepositoryIntegrity(c4, manifest));
@@ -810,13 +824,15 @@ public final class PackageQualificationTest {
     }
 
     /**
-     * Runs a Maven consumer against a mutated disposable repository and asserts non-zero exit code.
+     * Runs a Maven consumer against a mutated disposable repository and asserts non-zero exit code
+     * accompanied by at least one expected diagnostic cause fragment.
      *
      * @param mvn verified Maven 3.10.2 install
      * @param mutatedRepoUri disposable mutated {@code file://.../repo} URI
      * @param consumerName {@code core-maven} or {@code adapter-maven}
      * @param workRoot disposable working root
      * @param adapter whether to pass {@code sr.expectedSpringSha256}
+     * @param expectedFragments required diagnostic substrings (at least one must appear in stdout/stderr)
      * @throws IOException if copying or running Maven fails
      */
     private static void assertMavenFails(
@@ -824,7 +840,8 @@ public final class PackageQualificationTest {
             URI mutatedRepoUri,
             String consumerName,
             Path workRoot,
-            boolean adapter) throws IOException {
+            boolean adapter,
+            List<String> expectedFragments) throws IOException {
         Path projectDir = workRoot.resolve("project");
         Path m2Dir = workRoot.resolve("m2");
         Path settingsFile = workRoot.resolve("settings.xml");
@@ -845,23 +862,30 @@ public final class PackageQualificationTest {
         assertNotEquals(0, res.exitCode(),
             "Expected " + consumerName + " to fail against mutated repo " + mutatedRepoUri
                 + "\nSTDOUT:\n" + res.stdout() + "\nSTDERR:\n" + res.stderr());
+        String combined = res.stdout() + "\n" + res.stderr();
+        assertTrue(expectedFragments.stream().anyMatch(combined::contains),
+            "Expected " + consumerName + " failure diagnostic containing one of " + expectedFragments
+                + ", got:\n" + combined);
     }
 
     /**
      * Runs a Gradle consumer against a mutated disposable repository with an empty dependency cache
-     * (reusing only the Gradle wrapper distribution if already downloaded) and asserts non-zero exit code.
+     * (reusing only the Gradle wrapper distribution if already downloaded) and asserts non-zero exit code
+     * accompanied by at least one expected diagnostic cause fragment.
      *
      * @param mutatedRepoUri disposable mutated {@code file://.../repo} URI
      * @param consumerName {@code core-gradle} or {@code adapter-gradle}
      * @param workRoot disposable working root
      * @param adapter whether to pass {@code srExpectedSpringSha256}
+     * @param expectedFragments required diagnostic substrings (at least one must appear in stdout/stderr)
      * @throws IOException if copying or running Gradle fails
      */
     private static void assertGradleFails(
             URI mutatedRepoUri,
             String consumerName,
             Path workRoot,
-            boolean adapter) throws IOException {
+            boolean adapter,
+            List<String> expectedFragments) throws IOException {
         Path projectDir = workRoot.resolve("project");
         Path gradleHome = workRoot.resolve("gradle-home");
         ConsumerTooling.prepareGradleConsumerCopy(kordaRoot, consumerName, projectDir);
@@ -883,6 +907,10 @@ public final class PackageQualificationTest {
         assertNotEquals(0, res.exitCode(),
             "Expected " + consumerName + " to fail against mutated repo " + mutatedRepoUri
                 + "\nSTDOUT:\n" + res.stdout() + "\nSTDERR:\n" + res.stderr());
+        String combined = res.stdout() + "\n" + res.stderr();
+        assertTrue(expectedFragments.stream().anyMatch(combined::contains),
+            "Expected " + consumerName + " failure diagnostic containing one of " + expectedFragments
+                + ", got:\n" + combined);
     }
 
     /**
