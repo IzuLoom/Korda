@@ -127,21 +127,6 @@ public final class ValueChecks {
     }
 
     /**
-     * Validates that {@code value} contains only Unicode scalar values and no ISO control characters.
-     *
-     * @param value string to validate
-     * @param name parameter label
-     * @return validated {@code value}
-     */
-    public static String requireScalarWithoutIsoControl(String value, String name) {
-        requireScalarString(value, name);
-        if (containsIsoControl(value)) {
-            throw new IllegalArgumentException(name + " must not contain ISO control characters");
-        }
-        return value;
-    }
-
-    /**
      * Validates that {@code value} is non-empty, contains only Unicode scalar values, and has no ISO control characters.
      *
      * @param value string to validate
@@ -475,6 +460,7 @@ public final class ValueChecks {
      * Validates allowlisted header keys and Unicode scalar header values on an already copied header map.
      *
      * @param headers copied headers map
+     * @throws IllegalArgumentException for unknown names, malformed text, line breaks or NUL
      */
     public static void validateAllowedHeaders(Map<String, List<String>> headers) {
         for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
@@ -484,6 +470,9 @@ public final class ValueChecks {
             }
             for (String value : entry.getValue()) {
                 requireScalarString(value, "headers value");
+                if (value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\0') >= 0) {
+                    throw new IllegalArgumentException("Header value contains a line break or NUL");
+                }
             }
         }
     }

@@ -34,7 +34,8 @@ public record TransportRequest(
      *
      * @throws NullPointerException if any reference field or nested map key, value list, or element is null
      * @throws IllegalArgumentException if the method, version or path is invalid, names collide, a reserved
-     *         query key lacks exactly one value, or a query or header name is outside its allowlist
+     *         query key lacks exactly one value, a query or header is malformed, or an upgrade is
+     *         marked on a request other than an HTTP/1.1 GET
      */
     public TransportRequest {
         Objects.requireNonNull(method, "method");
@@ -54,6 +55,9 @@ public record TransportRequest(
         headers = headerSnapshot;
         ValueChecks.validateAllowedQuery(query);
         ValueChecks.validateAllowedHeaders(headers);
+        if (webSocketUpgrade && (!"GET".equals(method) || !"HTTP/1.1".equals(httpVersion))) {
+            throw new IllegalArgumentException("WebSocket upgrade requires an HTTP/1.1 GET");
+        }
     }
 
     /**
