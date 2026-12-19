@@ -220,8 +220,8 @@ public final class BuiltinCodecs {
             if (value instanceof HubValue.Int intVal) {
                 try {
                     return intVal.value().intValueExact();
-                } catch (ArithmeticException e) {
-                    throw new IllegalArgumentException("Integer value out of signed 32-bit range", e);
+                } catch (ArithmeticException _) {
+                    throw new IllegalArgumentException("Integer value out of signed 32-bit range");
                 }
             }
             throw new IllegalArgumentException("Expected HubValue.Int");
@@ -258,8 +258,8 @@ public final class BuiltinCodecs {
             if (value instanceof HubValue.Int intVal) {
                 try {
                     return intVal.value().longValueExact();
-                } catch (ArithmeticException e) {
-                    throw new IllegalArgumentException("Integer value out of signed 64-bit range", e);
+                } catch (ArithmeticException _) {
+                    throw new IllegalArgumentException("Integer value out of signed 64-bit range");
                 }
             }
             throw new IllegalArgumentException("Expected HubValue.Int");
@@ -301,8 +301,9 @@ public final class BuiltinCodecs {
                 byte[] decoded;
                 try {
                     decoded = Base64.getDecoder().decode(encoded);
-                } catch (IllegalArgumentException e) {
-                    throw new IllegalArgumentException("Malformed Base64 text for binary codec", e);
+                } catch (IllegalArgumentException _) {
+                    // The JDK decoder may include an input byte in its diagnostic.
+                    throw new IllegalArgumentException("Malformed Base64 text for binary codec");
                 }
                 if (!Base64.getEncoder().encodeToString(decoded).equals(encoded)) {
                     throw new IllegalArgumentException("Non-canonical Base64 text for binary codec");

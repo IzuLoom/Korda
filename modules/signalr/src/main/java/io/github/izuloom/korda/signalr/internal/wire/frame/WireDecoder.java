@@ -7,6 +7,7 @@ import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 
 /**
@@ -31,7 +32,7 @@ public final class WireDecoder {
         HANDSHAKE_PARSED,
         /** Actively decoding post-handshake Hub messages through the selected {@link BodyCodec}. */
         ACTIVE,
-        /** Clean end-of-input reached between frames after handshake admission. */
+        /** Peer Close decoded or clean end-of-input reached between frames after handshake admission. */
         ENDED,
         /** Terminal protocol, framing, timeout, or truncation failure reached. */
         FAILED
@@ -43,6 +44,7 @@ public final class WireDecoder {
     private final long handshakeTimeoutNanos;
     private final LongSupplier nanoClock;
     private final long handshakeStartNanos;
+    private final AtomicBoolean busy = new AtomicBoolean();
 
     private State state;
     private HubProtocol negotiatedProtocol;
@@ -149,65 +151,87 @@ public final class WireDecoder {
 
     /**
      * Feeds inbound bytes into the decoder, advancing {@code input}'s position only by consumed bytes.
+     * A decoded Close is the final result. Any trailing bytes remain unread.
      *
      * @param input caller-owned readable buffer
      * @param endOfInput {@code true} if no more bytes will ever arrive on this stream
      * @return next decode step result
-     * @throws IllegalStateException if called before {@link #switchTo(BodyCodec)} after handshake or after termination
+     * @throws NullPointerException if the input buffer is null
+     * @throws IllegalStateException if another operation is in progress, the switch is pending or decoding has ended
      */
     public WireDecodeResult feed(ByteBuffer input, boolean endOfInput) {
         Objects.requireNonNull(input, "input");
-        return switch (state) {
-            case AWAITING_HANDSHAKE -> feedHandshake(input, endOfInput);
-            case ACTIVE -> feedActive(input, endOfInput);
-            case HANDSHAKE_PARSED -> throw new IllegalStateException(
-                    "Must call switchTo(BodyCodec) after handshake admission before feeding further bytes");
-            case ENDED, FAILED -> throw new IllegalStateException(
-                    "WireDecoder has already terminated in state " + state);
-        };
+        beginOperation();
+        try {
+            return switch (state) {
+                case AWAITING_HANDSHAKE -> feedHandshake(input, endOfInput);
+                case ACTIVE -> feedActive(input, endOfInput);
+                case HANDSHAKE_PARSED -> throw new IllegalStateException(
+                        "Must call switchTo(BodyCodec) after handshake admission before feeding further bytes");
+                case ENDED, FAILED -> throw new IllegalStateException(
+                        "WireDecoder has already terminated in state " + state);
+            };
+        } finally {
+            busy.set(false);
+        }
     }
 
     /**
      * Performs the single allowed transition from {@code HANDSHAKE_PARSED} to active framing with the selected codec.
      *
      * @param codec body codec matching the negotiated {@link HubProtocol}
-     * @throws IllegalStateException if the decoder is not awaiting switch, already switched, terminated, or mismatched
+     * @throws NullPointerException if the codec is null
+     * @throws IllegalStateException if the decoder is busy, not awaiting a switch or the codec does not match
      */
     public void switchTo(BodyCodec codec) {
         Objects.requireNonNull(codec, "codec");
-        if (state != State.HANDSHAKE_PARSED) {
-            throw new IllegalStateException("switchTo(BodyCodec) is only valid in HANDSHAKE_PARSED, got " + state);
+        beginOperation();
+        try {
+            if (state != State.HANDSHAKE_PARSED) {
+                throw new IllegalStateException("switchTo(BodyCodec) is only valid in HANDSHAKE_PARSED, got " + state);
+            }
+            HubProtocol protocol = codec.protocol();
+            if (protocol != negotiatedProtocol) {
+                throw new IllegalStateException(
+                        "BodyCodec protocol " + protocol + " does not match negotiated " + negotiatedProtocol);
+            }
+            this.bodyCodec = codec;
+            if (negotiatedProtocol.transferFormat() == Format.BINARY) {
+                textParser = null;
+                binaryParser = new BinaryFrameParser(maxInboundBytes);
+            }
+            state = State.ACTIVE;
+        } finally {
+            busy.set(false);
         }
-        if (codec.protocol() != negotiatedProtocol) {
-            throw new IllegalStateException(
-                    "BodyCodec protocol " + codec.protocol() + " does not match negotiated " + negotiatedProtocol);
-        }
-        this.bodyCodec = codec;
-        if (negotiatedProtocol.transferFormat() == Format.TEXT) {
-            textParser.discardPartial();
-        } else {
-            textParser.release();
-            textParser = null;
-            binaryParser = new BinaryFrameParser(maxInboundBytes);
-        }
-        state = State.ACTIVE;
     }
 
     /**
      * Discards any incomplete buffered frame bytes on a recoverable transport detach while retaining the active codec.
      *
-     * @throws IllegalStateException if the decoder is not currently in the active post-handshake state
+     * @throws IllegalStateException if the decoder is busy or not currently in the active post-handshake state
      */
     public void discardPartialOnDetach() {
-        if (state != State.ACTIVE) {
-            throw new IllegalStateException(
-                    "discardPartialOnDetach() is only valid while ACTIVE, got " + state);
+        beginOperation();
+        try {
+            if (state != State.ACTIVE) {
+                throw new IllegalStateException(
+                        "discardPartialOnDetach() is only valid while ACTIVE, got " + state);
+            }
+            releaseParsers();
+        } finally {
+            busy.set(false);
         }
-        if (textParser != null) {
-            textParser.discardPartial();
-        }
-        if (binaryParser != null) {
-            binaryParser.discardPartial();
+    }
+
+    /**
+     * Claims exclusive access to the decoder until the caller clears the flag in a finally block.
+     *
+     * @throws IllegalStateException if a concurrent or reentrant operation already owns the decoder
+     */
+    private void beginOperation() {
+        if (!busy.compareAndSet(false, true)) {
+            throw new IllegalStateException("WireDecoder operation already in progress");
         }
     }
 
@@ -248,6 +272,7 @@ public final class WireDecoder {
             HandshakeCodec.AdmissionResult admission = HandshakeCodec.admit(
                     frame.internalBody(), enabledProtocols, supportedFormats);
             if (admission instanceof HandshakeCodec.AdmissionResult.Accepted accepted) {
+                textParser.release();
                 negotiatedProtocol = accepted.protocol();
                 state = State.HANDSHAKE_PARSED;
                 return new WireDecodeResult.Handshake(accepted.protocol(), accepted.version());
@@ -284,10 +309,10 @@ public final class WireDecoder {
             FrameParseResult frameResult = textParser.feed(input);
             if (frameResult instanceof FrameParseResult.Frame frame) {
                 byte[] body = frame.internalBody();
-                if (Utf8Validator.isEmptyOrJsonWhitespace(body)) {
+                if (!Utf8Validator.hasValidTextContent(body)) {
                     return fail(
                             WireErrorCode.MALFORMED_FRAME,
-                            "Text Hub frame must not be empty or whitespace-only",
+                            "Text Hub frame is blank or contains a prohibited control byte",
                             Optional.empty());
                 }
                 if (!Utf8Validator.isValidBomFreeUtf8(body)) {
@@ -353,6 +378,9 @@ public final class WireDecoder {
             return fail(WireErrorCode.MALFORMED_FRAME, "BodyCodec returned null result", Optional.empty());
         }
         if (readResult instanceof BodyReadResult.Decoded decoded) {
+            if (decoded.message() instanceof WireMessage.Close) {
+                end();
+            }
             return new WireDecodeResult.Message(decoded.message());
         }
         if (readResult instanceof BodyReadResult.Skipped skipped) {

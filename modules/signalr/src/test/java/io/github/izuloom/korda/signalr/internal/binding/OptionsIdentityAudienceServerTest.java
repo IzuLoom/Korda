@@ -52,6 +52,14 @@ import org.junit.jupiter.api.Test;
  */
 final class OptionsIdentityAudienceServerTest {
 
+    /** Checks that segment count alone cannot exhaust the stack during endpoint registration. */
+    @Test
+    void validatesDeepEndpointPathsIteratively() {
+        String path = "/a".repeat(16_384);
+        assertEquals(path, HubEndpoint.builder(path, allowAllAccess()).build().path());
+        assertThrows(IllegalArgumentException.class, () -> HubEndpoint.builder(path + "/", allowAllAccess()));
+    }
+
     /**
      * Verifies {@link ServerOptions} defaults, exact boundary validation, sub-millisecond rejection, and null precedence.
      */
@@ -175,7 +183,7 @@ final class OptionsIdentityAudienceServerTest {
         assertThrows(IllegalArgumentException.class, () -> new HubIdentity(
                 true, "iss", "", "", Optional.empty(), Map.of(), Optional.empty()));
         assertThrows(IllegalArgumentException.class, () -> new HubIdentity(
-                true, "iss\n", "", "sub", Optional.empty(), Map.of(), Optional.empty()));
+                true, "iss\uD800", "", "sub", Optional.empty(), Map.of(), Optional.empty()));
         assertThrows(IllegalArgumentException.class, () -> new HubIdentity(
                 true, "iss", "", "sub", Optional.empty(), Map.of("", List.of("v")), Optional.empty()));
         assertThrows(IllegalArgumentException.class, () -> new HubIdentity(
@@ -220,7 +228,7 @@ final class OptionsIdentityAudienceServerTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new HubAudience(HubAudience.Kind.GROUPS, Set.of("bad\ngroup"), Set.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> new HubAudience(HubAudience.Kind.CONNECTIONS, Set.of("c1"), Set.of("bad\tconn")));
+                () -> new HubAudience(HubAudience.Kind.CONNECTIONS, Set.of("c1"), Set.of("bad\uDC00conn")));
 
         Set<String> mutableIds = new LinkedHashSet<>(List.of("room-2", "room-1"));
         HubAudience groups = new HubAudience(HubAudience.Kind.GROUPS, mutableIds, Set.of());
@@ -307,6 +315,8 @@ final class OptionsIdentityAudienceServerTest {
                     () -> ((CompletableFuture<Void>) addStage).complete(null));
             addStage.toCompletableFuture().join();
             groups.remove("conn-1", "room").toCompletableFuture().join();
+            groups.add("opaque\tconnection", "room").toCompletableFuture().join();
+            groups.remove("opaque\tconnection", "room").toCompletableFuture().join();
             assertThrows(IllegalArgumentException.class, () -> groups.add("", "room"));
             assertThrows(IllegalArgumentException.class, () -> groups.add("conn-1", "g".repeat(257)));
 
@@ -330,7 +340,7 @@ final class OptionsIdentityAudienceServerTest {
             assertFailureCode(HubFailure.Code.CANCELLED, clients.invoke(
                     "c1", "Ask", List.of(), HubCodecs.text(), Duration.ofSeconds(1), preCancelled.token()));
             assertFailureCode(HubFailure.Code.NOT_CONNECTED, clients.invoke(
-                    "c1", "Ask", List.of(), HubCodecs.text(), Duration.ofSeconds(1), liveCancel.token()));
+                    "opaque\tconnection", "Ask", List.of(), HubCodecs.text(), Duration.ofSeconds(1), liveCancel.token()));
 
             assertThrows(NullPointerException.class, () -> server.handle(null));
             assertThrows(NullPointerException.class, () -> server.handle(exchangeWithRequest(null)));

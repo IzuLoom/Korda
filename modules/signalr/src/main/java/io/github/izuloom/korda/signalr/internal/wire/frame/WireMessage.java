@@ -40,19 +40,22 @@ public sealed interface WireMessage
      *
      * @param invocationId raw invocation identifier, possibly null or empty
      * @return non-empty optional identifier, or empty for notifications
+     * @throws IllegalArgumentException if the identifier contains an unpaired surrogate
      */
     static Optional<String> normalizeInvocationId(String invocationId) {
         if (invocationId == null || invocationId.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.of(invocationId);
+        return Optional.of(requireScalars(invocationId, "invocationId"));
     }
 
     /**
-     * Copies a header map into an unmodifiable map preserving iteration order and rejecting null keys or values.
+     * Copies headers in iteration order using decoded string equality, regardless of the source map's key policy.
      *
      * @param headers source header map
      * @return unmodifiable ordered copy of the headers
+     * @throws NullPointerException if the map, a key or a value is null
+     * @throws IllegalArgumentException if names repeat or a name or value contains an unpaired surrogate
      */
     private static Map<String, String> copyHeaders(Map<String, String> headers) {
         Objects.requireNonNull(headers, "headers");
@@ -61,22 +64,43 @@ public sealed interface WireMessage
         }
         LinkedHashMap<String, String> copy = new LinkedHashMap<>(headers.size());
         for (Map.Entry<String, String> entry : headers.entrySet()) {
-            String key = Objects.requireNonNull(entry.getKey(), "header key");
-            String value = Objects.requireNonNull(entry.getValue(), "header value");
-            copy.put(key, value);
+            String key = requireScalars(entry.getKey(), "header key");
+            String value = requireScalars(entry.getValue(), "header value");
+            if (copy.putIfAbsent(key, value) != null) {
+                throw new IllegalArgumentException("Duplicate header name");
+            }
         }
         return Collections.unmodifiableMap(copy);
     }
 
     /**
-     * Validates that a required identifier or target string is non-null and non-empty.
+     * Checks an envelope string without normalizing, trimming or exposing its contents in diagnostics.
+     *
+     * @param value string to validate
+     * @param fieldName field name for diagnostics
+     * @return the original string
+     * @throws NullPointerException if the string is null
+     * @throws IllegalArgumentException if the string contains an unpaired surrogate
+     */
+    private static String requireScalars(String value, String fieldName) {
+        Objects.requireNonNull(value, fieldName);
+        if (!Utf8Validator.hasOnlyUnicodeScalars(value)) {
+            throw new IllegalArgumentException(fieldName + " contains an unpaired surrogate");
+        }
+        return value;
+    }
+
+    /**
+     * Validates a mandatory identifier or target without imposing application registration rules.
      *
      * @param value string to validate
      * @param fieldName parameter name for diagnostics
      * @return validated non-empty string
+     * @throws NullPointerException if the string is null
+     * @throws IllegalArgumentException if the string is empty or contains an unpaired surrogate
      */
     private static String requireNonEmpty(String value, String fieldName) {
-        Objects.requireNonNull(value, fieldName);
+        requireScalars(value, fieldName);
         if (value.isEmpty()) {
             throw new IllegalArgumentException(fieldName + " must not be empty");
         }
@@ -88,14 +112,14 @@ public sealed interface WireMessage
      *
      * @param streamIds source stream identifier list
      * @return immutable validated list of stream identifiers
+     * @throws NullPointerException if the list or an identifier is null
+     * @throws IllegalArgumentException if an identifier is empty or contains an unpaired surrogate
      */
     private static List<String> copyStreamIds(List<String> streamIds) {
         Objects.requireNonNull(streamIds, "streamIds");
         List<String> copy = List.copyOf(streamIds);
         for (String streamId : copy) {
-            if (streamId.isEmpty()) {
-                throw new IllegalArgumentException("streamIds must not contain empty elements");
-            }
+            requireNonEmpty(streamId, "streamId");
         }
         return copy;
     }
@@ -124,13 +148,14 @@ public sealed interface WireMessage
          * @param target non-empty target name
          * @param arguments positional arguments
          * @param streamIds upload stream identifiers
+         * @throws NullPointerException if any argument or collection entry is null
+         * @throws IllegalArgumentException if a header name repeats, the target or a stream ID is empty,
+         *     or an envelope string contains an unpaired surrogate
          */
         public Invocation {
             headers = copyHeaders(headers);
-            Objects.requireNonNull(invocationId, "invocationId");
-            if (invocationId.isPresent() && invocationId.get().isEmpty()) {
-                invocationId = Optional.empty();
-            }
+            invocationId = Objects.requireNonNull(invocationId, "invocationId")
+                    .flatMap(WireMessage::normalizeInvocationId);
             target = requireNonEmpty(target, "target");
             Objects.requireNonNull(arguments, "arguments");
             arguments = List.copyOf(arguments);
@@ -186,6 +211,8 @@ public sealed interface WireMessage
          * @param headers metadata headers
          * @param invocationId non-empty invocation ID
          * @param item non-null wire payload
+         * @throws NullPointerException if any argument or header entry is null
+         * @throws IllegalArgumentException if a header name repeats, the ID is empty or a string has an unpaired surrogate
          */
         public StreamItem {
             headers = copyHeaders(headers);
@@ -238,6 +265,8 @@ public sealed interface WireMessage
          * @param headers metadata headers
          * @param invocationId non-empty invocation ID
          * @param outcome discriminated completion outcome
+         * @throws NullPointerException if any argument or header entry is null
+         * @throws IllegalArgumentException if a header name repeats, the ID is empty or a string has an unpaired surrogate
          */
         public Completion {
             headers = copyHeaders(headers);
@@ -286,12 +315,14 @@ public sealed interface WireMessage
              */
             record Error(String error) implements Outcome {
                 /**
-                 * Validates that the error string is non-null.
+                 * Accepts a peer error string, including an empty string.
                  *
                  * @param error non-null error string
+                 * @throws NullPointerException if the error is null
+                 * @throws IllegalArgumentException if the error contains an unpaired surrogate
                  */
                 public Error {
-                    Objects.requireNonNull(error, "error");
+                    requireScalars(error, "error");
                 }
 
                 /**
@@ -375,6 +406,9 @@ public sealed interface WireMessage
          * @param target non-empty target name
          * @param arguments positional arguments
          * @param streamIds upload stream identifiers
+         * @throws NullPointerException if any argument or collection entry is null
+         * @throws IllegalArgumentException if a header name repeats, the target or an ID is empty,
+         *     or an envelope string contains an unpaired surrogate
          */
         public StreamInvocation {
             headers = copyHeaders(headers);
@@ -431,6 +465,8 @@ public sealed interface WireMessage
          *
          * @param headers metadata headers
          * @param invocationId non-empty invocation ID
+         * @throws NullPointerException if any argument or header entry is null
+         * @throws IllegalArgumentException if a header name repeats, the ID is empty or a string has an unpaired surrogate
          */
         public CancelInvocation {
             headers = copyHeaders(headers);
@@ -514,13 +550,15 @@ public sealed interface WireMessage
      */
     record Close(Optional<String> error, boolean allowReconnect) implements WireMessage {
         /**
-         * Validates that the optional error container is non-null.
+         * Checks the optional error text without interpreting its contents.
          *
          * @param error optional error message
          * @param allowReconnect advisory reconnect flag
+         * @throws NullPointerException if the optional container is null
+         * @throws IllegalArgumentException if the error contains an unpaired surrogate
          */
         public Close {
-            Objects.requireNonNull(error, "error");
+            Objects.requireNonNull(error, "error").ifPresent(text -> requireScalars(text, "error"));
         }
 
         /**

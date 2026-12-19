@@ -29,7 +29,8 @@ public record HubAudience(Kind kind, Set<String> ids, Set<String> excludedConnec
 
     /**
      * Validates non-null components and elements first, snapshots sets in iteration order, and enforces kind-specific
-     * identifier bounds and control-character exclusions.
+     * identifier bounds. Connection IDs are opaque nonempty Unicode scalar strings. User IDs and group names
+     * require 1 to 256 UTF-8 bytes and must contain no control characters.
      *
      * @throws NullPointerException if {@code kind}, {@code ids}, {@code excludedConnectionIds}, or any element is null
      * @throws IllegalArgumentException if {@code ids} emptiness or any identifier violates SR-API constraints

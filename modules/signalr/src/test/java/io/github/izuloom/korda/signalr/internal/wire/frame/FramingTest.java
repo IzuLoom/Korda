@@ -100,14 +100,15 @@ final class FramingTest {
             assertEquals(0, decoder.retainedBufferCapacity());
         }
 
-        for (byte[] emptyOrBlank : List.of(new byte[] { 0x1E }, appendRs(utf8(" \t\r\n ")))) {
+        for (byte[] invalidText : List.of(new byte[] { 0x1E }, appendRs(utf8(" \t\r\n ")),
+                appendRs(fromHex("007b007d")), appendRs(fromHex("7b0000007d000000")))) {
             FrameTestSupport.RecordingBodyCodec codec =
                     FrameTestSupport.RecordingBodyCodec.forReferenceFrames(HubProtocol.JSON);
             WireDecoder decoder = WireDecoder.active(codec, WireDecoder.DEFAULT_MAX_INBOUND_BYTES);
             WireDecodeResult.Failure failure = assertInstanceOf(
-                    WireDecodeResult.Failure.class, decoder.feed(ByteBuffer.wrap(emptyOrBlank), false));
+                    WireDecodeResult.Failure.class, decoder.feed(ByteBuffer.wrap(invalidText), false));
             assertEquals(WireErrorCode.MALFORMED_FRAME, failure.code());
-            assertTrue(codec.receivedBodies().isEmpty(), "Empty/blank record must fail before BodyCodec.read");
+            assertTrue(codec.receivedBodies().isEmpty(), "Blank or NUL-containing record must fail before BodyCodec.read");
         }
 
         // Unpaired escaped surrogate in handshake rejected as MALFORMED_HANDSHAKE.
@@ -423,6 +424,7 @@ final class FramingTest {
 
                 // Simulate recoverable WS detach: discard partial bytes, resume with a fresh Ping frame.
                 dec.discardPartialOnDetach();
+                assertEquals(0, dec.retainedBufferCapacity());
                 ByteBuffer fresh = ByteBuffer.wrap(F12_JSON_FRAMED);
                 assertEquals(new WireDecodeResult.Message(WireMessage.Ping.INSTANCE), dec.feed(fresh, true));
                 assertEquals(WireDecodeResult.End.INSTANCE, dec.feed(fresh, true));
@@ -441,6 +443,7 @@ final class FramingTest {
 
                 // Simulate recoverable WS detach: discard partial bytes, resume with a fresh binary Ping frame.
                 dec.discardPartialOnDetach();
+                assertEquals(0, dec.retainedBufferCapacity());
                 ByteBuffer fresh = ByteBuffer.wrap(F12_MSGPACK_FRAMED);
                 assertEquals(new WireDecodeResult.Message(WireMessage.Ping.INSTANCE), dec.feed(fresh, true));
                 assertEquals(WireDecodeResult.End.INSTANCE, dec.feed(fresh, true));

@@ -57,7 +57,9 @@ public record ServerOptions(
     }
 
     /**
-     * Returns the default ASP.NET Core compatible server options.
+     * Returns a reusable immutable configuration with a 15-second handshake timeout, a 15-second keep-alive
+     * interval and a 30-second client timeout. Defaults allow 32,768 bytes per received frame, one ordinary
+     * invocation per client, ten items per upload and 100,000 bytes for stateful reconnect.
      *
      * @return default server options
      */

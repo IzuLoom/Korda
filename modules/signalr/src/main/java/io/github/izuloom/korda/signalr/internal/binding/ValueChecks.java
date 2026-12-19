@@ -34,7 +34,7 @@ public final class ValueChecks {
     public static final int MAX_ROUTING_ID_UTF8_BYTES = 256;
 
     private static final Pattern ENDPOINT_PATH_PATTERN =
-            Pattern.compile("^/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*$");
+            Pattern.compile("(?:/[A-Za-z0-9_-]++)++");
 
     private static final Pattern TARGET_NAME_PATTERN =
             Pattern.compile("^[A-Za-z_][A-Za-z0-9_.-]{0,127}$");
@@ -122,21 +122,6 @@ public final class ValueChecks {
         requireScalarString(value, name);
         if (value.isEmpty()) {
             throw new IllegalArgumentException(name + " must not be empty");
-        }
-        return value;
-    }
-
-    /**
-     * Validates that {@code value} contains only Unicode scalar values and no ISO control characters.
-     *
-     * @param value string to validate
-     * @param name parameter label
-     * @return validated {@code value}
-     */
-    public static String requireScalarWithoutIsoControl(String value, String name) {
-        requireScalarString(value, name);
-        if (containsIsoControl(value)) {
-            throw new IllegalArgumentException(name + " must not contain ISO control characters");
         }
         return value;
     }
@@ -236,6 +221,8 @@ public final class ValueChecks {
      *
      * @param path endpoint path to validate
      * @return validated {@code path}
+     * @throws NullPointerException if the path is null
+     * @throws IllegalArgumentException if the path is not a canonical hub path
      */
     public static String requireEndpointPath(String path) {
         Objects.requireNonNull(path, "path");
@@ -303,6 +290,8 @@ public final class ValueChecks {
      * @param fields field map to validate and snapshot
      * @param name parameter label
      * @return unmodifiable ordered field map copy
+     * @throws NullPointerException if the map, a key or a value is null
+     * @throws IllegalArgumentException if a key is malformed or equal to another key
      */
     public static Map<String, HubValue> copyHubValueMap(Map<String, HubValue> fields, String name) {
         Objects.requireNonNull(fields, name);
@@ -311,6 +300,9 @@ public final class ValueChecks {
             String key = Objects.requireNonNull(entry.getKey(), name + " key");
             HubValue value = Objects.requireNonNull(entry.getValue(), name + " value");
             copy.put(key, value);
+        }
+        if (copy.size() != fields.size()) {
+            throw new IllegalArgumentException("Duplicate object field name");
         }
         for (String key : copy.keySet()) {
             requireScalarString(key, name + " key");
@@ -324,14 +316,13 @@ public final class ValueChecks {
      *
      * @param claims claim map to validate and copy
      * @return unmodifiable deep-copied claims map
+     * @throws NullPointerException if the map or a nested reference is null
+     * @throws IllegalArgumentException if a claim is malformed or claim names collide
      */
     public static Map<String, List<String>> copyAndValidateClaims(Map<String, List<String>> claims) {
-        Objects.requireNonNull(claims, "claims");
-        LinkedHashMap<String, List<String>> copy = new LinkedHashMap<>(claims.size());
-        for (Map.Entry<String, List<String>> entry : claims.entrySet()) {
-            String key = Objects.requireNonNull(entry.getKey(), "claims key");
-            List<String> values = Objects.requireNonNull(entry.getValue(), "claims value list");
-            copy.put(key, List.copyOf(values));
+        Map<String, List<String>> copy = copyStringMultiMapNonNull(claims, "claims");
+        if (copy.size() != claims.size()) {
+            throw new IllegalArgumentException("Duplicate claim name");
         }
         for (Map.Entry<String, List<String>> entry : copy.entrySet()) {
             requireNonEmptyScalarString(entry.getKey(), "claims key");
@@ -343,7 +334,7 @@ public final class ValueChecks {
                 requireScalarString(value, "claims value");
             }
         }
-        return Collections.unmodifiableMap(copy);
+        return copy;
     }
 
     /**
@@ -384,12 +375,12 @@ public final class ValueChecks {
                 }
             } else {
                 for (String id : ids) {
-                    requireNonEmptyWithoutIsoControl(id, "ids element");
+                    requireNonEmptyScalarString(id, "ids element");
                 }
             }
         }
         for (String excluded : excludedConnectionIds) {
-            requireNonEmptyWithoutIsoControl(excluded, "excludedConnectionIds element");
+            requireNonEmptyScalarString(excluded, "excludedConnectionIds element");
         }
     }
 
@@ -429,20 +420,6 @@ public final class ValueChecks {
     }
 
     /**
-     * Validates a transport request path (non-null, starts with {@code "/"}, scalar values, no ISO control chars).
-     *
-     * @param path request path
-     * @return validated {@code path}
-     */
-    public static String requireRequestPath(String path) {
-        requireNonEmptyWithoutIsoControl(path, "path");
-        if (!path.startsWith("/")) {
-            throw new IllegalArgumentException("path must start with '/'");
-        }
-        return path;
-    }
-
-    /**
      * Deep-copies a multimap of string values in iteration order, enforcing null checks on all keys, lists, and items.
      *
      * @param map input multimap
@@ -464,6 +441,7 @@ public final class ValueChecks {
      * Validates allowlisted query keys and Unicode scalar query values on an already copied query map.
      *
      * @param query copied query map
+     * @throws IllegalArgumentException for unknown keys, repeated or absent values, or malformed text
      */
     public static void validateAllowedQuery(Map<String, List<String>> query) {
         for (Map.Entry<String, List<String>> entry : query.entrySet()) {
@@ -471,9 +449,10 @@ public final class ValueChecks {
             if (!ALLOWED_QUERY_KEYS.contains(key)) {
                 throw new IllegalArgumentException("Disallowed or non-lowercase query parameter key");
             }
-            for (String value : entry.getValue()) {
-                requireScalarString(value, "query value");
+            if (entry.getValue().size() != 1) {
+                throw new IllegalArgumentException("Each reserved query key requires exactly one value");
             }
+            requireScalarString(entry.getValue().getFirst(), "query value");
         }
     }
 
@@ -481,6 +460,7 @@ public final class ValueChecks {
      * Validates allowlisted header keys and Unicode scalar header values on an already copied header map.
      *
      * @param headers copied headers map
+     * @throws IllegalArgumentException for unknown names, malformed text, line breaks or NUL
      */
     public static void validateAllowedHeaders(Map<String, List<String>> headers) {
         for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
@@ -490,6 +470,9 @@ public final class ValueChecks {
             }
             for (String value : entry.getValue()) {
                 requireScalarString(value, "headers value");
+                if (value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\0') >= 0) {
+                    throw new IllegalArgumentException("Header value contains a line break or NUL");
+                }
             }
         }
     }

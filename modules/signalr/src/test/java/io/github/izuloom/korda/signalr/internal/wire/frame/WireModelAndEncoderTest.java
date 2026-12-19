@@ -16,10 +16,13 @@ import io.github.izuloom.korda.signalr.spi.Format;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -27,6 +30,134 @@ import org.junit.jupiter.api.Test;
  * resolution, {@link WireDecoder} state machine guards, and {@link WireEncoder} error handling and isolation.
  */
 final class WireModelAndEncoderTest {
+
+    /** Text output must be a nonblank UTF-8 record without a BOM or embedded record separator. */
+    @Test
+    void rejectInvalidTextBeforeFraming() {
+        for (byte[] bytes : List.of(utf8(" \r\n\t"), fromHex("efbbbf7b7d"), fromHex("c0af"),
+                fromHex("eda080"), fromHex("f09f98"), fromHex("007b007d"))) {
+            var codec = new FrameTestSupport.RecordingBodyCodec(HubProtocol.JSON,
+                    body -> { throw new AssertionError("Unexpected read"); },
+                    (message, maximum) -> new BodyWriteResult.Encoded(bytes));
+            var failure = assertInstanceOf(WireEncodeResult.Failure.class,
+                    WireEncoder.encode(codec, WireMessage.Ping.INSTANCE));
+            assertEquals(WireErrorCode.SERIALIZATION_FAILED, failure.code());
+        }
+    }
+
+    /** Header identity is exact decoded string equality, independently of the source map's key policy. */
+    @Test
+    void rejectDuplicateHeaderNames() {
+        var headers = new IdentityHashMap<String, String>();
+        headers.put(new String("key"), "a");
+        headers.put(new String("key"), "b");
+        assertEquals(2, headers.size());
+        assertThrows(IllegalArgumentException.class, () -> new WireMessage.CancelInvocation(headers, "id"));
+        var distinct = Map.of("key", "", "Key", "other");
+        assertEquals(distinct, new WireMessage.CancelInvocation(distinct, "id").headers());
+    }
+
+    /** Preserve valid supplementary characters but reject isolated surrogate code units in envelope strings. */
+    @Test
+    void validateEnvelopeStrings() {
+        for (String invalid : List.of("\uD800", "a\uDC00", "\uD800x")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> new WireMessage.CancelInvocation(Map.of(invalid, "ok"), "id"));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new WireMessage.CancelInvocation(Map.of("key", invalid), "id"));
+            assertThrows(IllegalArgumentException.class, () -> new WireMessage.CancelInvocation(Map.of(), invalid));
+            assertThrows(IllegalArgumentException.class, () -> WireMessage.normalizeInvocationId(invalid));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new WireMessage.Invocation(Map.of(), Optional.of(invalid), "Echo", List.of(), List.of()));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new WireMessage.StreamInvocation(Map.of(), "id", invalid, List.of(), List.of()));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new WireMessage.StreamInvocation(Map.of(), "id", "Echo", List.of(), List.of(invalid)));
+            assertThrows(IllegalArgumentException.class, () -> new WireMessage.Completion.Outcome.Error(invalid));
+            assertThrows(IllegalArgumentException.class, () -> new WireMessage.Close(Optional.of(invalid), false));
+        }
+        var invocation = new WireMessage.Invocation(Map.of("名", "😀"), Optional.of(" 00 "), "😺",
+                List.of(), List.of("🦊"));
+        assertEquals("😺", invocation.target());
+        assertEquals(" 00 ", invocation.invocationId().orElseThrow());
+        assertEquals("🦊", invocation.streamIds().getFirst());
+        assertEquals("😀", invocation.headers().get("名"));
+    }
+
+    /** Count the UTF-8 and JSON escape expansion plus the separator against the fixed handshake reply ceiling. */
+    @Test
+    void handshakeErrorFramedLimit() {
+        String prefix = "水😀\u001e";
+        int fixedBytes = utf8("{\"error\":\"水😀\\u001E\"}\u001e").length;
+        for (int delta : new int[] {-1, 0, 1}) {
+            int length = WireEncoder.MAX_OUTBOUND_FRAMED_BYTES + delta;
+            String error = prefix + "x".repeat(length - fixedBytes);
+            WireEncodeResult result = WireEncoder.handshake(Optional.of(error));
+            if (delta > 0) {
+                assertEquals(WireErrorCode.FRAME_TOO_LARGE,
+                        assertInstanceOf(WireEncodeResult.Failure.class, result).code());
+            } else {
+                byte[] framed = assertInstanceOf(WireEncodeResult.Encoded.class, result).payload().toByteArray();
+                assertEquals(length, framed.length);
+                assertEquals(TextFrameParser.RECORD_SEPARATOR, framed[length - 1]);
+                assertEquals(new HandshakeCodec.ResponseParseResult.Parsed(new HandshakeCodec.Response(Optional.of(error))),
+                        HandshakeCodec.parseResponse(java.util.Arrays.copyOf(framed, length - 1)));
+            }
+        }
+        var expanded = WireEncoder.handshake(Optional.of("\u001e".repeat(12_000)));
+        assertEquals(WireErrorCode.FRAME_TOO_LARGE, assertInstanceOf(WireEncodeResult.Failure.class, expanded).code());
+    }
+
+    /** A Close ends either decoder immediately, even with a complete Ping in the very same buffer. */
+    @Test
+    void closeStopsDecodingAndReleasesStorage() {
+        for (HubProtocol protocol : HubProtocol.values()) {
+            boolean text = protocol == HubProtocol.JSON;
+            byte[] close = text ? appendRs(utf8("{\"type\":7}")) : fromHex("049307c0c2");
+            byte[] ping = text ? FrameTestSupport.F12_JSON_FRAMED : FrameTestSupport.F12_MSGPACK_FRAMED;
+            var message = new WireMessage.Close(Optional.empty(), false);
+            var codec = new FrameTestSupport.RecordingBodyCodec(protocol, body -> new BodyReadResult.Decoded(message),
+                    (m, limit) -> { throw new AssertionError("Unexpected write"); });
+            WireDecoder decoder = WireDecoder.active(codec, WireDecoder.DEFAULT_MAX_INBOUND_BYTES);
+            int cut = close.length - 1;
+            assertEquals(WireDecodeResult.NeedMore.INSTANCE, decoder.feed(ByteBuffer.wrap(close, 0, cut), false));
+            assertTrue(decoder.retainedBufferCapacity() > 0);
+            ByteBuffer input = ByteBuffer.wrap(FrameTestSupport.concat(close, ping)).position(cut);
+            assertEquals(new WireDecodeResult.Message(message), decoder.feed(input, true));
+            assertThrows(IllegalStateException.class, () -> decoder.feed(input, true));
+            assertThrows(IllegalStateException.class, decoder::discardPartialOnDetach);
+            assertEquals(ping.length, input.remaining());
+            assertEquals(1, codec.receivedBodies().size());
+            assertEquals(0, decoder.retainedBufferCapacity());
+        }
+    }
+
+    /** Reentry while a codec owns a complete frame must not advance or detach the next frame. */
+    @Test
+    void rejectOverlappingDecoderOperations() {
+        WireDecoder decoder = new WireDecoder(EnumSet.allOf(Format.class));
+        ByteBuffer handshake = ByteBuffer.wrap(appendRs(utf8("{\"protocol\":\"json\",\"version\":1}")));
+        assertInstanceOf(WireDecodeResult.Handshake.class, decoder.feed(handshake, false));
+        ByteBuffer partial = ByteBuffer.wrap(utf8("{"));
+        decoder.switchTo(new FrameTestSupport.RecordingBodyCodec(HubProtocol.JSON, body -> {
+            assertThrows(IllegalStateException.class, () -> decoder.feed(partial, false));
+            assertThrows(IllegalStateException.class, decoder::discardPartialOnDetach);
+            var other = new FutureTask<>(() -> assertThrows(IllegalStateException.class,
+                    () -> decoder.feed(partial, false)));
+            Thread.startVirtualThread(other);
+            try {
+                other.get(5, TimeUnit.SECONDS);
+            } catch (Exception failure) {
+                other.cancel(true);
+                throw new AssertionError("Concurrent feed must be refused immediately", failure);
+            }
+            return new BodyReadResult.Decoded(WireMessage.Ping.INSTANCE);
+        }, (m, limit) -> { throw new AssertionError("Unexpected write"); }));
+        ByteBuffer ping = ByteBuffer.wrap(FrameTestSupport.F12_JSON_FRAMED);
+        assertEquals(new WireDecodeResult.Message(WireMessage.Ping.INSTANCE), decoder.feed(ping, true));
+        assertEquals(0, partial.position());
+        assertEquals(WireDecodeResult.End.INSTANCE, decoder.feed(ping, true));
+    }
 
     /**
      * Verifies ASCII case-insensitive {@link HubProtocol#resolve(String)} and metadata accessors.

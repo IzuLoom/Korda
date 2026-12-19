@@ -14,8 +14,8 @@ import java.util.Optional;
  * @param issuer non-null issuer identifier, non-empty when authenticated and empty when anonymous
  * @param tenant non-null tenant identifier, empty for single-realm or anonymous callers
  * @param subject non-null subject identifier, non-empty when authenticated and empty when anonymous
- * @param userId optional globally unique routing user identifier (1 to 256 UTF-8 bytes)
- * @param claims immutable map of non-empty claim names to non-empty value lists
+ * @param userId optional globally unique routing user identifier (1 to 256 UTF-8 bytes without control characters)
+ * @param claims immutable map of non-empty claim names, unique by {@link String#equals(Object)}, to non-empty value lists
  * @param expiresAt optional UTC expiration instant of the underlying credential
  */
 public record HubIdentity(
@@ -57,9 +57,9 @@ public record HubIdentity(
                         "Unauthenticated HubIdentity must match HubIdentity.anonymous()");
             }
         } else {
-            ValueChecks.requireNonEmptyWithoutIsoControl(issuer, "issuer");
-            ValueChecks.requireScalarWithoutIsoControl(tenant, "tenant");
-            ValueChecks.requireNonEmptyWithoutIsoControl(subject, "subject");
+            ValueChecks.requireNonEmptyScalarString(issuer, "issuer");
+            ValueChecks.requireScalarString(tenant, "tenant");
+            ValueChecks.requireNonEmptyScalarString(subject, "subject");
             if (userId.isPresent()) {
                 ValueChecks.requireRoutingId(userId.get(), "userId");
             }

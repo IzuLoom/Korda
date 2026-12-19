@@ -6,7 +6,6 @@ import io.github.izuloom.korda.signalr.HubValue;
 import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.concurrent.Flow;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Single-subscriber bounded JDK 27 {@link Flow.Publisher} decoding raw {@link HubValue} upload items in strict
@@ -22,8 +21,8 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
     private final HubCodec<T> codec;
     private final int capacity;
     private final FailureFactory failureFactory;
-    private final Runnable onDispose;
-    private final AtomicBoolean disposeInvoked = new AtomicBoolean();
+    private Runnable onDispose;
+    private Runnable onSubscriberFailure;
 
     private final Object lock = new Object();
     private final ArrayDeque<HubValue> buffer;
@@ -57,6 +56,31 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
             FailureFactory failureFactory,
             boolean startGated,
             Runnable onDispose) {
+        this(streamId, codec, capacity, failureFactory, startGated, onDispose, null);
+    }
+
+    /**
+     * Creates an upload with owner callbacks. Both run outside locks at most once. A failure of
+     * the accepted subscriber is reported before disposal without passing on application exceptions.
+     *
+     * @param streamId nonempty client stream identifier
+     * @param codec item decoder
+     * @param capacity maximum queued items
+     * @param failureFactory factory for sanitized binding failures
+     * @param startGated whether to defer subscription until activation
+     * @param onDispose optional signal releasing the owner's upload reservation
+     * @param onSubscriberFailure optional signal for a throwing subscriber while the owner is live
+     * @throws NullPointerException if the stream identifier, codec or failure factory is null
+     * @throws IllegalArgumentException if the identifier is invalid or capacity is nonpositive
+     */
+    public BoundedUploadPublisher(
+            String streamId,
+            HubCodec<T> codec,
+            int capacity,
+            FailureFactory failureFactory,
+            boolean startGated,
+            Runnable onDispose,
+            Runnable onSubscriberFailure) {
         this.streamId = ValueChecks.requireNonEmptyScalarString(streamId, "streamId");
         this.codec = Objects.requireNonNull(codec, "codec");
         if (capacity < 1) {
@@ -65,6 +89,7 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
         this.capacity = capacity;
         this.failureFactory = Objects.requireNonNull(failureFactory, "failureFactory");
         this.onDispose = onDispose;
+        this.onSubscriberFailure = onSubscriberFailure;
         this.activated = !startGated;
         this.buffer = new ArrayDeque<>(Math.min(capacity, 16));
     }
@@ -119,7 +144,7 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
             buffer.clear();
             subscriber = null;
         }
-        notifyDisposeOnce();
+        releaseOwner(false);
     }
 
     /**
@@ -228,21 +253,26 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
 
     /**
      * Immediately drops buffered items and terminates any attached subscriber with {@code error}.
+     * Without a subscriber, release the owner now and retain the failure for a late subscription.
      *
      * @param error non-null terminal abort cause
      */
     public void abort(Throwable error) {
         Objects.requireNonNull(error, "error");
         boolean shouldDrain;
+        boolean unobserved;
         synchronized (lock) {
             if (disposed || cancelled || terminated || immediateError != null) {
                 return;
             }
             buffer.clear();
             immediateError = error;
-            shouldDrain = subscriber != null && !draining;
+            unobserved = subscriber == null;
+            shouldDrain = !unobserved && !draining;
         }
-        if (shouldDrain) {
+        if (unobserved) {
+            releaseOwner(false);
+        } else if (shouldDrain) {
             drain();
         }
     }
@@ -315,21 +345,15 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
      * the disposal callback outside locks.
      */
     private void onCancel() {
-        boolean newlyCancelled;
         synchronized (lock) {
-            if (cancelled) {
+            if (cancelled || terminated) {
                 return;
             }
             cancelled = true;
-            newlyCancelled = true;
             buffer.clear();
-            if (!draining) {
-                subscriber = null;
-            }
+            subscriber = null;
         }
-        if (newlyCancelled) {
-            notifyDisposeOnce();
-        }
+        releaseOwner(false);
     }
 
     /**
@@ -348,7 +372,6 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
                 boolean deliverSubscribe = false;
                 HubValue nextRaw = null;
                 Throwable errorToSignal = null;
-                boolean completeToSignal = false;
                 boolean terminateNow = false;
 
                 synchronized (lock) {
@@ -373,16 +396,8 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
                         terminateNow = true;
                     } else if (demand > 0L && !buffer.isEmpty()) {
                         nextRaw = buffer.pollFirst();
-                        if (demand != Long.MAX_VALUE) {
-                            demand--;
-                        }
-                    } else if (buffer.isEmpty() && terminalError != null) {
+                    } else if (buffer.isEmpty() && (terminalError != null || completed)) {
                         errorToSignal = terminalError;
-                        terminated = true;
-                        subscriber = null;
-                        terminateNow = true;
-                    } else if (buffer.isEmpty() && completed) {
-                        completeToSignal = true;
                         terminated = true;
                         subscriber = null;
                         terminateNow = true;
@@ -408,28 +423,29 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
                     T decoded;
                     try {
                         decoded = codec.decode(nextRaw);
-                        if (decoded == null) {
-                            throw new IllegalArgumentException("Upload item codec returned null");
-                        }
                     } catch (VirtualMachineError vme) {
                         throw vme;
-                    } catch (Throwable decodeFailure) {
+                    } catch (Throwable ignored) {
+                        decoded = null;
+                    }
+                    // Application decoding can reenter the subscription or race a parent abort.
+                    // Claim delivery only after decoding, while holding the same lock as cancellation.
+                    synchronized (lock) {
+                        if (cancelled || terminated || immediateError != null) {
+                            continue;
+                        }
+                        if (decoded == null) {
+                            terminated = true;
+                            buffer.clear();
+                            subscriber = null;
+                        } else if (demand != Long.MAX_VALUE) {
+                            demand--;
+                        }
+                    }
+                    if (decoded == null) {
                         HubFailure bindingError = failureFactory.create(
                                 HubFailure.Code.BINDING, "Invalid upload stream item.");
-                        Flow.Subscriber<? super T> errTarget = null;
-                        synchronized (lock) {
-                            if (!cancelled && !terminated) {
-                                terminated = true;
-                                buffer.clear();
-                                errTarget = subscriber;
-                                subscriber = null;
-                            }
-                            draining = false;
-                        }
-                        if (errTarget != null) {
-                            signalErrorSafely(errTarget, bindingError);
-                            notifyDisposeOnce();
-                        }
+                        signalTerminal(target, bindingError);
                         return;
                     }
                     try {
@@ -444,21 +460,7 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
                 }
 
                 if (terminateNow) {
-                    if (errorToSignal != null) {
-                        signalErrorSafely(target, errorToSignal);
-                    } else if (completeToSignal) {
-                        try {
-                            target.onComplete();
-                        } catch (VirtualMachineError vme) {
-                            throw vme;
-                        } catch (Throwable ignored) {
-                            // Isolate broken terminal callback while ensuring disposal completes.
-                        }
-                    }
-                    notifyDisposeOnce();
-                    synchronized (lock) {
-                        draining = false;
-                    }
+                    signalTerminal(target, errorToSignal);
                     return;
                 }
             }
@@ -468,6 +470,31 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
             }
             throw vme;
         }
+    }
+
+    /**
+     * Delivers the accepted subscriber's terminal signal outside the lock and releases the upload.
+     *
+     * @param target subscriber whose terminal outcome was claimed
+     * @param error terminal failure, or null for normal completion
+     */
+    private void signalTerminal(Flow.Subscriber<? super T> target, Throwable error) {
+        try {
+            if (error == null) {
+                target.onComplete();
+            } else {
+                target.onError(error);
+            }
+        } catch (VirtualMachineError vme) {
+            throw vme;
+        } catch (Throwable ignored) {
+            cancelBrokenSubscriber();
+            return;
+        }
+        synchronized (lock) {
+            draining = false;
+        }
+        releaseOwner(false);
     }
 
     /**
@@ -481,7 +508,7 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
             subscriber = null;
             draining = false;
         }
-        notifyDisposeOnce();
+        releaseOwner(true);
     }
 
     /**
@@ -493,41 +520,45 @@ public final class BoundedUploadPublisher<T> implements Flow.Publisher<T> {
     private static <T> void deliverImmediateError(Flow.Subscriber<? super T> target, Throwable error) {
         try {
             target.onSubscribe(NO_OP_SUBSCRIPTION);
-        } catch (VirtualMachineError vme) {
-            throw vme;
-        } catch (Throwable ignored) {
-            return;
-        }
-        signalErrorSafely(target, error);
-    }
-
-    /**
-     * Invokes {@link Flow.Subscriber#onError(Throwable)} while isolating non-VM failures.
-     *
-     * @param target subscriber receiving the error
-     * @param error error to signal
-     */
-    private static <T> void signalErrorSafely(Flow.Subscriber<? super T> target, Throwable error) {
-        try {
             target.onError(error);
         } catch (VirtualMachineError vme) {
             throw vme;
         } catch (Throwable ignored) {
-            // Isolate broken subscriber onError callbacks.
+            // A rejected subscriber cannot affect the active upload.
         }
     }
 
     /**
-     * Invokes the optional disposal callback at most once outside locks.
+     * Detaches both callbacks together before notifying the owner outside the lock.
+     *
+     * @param subscriberFailed whether the active subscriber threw from a signal
      */
-    private void notifyDisposeOnce() {
-        if (onDispose != null && disposeInvoked.compareAndSet(false, true)) {
+    private void releaseOwner(boolean subscriberFailed) {
+        Runnable failure;
+        Runnable disposal;
+        synchronized (lock) {
+            failure = subscriberFailed ? onSubscriberFailure : null;
+            disposal = onDispose;
+            onSubscriberFailure = null;
+            onDispose = null;
+        }
+        notifyOwner(failure);
+        notifyOwner(disposal);
+    }
+
+    /**
+     * Isolates owner hook failures so disposal can still run.
+     *
+     * @param callback optional owner notification
+     */
+    private static void notifyOwner(Runnable callback) {
+        if (callback != null) {
             try {
-                onDispose.run();
+                callback.run();
             } catch (VirtualMachineError vme) {
                 throw vme;
             } catch (Throwable ignored) {
-                // Isolate disposal listener failures.
+                // The owner is already detached.
             }
         }
     }
