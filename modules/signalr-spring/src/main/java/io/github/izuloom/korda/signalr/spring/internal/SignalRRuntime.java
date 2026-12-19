@@ -761,7 +761,7 @@ public final class SignalRRuntime implements SmartInitializingSingleton, SmartLi
     private static final class ExactPathRouterVisitor implements RouterFunctions.Visitor {
 
         private final Set<String> paths;
-        private final List<String> prefixStack = new ArrayList<>();
+        private final List<Set<String>> prefixStack = new ArrayList<>();
 
         /**
          * Creates a visitor writing discovered literal paths into {@code paths}.
@@ -782,14 +782,27 @@ public final class SignalRRuntime implements SmartInitializingSingleton, SmartLi
         public void route(
                 RequestPredicate predicate,
                 org.springframework.web.servlet.function.HandlerFunction<?> handlerFunction) {
-            Set<String> localPaths = extractPaths(predicate);
-            String prefix = String.join("", prefixStack);
-            for (String p : localPaths) {
-                String full = prefix + p;
-                if (!isWildcardOrTemplatePattern(full)) {
-                    paths.add(full);
+            paths.addAll(literalPaths(extractPaths(predicate)));
+        }
+
+        /**
+         * Combines literal alternatives with their enclosing paths. An empty prefix set means that
+         * every enclosing path was a pattern, so a child cannot become an exact root route.
+         *
+         * @param segments path alternatives from one predicate
+         * @return complete literal paths at this depth
+         */
+        private Set<String> literalPaths(Set<String> segments) {
+            Set<String> prefixes = prefixStack.isEmpty() ? Set.of("") : prefixStack.getLast();
+            Set<String> result = new LinkedHashSet<>();
+            for (String segment : segments) {
+                if (!isWildcardOrTemplatePattern(segment)) {
+                    for (String prefix : prefixes) {
+                        result.add(prefix + segment);
+                    }
                 }
             }
+            return result;
         }
 
         /**
@@ -800,7 +813,8 @@ public final class SignalRRuntime implements SmartInitializingSingleton, SmartLi
         @Override
         public void startNested(RequestPredicate predicate) {
             Set<String> nested = extractPaths(predicate);
-            prefixStack.add(nested.size() == 1 ? nested.iterator().next() : "");
+            // Only a predicate with no path (for example, a header check) leaves the prefix unchanged.
+            prefixStack.add(literalPaths(nested.isEmpty() ? Set.of("") : nested));
         }
 
         /**
@@ -847,10 +861,10 @@ public final class SignalRRuntime implements SmartInitializingSingleton, SmartLi
         }
 
         /**
-         * Extracts literal path patterns from a {@link RequestPredicate}.
+         * Extracts all path patterns, including templates, from a {@link RequestPredicate}.
          *
          * @param predicate request predicate
-         * @return discovered literal paths
+         * @return discovered patterns, empty when the predicate has no path
          */
         private static Set<String> extractPaths(RequestPredicate predicate) {
             Set<String> found = new LinkedHashSet<>();
@@ -865,13 +879,13 @@ public final class SignalRRuntime implements SmartInitializingSingleton, SmartLi
                 }
 
                 /**
-                 * Records exact literal path patterns.
+                 * Records the path before resolving it against the enclosing router.
                  *
                  * @param pattern path pattern
                  */
                 @Override
                 public void path(String pattern) {
-                    if (pattern != null && !isWildcardOrTemplatePattern(pattern)) {
+                    if (pattern != null) {
                         found.add(pattern);
                     }
                 }
