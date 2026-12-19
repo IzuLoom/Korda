@@ -1,10 +1,14 @@
 package io.github.izuloom.korda.signalr.internal.wire.pack;
 
+import static io.github.izuloom.korda.signalr.internal.wire.json.JsonDotnetCrossCheckMain.buildDotnetDescriptorJson;
+import static io.github.izuloom.korda.signalr.internal.wire.json.JsonDotnetCrossCheckMain.checkChangedResult;
 import static io.github.izuloom.korda.signalr.internal.wire.json.JsonDotnetCrossCheckMain.matchesMessage;
+import static io.github.izuloom.korda.signalr.internal.wire.json.JsonDotnetCrossCheckMain.runDotnet;
+import static io.github.izuloom.korda.signalr.internal.wire.pack.PackTestSupport.asList;
 import static io.github.izuloom.korda.signalr.internal.wire.pack.PackTestSupport.asMap;
 import static io.github.izuloom.korda.signalr.internal.wire.pack.PackTestSupport.expectedReferenceMessage;
 import static io.github.izuloom.korda.signalr.internal.wire.pack.PackTestSupport.fromHex;
-import static io.github.izuloom.korda.signalr.internal.wire.pack.PackTestSupport.parseVectorJson;
+import static io.github.izuloom.korda.signalr.internal.wire.pack.PackTestSupport.loadWireFCases;
 import static io.github.izuloom.korda.signalr.internal.wire.pack.PackTestSupport.toHex;
 
 import io.github.izuloom.korda.signalr.internal.wire.frame.WireDecodeResult;
@@ -12,15 +16,10 @@ import io.github.izuloom.korda.signalr.internal.wire.frame.WireDecoder;
 import io.github.izuloom.korda.signalr.internal.wire.frame.WireEncodeResult;
 import io.github.izuloom.korda.signalr.internal.wire.frame.WireEncoder;
 import io.github.izuloom.korda.signalr.internal.wire.frame.WireMessage;
-import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
+import java.util.HashSet;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Live bidirectional cross-reader verification CLI driving Java {@link MessagePackBodyCodec} against the pinned
@@ -48,32 +47,39 @@ public final class PackDotnetCrossCheckMain {
         Path codecDll = Path.of(args[0]).toAbsolutePath();
         MessagePackBodyCodec codec = MessagePackBodyCodec.instance();
 
-        Map<String, String> descriptors = buildReferenceDescriptors();
-        int bidirectionalPassed = 0;
+        var checked = new HashSet<String>();
 
         // Changing only the F08 result keeps the same message type and frame length.
         String changed = "08950380a16903a162";
-        Map<String, Object> decodedChange = runDotnetCodec(
-                codecDll, List.of("decode", "--protocol", "messagepack", "--binder", "string", "--input-hex", changed));
-        if (!"b".equals(asMap(decodedChange.get("message")).get("result"))
-                || matchesMessage(decodedChange, expectedReferenceMessage("F08"), changed.length() / 2)) {
-            throw new AssertionError("The .NET comparison missed a changed MessagePack F08 result");
-        }
+        Map<String, Object> decodedChange = runDotnet(
+                codecDll, "decode", "--protocol", "messagepack", "--binder", "string", "--input-hex", changed);
+        checkChangedResult(decodedChange, expectedReferenceMessage("F08"), changed.length() / 2);
 
-        for (Map.Entry<String, String> entry : descriptors.entrySet()) {
-            String caseId = entry.getKey();
-            String jsonDescriptor = entry.getValue();
+        for (Object item : asList(loadWireFCases().get("cases"))) {
+            Map<String, Object> entry = asMap(item);
+            if (!"messagepack".equals(entry.get("variant"))) {
+                continue;
+            }
+            String caseId = (String) entry.get("caseId");
+            if (!checked.add(caseId)) {
+                throw new AssertionError("Repeated MessagePack case " + caseId);
+            }
             WireMessage expected = expectedReferenceMessage(caseId);
 
             // Direction 1: .NET 11.0.1 encodes -> Java decodes & compares exact WireMessage + exact golden bytes.
-            Map<String, Object> dotnetEnc = runDotnetCodec(
-                    codecDll, List.of("encode", "--protocol", "messagepack", "--message-json", jsonDescriptor));
+            Map<String, Object> dotnetEnc = runDotnet(
+                    codecDll, "encode", "--protocol", "messagepack", "--message-json", buildDotnetDescriptorJson(caseId));
             String dotnetFramedHex = (String) dotnetEnc.get("framedHex");
+            if (!dotnetFramedHex.equals(entry.get("framedHex"))) {
+                throw new AssertionError(".NET encoded bytes diverged from golden for " + caseId);
+            }
             byte[] dotnetFramed = fromHex(dotnetFramedHex);
 
             WireDecoder dec = WireDecoder.active(codec, WireDecoder.DEFAULT_MAX_INBOUND_BYTES);
-            WireDecodeResult javaRead = dec.feed(ByteBuffer.wrap(dotnetFramed), true);
-            if (!(javaRead instanceof WireDecodeResult.Message msg) || !msg.message().equals(expected)) {
+            ByteBuffer input = ByteBuffer.wrap(dotnetFramed);
+            WireDecodeResult javaRead = dec.feed(input, true);
+            if (!(javaRead instanceof WireDecodeResult.Message msg) || !msg.message().equals(expected)
+                    || input.hasRemaining()) {
                 throw new AssertionError("Dotnet->Java mismatch for " + caseId + ": " + javaRead);
             }
 
@@ -88,20 +94,20 @@ public final class PackDotnetCrossCheckMain {
                         "Byte mismatch for " + caseId + ": java=" + javaFramedHex + " dotnet=" + dotnetFramedHex);
             }
 
-            Map<String, Object> dotnetDec = runDotnetCodec(
-                    codecDll,
-                    List.of("decode", "--protocol", "messagepack", "--binder", "string", "--input-hex", javaFramedHex));
+            Map<String, Object> dotnetDec = runDotnet(
+                    codecDll, "decode", "--protocol", "messagepack", "--binder", "string", "--input-hex", javaFramedHex);
             if (!matchesMessage(dotnetDec, expected, encoded.payload().length())) {
                 throw new AssertionError(".NET mismatch for " + caseId + ": " + dotnetDec);
             }
-            bidirectionalPassed++;
+        }
+        if (checked.size() != 16) {
+            throw new AssertionError("Expected 16 distinct MessagePack cases, got " + checked);
         }
 
         // Corrupted-body negative control 1: corrupt F01 Invocation target byte to 0xC1 (reserved) -> BOTH reject!
         String corruptedF01Hex = "0e960180a169c14563686f91a16190";
-        Map<String, Object> corruptDotnet = runDotnetCodec(
-                codecDll,
-                List.of("decode", "--protocol", "messagepack", "--binder", "string", "--input-hex", corruptedF01Hex));
+        Map<String, Object> corruptDotnet = runDotnet(
+                codecDll, "decode", "--protocol", "messagepack", "--binder", "string", "--input-hex", corruptedF01Hex);
         if (Boolean.TRUE.equals(corruptDotnet.get("parsed")) || corruptDotnet.get("error") == null) {
             throw new AssertionError("Negative control failed: .NET unexpectedly parsed corrupted F01: " + corruptDotnet);
         }
@@ -113,9 +119,8 @@ public final class PackDotnetCrossCheckMain {
 
         // Corrupted-body negative control 2: corrupt F08 Completion resultKind from 3 to 4 -> BOTH reject!
         String corruptedF08Hex = "08950380a16904a161";
-        Map<String, Object> corruptF08Dotnet = runDotnetCodec(
-                codecDll,
-                List.of("decode", "--protocol", "messagepack", "--binder", "string", "--input-hex", corruptedF08Hex));
+        Map<String, Object> corruptF08Dotnet = runDotnet(
+                codecDll, "decode", "--protocol", "messagepack", "--binder", "string", "--input-hex", corruptedF08Hex);
         if (Boolean.TRUE.equals(corruptF08Dotnet.get("parsed")) || corruptF08Dotnet.get("error") == null) {
             throw new AssertionError("Negative control failed: .NET parsed invalid resultKind 4: " + corruptF08Dotnet);
         }
@@ -134,66 +139,7 @@ public final class PackDotnetCrossCheckMain {
             throw new AssertionError("Negative control failed: mutated payload matched F01");
         }
 
-        System.out.println("SR-PACK DOTNET_CROSS_CHECK=PASS bidirectionalCases=" + bidirectionalPassed
+        System.out.println("SR-PACK DOTNET_CROSS_CHECK=PASS bidirectionalCases=" + checked.size()
                 + " corruptionControls=4");
-    }
-
-    /**
-     * Builds the 16 JSON descriptors accepted by {@code Codec encode} for cases F01 through F16.
-     *
-     * @return ordered map from case ID to JSON message descriptor
-     */
-    private static Map<String, String> buildReferenceDescriptors() {
-        Map<String, String> m = new LinkedHashMap<>();
-        m.put("F01", "{\"type\":1,\"invocationId\":\"i\",\"target\":\"Echo\",\"arguments\":[\"a\"]}");
-        m.put("F02", "{\"type\":1,\"target\":\"Echo\",\"arguments\":[\"a\"]}");
-        m.put("F03", "{\"type\":1,\"headers\":{\"h\":\"v\"},\"invocationId\":\"i\",\"target\":\"Echo\",\"arguments\":[\"a\"],\"streamIds\":[\"u\"]}");
-        m.put("F04", "{\"type\":2,\"invocationId\":\"i\",\"item\":\"a\"}");
-        m.put("F05", "{\"type\":2,\"invocationId\":\"i\",\"item\":null}");
-        m.put("F06", "{\"type\":3,\"invocationId\":\"i\",\"error\":\"E\"}");
-        m.put("F07", "{\"type\":3,\"invocationId\":\"i\"}");
-        m.put("F08", "{\"type\":3,\"invocationId\":\"i\",\"result\":\"a\"}");
-        m.put("F09", "{\"type\":3,\"invocationId\":\"i\",\"result\":null}");
-        m.put("F10", "{\"type\":4,\"invocationId\":\"i\",\"target\":\"Echo\",\"arguments\":[\"a\"]}");
-        m.put("F11", "{\"type\":5,\"invocationId\":\"i\"}");
-        m.put("F12", "{\"type\":6}");
-        m.put("F13", "{\"type\":7}");
-        m.put("F14", "{\"type\":7,\"error\":\"E\",\"allowReconnect\":true}");
-        m.put("F15", "{\"type\":8,\"sequenceId\":1}");
-        m.put("F16", "{\"type\":9,\"sequenceId\":1}");
-        return m;
-    }
-
-    /**
-     * Invokes {@code dotnet <Codec.dll> <subcommand...>} and parses its JSON standard output.
-     *
-     * @param codecDll path to the compiled {@code Codec.dll}
-     * @param args CLI arguments passed to {@code Codec.dll}
-     * @return parsed JSON object returned by {@code Codec}
-     * @throws IOException if invoking {@code dotnet} or parsing output fails
-     * @throws InterruptedException if waiting for the process is interrupted
-     */
-    private static Map<String, Object> runDotnetCodec(Path codecDll, List<String> args)
-            throws IOException, InterruptedException {
-        List<String> cmd = new ArrayList<>();
-        cmd.add("dotnet");
-        cmd.add(codecDll.toString());
-        cmd.addAll(args);
-
-        Process proc = new ProcessBuilder(cmd).start();
-        String stdout;
-        String stderr;
-        try (var out = proc.getInputStream(); var err = proc.getErrorStream()) {
-            stdout = new String(out.readAllBytes(), StandardCharsets.UTF_8).trim();
-            stderr = new String(err.readAllBytes(), StandardCharsets.UTF_8).trim();
-        }
-        if (!proc.waitFor(30, TimeUnit.SECONDS)) {
-            proc.destroyForcibly();
-            throw new IllegalStateException("dotnet Codec timed out");
-        }
-        if (proc.exitValue() != 0) {
-            throw new IllegalStateException("dotnet Codec exited " + proc.exitValue() + ": " + stderr);
-        }
-        return asMap(parseVectorJson(stdout));
     }
 }
