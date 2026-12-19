@@ -1,5 +1,6 @@
 package lab.host;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -766,35 +768,73 @@ public final class HostQualificationTest {
     @Order(6)
     void liveOfficialDotnetTsAndRawDriversAgainstMvcAndBoot() throws Exception {
         drivers = ExternalDriverRunner.prepare(kordaRoot, attemptDir);
-        for (HostBuildRunner.BuiltHost built : List.of(builtMvc, builtBoot)) {
-            try (HostProcess host = HostProcess.start(manifest, built, attemptDir,
-                     new HostProcess.StartOptions(built.securedClasspath(), built.profile(),
-                         List.of("--security-enabled"), null, built.profile() + "-live-drivers"));
-                 ExternalDriverRunner.ManagedRelay relay = drivers.startRelay(host, built.profile(), null)) {
+        assertAll("Spring hosts", () -> verifyLiveClients(builtMvc), () -> verifyLiveClients(builtBoot));
+    }
 
-                drivers.runRawPeerLive(manifest, host);
-                for (String field : List.of("role", "PID", "challenge")) {
-                    drivers.runDriver(manifest, host, relay, HostDriverEvidence.DOTNET, null, field);
-                }
-                drivers.runDriver(manifest, host, relay, HostDriverEvidence.DOTNET, null, null);
-                assertEquals(0, awaitZeroActiveConnections(host, Duration.ofSeconds(15).plusSeconds(5)),
-                    "Residual active connections after .NET on " + built.profile());
-                host.shutdownGracefullyAndVerifyExit();
-            }
-
-            // Browser-style SSE transports send the query credential only over verified TLS.
-            var tlsOptions = new HostProcess.StartOptions(built.securedClasspath(), built.profile(),
-                List.of("--security-enabled", "--https-only", "--enable-query-token",
-                    "--tls-cert", tlsCa.serverCertPem().toString(), "--tls-key", tlsCa.serverKeyPem().toString()),
-                tlsCa, built.profile() + "-live-ts");
-            try (HostProcess host = HostProcess.start(manifest, built, attemptDir, tlsOptions);
-                 ExternalDriverRunner.ManagedRelay relay = drivers.startRelay(host, built.profile() + "-tls", tlsCa)) {
-                drivers.runDriver(manifest, host, relay, HostDriverEvidence.TYPESCRIPT, tlsCa, null);
-                assertEquals(0, awaitZeroActiveConnections(host, Duration.ofSeconds(15).plusSeconds(5)),
-                    "Residual active connections after TypeScript on " + built.profile());
-                host.shutdownGracefullyAndVerifyExit();
-            }
+    /**
+     * Runs the two independent clients against separate host processes and relays. Both must finish
+     * before checking the sealed inputs again, even if one reports a failed case.
+     *
+     * @param built standalone consumer with verified dependencies
+     * @throws Exception if client execution or manifest verification fails
+     */
+    private static void verifyLiveClients(HostBuildRunner.BuiltHost built) throws Exception {
+        try (var clients = Executors.newVirtualThreadPerTaskExecutor()) {
+            var dotnet = clients.submit(() -> {
+                verifyDotnetAndRaw(built);
+                return null;
+            });
+            var typescript = clients.submit(() -> {
+                verifyTypeScript(built);
+                return null;
+            });
+            assertAll(built.profile(), dotnet::get, typescript::get);
+        } finally {
             RunManifest.readAndVerify(manifestPath, kordaRoot);
+        }
+    }
+
+    /**
+     * Runs the raw peer, identity controls and all .NET cases on the HTTP fixture.
+     *
+     * @param built standalone consumer with verified dependencies
+     * @throws Exception if a peer or the host fails
+     */
+    private static void verifyDotnetAndRaw(HostBuildRunner.BuiltHost built) throws Exception {
+        try (HostProcess host = HostProcess.start(manifest, built, attemptDir,
+                 new HostProcess.StartOptions(built.securedClasspath(), built.profile(),
+                     List.of("--security-enabled"), null, built.profile() + "-live-drivers"));
+             ExternalDriverRunner.ManagedRelay relay = drivers.startRelay(host, built.profile(), null)) {
+
+            drivers.runRawPeerLive(manifest, host);
+            for (String field : List.of("role", "PID", "challenge")) {
+                drivers.runDriver(manifest, host, relay, HostDriverEvidence.DOTNET, null, field);
+            }
+            drivers.runDriver(manifest, host, relay, HostDriverEvidence.DOTNET, null, null);
+            assertEquals(0, awaitAfterTransportCuts(host),
+                "Residual active connections after .NET on " + built.profile());
+            host.shutdownGracefullyAndVerifyExit();
+        }
+    }
+
+    /**
+     * Runs all TypeScript cases on a separate TLS fixture with a private test CA.
+     *
+     * @param built standalone consumer with verified dependencies
+     * @throws Exception if a peer or the host fails
+     */
+    private static void verifyTypeScript(HostBuildRunner.BuiltHost built) throws Exception {
+        // Browser-style SSE transports send the query credential only over verified TLS.
+        var tlsOptions = new HostProcess.StartOptions(built.securedClasspath(), built.profile(),
+            List.of("--security-enabled", "--https-only", "--enable-query-token",
+                "--tls-cert", tlsCa.serverCertPem().toString(), "--tls-key", tlsCa.serverKeyPem().toString()),
+            tlsCa, built.profile() + "-live-ts");
+        try (HostProcess host = HostProcess.start(manifest, built, attemptDir, tlsOptions);
+             ExternalDriverRunner.ManagedRelay relay = drivers.startRelay(host, built.profile() + "-tls", tlsCa)) {
+            drivers.runDriver(manifest, host, relay, HostDriverEvidence.TYPESCRIPT, tlsCa, null);
+            assertEquals(0, awaitAfterTransportCuts(host),
+                "Residual active connections after TypeScript on " + built.profile());
+            host.shutdownGracefullyAndVerifyExit();
         }
     }
 
@@ -1144,9 +1184,35 @@ public final class HostQualificationTest {
     }
 
     /**
-     * Waits for the host to retire each connection. The official suites deliberately cut transports,
-     * so an inactive poll or detached socket can remain live for the 15-second protocol window
-     * followed by the five-second lab observation allowance. Process shutdown has its own deadline.
+     * Checks cleanup after intentional relay cuts. Inactive connections and detached sockets have
+     * a 15-second window plus the five-second lab allowance. A cut during an attached long poll
+     * can leave its 90-second GET outstanding before the inactivity clock starts. Only the two
+     * routes with explicit poll cuts in the drivers can use that additional budget.
+     *
+     * @param host live host handle
+     * @return final number of active connections
+     * @throws Exception if querying observations fails
+     */
+    private static int awaitAfterTransportCuts(HostProcess host) throws Exception {
+        int pending = awaitZeroActiveConnections(host, Duration.ofSeconds(15).plusSeconds(5));
+        if (pending == 0) {
+            return 0;
+        }
+        Object active = host.observations().get("activeConnections");
+        if (!(active instanceof Map<?, ?> connections)) {
+            throw new IllegalStateException("Missing or malformed activeConnections observation");
+        }
+        for (Object value : connections.values()) {
+            if (!(value instanceof String route)
+                    || !(route.startsWith("/authRefreshHub:") || route.startsWith("/lab:"))) {
+                return pending;
+            }
+        }
+        return awaitZeroActiveConnections(host, Duration.ofSeconds(90));
+    }
+
+    /**
+     * Waits for the host to retire each connection before starting the independent process exit timer.
      *
      * @param host live host handle
      * @param budget maximum time to observe retirement
