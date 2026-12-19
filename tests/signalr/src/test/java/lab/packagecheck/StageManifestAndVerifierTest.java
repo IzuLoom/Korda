@@ -325,7 +325,7 @@ public final class StageManifestAndVerifierTest {
     }
 
     /**
-     * Verifies negative controls for altered {@code .pom} descriptors: SNAPSHOT version, wrong scope,
+     * Verifies negative controls for altered {@code .pom} descriptors: snapshot, version drift, wrong scope,
      * missing dependency, added {@code <parent>}, and added {@code <repositories>}.
      *
      * @param tempDir temporary scratch root
@@ -336,6 +336,8 @@ public final class StageManifestAndVerifierTest {
         String corePomRel = "repo/io/github/izuloom/korda/signalr/" + SAMPLE_VERSION + "/signalr-" + SAMPLE_VERSION + ".pom";
         List<String> mutations = List.of(
             "snapshot",
+            "wrongVersion",
+            "wrongRuntimeVersion",
             "wrongScope",
             "missingDep",
             "addedParent",
@@ -347,6 +349,8 @@ public final class StageManifestAndVerifierTest {
             String pom = Files.readString(pomFile, StandardCharsets.UTF_8);
             String broken = switch (kind) {
                 case "snapshot" -> pom.replace("Korda SignalR", "Korda SignalR SNAPSHOT");
+                case "wrongVersion" -> pom.replace(SAMPLE_VERSION, "0.1.0-sr." + "e".repeat(40));
+                case "wrongRuntimeVersion" -> pom.replace("<version>0.9.12</version>", "<version>0.9.11</version>");
                 case "wrongScope" -> pom.replaceFirst("<scope>runtime</scope>", "<scope>compile</scope>");
                 case "missingDep" -> pom.replace(
                     "<dependency><groupId>org.msgpack</groupId><artifactId>msgpack-core</artifactId><version>0.9.12</version><scope>runtime</scope></dependency>",
@@ -359,6 +363,7 @@ public final class StageManifestAndVerifierTest {
                     "<repositories><repository><id>r</id><url>https://example.invalid</url></repository></repositories></project>");
                 default -> throw new AssertionError(kind);
             };
+            assertTrue(!pom.equals(broken), "Mutation did not change the POM: " + kind);
             writeWithSidecars(pomFile, broken.getBytes(StandardCharsets.UTF_8));
             assertThrows(IllegalStateException.class,
                 () -> PublicationStageVerifier.verify(stage.runDir(), SAMPLE_VERSION, null),

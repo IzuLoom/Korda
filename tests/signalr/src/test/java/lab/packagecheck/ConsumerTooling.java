@@ -24,6 +24,8 @@ import java.util.zip.ZipInputStream;
 import lab.bootstrap.DigestSets;
 import lab.bootstrap.JvmIdentity;
 import lab.bootstrap.ProcessLauncher;
+import lab.bootstrap.RunManifest;
+import lab.stage.StageManifest;
 
 /**
  * Tooling bootstrapper and disposable consumer runner for SR-G01 package qualification.
@@ -159,13 +161,10 @@ public final class ConsumerTooling {
         if (!combined.contains("Apache Maven " + MAVEN_VERSION)) {
             throw new IllegalStateException("mvn -v did not report Apache Maven " + MAVEN_VERSION + ":\n" + combined);
         }
-        String expectedRuntime = expectedJava.contains(" ")
-            ? expectedJava.substring(expectedJava.lastIndexOf(' ') + 1)
-            : expectedJava;
-        String currentHome = Path.of(System.getProperty("java.home")).toRealPath().toString();
-        if (!combined.contains("Java version: " + Runtime.version().feature())
-                && !combined.contains(expectedRuntime)
-                && !combined.contains(currentHome)) {
+        JvmIdentity producer = JvmIdentity.validateCurrent(expectedJava);
+        String expectedLine = "Java version: " + System.getProperty("java.version")
+            + ", vendor: " + producer.vendor() + ", runtime: " + Path.of(producer.javaHome()).toRealPath();
+        if (combined.lines().noneMatch(expectedLine::equals)) {
             throw new IllegalStateException("mvn -v did not report producer GA JDK 27 (" + expectedJava + "):\n" + combined);
         }
         return new MavenInstall(mvnBin, mavenHome, combined.trim());
@@ -207,7 +206,8 @@ public final class ConsumerTooling {
             logDir,
             Duration.ofSeconds(60));
         String combined = (probe.stdout() + "\n" + probe.stderr()).trim();
-        if (probe.exitCode() != 0 || !combined.contains(KOTLIN_VERSION)) {
+        String compiler = "kotlinc-jvm " + KOTLIN_VERSION + " (JRE " + JvmIdentity.current().runtimeVersion() + ")";
+        if (probe.exitCode() != 0 || !combined.contains(compiler)) {
             throw new IllegalStateException(
                 "K2JVMCompiler -version did not report " + KOTLIN_VERSION + " (rc=" + probe.exitCode() + "):\n" + combined);
         }
@@ -304,16 +304,19 @@ public final class ConsumerTooling {
 
     /**
      * Copies a standalone Gradle consumer project plus Korda's checked-in Gradle wrapper into {@code destDir}
-     * and injects {@code <trust group="io.github.izuloom.korda"/>} strictly into the disposable copy's
-     * {@code gradle/verification-metadata.xml}.
+     * and pins the two publications in the disposable copy's Gradle verification metadata.
+     * Only a deliberately rewritten descriptor can have a synthetic digest. Both main JARs
+     * must always match the sealed inventory, including during negative controls.
      *
      * @param kordaRoot Korda repository root
      * @param consumerName consumer directory name ({@code core-gradle} or {@code adapter-gradle})
      * @param destDir disposable destination directory under the attempt root
+     * @param manifest verified producer inventory
+     * @param alteredModule rewritten descriptor for a dependency-removal control, otherwise null
      * @throws IOException if copying or updating verification metadata fails
      */
-    public static void prepareGradleConsumerCopy(Path kordaRoot, String consumerName, Path destDir)
-            throws IOException {
+    public static void prepareGradleConsumerCopy(Path kordaRoot, String consumerName, Path destDir,
+            RunManifest manifest, Path alteredModule) throws IOException {
         Path srcConsumer = kordaRoot.resolve("tests/signalr/consumers").resolve(consumerName);
         copyDirectory(srcConsumer, destDir);
         Files.copy(kordaRoot.resolve("gradlew"), destDir.resolve("gradlew"), StandardCopyOption.REPLACE_EXISTING);
@@ -327,20 +330,24 @@ public final class ConsumerTooling {
             throw new IllegalStateException("Missing gradle/verification-metadata.xml in " + destDir);
         }
         String xml = Files.readString(verificationXml, StandardCharsets.UTF_8);
-        if (!xml.contains("<trust group=\"io.github.izuloom.korda\"/>")) {
-            if (xml.contains("</trusted-artifacts>")) {
-                xml = xml.replace(
-                    "</trusted-artifacts>",
-                    "      <trust group=\"io.github.izuloom.korda\"/>\n   </trusted-artifacts>");
-            } else if (xml.contains("</configuration>")) {
-                xml = xml.replace(
-                    "</configuration>",
-                    "   <trusted-artifacts>\n      <trust group=\"io.github.izuloom.korda\"/>\n   </trusted-artifacts>\n   </configuration>");
-            } else {
-                throw new IllegalStateException("Malformed gradle/verification-metadata.xml in " + verificationXml);
-            }
-            Files.writeString(verificationXml, xml, StandardCharsets.UTF_8);
+        if (!xml.contains("<components>") || xml.contains("<trusted-artifacts>")) {
+            throw new IOException("Expected strict Gradle verification metadata in " + verificationXml);
         }
+        var pins = new StringBuilder();
+        for (String module : List.of("signalr", "signalr-spring")) {
+            pins.append("<component group=\"io.github.izuloom.korda\" name=\"").append(module)
+                .append("\" version=\"").append(manifest.version()).append("\">\n");
+            for (String suffix : List.of(".module", ".jar")) {
+                var file = StageManifest.lookupArtifact(manifest, module, suffix);
+                String name = Path.of(file.path()).getFileName().toString();
+                String sha = ".module".equals(suffix) && alteredModule != null && alteredModule.endsWith(file.path())
+                    ? DigestSets.sha256Hex(alteredModule) : file.sha256();
+                pins.append("<artifact name=\"").append(name).append("\"><sha256 value=\"")
+                    .append(sha).append("\"/></artifact>\n");
+            }
+            pins.append("</component>\n");
+        }
+        Files.writeString(verificationXml, xml.replace("<components>", "<components>\n" + pins));
     }
 
     /**
@@ -557,8 +564,8 @@ public final class ConsumerTooling {
 
     /**
      * Builds a sanitized child environment pinning {@code JAVA_HOME} to the active GA JDK 27,
-     * putting its {@code bin/} first on {@code PATH}, and excluding {@code JAVA_TOOL_OPTIONS},
-     * {@code _JAVA_OPTIONS}, {@code JDK_JAVA_OPTIONS}, and {@code CLASSPATH}.
+     * putting its {@code bin/} first on {@code PATH}, dropping caller flags and setting
+     * private JVM directories for every descendant, including Surefire and Gradle workers.
      *
      * @param homeDir private {@code HOME} directory
      * @param tmpDir private {@code TMPDIR} directory
@@ -574,6 +581,11 @@ public final class ConsumerTooling {
         env.put("PATH", Path.of(javaHome, "bin") + ":" + System.getenv().getOrDefault("PATH", "/usr/bin:/bin"));
         env.put("HOME", homeDir.toAbsolutePath().normalize().toString());
         env.put("TMPDIR", tmpDir.toAbsolutePath().normalize().toString());
+        if (env.get("HOME").contains("\"") || env.get("TMPDIR").contains("\"")) {
+            throw new IOException("Cannot quote a consumer directory containing a double quote");
+        }
+        env.put("JAVA_TOOL_OPTIONS", "\"-Duser.home=" + env.get("HOME")
+            + "\" \"-Djava.io.tmpdir=" + env.get("TMPDIR") + "\"");
         return env;
     }
 

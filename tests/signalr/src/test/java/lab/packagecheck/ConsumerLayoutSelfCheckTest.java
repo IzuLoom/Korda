@@ -3,6 +3,7 @@ package lab.packagecheck;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
@@ -36,6 +37,20 @@ public final class ConsumerLayoutSelfCheckTest {
 
     /** Creates the fast SR-PACKAGE consumer layout and mirror self-check suite. */
     public ConsumerLayoutSelfCheckTest() {}
+
+    /** Rejects unrelated build failures, including the old unreadable-ZIP result for a checksum control. */
+    @Test
+    void negativeControlsRequireTheIntendedFailure() {
+        var expected = List.of("Dependency verification failed", "One artifact failed verification: signalr-v.jar");
+        var wrongCause = new ConsumerTooling.ProcessResult(1, "", "signalr-v.jar: zip END header not found");
+        var wrongArtifact = new ConsumerTooling.ProcessResult(1, "", "Dependency verification failed for other.jar");
+        var valid = new ConsumerTooling.ProcessResult(1, expected.getFirst(), expected.getLast());
+        var success = new ConsumerTooling.ProcessResult(0, valid.stdout(), valid.stderr());
+        for (var result : List.of(wrongCause, wrongArtifact, success)) {
+            assertThrows(AssertionError.class, () -> PackageQualificationTest.requireFailure("gradle", result, expected));
+        }
+        PackageQualificationTest.requireFailure("gradle", valid, expected);
+    }
 
     /**
      * Checks what a real JVM observes when started by the consumer runner.

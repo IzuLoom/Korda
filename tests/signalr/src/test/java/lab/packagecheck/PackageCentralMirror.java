@@ -124,6 +124,7 @@ public final class PackageCentralMirror implements AutoCloseable {
         if (server.getExecutor() instanceof ExecutorService exec) {
             exec.shutdownNow();
         }
+        client.shutdownNow();
     }
 
     /**
@@ -246,7 +247,8 @@ public final class PackageCentralMirror implements AutoCloseable {
         } catch (IllegalArgumentException badEscape) {
             return null;
         }
-        if (decoded.contains("\\") || decoded.contains("//")) {
+        if (decoded.contains("\\") || decoded.contains("//") || decoded.contains("%")
+                || decoded.contains("?") || decoded.contains("#")) {
             return null;
         }
         for (int i = 0; i < decoded.length(); i++) {
