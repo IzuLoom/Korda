@@ -582,7 +582,8 @@ public final class ReplayPump {
 
     /**
      * Delivers a peer {@code Sequence(sequenceId)} received on {@code epoch}, cancelling the 5-second peer Sequence
-     * deadline on acceptance or terminating the session with {@link HubFailure.Code#PROTOCOL} on rejection.
+     * deadline on acceptance. A late Sequence fails with {@link HubFailure.Code#TIMEOUT} even when
+     * the scheduler has not delivered its alarm. Invalid controls fail with {@link HubFailure.Code#PROTOCOL}.
      *
      * @param epoch transport epoch on which the Sequence frame arrived
      * @param sequenceId peer-announced starting inbound sequence number
@@ -598,7 +599,10 @@ public final class ReplayPump {
             if (detached || epoch != currentEpoch) {
                 return ReplayWindow.ControlResult.Ignored.INSTANCE;
             }
-            result = window.onSequence(sequenceId);
+            result = deadlineReachedLocked(peerSequenceTimer)
+                    ? new ReplayWindow.ControlResult.Rejected(
+                            HubFailure.Code.TIMEOUT, "Peer Sequence arrived after the replay deadline")
+                    : window.onSequence(sequenceId);
             if (result instanceof ReplayWindow.ControlResult.Accepted) {
                 List<TimerRegistration> list = new ArrayList<>(1);
                 cancelTimerLocked(peerSequenceTimer, list);
@@ -618,8 +622,8 @@ public final class ReplayPump {
     }
 
     /**
-     * Delivers a peer {@code Ack(ackId)} received on {@code epoch}, terminating the session on protocol violations
-     * and triggering writer draining if outbound credit became available.
+     * Delivers a peer {@code Ack(ackId)} received on {@code epoch}, terminating the session on protocol
+     * violations or expired credit waits and draining writers when credit becomes available in time.
      *
      * @param epoch transport epoch on which the Ack arrived
      * @param ackId peer-reported cumulative acknowledgment number
@@ -635,9 +639,14 @@ public final class ReplayPump {
             if (detached || epoch != currentEpoch) {
                 return ReplayWindow.AckResult.Ignored.INSTANCE;
             }
-            ReplayWindow.AckOutcome outcome = window.onAckDeferred(ackId);
-            result = outcome.result();
-            effects = outcome.effects();
+            if (deadlineReachedLocked(creditWaitTimer)) {
+                result = new ReplayWindow.AckResult.Rejected(
+                        HubFailure.Code.TIMEOUT, "Outbound credit wait timed out after 5 seconds");
+            } else {
+                ReplayWindow.AckOutcome outcome = window.onAckDeferred(ackId);
+                result = outcome.result();
+                effects = outcome.effects();
+            }
         }
         effects.settle();
         if (result instanceof ReplayWindow.AckResult.Rejected rejected) {
@@ -928,20 +937,25 @@ public final class ReplayPump {
             ReplayRun run, TimerHandle acqTimer, TransportWriter writer, Throwable error) {
         List<TimerRegistration> toCancel = new ArrayList<>(1);
         boolean shouldPump = false;
-        boolean fail = false;
+        HubFailure.Code failureCode = null;
         String failReason = null;
 
         synchronized (lock) {
             if (run.done || closed || activeReplay != run || run.epoch != currentEpoch) {
                 return;
             }
+            boolean expired = deadlineReachedLocked(acqTimer);
             cancelTimerLocked(acqTimer, toCancel);
             if (run.stepTimer == acqTimer) {
                 run.stepTimer = null;
             }
-            if (error != null || writer == null) {
+            if (expired) {
                 run.done = true;
-                fail = true;
+                failureCode = HubFailure.Code.TIMEOUT;
+                failReason = "Replay writer acquisition timed out after 5 seconds";
+            } else if (error != null || writer == null) {
+                run.done = true;
+                failureCode = HubFailure.Code.DISCONNECTED;
                 failReason = error != null ? "Replay writer acquisition failed" : "Replay writer acquisition returned null";
             } else {
                 run.writer = writer;
@@ -950,8 +964,8 @@ public final class ReplayPump {
         }
 
         cancelRegistrations(toCancel);
-        if (fail) {
-            terminate(HubFailure.Code.DISCONNECTED, failReason);
+        if (failureCode != null) {
+            terminate(failureCode, failReason);
             return;
         }
         if (shouldPump) {
@@ -1000,15 +1014,24 @@ public final class ReplayPump {
                     run.pendingOutcome = null;
                     run.pendingError = null;
 
+                    // Deferred acknowledgments cannot release credit after the original wait expired.
+                    boolean creditExpired = deadlineReachedLocked(creditWaitTimer);
+                    boolean expired = creditExpired || deadlineReachedLocked(run.stepTimer);
                     cancelTimerLocked(run.stepTimer, toCancel);
                     run.stepTimer = null;
 
-                    if (err != null || outcome != WriteOutcome.FLUSHED) {
+                    if (expired || err != null || outcome != WriteOutcome.FLUSHED) {
                         run.done = true;
                         run.pumping = false;
                         failed = true;
-                        failureCode = HubFailure.Code.DISCONNECTED;
-                        failureDetail = "Replay frame flush failed, cancelled, or closed prematurely";
+                        failureCode = expired ? HubFailure.Code.TIMEOUT : HubFailure.Code.DISCONNECTED;
+                        if (creditExpired) {
+                            failureDetail = "Outbound credit wait timed out after 5 seconds";
+                        } else {
+                            failureDetail = expired
+                                    ? "Replay frame flush timed out after 5 seconds"
+                                    : "Replay frame flush failed, cancelled, or closed prematurely";
+                        }
                     } else {
                         if (run.nextIndex >= 0 && run.nextIndex < run.snapshot.entries().size()) {
                             flushedEntry = run.snapshot.entries().get(run.nextIndex);
@@ -1418,8 +1441,10 @@ public final class ReplayPump {
         }
         List<TimerRegistration> toCancel = new ArrayList<>(1);
         boolean current;
+        boolean expired;
         synchronized (lock) {
             current = !closed && !detached && due.epoch() == currentEpoch && ackFlushTimer == timerHandle;
+            expired = current && deadlineReachedLocked(timerHandle);
             if (current) {
                 cancelTimerLocked(timerHandle, toCancel);
                 ackFlushTimer = null;
@@ -1434,10 +1459,11 @@ public final class ReplayPump {
         if (!current) {
             return;
         }
-        if (error != null || outcome != WriteOutcome.FLUSHED) {
-            ReplayException cause = new ReplayException(HubFailure.Code.DISCONNECTED, "Outbound Ack flush failed", error);
-            ackStage.completeExceptionally(cause);
-            terminate(HubFailure.Code.DISCONNECTED, "Outbound Ack flush failed");
+        if (expired || error != null || outcome != WriteOutcome.FLUSHED) {
+            HubFailure.Code code = expired ? HubFailure.Code.TIMEOUT : HubFailure.Code.DISCONNECTED;
+            String reason = expired ? "Outbound Ack flush timed out after 5 seconds" : "Outbound Ack flush failed";
+            ackStage.completeExceptionally(new ReplayException(code, reason, error));
+            terminate(code, reason);
             return;
         }
         window.onAckFlushed(due.epoch(), due.ackNumber(), due.repeatGeneration());
@@ -1535,7 +1561,8 @@ public final class ReplayPump {
             if (waiter.isDone()) {
                 timerHandle = null;
             } else {
-                timerHandle = createTimerLocked();
+                timerHandle = new TimerHandle(waiter.deadlineNanos());
+                activeTimerCount++;
                 creditWaitTimer = timerHandle;
             }
         }
@@ -1721,6 +1748,17 @@ public final class ReplayPump {
         if (invokeCallback) {
             onTerminalFailure.accept(code);
         }
+    }
+
+    /**
+     * Checks the elapsed time before a competing event can cancel its alarm. The caller holds
+     * {@code lock} and passes the handle still associated with the current operation.
+     *
+     * @param handle current deadline, or {@code null} when no progress wait is outstanding
+     * @return whether the monotonic clock has reached or passed the deadline
+     */
+    private boolean deadlineReachedLocked(TimerHandle handle) {
+        return handle != null && nanoClock.getAsLong() - handle.deadlineNanos >= 0L;
     }
 
     /**
