@@ -10,7 +10,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Cancellable timer registration that tracks exact active timer counts in {@link TransportSnapshot#scheduledTimers()}
- * without double-decrementing across concurrent firing and cancellation.
+ * without double-decrementing across concurrent firing and cancellation. Never executes rejection handlers inline;
+ * callers observe {@code null} on {@link RejectedExecutionException} and handle rejection outside locks.
  */
 final class EngineTimer {
 
@@ -29,22 +30,19 @@ final class EngineTimer {
 
     /**
      * Schedules a one-shot task on {@code scheduler} after {@code delayNanos} nanoseconds and accounts for it in
-     * {@code activeCounter}. If scheduling is rejected by the executor, the counter is rolled back and {@code onReject}
-     * is invoked.
+     * {@code activeCounter}. Returns {@code null} without invoking callbacks if the scheduler rejects submission.
      *
      * @param scheduler borrowed scheduled executor
      * @param activeCounter engine timer counter
      * @param delayNanos non-negative delay in nanoseconds
      * @param action task to execute when the timer fires
-     * @param onReject fallback invoked if the scheduler rejects submission
-     * @return cancellable timer handle
+     * @return cancellable timer handle, or {@code null} if submission was rejected
      */
-    static EngineTimer scheduleNanos(
+    static EngineTimer tryScheduleNanos(
             ScheduledExecutorService scheduler,
             AtomicInteger activeCounter,
             long delayNanos,
-            Runnable action,
-            Runnable onReject) {
+            Runnable action) {
         EngineTimer timer = new EngineTimer(activeCounter);
         activeCounter.incrementAndGet();
         long safeDelay = Math.max(0L, delayNanos);
@@ -66,30 +64,28 @@ final class EngineTimer {
             if (timer.settled.get()) {
                 future.cancel(false);
             }
+            return timer;
         } catch (RejectedExecutionException rejected) {
             timer.claimSettlement();
-            onReject.run();
+            return null;
         }
-        return timer;
     }
 
     /**
      * Schedules a one-shot task on {@code scheduler} after {@code delayMillis} milliseconds and accounts for it in
-     * {@code activeCounter}.
+     * {@code activeCounter}. Returns {@code null} without invoking callbacks if the scheduler rejects submission.
      *
      * @param scheduler borrowed scheduled executor
      * @param activeCounter engine timer counter
      * @param delayMillis non-negative delay in milliseconds
      * @param action task to execute when the timer fires
-     * @param onReject fallback invoked if the scheduler rejects submission
-     * @return cancellable timer handle
+     * @return cancellable timer handle, or {@code null} if submission was rejected
      */
-    static EngineTimer scheduleMillis(
+    static EngineTimer tryScheduleMillis(
             ScheduledExecutorService scheduler,
             AtomicInteger activeCounter,
             long delayMillis,
-            Runnable action,
-            Runnable onReject) {
+            Runnable action) {
         EngineTimer timer = new EngineTimer(activeCounter);
         activeCounter.incrementAndGet();
         long safeDelay = Math.max(0L, delayMillis);
@@ -111,11 +107,11 @@ final class EngineTimer {
             if (timer.settled.get()) {
                 future.cancel(false);
             }
+            return timer;
         } catch (RejectedExecutionException rejected) {
             timer.claimSettlement();
-            onReject.run();
+            return null;
         }
-        return timer;
     }
 
     /**

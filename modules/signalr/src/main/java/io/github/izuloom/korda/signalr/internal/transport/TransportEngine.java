@@ -798,27 +798,27 @@ public final class TransportEngine {
     }
 
     /**
-     * Schedules a monotonic nanosecond timer tracked in {@link TransportSnapshot#scheduledTimers()}.
+     * Schedules a monotonic nanosecond timer tracked in {@link TransportSnapshot#scheduledTimers()} without running
+     * rejection handlers inline.
      *
      * @param delayNanos delay in nanoseconds
      * @param action timer callback
-     * @param onReject fallback on scheduler rejection
-     * @return cancellable timer handle
+     * @return cancellable timer handle, or {@code null} if scheduler rejected submission
      */
-    EngineTimer scheduleNanos(long delayNanos, Runnable action, Runnable onReject) {
-        return EngineTimer.scheduleNanos(scheduler, scheduledTimers, delayNanos, action, onReject);
+    EngineTimer tryScheduleNanos(long delayNanos, Runnable action) {
+        return EngineTimer.tryScheduleNanos(scheduler, scheduledTimers, delayNanos, action);
     }
 
     /**
-     * Schedules a millisecond timer tracked in {@link TransportSnapshot#scheduledTimers()}.
+     * Schedules a millisecond timer tracked in {@link TransportSnapshot#scheduledTimers()} without running rejection
+     * handlers inline.
      *
      * @param delayMillis delay in milliseconds
      * @param action timer callback
-     * @param onReject fallback on scheduler rejection
-     * @return cancellable timer handle
+     * @return cancellable timer handle, or {@code null} if scheduler rejected submission
      */
-    EngineTimer scheduleMillis(long delayMillis, Runnable action, Runnable onReject) {
-        return EngineTimer.scheduleMillis(scheduler, scheduledTimers, delayMillis, action, onReject);
+    EngineTimer tryScheduleMillis(long delayMillis, Runnable action) {
+        return EngineTimer.tryScheduleMillis(scheduler, scheduledTimers, delayMillis, action);
     }
 
     /**
