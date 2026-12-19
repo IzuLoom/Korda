@@ -1,5 +1,7 @@
 package io.github.izuloom.korda.signalr.internal.wire.frame;
 
+import java.util.Objects;
+
 /**
  * Unsigned base-128 length-prefix encoder for SignalR binary framing.
  */
@@ -24,7 +26,22 @@ public final class BinaryVarint {
      * @throws IllegalArgumentException if {@code bodyLength} is negative
      */
     public static int encodedLength(int bodyLength) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        if (bodyLength < 0) {
+            throw new IllegalArgumentException("bodyLength must be non-negative: " + bodyLength);
+        }
+        if (bodyLength < (1 << 7)) {
+            return 1;
+        }
+        if (bodyLength < (1 << 14)) {
+            return 2;
+        }
+        if (bodyLength < (1 << 21)) {
+            return 3;
+        }
+        if (bodyLength < (1 << 28)) {
+            return 4;
+        }
+        return 5;
     }
 
     /**
@@ -37,6 +54,24 @@ public final class BinaryVarint {
      * @throws IllegalArgumentException if {@code bodyLength} is negative or {@code offset} does not fit
      */
     public static int encode(int bodyLength, byte[] destination, int offset) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(destination, "destination");
+        int needed = encodedLength(bodyLength);
+        if (offset < 0 || offset > destination.length - needed) {
+            throw new IllegalArgumentException(
+                    "Destination array too small: length=" + destination.length + ", offset=" + offset
+                            + ", needed=" + needed);
+        }
+        int remaining = bodyLength;
+        int written = 0;
+        do {
+            int group = remaining & 0x7F;
+            remaining >>>= 7;
+            if (remaining != 0) {
+                group |= 0x80;
+            }
+            destination[offset + written] = (byte) group;
+            written++;
+        } while (remaining != 0);
+        return written;
     }
 }

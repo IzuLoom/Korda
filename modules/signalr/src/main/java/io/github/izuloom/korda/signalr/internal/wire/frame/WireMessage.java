@@ -339,7 +339,7 @@ public sealed interface WireMessage
                 }
 
                 /**
-                 * Returns a redacted diagnostic string delegating to {@link WireValue#toString()}.
+                 * Returns a redacted diagnostic string delegating to {@link WireValue}.
                  *
                  * @return redacted result outcome summary
                  */

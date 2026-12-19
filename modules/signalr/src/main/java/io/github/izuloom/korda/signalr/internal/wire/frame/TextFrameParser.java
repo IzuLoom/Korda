@@ -1,6 +1,8 @@
 package io.github.izuloom.korda.signalr.internal.wire.frame;
 
 import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * Incremental bounded scanner for SignalR text frames delimited by ASCII record separator {@code 0x1E}.
@@ -10,7 +12,12 @@ public final class TextFrameParser {
     /** ASCII record separator byte terminating every SignalR text frame. */
     public static final byte RECORD_SEPARATOR = 0x1E;
 
+    private static final int INITIAL_BUFFER_CAPACITY = 256;
+    private static final byte[] EMPTY_BYTES = new byte[0];
+
     private final int maxFramedBytes;
+    private byte[] buffer;
+    private int size;
 
     /**
      * Creates a text frame parser enforcing the given maximum framed byte count including {@code 0x1E}.
@@ -41,7 +48,60 @@ public final class TextFrameParser {
      * @return completed frame, {@link FrameParseResult.NeedMore#INSTANCE}, or a size-limit failure
      */
     public FrameParseResult feed(ByteBuffer input) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        Objects.requireNonNull(input, "input");
+        int pos = input.position();
+        int limit = input.limit();
+        int available = limit - pos;
+        if (available == 0) {
+            return FrameParseResult.NeedMore.INSTANCE;
+        }
+
+        int remainingBudget = maxFramedBytes - size;
+        int scanLen = Math.min(available, remainingBudget);
+        int scanEnd = pos + scanLen;
+        int separatorIndex = -1;
+        for (int i = pos; i < scanEnd; i++) {
+            if (input.get(i) == RECORD_SEPARATOR) {
+                separatorIndex = i;
+                break;
+            }
+        }
+
+        if (separatorIndex >= 0) {
+            int chunkLen = separatorIndex - pos;
+            byte[] body;
+            if (size == 0) {
+                if (chunkLen == 0) {
+                    body = EMPTY_BYTES;
+                } else {
+                    body = new byte[chunkLen];
+                    input.get(body);
+                }
+            } else {
+                body = new byte[size + chunkLen];
+                System.arraycopy(buffer, 0, body, 0, size);
+                if (chunkLen > 0) {
+                    input.get(body, size, chunkLen);
+                }
+                size = 0;
+            }
+            // Consume the 0x1E separator byte while leaving any subsequent bytes unread.
+            input.get();
+            return new FrameParseResult.Frame(body, body.length + 1);
+        }
+
+        if (size + scanLen >= maxFramedBytes) {
+            input.position(scanEnd);
+            release();
+            return new FrameParseResult.Failure(
+                    WireErrorCode.FRAME_TOO_LARGE,
+                    "Text frame exceeded maximum framed size of " + maxFramedBytes + " bytes without 0x1E");
+        }
+
+        ensureCapacity(size + scanLen);
+        input.get(buffer, size, scanLen);
+        size += scanLen;
+        return FrameParseResult.NeedMore.INSTANCE;
     }
 
     /**
@@ -50,21 +110,22 @@ public final class TextFrameParser {
      * @return {@code true} if partial bytes have been accumulated since the last complete frame
      */
     public boolean hasPartialData() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return size > 0;
     }
 
     /**
      * Discards any buffered partial frame bytes without altering the configured limit.
      */
     public void discardPartial() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        size = 0;
     }
 
     /**
      * Releases all internal buffer storage held by this parser.
      */
     public void release() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        size = 0;
+        buffer = null;
     }
 
     /**
@@ -73,6 +134,25 @@ public final class TextFrameParser {
      * @return allocated private buffer length in bytes, or {@code 0} when released
      */
     int retainedBufferCapacity() {
-        throw new UnsupportedOperationException("Not yet implemented");
+        return buffer == null ? 0 : buffer.length;
+    }
+
+    /**
+     * Ensures the private accumulation buffer can store at least {@code required} bytes using geometric growth capped
+     * at {@code maxFramedBytes - 1}.
+     *
+     * @param required minimum capacity needed for accumulated body bytes
+     */
+    private void ensureCapacity(int required) {
+        if (buffer != null && buffer.length >= required) {
+            return;
+        }
+        int maxBodyCap = Math.max(1, maxFramedBytes - 1);
+        int cap = (buffer == null) ? Math.min(maxBodyCap, INITIAL_BUFFER_CAPACITY) : buffer.length;
+        while (cap < required) {
+            long doubled = (long) cap * 2L;
+            cap = (doubled >= maxBodyCap) ? maxBodyCap : (int) doubled;
+        }
+        buffer = (buffer == null) ? new byte[cap] : Arrays.copyOf(buffer, cap);
     }
 }

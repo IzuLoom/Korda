@@ -1,5 +1,6 @@
 package io.github.izuloom.korda.signalr.internal.wire.frame;
 
+import io.github.izuloom.korda.signalr.spi.Format;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -23,8 +24,7 @@ public final class WireEncoder {
      * @return immutable framed handshake reply or a local failure
      */
     public static WireEncodeResult handshake(Optional<String> error) {
-        Objects.requireNonNull(error, "error");
-        throw new UnsupportedOperationException("Not yet implemented");
+        return HandshakeCodec.encodeResponse(error);
     }
 
     /**
@@ -52,6 +52,82 @@ public final class WireEncoder {
         if (maxFramedBytes < 1) {
             throw new IllegalArgumentException("maxFramedBytes must be at least 1");
         }
-        throw new UnsupportedOperationException("Not yet implemented");
+
+        Format format = codec.protocol().transferFormat();
+        int maxBodyBytes = maxBodyBytesFor(format, maxFramedBytes);
+        if (maxBodyBytes <= 0) {
+            return new WireEncodeResult.Failure(
+                    WireErrorCode.FRAME_TOO_LARGE,
+                    "Outbound framed ceiling " + maxFramedBytes + " cannot accommodate a non-empty frame");
+        }
+
+        BodyWriteResult writeResult = codec.write(message, maxBodyBytes);
+        if (writeResult == null) {
+            return new WireEncodeResult.Failure(
+                    WireErrorCode.SERIALIZATION_FAILED, "BodyCodec returned null write result");
+        }
+        if (writeResult instanceof BodyWriteResult.Failure failure) {
+            return new WireEncodeResult.Failure(failure.code(), failure.detail());
+        }
+
+        byte[] body = ((BodyWriteResult.Encoded) writeResult).internalBytes();
+        if (body.length == 0) {
+            return new WireEncodeResult.Failure(
+                    WireErrorCode.SERIALIZATION_FAILED, "BodyCodec produced an empty unframed body");
+        }
+
+        if (format == Format.TEXT) {
+            if ((long) body.length + 1L > maxFramedBytes) {
+                return new WireEncodeResult.Failure(
+                        WireErrorCode.FRAME_TOO_LARGE,
+                        "Framed text message length " + ((long) body.length + 1L)
+                                + " exceeds ceiling of " + maxFramedBytes + " bytes");
+            }
+            for (byte b : body) {
+                if (b == TextFrameParser.RECORD_SEPARATOR) {
+                    return new WireEncodeResult.Failure(
+                            WireErrorCode.SERIALIZATION_FAILED,
+                            "Unframed text body must not contain literal record separator 0x1E");
+                }
+            }
+            byte[] framed = new byte[body.length + 1];
+            System.arraycopy(body, 0, framed, 0, body.length);
+            framed[body.length] = TextFrameParser.RECORD_SEPARATOR;
+            return new WireEncodeResult.Encoded(FramedPayload.wrapOwned(framed));
+        }
+
+        int prefixLen = BinaryVarint.encodedLength(body.length);
+        long totalFramed = (long) prefixLen + body.length;
+        if (totalFramed > maxFramedBytes) {
+            return new WireEncodeResult.Failure(
+                    WireErrorCode.FRAME_TOO_LARGE,
+                    "Framed binary message length " + totalFramed
+                            + " exceeds ceiling of " + maxFramedBytes + " bytes");
+        }
+        byte[] framed = new byte[(int) totalFramed];
+        BinaryVarint.encode(body.length, framed, 0);
+        System.arraycopy(body, 0, framed, prefixLen, body.length);
+        return new WireEncodeResult.Encoded(FramedPayload.wrapOwned(framed));
+    }
+
+    /**
+     * Computes the maximum unframed body size that fits inside {@code maxFramedBytes} once framing overhead is added.
+     *
+     * @param format transfer format (text adds 1 byte for {@code 0x1E}; binary adds 1..5 varint prefix bytes)
+     * @param maxFramedBytes maximum total framed byte count
+     * @return maximum allowable unframed body size in bytes, or {@code 0} if no non-empty body fits
+     */
+    private static int maxBodyBytesFor(Format format, int maxFramedBytes) {
+        if (maxFramedBytes <= 1) {
+            return 0;
+        }
+        if (format == Format.TEXT) {
+            return maxFramedBytes - 1;
+        }
+        int candidate = maxFramedBytes - 1;
+        while (candidate > 0 && (long) BinaryVarint.encodedLength(candidate) + candidate > maxFramedBytes) {
+            candidate--;
+        }
+        return candidate;
     }
 }

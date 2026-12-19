@@ -51,6 +51,39 @@ public enum HubProtocol {
      * @return matching protocol if recognized, or empty otherwise
      */
     public static Optional<HubProtocol> resolve(String name) {
-        throw new UnsupportedOperationException("Not yet implemented");
+        if (name == null) {
+            return Optional.empty();
+        }
+        if (equalsAsciiIgnoreCase(name, JSON.wireName)) {
+            return Optional.of(JSON);
+        }
+        if (equalsAsciiIgnoreCase(name, MESSAGEPACK.wireName)) {
+            return Optional.of(MESSAGEPACK);
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Compares a candidate string against a lowercase ASCII literal without locale-dependent case folding.
+     *
+     * @param candidate submitted string to compare
+     * @param lowerAscii lowercase ASCII canonical target
+     * @return {@code true} if {@code candidate} matches {@code lowerAscii} under ASCII case folding
+     */
+    private static boolean equalsAsciiIgnoreCase(String candidate, String lowerAscii) {
+        int len = lowerAscii.length();
+        if (candidate.length() != len) {
+            return false;
+        }
+        for (int i = 0; i < len; i++) {
+            char c = candidate.charAt(i);
+            if (c >= 'A' && c <= 'Z') {
+                c = (char) (c + ('a' - 'A'));
+            }
+            if (c != lowerAscii.charAt(i)) {
+                return false;
+            }
+        }
+        return true;
     }
 }
