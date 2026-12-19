@@ -682,6 +682,146 @@ final class ReplayPumpContractTest {
     }
 
     /**
+     * Verifies pump-level outbound credit timeout (4,999 ms vs 5,000 ms), pre-numbering cancellation in replay and
+     * credit queues, post-numbering non-withdrawal, deferred Ack waking blocked writes, and SocketWriter adaptation.
+     */
+    @Test
+    void pumpCreditTimeoutCancellationDeferredCreditWakeAndSocketWriterAdapter() throws Exception {
+        // 1. Pump-level outbound credit head-waiter timeout at 4,999 ms vs 5,000 ms.
+        {
+            ReplayTestHarness.FakeClock clock = new ReplayTestHarness.FakeClock();
+            ReplayTestHarness.FakeScheduler scheduler = new ReplayTestHarness.FakeScheduler(clock);
+            List<HubFailure.Code> failures = new ArrayList<>();
+            ReplayWindow window = ReplayWindow.enabled(100, clock);
+            ReplayPump pump = new ReplayPump(window, JsonBodyCodec.INSTANCE, scheduler, clock, failures::add);
+            ReplayTestHarness.ScriptedWriter writer = new ReplayTestHarness.ScriptedWriter(true);
+            pump.attachInitial(1L, writer);
+
+            pump.submitOutboundTrackable(ReplayTestHarness.sizedPayload(40, (byte) 1));
+            pump.submitOutboundTrackable(ReplayTestHarness.sizedPayload(60, (byte) 2));
+            pump.submitOutboundTrackable(ReplayTestHarness.sizedPayload(40, (byte) 3));
+            ReplayPump.OutboundSubmission blocked =
+                    pump.submitOutboundTrackable(ReplayTestHarness.sizedPayload(20, (byte) 4));
+            assertFalse(blocked.isNumbered());
+            assertEquals(1, window.snapshot().activeWaiters());
+
+            // Stale Ack(0) and insufficient Ack(1) leaving 100 do not restart the 5s clock.
+            clock.advanceMillis(3_000L);
+            assertInstanceOf(ReplayWindow.AckResult.NoOp.class, pump.onPeerAck(1L, 0L));
+            assertInstanceOf(ReplayWindow.AckResult.Applied.class, pump.onPeerAck(1L, 1L));
+            scheduler.fireDue();
+            assertFalse(blocked.stage().toCompletableFuture().isDone());
+
+            clock.advanceMillis(1_999L);
+            scheduler.fireDue();
+            assertFalse(blocked.stage().toCompletableFuture().isDone());
+            assertTrue(failures.isEmpty());
+
+            clock.advanceMillis(1L);
+            scheduler.fireDue();
+            assertFailureCode(blocked.stage(), HubFailure.Code.TIMEOUT);
+            assertEquals(List.of(HubFailure.Code.TIMEOUT), failures);
+            assertEquals(0, scheduler.activeCount());
+            assertTrue(window.isClosed());
+        }
+
+        // 2. Pre-numbering cancellation during replay leaves zero hole; post-numbering cancellation keeps ledger intact.
+        {
+            ReplayTestHarness.FakeClock clock = new ReplayTestHarness.FakeClock();
+            ReplayTestHarness.FakeScheduler scheduler = new ReplayTestHarness.FakeScheduler(clock);
+            List<HubFailure.Code> failures = new ArrayList<>();
+            ReplayWindow window = ReplayWindow.enabled(100_000, clock);
+            FramedPayload p1 = ReplayTestHarness.echoInvocation(JsonBodyCodec.INSTANCE, "1", "a");
+            FramedPayload p2 = ReplayTestHarness.echoInvocation(JsonBodyCodec.INSTANCE, "2", "b");
+            FramedPayload p3 = ReplayTestHarness.echoInvocation(JsonBodyCodec.INSTANCE, "3", "c");
+            window.recordOutbound(p1);
+
+            ReplayPump pump = new ReplayPump(window, JsonBodyCodec.INSTANCE, scheduler, clock, failures::add);
+            ReplayTestHarness.ScriptedWriter writer2 = new ReplayTestHarness.ScriptedWriter(false);
+            CompletionStage<ReplayPump.ReplayOutcome> stage = pump.startReplay(2L, writer2);
+            assertInstanceOf(ReplayWindow.ControlResult.Accepted.class, pump.onPeerSequence(2L, 1L));
+
+            // Queue p2 and p3 behind replay; cancel p2 before numbering!
+            ReplayPump.OutboundSubmission sub2 = pump.submitOutboundTrackable(p2);
+            ReplayPump.OutboundSubmission sub3 = pump.submitOutboundTrackable(p3);
+            assertTrue(sub2.cancel());
+            assertFailureCode(sub2.stage(), HubFailure.Code.CANCELLED);
+
+            writer2.flush(0); // S(1)
+            writer2.flush(1); // p1
+            assertEquals(ReplayPump.ReplayOutcome.COMPLETED, stage.toCompletableFuture().get());
+
+            // p3 gets sequence #2 with no hole; post-numbering cancel returns false and keeps entry intact.
+            assertTrue(sub3.isNumbered());
+            assertEquals(2L, sub3.sequenceId());
+            assertFalse(sub3.cancel());
+            writer2.flush(2); // p3
+            assertEquals(3, writer2.sends().size());
+            assertArrayEquals(p3.toByteArray(), writer2.sends().get(2).bytes());
+            assertEquals(2L, window.snapshot().sent());
+            assertTrue(failures.isEmpty());
+        }
+
+        // 3. SocketWriter adapter and protocol error termination through ReplayPump.
+        {
+            ReplayTestHarness.FakeClock clock = new ReplayTestHarness.FakeClock();
+            ReplayTestHarness.FakeScheduler scheduler = new ReplayTestHarness.FakeScheduler(clock);
+            List<HubFailure.Code> failures = new ArrayList<>();
+            ReplayWindow window = ReplayWindow.enabled(100_000, clock);
+            ReplayPump pump = new ReplayPump(window, JsonBodyCodec.INSTANCE, scheduler, clock, failures::add);
+
+            List<byte[]> socketFrames = new ArrayList<>();
+            io.github.izuloom.korda.signalr.spi.SocketWriter socketWriter =
+                    new io.github.izuloom.korda.signalr.spi.SocketWriter() {
+                        /**
+                         * Captures sent bytes and completes immediately.
+                         *
+                         * @param format transfer format
+                         * @param bytes frame bytes
+                         * @return completed stage
+                         */
+                        @Override
+                        public CompletionStage<Void> send(io.github.izuloom.korda.signalr.spi.Format format, ByteBuffer bytes) {
+                            byte[] copy = new byte[bytes.remaining()];
+                            bytes.duplicate().get(copy);
+                            socketFrames.add(copy);
+                            return CompletableFuture.completedFuture(null);
+                        }
+
+                        /**
+                         * Completes close immediately.
+                         *
+                         * @param code close status code
+                         * @param reason close reason
+                         * @return completed stage
+                         */
+                        @Override
+                        public CompletionStage<Void> close(int code, String reason) {
+                            return CompletableFuture.completedFuture(null);
+                        }
+                    };
+
+            // Empty initial replay emits S(1) via SocketWriter adapter.
+            assertEquals(
+                    ReplayPump.ReplayOutcome.COMPLETED,
+                    pump.startReplay(2L, socketWriter).toCompletableFuture().get());
+            assertEquals(1, socketFrames.size());
+            assertArrayEquals(
+                    ReplayTestHarness.encode(JsonBodyCodec.INSTANCE, new WireMessage.Sequence(1L)).toByteArray(),
+                    socketFrames.get(0));
+
+            // Future peer Sequence(99) terminates pump with PROTOCOL.
+            ReplayWindow.ControlResult seqRes = pump.onPeerSequence(2L, 99L);
+            assertEquals(
+                    HubFailure.Code.PROTOCOL,
+                    assertInstanceOf(ReplayWindow.ControlResult.Rejected.class, seqRes).code());
+            assertEquals(List.of(HubFailure.Code.PROTOCOL), failures);
+            assertTrue(window.isClosed());
+            assertEquals(0, scheduler.activeCount());
+        }
+    }
+
+    /**
      * Asserts that {@code stage} completed exceptionally with a {@link ReplayException} carrying {@code TIMEOUT}.
      *
      * @param stage replay stage to inspect
