@@ -71,7 +71,8 @@ public final class ServletExchange implements Exchange {
     private AsyncContext asyncContext;
     private Mode mode;
     private boolean responseStarted;
-    private boolean aborted;
+    private volatile boolean aborted;
+    private int activeServletCalls;
     private boolean handleCompleted;
     private final AtomicBoolean asyncCompleted = new AtomicBoolean(false);
     private final AtomicBoolean terminalHookRemoved = new AtomicBoolean(false);
@@ -240,8 +241,24 @@ public final class ServletExchange implements Exchange {
             if (aborted || asyncCompleted.get() || req == null) {
                 return CompletableFuture.failedStage(new IOException("Exchange is no longer open"));
             }
+            activeServletCalls++;
         }
+        try {
+            return initializeRead(req, limit);
+        } finally {
+            releaseServletCall();
+        }
+    }
 
+    /**
+     * Registers one read generation while the request is retained across framing checks and listener setup.
+     *
+     * @param req active Servlet request
+     * @param limit maximum accepted body length
+     * @return read-only view of the body operation
+     * @throws IllegalStateException if the request was already read
+     */
+    private CompletionStage<ByteBuffer> initializeRead(HttpServletRequest req, int limit) {
         long myGen;
         CompletableFuture<ByteBuffer> future;
         synchronized (readLock) {
@@ -249,6 +266,9 @@ public final class ServletExchange implements Exchange {
                 throw new IllegalStateException("readBody has already been called");
             }
             readStarted = true;
+            if (aborted || asyncCompleted.get()) {
+                return CompletableFuture.failedStage(new IOException("Exchange is no longer open"));
+            }
             if (readCancelled) {
                 readTerminal = true;
                 return CompletableFuture.failedStage(new CancellationException("Read already cancelled"));
@@ -377,7 +397,7 @@ public final class ServletExchange implements Exchange {
      *
      * @param status HTTP status code
      * @param headers immutable response headers
-     * @return observation-only completion stage completing once response headers are configured
+     * @return observation-only completion stage accepting the headers or failing if the container already committed
      */
     @Override
     public CompletionStage<Void> start(int status, Map<String, String> headers) {
@@ -406,9 +426,15 @@ public final class ServletExchange implements Exchange {
                 resp = response;
             }
             responseStarted = true;
+            activeServletCalls++;
         }
 
         try {
+            if (resp.isCommitted()) {
+                IOException committed = new IOException("Servlet response already committed");
+                abort(committed);
+                return CompletableFuture.failedStage(committed);
+            }
             resp.setStatus(status);
             boolean hasCacheControl = false;
             String existingVary = null;
@@ -451,6 +477,8 @@ public final class ServletExchange implements Exchange {
                 throw vmError;
             }
             return CompletableFuture.failedStage(failure);
+        } finally {
+            releaseServletCall();
         }
         return CompletableFuture.completedStage(null);
     }
@@ -512,6 +540,9 @@ public final class ServletExchange implements Exchange {
         }
 
         if (installListener) {
+            if (!retainServletCall()) {
+                return item.future.minimalCompletionStage();
+            }
             try {
                 ServletOutputStream out = resp.getOutputStream();
                 synchronized (writeLock) {
@@ -522,13 +553,15 @@ public final class ServletExchange implements Exchange {
                 if (failure instanceof VirtualMachineError vmError) {
                     throw vmError;
                 }
-                failAllWritesAndAbort(failure);
+                abort(failure);
+            } finally {
+                releaseServletCall();
             }
         } else if (scheduleDrain) {
             try {
                 ioExecutor.execute(this::drainOutput);
             } catch (RejectedExecutionException rejected) {
-                failAllWritesAndAbort(rejected);
+                abort(rejected);
             }
         }
         return item.future.minimalCompletionStage();
@@ -605,13 +638,33 @@ public final class ServletExchange implements Exchange {
      */
     @Override
     public void abort() {
+        abort(new IOException("Exchange aborted"));
+    }
+
+    /**
+     * Claims the terminal transition before a failed stage can reenter the engine. On I/O pool rejection,
+     * discard buffered output and select an empty 503 while the Servlet response is still mutable.
+     *
+     * @param failure cause for outstanding I/O operations
+     */
+    private void abort(Throwable failure) {
         Runnable cancelSocket;
         synchronized (lifecycleLock) {
-            if (aborted) {
+            if (aborted || asyncCompleted.get()) {
                 return;
             }
             aborted = true;
             cancelSocket = socketAbort;
+            if (failure instanceof RejectedExecutionException && response != null) {
+                try {
+                    if (!response.isCommitted()) {
+                        response.resetBuffer();
+                        writeSynchronousError(response, 503, approvedOrigin, security);
+                    }
+                } catch (IllegalStateException ignored) {
+                    // A concurrent container commit won. Preserve its status and finish aborting below.
+                }
+            }
         }
         if (cancelSocket != null) {
             try {
@@ -622,9 +675,8 @@ public final class ServletExchange implements Exchange {
             }
             return;
         }
-        IOException abortEx = new IOException("Exchange aborted");
-        failPendingReadOnAbort(abortEx);
-        failPendingWrites(abortEx);
+        failPendingReadOnAbort(failure);
+        failPendingWrites(failure);
         disconnectedFuture.complete(null);
         completeAsyncOnce();
     }
@@ -716,9 +768,17 @@ public final class ServletExchange implements Exchange {
         }
 
         if (failure != null) {
-            if (!alreadyStarted && resp != null && !resp.isCommitted()) {
-                writeSynchronousError(resp, mapFailureStatus(failure), approvedOrigin, security);
-                completeAsyncOnce();
+            if (!alreadyStarted && resp != null && retainServletCall()) {
+                try {
+                    if (!resp.isCommitted()) {
+                        writeSynchronousError(resp, mapFailureStatus(failure), approvedOrigin, security);
+                        completeAsyncOnce();
+                    } else {
+                        abort();
+                    }
+                } finally {
+                    releaseServletCall();
+                }
             } else {
                 abort();
             }
@@ -790,13 +850,42 @@ public final class ServletExchange implements Exchange {
     }
 
     /**
-     * Completes the Servlet {@link AsyncContext} at most once and clears container request/response references so
-     * recycled objects can never be accessed afterwards.
+     * Retains the async context across a Servlet operation without holding a monitor during container I/O.
+     *
+     * @return whether the caller may access the stream and must release its claim in a finally block
      */
-    private void completeAsyncOnce() {
-        if (!asyncCompleted.compareAndSet(false, true)) {
-            return;
+    private boolean retainServletCall() {
+        synchronized (lifecycleLock) {
+            if (aborted || asyncCompleted.get()) {
+                return false;
+            }
+            activeServletCalls++;
+            return true;
         }
+    }
+
+    /** Releases one Servlet operation and finishes deferred completion when the final operation returns. */
+    private void releaseServletCall() {
+        synchronized (lifecycleLock) {
+            if (--activeServletCalls != 0 || !asyncCompleted.get()) {
+                return;
+            }
+        }
+        finishAsyncContext();
+    }
+
+    /** Retires the exchange immediately, deferring container recycling until outstanding Servlet calls return. */
+    private void completeAsyncOnce() {
+        synchronized (lifecycleLock) {
+            if (!asyncCompleted.compareAndSet(false, true) || activeServletCalls != 0) {
+                return;
+            }
+        }
+        finishAsyncContext();
+    }
+
+    /** Clears retained references before completing the async context once outside the lifecycle lock. */
+    private void finishAsyncContext() {
         AsyncContext ctx;
         synchronized (lifecycleLock) {
             ctx = asyncContext;
@@ -897,6 +986,17 @@ public final class ServletExchange implements Exchange {
      * flushes.
      */
     private void drainOutput() {
+        if (retainServletCall()) {
+            try {
+                pumpOutput();
+            } finally {
+                releaseServletCall();
+            }
+        }
+    }
+
+    /** Writes ready chunks under the sole output permit, validating each readiness result against cancellation. */
+    private void pumpOutput() {
         while (true) {
             PendingWrite head;
             ServletOutputStream out;
@@ -943,6 +1043,9 @@ public final class ServletExchange implements Exchange {
                     return;
                 }
 
+                if (aborted || asyncCompleted.get()) {
+                    return;
+                }
                 if (head.offset < head.data.length) {
                     int chunk = Math.min(head.data.length - head.offset, writeChunkSize);
                     out.write(head.data, head.offset, chunk);
@@ -969,7 +1072,7 @@ public final class ServletExchange implements Exchange {
                     try {
                         ioExecutor.execute(() -> runFlushOnIoPool(head, out));
                     } catch (RejectedExecutionException rejected) {
-                        failAllWritesAndAbort(rejected);
+                        abort(rejected);
                     }
                     return;
                 }
@@ -982,7 +1085,7 @@ public final class ServletExchange implements Exchange {
                 if (failure instanceof VirtualMachineError vmError) {
                     throw vmError;
                 }
-                failAllWritesAndAbort(failure);
+                abort(failure);
                 return;
             }
         }
@@ -996,6 +1099,9 @@ public final class ServletExchange implements Exchange {
      * @param out active Servlet output stream
      */
     private void runFlushOnIoPool(PendingWrite head, ServletOutputStream out) {
+        if (!retainServletCall()) {
+            return;
+        }
         try {
             while (true) {
                 synchronized (writeLock) {
@@ -1022,13 +1128,18 @@ public final class ServletExchange implements Exchange {
                 }
                 return;
             }
+            if (aborted || asyncCompleted.get()) {
+                return;
+            }
             out.flush();
         } catch (Throwable failure) {
             if (failure instanceof VirtualMachineError vmError) {
                 throw vmError;
             }
-            failAllWritesAndAbort(failure);
+            abort(failure);
             return;
+        } finally {
+            releaseServletCall();
         }
 
         boolean continueDraining = false;
@@ -1053,16 +1164,6 @@ public final class ServletExchange implements Exchange {
         } else if (completeNow) {
             completeAsyncOnce();
         }
-    }
-
-    /**
-     * Fails all queued write futures and aborts this exchange on an output error or I/O executor rejection.
-     *
-     * @param failure output failure cause
-     */
-    private void failAllWritesAndAbort(Throwable failure) {
-        failPendingWrites(failure);
-        abort();
     }
 
     /**
@@ -1145,12 +1246,11 @@ public final class ServletExchange implements Exchange {
         public void onComplete(AsyncEvent event) {
             boolean unexpected;
             synchronized (lifecycleLock) {
-                unexpected = !handleCompleted && !aborted;
+                unexpected = !asyncCompleted.getAndSet(true) && !aborted;
                 asyncContext = null;
                 request = null;
                 response = null;
             }
-            asyncCompleted.set(true);
             removeAbortHookOnce();
             if (unexpected) {
                 IOException closed = new IOException("Servlet async context completed prematurely");
@@ -1180,9 +1280,7 @@ public final class ServletExchange implements Exchange {
             Throwable err = event != null && event.getThrowable() != null
                     ? event.getThrowable()
                     : new IOException("Servlet async error");
-            failPendingReadOnAbort(err);
-            failPendingWrites(err);
-            abort();
+            abort(err);
         }
 
         /**
@@ -1232,6 +1330,18 @@ public final class ServletExchange implements Exchange {
          */
         @Override
         public void onDataAvailable() {
+            if (!retainServletCall()) {
+                return;
+            }
+            try {
+                readAvailable();
+            } finally {
+                releaseServletCall();
+            }
+        }
+
+        /** Reads available bytes while the current generation owns an active Servlet input operation. */
+        private void readAvailable() {
             int limit;
             long expectedLength;
             synchronized (readLock) {
@@ -1254,6 +1364,12 @@ public final class ServletExchange implements Exchange {
                     }
                     if (!input.isReady()) {
                         return;
+                    }
+                    synchronized (readLock) {
+                        if (readGeneration != generation || readCancelled || readTerminal
+                                || aborted || asyncCompleted.get()) {
+                            return;
+                        }
                     }
                     int read = input.read(scratch);
                     if (read == -1) {
@@ -1376,7 +1492,7 @@ public final class ServletExchange implements Exchange {
         @Override
         public void onError(Throwable t) {
             Throwable err = t != null ? t : new IOException("Servlet output stream error");
-            failAllWritesAndAbort(err);
+            abort(err);
         }
     }
 
