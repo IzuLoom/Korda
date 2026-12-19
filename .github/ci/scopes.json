@@ -32,5 +32,6 @@
   "mxc-ci":      ["ci"],
   "mxc-release": ["release"],
   "mxc-all":     { "ci": true, "build": true, "rehearsal": true, "performanceLinux": true, "performanceMacOS": true, "performanceWindows": true, "allHosts": ["checkHost"] },
-  "all":         ["mxc-all", "doc"]
+  "signalr":     { "srCore": true },
+  "all":         ["mxc-all", "signalr", "doc"]
 }
