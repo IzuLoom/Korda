@@ -350,7 +350,7 @@ public final class HostProcess implements AutoCloseable {
         if (active instanceof Map<?, ?> map) {
             return map.size();
         }
-        return 0;
+        throw new IllegalStateException("Missing or malformed activeConnections observation");
     }
 
     /**

@@ -777,7 +777,7 @@ public final class HostQualificationTest {
                     drivers.runDriver(manifest, host, relay, HostDriverEvidence.DOTNET, null, field);
                 }
                 drivers.runDriver(manifest, host, relay, HostDriverEvidence.DOTNET, null, null);
-                assertEquals(0, awaitZeroActiveConnections(host),
+                assertEquals(0, awaitZeroActiveConnections(host, Duration.ofSeconds(15).plusSeconds(5)),
                     "Residual active connections after .NET on " + built.profile());
                 host.shutdownGracefullyAndVerifyExit();
             }
@@ -790,7 +790,7 @@ public final class HostQualificationTest {
             try (HostProcess host = HostProcess.start(manifest, built, attemptDir, tlsOptions);
                  ExternalDriverRunner.ManagedRelay relay = drivers.startRelay(host, built.profile() + "-tls", tlsCa)) {
                 drivers.runDriver(manifest, host, relay, HostDriverEvidence.TYPESCRIPT, tlsCa, null);
-                assertEquals(0, awaitZeroActiveConnections(host),
+                assertEquals(0, awaitZeroActiveConnections(host, Duration.ofSeconds(15).plusSeconds(5)),
                     "Residual active connections after TypeScript on " + built.profile());
                 host.shutdownGracefullyAndVerifyExit();
             }
@@ -1140,11 +1140,31 @@ public final class HostQualificationTest {
      * @throws Exception if querying observations fails
      */
     private static int awaitZeroActiveConnections(HostProcess host) throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        return awaitZeroActiveConnections(host, Duration.ofSeconds(5));
+    }
+
+    /**
+     * Waits for the host to retire each connection. The official suites deliberately cut transports,
+     * so an inactive poll or detached socket can remain live for the 15-second protocol window
+     * followed by the five-second lab observation allowance. Process shutdown has its own deadline.
+     *
+     * @param host live host handle
+     * @param budget maximum time to observe retirement
+     * @return observed final active connection count
+     * @throws Exception if querying observations fails
+     */
+    private static int awaitZeroActiveConnections(HostProcess host, Duration budget) throws Exception {
+        long started = System.nanoTime();
+        long deadline = started + budget.toNanos();
         int count = host.activeConnectionCount();
+        int initial = count;
         while (count > 0 && System.nanoTime() < deadline) {
             TimeUnit.MILLISECONDS.sleep(100);
             count = host.activeConnectionCount();
+        }
+        if (initial > 0) {
+            System.out.printf("Active connections %d -> %d after %d ms%n",
+                initial, count, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         }
         return count;
     }
