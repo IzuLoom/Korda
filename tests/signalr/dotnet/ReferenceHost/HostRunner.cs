@@ -372,6 +372,8 @@ public static class HostRunner
     /// </summary>
     public static async Task<int> RunSelfVerifyAsync(HostOptionsConfig cfg)
     {
+        await HostChecks.VerifyConfigurationAsync();
+        await HostChecks.VerifyBarriersAsync();
         var state = new LabState();
         var tokens = new LabTokenService(cfg.AuthSecret);
         await using var app = BuildApp(cfg, state, tokens);
@@ -400,6 +402,8 @@ public static class HostRunner
             {
                 throw new InvalidOperationException("Challenge endpoint verification failed");
             }
+
+            await HostChecks.VerifyControlsAsync(http);
 
             // Mint valid userA token
             var (validToken, _) = tokens.Mint("userA", "tenant1", ["protected"], lifetimeSeconds: 3600);
@@ -511,6 +515,8 @@ public static class HostRunner
                 var refBBody = await refBResp.Content.ReadAsStringAsync();
                 if (refBResp.StatusCode != HttpStatusCode.Forbidden || !refBBody.Contains("user_changed", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Expected 403 user_changed, got {(int)refBResp.StatusCode}: {refBBody}");
+
+                await HostChecks.VerifyTenantAsync(http, tokens, connToken);
 
                 // Vetoed same-user refresh -> 403 permission_change_rejected
                 state.Policy.VetoRefresh = true;
