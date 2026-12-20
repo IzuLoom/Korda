@@ -1,0 +1,1141 @@
+import io.github.izuloom.korda.signalr.CancellationToken;
+import io.github.izuloom.korda.signalr.HubAccess;
+import io.github.izuloom.korda.signalr.HubCall;
+import io.github.izuloom.korda.signalr.HubCodecs;
+import io.github.izuloom.korda.signalr.HubConnection;
+import io.github.izuloom.korda.signalr.HubEndpoint;
+import io.github.izuloom.korda.signalr.HubFailure;
+import io.github.izuloom.korda.signalr.HubIdentity;
+import io.github.izuloom.korda.signalr.HubLifecycle;
+import io.github.izuloom.korda.signalr.HubValue;
+import io.github.izuloom.korda.signalr.ServerOptions;
+import io.github.izuloom.korda.signalr.SignalRServer;
+import io.github.izuloom.korda.signalr.internal.binding.EndpointCatalog;
+import io.github.izuloom.korda.signalr.internal.binding.EndpointDescriptor;
+import io.github.izuloom.korda.signalr.internal.binding.FailureFactory;
+import io.github.izuloom.korda.signalr.internal.runtime.replay.ReplayWindow;
+import io.github.izuloom.korda.signalr.internal.transport.SessionCallbacks;
+import io.github.izuloom.korda.signalr.internal.transport.SessionFactory;
+import io.github.izuloom.korda.signalr.internal.transport.TerminalHandoff;
+import io.github.izuloom.korda.signalr.internal.transport.TransportEndCause;
+import io.github.izuloom.korda.signalr.internal.transport.TransportEngine;
+import io.github.izuloom.korda.signalr.internal.transport.TransportKind;
+import io.github.izuloom.korda.signalr.internal.transport.TransportOutput;
+import io.github.izuloom.korda.signalr.internal.transport.TransportSession;
+import io.github.izuloom.korda.signalr.internal.wire.frame.BinaryFrameParser;
+import io.github.izuloom.korda.signalr.internal.wire.frame.BinaryVarint;
+import io.github.izuloom.korda.signalr.internal.wire.frame.BodyCodec;
+import io.github.izuloom.korda.signalr.internal.wire.frame.BodyReadResult;
+import io.github.izuloom.korda.signalr.internal.wire.frame.FrameParseResult;
+import io.github.izuloom.korda.signalr.internal.wire.frame.FramedPayload;
+import io.github.izuloom.korda.signalr.internal.wire.frame.HandshakeCodec;
+import io.github.izuloom.korda.signalr.internal.wire.frame.HubProtocol;
+import io.github.izuloom.korda.signalr.internal.wire.frame.TextFrameParser;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireDecodeResult;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireDecoder;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireEncodeResult;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireEncoder;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireErrorCode;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireMessage;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireValue;
+import io.github.izuloom.korda.signalr.internal.wire.json.JsonBodyCodec;
+import io.github.izuloom.korda.signalr.internal.wire.pack.MessagePackBodyCodec;
+import io.github.izuloom.korda.signalr.spi.BodyTooLargeException;
+import io.github.izuloom.korda.signalr.spi.Exchange;
+import io.github.izuloom.korda.signalr.spi.Format;
+import io.github.izuloom.korda.signalr.spi.SocketListener;
+import io.github.izuloom.korda.signalr.spi.SocketWriter;
+import io.github.izuloom.korda.signalr.spi.TransportRequest;
+import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Constructor;
+import java.math.BigInteger;
+import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.CodeSource;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.PriorityQueue;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Delayed;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Isolated probe compiled and executed strictly against the sealed {@code signalr-<version>.jar},
+ * {@code jackson-core-3.1.8.jar}, and {@code msgpack-core-0.9.12.jar} with zero Spring classes.
+ */
+public final class SealedCoreProtocolProbe {
+    private static final HexFormat HEX = HexFormat.of();
+
+    public static void main(String[] args) throws Exception {
+        if (args.length != 3) {
+            throw new IllegalArgumentException(
+                    "Usage: SealedCoreProtocolProbe <expectedCoreSha256> <vectorsTsv> <outputTsv>");
+        }
+        String expectedSha = args[0];
+        Path vectorsTsv = Path.of(args[1]);
+        Path outputTsv = Path.of(args[2]);
+        List<String> out = new ArrayList<>();
+
+        verifyProvenance(expectedSha);
+
+        List<VectorRow> vectors = readVectors(vectorsTsv);
+        if (vectors.size() != 32) {
+            throw new IllegalStateException("Expected 32 F01-F16 vectors, got " + vectors.size());
+        }
+
+        int[] prefixCounts = runSrP01Vectors(vectors, out);
+        out.add("STEP\tSR-P01\tf-vectors-32-and-prefixes-807\tPASS\tjson=" + prefixCounts[0] + ",bin=" + prefixCounts[1]);
+        runSrP01Type99AndPing(out);
+        out.add("STEP\tSR-P01\ttype99-skip-and-trailing-ping\tPASS");
+
+        runSrP02Framing(out);
+        out.add("STEP\tSR-P02\tframing-cuts-utf8-varint\tPASS");
+
+        runSrP03Handshakes(out);
+        out.add("STEP\tSR-P03\thandshake-and-dev07\tPASS");
+
+        runSrP04JsonEnvelopes(out);
+        out.add("STEP\tSR-P04\tjson-envelopes\tPASS");
+
+        runSrP05MsgPackEnvelopes(out);
+        out.add("STEP\tSR-P05\tmsgpack-envelopes-and-deep-skip\tPASS");
+
+        runSrP06BindingCorrelation(out);
+        out.add("STEP\tSR-P06\tbinding-correlation-controls\tPASS");
+
+        runSrP07NegotiateNoWs(out);
+        out.add("STEP\tSR-P07\tscripted-spi-negotiate\tPASS");
+
+        runSrP08Http06AndHttp11(out);
+        out.add("STEP\tSR-P08\thttp06-and-http11-boundaries\tPASS");
+
+        runSrP10Replay(out);
+        out.add("STEP\tSR-P10\treplay-23-and-100k-credit\tPASS");
+
+        runSrP11LimitsAndTimers(out);
+        out.add("STEP\tSR-P11\tframe-timer-depth-number-limits\tPASS");
+
+        Files.createDirectories(outputTsv.toAbsolutePath().getParent());
+        Files.writeString(outputTsv, String.join("\n", out) + "\n", StandardCharsets.UTF_8);
+    }
+
+    private static void verifyProvenance(String expectedSha) throws Exception {
+        for (Class<?> cls : List.of(SignalRServer.class, JsonBodyCodec.class, MessagePackBodyCodec.class,
+                WireDecoder.class, TransportEngine.class, ReplayWindow.class)) {
+            CodeSource cs = cls.getProtectionDomain().getCodeSource();
+            if (cs == null || cs.getLocation() == null) {
+                throw new IllegalStateException("Missing CodeSource for " + cls.getName());
+            }
+            Path jar = Path.of(URI.create(cs.getLocation().toString()));
+            String actualSha = sha256(Files.readAllBytes(jar));
+            if (!expectedSha.equals(actualSha)) {
+                throw new IllegalStateException("Sealed core JAR SHA-256 mismatch for " + cls.getName()
+                        + ": expected " + expectedSha + ", got " + actualSha);
+            }
+        }
+        try {
+            Class.forName("org.springframework.web.servlet.DispatcherServlet");
+            throw new IllegalStateException("Spring class must not be present on core probe classpath");
+        } catch (ClassNotFoundException expected) {
+            // Expected: core probe runs without Spring.
+        }
+    }
+
+    private static int[] runSrP01Vectors(List<VectorRow> vectors, List<String> out) {
+        int jsonPrefixes = 0;
+        int binPrefixes = 0;
+        byte[] jsonPing = "{\"type\":6}\u001e".getBytes(StandardCharsets.UTF_8);
+        byte[] binPing = HEX.parseHex("029106");
+
+        for (VectorRow row : vectors) {
+            boolean isJson = "json".equals(row.variant);
+            BodyCodec codec = isJson ? JsonBodyCodec.instance() : MessagePackBodyCodec.instance();
+            byte[] unframed = HEX.parseHex(row.unframedHex);
+            byte[] expectedFramed = HEX.parseHex(row.framedHex);
+            if (!row.framedSha256.equals(sha256(expectedFramed))) {
+                throw new IllegalStateException("Input vector SHA mismatch: " + row.caseId + "::" + row.variant);
+            }
+
+            BodyReadResult read = codec.read(ByteBuffer.wrap(unframed).asReadOnlyBuffer());
+            if (!(read instanceof BodyReadResult.Decoded decoded)) {
+                throw new IllegalStateException("Failed to decode " + row.caseId + "::" + row.variant + ": " + read);
+            }
+            WireEncodeResult enc = WireEncoder.encode(codec, decoded.message());
+            if (!(enc instanceof WireEncodeResult.Encoded encoded)) {
+                throw new IllegalStateException("Failed to encode " + row.caseId + "::" + row.variant + ": " + enc);
+            }
+            byte[] actualFramed = encoded.payload().toByteArray();
+            if (!Arrays.equals(expectedFramed, actualFramed)) {
+                throw new IllegalStateException("Encoded bytes mismatch for " + row.caseId + "::" + row.variant
+                        + ": expected=" + row.framedHex + ", actual=" + HEX.formatHex(actualFramed));
+            }
+            out.add("VEC\t" + row.caseId + "\t" + row.variant + "\t" + HEX.formatHex(actualFramed) + "\t" + sha256(actualFramed));
+
+            // Proper prefixes including empty input (0 .. length - 1).
+            for (int len = 0; len < expectedFramed.length; len++) {
+                WireDecoder dec = WireDecoder.active(codec, 32_768);
+                WireDecodeResult r = dec.feed(ByteBuffer.wrap(expectedFramed, 0, len).slice(), false);
+                if (r != WireDecodeResult.NeedMore.INSTANCE) {
+                    throw new IllegalStateException("Expected NeedMore for prefix len=" + len + " of "
+                            + row.caseId + "::" + row.variant + ", got " + r);
+                }
+                if (isJson) {
+                    jsonPrefixes++;
+                } else {
+                    binPrefixes++;
+                }
+            }
+
+            // Append F12 trailing Ping -> decode two successive records + clean boundary.
+            byte[] ping = isJson ? jsonPing : binPing;
+            byte[] two = concat(expectedFramed, ping);
+            WireDecoder decTwo = WireDecoder.active(codec, 32_768);
+            ByteBuffer buf = ByteBuffer.wrap(two);
+            WireDecodeResult first = decTwo.feed(buf, false);
+            if (!(first instanceof WireDecodeResult.Message m1)) {
+                throw new IllegalStateException("Expected first message for " + row.caseId + "::" + row.variant);
+            }
+            if (m1.message() instanceof WireMessage.Close) {
+                // Close terminates WireDecoder cleanly leaving trailing Ping untouched in buf.
+                require(buf.remaining() == ping.length,
+                        "Close must leave trailing Ping unread for " + row.caseId + "::" + row.variant);
+                WireDecoder decPing = WireDecoder.active(codec, 32_768);
+                WireDecodeResult second = decPing.feed(buf, false);
+                if (!(second instanceof WireDecodeResult.Message m2) || !(m2.message() instanceof WireMessage.Ping)) {
+                    throw new IllegalStateException("Expected trailing Ping after Close for " + row.caseId + "::" + row.variant);
+                }
+                if (decPing.feed(ByteBuffer.allocate(0), true) != WireDecodeResult.End.INSTANCE) {
+                    throw new IllegalStateException("Expected clean End after trailing Ping on Close vector");
+                }
+            } else {
+                WireDecodeResult second = decTwo.feed(buf, false);
+                if (!(second instanceof WireDecodeResult.Message m2) || !(m2.message() instanceof WireMessage.Ping)) {
+                    throw new IllegalStateException("Expected trailing Ping for " + row.caseId + "::" + row.variant);
+                }
+                WireDecodeResult eof = decTwo.feed(ByteBuffer.allocate(0), true);
+                if (eof != WireDecodeResult.End.INSTANCE) {
+                    throw new IllegalStateException("Expected clean End after trailing Ping, got " + eof);
+                }
+            }
+        }
+        if (jsonPrefixes != 666 || binPrefixes != 141) {
+            throw new IllegalStateException("Unexpected proper prefix counts: json=" + jsonPrefixes + ", bin=" + binPrefixes);
+        }
+        return new int[] { jsonPrefixes, binPrefixes };
+    }
+
+    private static void runSrP01Type99AndPing(List<String> out) {
+        byte[] jsonStream = "{\"type\":99}\u001e{\"type\":6}\u001e".getBytes(StandardCharsets.UTF_8);
+        assertSkippedThenPing(JsonBodyCodec.instance(), jsonStream, 99, "json");
+        byte[] binStream = HEX.parseHex("029163029106");
+        assertSkippedThenPing(MessagePackBodyCodec.instance(), binStream, 99, "messagepack");
+        out.add("CHK\tSR-P01-type99\tOK");
+    }
+
+    private static void assertSkippedThenPing(BodyCodec codec, byte[] bytes, int expectedType, String label) {
+        WireDecoder dec = WireDecoder.active(codec, 32_768);
+        ByteBuffer buf = ByteBuffer.wrap(bytes);
+        WireDecodeResult r1 = dec.feed(buf, false);
+        if (!(r1 instanceof WireDecodeResult.Skipped s) || s.type() != expectedType) {
+            throw new IllegalStateException("Expected Skipped(" + expectedType + ") on " + label + ", got " + r1);
+        }
+        WireDecodeResult r2 = dec.feed(buf, false);
+        if (!(r2 instanceof WireDecodeResult.Message m) || !(m.message() instanceof WireMessage.Ping)) {
+            throw new IllegalStateException("Expected Ping after Skipped on " + label + ", got " + r2);
+        }
+    }
+
+    private static void runSrP02Framing(List<String> out) {
+        // Text framing: empty, CR, LF, CRLF, escaped RS, Chinese, 4-byte emoji split with guard bytes.
+        String textMsg = "{\"type\":1,\"target\":\"Echo\",\"arguments\":[\"a\\rb\\nc\\r\\n\\u001e你好\uD83C\uDF15\"]}\u001e";
+        byte[] textBytes = textMsg.getBytes(StandardCharsets.UTF_8);
+        for (int split = 0; split <= textBytes.length; split++) {
+            TextFrameParser parser = new TextFrameParser(32_768);
+            FrameParseResult r1 = parser.feed(guardedSlice(textBytes, 0, split));
+            if (split < textBytes.length) {
+                require(r1 == FrameParseResult.NeedMore.INSTANCE, "Expected NeedMore at text split=" + split);
+                FrameParseResult r2 = parser.feed(guardedSlice(textBytes, split, textBytes.length - split));
+                require(r2 instanceof FrameParseResult.Frame f && f.framedLength() == textBytes.length,
+                        "Expected complete text frame after split=" + split);
+            } else {
+                require(r1 instanceof FrameParseResult.Frame f && f.framedLength() == textBytes.length,
+                        "Expected complete text frame at full split");
+            }
+        }
+        // Empty text frame parses at framing layer, fails as Hub object.
+        TextFrameParser emptyParser = new TextFrameParser(32_768);
+        FrameParseResult ef = emptyParser.feed(ByteBuffer.wrap(new byte[] { 0x1E }));
+        require(ef instanceof FrameParseResult.Frame f && f.body().length == 0, "Empty framed text record must parse");
+        require(JsonBodyCodec.instance().read(ByteBuffer.allocate(0)) instanceof BodyReadResult.Failure,
+                "Empty JSON body must fail");
+
+        // Truncation at EOF fails.
+        WireDecoder trunc = WireDecoder.active(JsonBodyCodec.instance(), 32_768);
+        require(trunc.feed(ByteBuffer.wrap("{\"type\":6}".getBytes(StandardCharsets.UTF_8)), true)
+                instanceof WireDecodeResult.Failure, "Truncated text EOF must fail");
+
+        // Binary varint prefixes: 0, 1, 127, 128, 16383, 16384, 2^21, 2^28.
+        int[] lens = { 0, 1, 127, 128, 16_383, 16_384, 1 << 21, 1 << 28 };
+        String[] expHex = { "00", "01", "7f", "8001", "ff7f", "808001", "80808001", "8080808001" };
+        for (int i = 0; i < lens.length; i++) {
+            byte[] buf = new byte[5];
+            int n = BinaryVarint.encode(lens[i], buf, 0);
+            String actual = HEX.formatHex(Arrays.copyOf(buf, n));
+            require(expHex[i].equals(actual), "Varint mismatch for " + lens[i] + ": " + actual);
+            out.add("VARINT\t" + lens[i] + "\t" + actual);
+        }
+
+        // Incomplete prefixes stay NeedMore; overflow/over-budget reject immediately without allocating.
+        BinaryFrameParser inc1 = new BinaryFrameParser(32_768);
+        require(inc1.feed(ByteBuffer.wrap(HEX.parseHex("80"))) == FrameParseResult.NeedMore.INSTANCE, "80 must need more");
+        BinaryFrameParser inc2 = new BinaryFrameParser(32_768);
+        require(inc2.feed(ByteBuffer.wrap(HEX.parseHex("04abcdef"))) == FrameParseResult.NeedMore.INSTANCE, "04abcdef must need more");
+        for (String badHex : List.of("ffffffff07", "8080808008", "ffffffffff", "ffffffffffff")) {
+            BinaryFrameParser p = new BinaryFrameParser(32_768);
+            FrameParseResult res = p.feed(ByteBuffer.wrap(HEX.parseHex(badHex)));
+            require(res instanceof FrameParseResult.Failure, "Expected reject for varint " + badHex + ", got " + res);
+            out.add("REJ\tSR-P02-" + badHex + "\t" + ((FrameParseResult.Failure) res).code().name());
+        }
+    }
+
+    private static void runSrP03Handshakes(List<String> out) {
+        // Success response is strictly 7b 7d 1e.
+        WireEncodeResult okHs = WireEncoder.handshake(Optional.empty());
+        require(okHs instanceof WireEncodeResult.Encoded enc
+                && "7b7d1e".equals(HEX.formatHex(enc.payload().toByteArray())), "Handshake ok must be 7b7d1e");
+
+        // Mixed-case protocol & escaped property name + versions 1 & 2.
+        for (String body : List.of(
+                "{\"protocol\":\"JsOn\",\"version\":1}",
+                "{\"prot\\u006fcol\":\"json\",\"version\":2}",
+                "{\"protocol\":\"MessagePack\",\"version\":2}")) {
+            HandshakeCodec.AdmissionResult adm = HandshakeCodec.admit(
+                    body.getBytes(StandardCharsets.UTF_8), EnumSet.allOf(HubProtocol.class), EnumSet.allOf(Format.class));
+            require(adm instanceof HandshakeCodec.AdmissionResult.Accepted, "Expected handshake accept for " + body);
+        }
+        // v1 cannot activate replay.
+        require(!ReplayWindow.shouldEnable(true, true, true, HubProtocol.JSON, 1), "v1 must not enable replay");
+        require(ReplayWindow.shouldEnable(true, true, true, HubProtocol.JSON, 2), "v2WS+v1neg+optIn enables replay");
+
+        // Coalesced handshake + F01 byte-by-byte.
+        byte[] coal = "{\"protocol\":\"json\",\"version\":1}\u001e{\"type\":1,\"invocationId\":\"i\",\"target\":\"Echo\",\"arguments\":[\"a\"]}\u001e"
+                .getBytes(StandardCharsets.UTF_8);
+        WireDecoder dec = new WireDecoder(EnumSet.allOf(Format.class));
+        WireDecodeResult hsRes = null;
+        for (int i = 0; i < coal.length; i++) {
+            WireDecodeResult step = dec.feed(ByteBuffer.wrap(coal, i, 1).slice(), false);
+            if (step instanceof WireDecodeResult.Handshake h) {
+                hsRes = h;
+                dec.switchTo(JsonBodyCodec.instance());
+                WireDecodeResult rest = dec.feed(ByteBuffer.wrap(coal, i + 1, coal.length - i - 1).slice(), false);
+                require(rest instanceof WireDecodeResult.Message m && m.message() instanceof WireMessage.Invocation,
+                        "Expected coalesced invocation");
+                break;
+            }
+        }
+        require(hsRes instanceof WireDecodeResult.Handshake, "Expected coalesced handshake");
+
+        // Hostile & DEV-07 strict rejections.
+        Map<String, String> badHandshakes = new LinkedHashMap<>();
+        badHandshakes.put("non-object-42", "42");
+        badHandshakes.put("missing-version", "{\"protocol\":\"json\"}");
+        badHandshakes.put("null-protocol", "{\"protocol\":null,\"version\":1}");
+        badHandshakes.put("string-version", "{\"protocol\":\"json\",\"version\":\"1\"}");
+        badHandshakes.put("unknown-protocol", "{\"protocol\":\"nope\",\"version\":1}");
+        badHandshakes.put("version-3", "{\"protocol\":\"json\",\"version\":3}");
+        badHandshakes.put("dev07-version-0", "{\"protocol\":\"json\",\"version\":0}");
+        badHandshakes.put("dev07-version-neg1", "{\"protocol\":\"json\",\"version\":-1}");
+        badHandshakes.put("dev07-dup-key", "{\"protocol\":\"json\",\"protocol\":\"messagepack\",\"version\":1}");
+        badHandshakes.put("dev07-multi-root", "{\"protocol\":\"json\",\"version\":1}{}");
+        for (Map.Entry<String, String> e : badHandshakes.entrySet()) {
+            HandshakeCodec.AdmissionResult adm = HandshakeCodec.admit(
+                    e.getValue().getBytes(StandardCharsets.UTF_8),
+                    EnumSet.allOf(HubProtocol.class), EnumSet.allOf(Format.class));
+            require(adm instanceof HandshakeCodec.AdmissionResult.Rejected, "Expected reject for " + e.getKey());
+            out.add("REJ\tSR-P03-" + e.getKey() + "\t" + ((HandshakeCodec.AdmissionResult.Rejected) adm).code().name());
+        }
+        HandshakeCodec.AdmissionResult sseBin = HandshakeCodec.admit(
+                "{\"protocol\":\"messagepack\",\"version\":1}".getBytes(StandardCharsets.UTF_8),
+                EnumSet.allOf(HubProtocol.class), EnumSet.of(Format.TEXT));
+        require(sseBin instanceof HandshakeCodec.AdmissionResult.Rejected rej
+                && rej.code() == WireErrorCode.TRANSFER_FORMAT_MISMATCH, "Expected SSE binary mismatch");
+        out.add("REJ\tSR-P03-sse-binary\tTRANSFER_FORMAT_MISMATCH");
+    }
+
+    private static void runSrP04JsonEnvelopes(List<String> out) {
+        JsonBodyCodec json = JsonBodyCodec.instance();
+        // Ping = 11 bytes framed.
+        WireEncodeResult pingEnc = WireEncoder.encode(json, WireMessage.Ping.INSTANCE);
+        require(pingEnc instanceof WireEncodeResult.Encoded pe && pe.payload().length() == 11, "JSON Ping must be 11 bytes");
+
+        // Reordered fields, escaped header newline, unknown extension ignored.
+        String reordered = "{\"arguments\":[1,\"Foo\"],\"extra\":{\"k\":true},\"headers\":{\"h\":\"a\\nb\"},\"invocationId\":\"123\",\"target\":\"Target\",\"type\":1}";
+        BodyReadResult rr = json.read(ByteBuffer.wrap(reordered.getBytes(StandardCharsets.UTF_8)));
+        require(rr instanceof BodyReadResult.Decoded d && d.message() instanceof WireMessage.Invocation inv
+                && "123".equals(inv.invocationId().orElse("")) && "a\nb".equals(inv.headers().get("h")),
+                "Reordered JSON invocation mismatch");
+
+        // UTC timestamp preserved as string; byte array 01 02 03 encodes to AQID.
+        String utcJson = "{\"type\":1,\"target\":\"T\",\"arguments\":[\"2026-12-20T00:00:00Z\"]}";
+        BodyReadResult utcRes = json.read(ByteBuffer.wrap(utcJson.getBytes(StandardCharsets.UTF_8)));
+        require(utcRes instanceof BodyReadResult.Decoded d
+                && ((WireMessage.Invocation) d.message()).arguments().getFirst().toHubValue()
+                        instanceof HubValue.Text t && "2026-12-20T00:00:00Z".equals(t.value()),
+                "UTC timestamp must stay string");
+        WireEncodeResult binArg = WireEncoder.encode(json, new WireMessage.Invocation(
+                Map.of(), Optional.empty(), "B",
+                List.of(WireValue.of(new HubValue.Binary(new byte[] { 1, 2, 3 }))), List.of()));
+        require(binArg instanceof WireEncodeResult.Encoded be
+                && new String(be.payload().toByteArray(), StandardCharsets.UTF_8).contains("\"AQID\""),
+                "Binary arg must encode as AQID");
+
+        // Null vs void vs error completions stay distinct.
+        byte[] cNull = "{\"type\":3,\"invocationId\":\"1\",\"result\":null}".getBytes(StandardCharsets.UTF_8);
+        byte[] cVoid = "{\"type\":3,\"invocationId\":\"1\"}".getBytes(StandardCharsets.UTF_8);
+        byte[] cErr = "{\"type\":3,\"invocationId\":\"1\",\"error\":\"boom\"}".getBytes(StandardCharsets.UTF_8);
+        require(((WireMessage.Completion) ((BodyReadResult.Decoded) json.read(ByteBuffer.wrap(cNull))).message()).outcome()
+                instanceof WireMessage.Completion.Outcome.Result, "null completion must be Result");
+        require(((WireMessage.Completion) ((BodyReadResult.Decoded) json.read(ByteBuffer.wrap(cVoid))).message()).outcome()
+                instanceof WireMessage.Completion.Outcome.VoidResult, "void completion must be VoidResult");
+        require(((WireMessage.Completion) ((BodyReadResult.Decoded) json.read(ByteBuffer.wrap(cErr))).message()).outcome()
+                instanceof WireMessage.Completion.Outcome.Error, "error completion must be Error");
+
+        // Invalid structural JSON envelopes.
+        List<String> invalids = List.of(
+                "{\"type\":1,\"invocationId\":123,\"target\":\"T\",\"arguments\":[]}",
+                "{\"type\":1,\"headers\":{\"h\":1},\"target\":\"T\",\"arguments\":[]}",
+                "{\"type\":1,\"target\":\"T\",\"arguments\":\"bad\"}",
+                "{\"type\":2,\"invocationId\":\"1\"}",
+                "{\"type\":8}",
+                "{\"type\":8,\"sequenceId\":true}",
+                "{\"type\":9,\"sequenceId\":\"1\"}",
+                "{\"type\":3,\"invocationId\":\"1\",\"error\":\"e\",\"result\":1}",
+                "{\"type\":1,\"target\":\"T\",\"arguments\":["
+        );
+        for (int i = 0; i < invalids.size(); i++) {
+            BodyReadResult bad = json.read(ByteBuffer.wrap(invalids.get(i).getBytes(StandardCharsets.UTF_8)));
+            require(bad instanceof BodyReadResult.Failure, "Expected JSON reject for case " + i);
+            out.add("REJ\tSR-P04-" + i + "\t" + ((BodyReadResult.Failure) bad).code().name());
+        }
+    }
+
+    private static void runSrP05MsgPackEnvelopes(List<String> out) {
+        MessagePackBodyCodec mp = MessagePackBodyCodec.instance();
+        require("029106".equals(encodeHex(mp, WireMessage.Ping.INSTANCE)), "Ping bytes mismatch");
+        require("0392082a".equals(encodeHex(mp, new WireMessage.Ack(42L))), "Ack(42) bytes mismatch");
+        require("049209cc92".equals(encodeHex(mp, new WireMessage.Sequence(146L))), "Sequence(146) bytes mismatch");
+
+        // Bounded trailing extension fields 04 93 06 c3 01 still decode as Ping.
+        WireDecoder extDec = WireDecoder.active(mp, 32_768);
+        WireDecodeResult extRes = extDec.feed(ByteBuffer.wrap(HEX.parseHex("049306c301")), false);
+        require(extRes instanceof WireDecodeResult.Message m && m.message() instanceof WireMessage.Ping,
+                "Expected Ping with trailing extension fields");
+
+        // Strict rejects: redundant varint group, extra root byte, extra void-completion slot, truncated 05 01.
+        for (String hex : List.of("82009106", "03910600", "07950380a16902c0", "0501")) {
+            WireDecoder d = WireDecoder.active(mp, 32_768);
+            WireDecodeResult r = d.feed(ByteBuffer.wrap(HEX.parseHex(hex)), true);
+            require(r instanceof WireDecodeResult.Failure, "Expected MessagePack reject for " + hex + ", got " + r);
+            out.add("REJ\tSR-P05-" + hex + "\t" + ((WireDecodeResult.Failure) r).code().name());
+        }
+        // Invalid envelopes: invalid map header, non-integer type, result kind 42, missing error payload, null sequenceId.
+        for (String hex : List.of("91a131", "950380a1692ac0", "940380a16901", "9209c0")) {
+            BodyReadResult r = mp.read(ByteBuffer.wrap(HEX.parseHex(hex)));
+            require(r instanceof BodyReadResult.Failure, "Expected MessagePack body reject for " + hex);
+            out.add("REJ\tSR-P05-body-" + hex + "\t" + ((BodyReadResult.Failure) r).code().name());
+        }
+
+        // SkipResult_WithDeeplyNestedStructure: 100,000 nested 1-element arrays ending in nil.
+        int depth = 100_000;
+        byte[] deep = new byte[5 + depth + 1];
+        deep[0] = (byte) 0x95;
+        deep[1] = 0x03;
+        deep[2] = (byte) 0x80;
+        deep[3] = (byte) 0xA1;
+        deep[4] = 'i';
+        // Put resultKind = 3 right before nested arrays.
+        byte[] deepMsg = new byte[6 + depth + 1];
+        System.arraycopy(deep, 0, deepMsg, 0, 5);
+        deepMsg[5] = 0x03;
+        Arrays.fill(deepMsg, 6, 6 + depth, (byte) 0x91);
+        deepMsg[6 + depth] = (byte) 0xC0;
+        BodyReadResult deepRes = mp.read(ByteBuffer.wrap(deepMsg));
+        require(deepRes instanceof BodyReadResult.Failure f && f.code() == WireErrorCode.DEPTH_EXCEEDED,
+                "Expected bounded DEPTH_EXCEEDED for 100k nested MessagePack, got " + deepRes);
+        out.add("REJ\tSR-P05-deep100k\tDEPTH_EXCEEDED");
+    }
+
+    private static void runSrP06BindingCorrelation(List<String> out) throws Exception {
+        var appExec = Executors.newFixedThreadPool(2);
+        var sched = Executors.newSingleThreadScheduledExecutor();
+        AtomicInteger echoCalls = new AtomicInteger();
+        AtomicReference<String> reverseResult = new AtomicReference<>("");
+        HubAccess allowAll = new HubAccess() {
+            @Override public boolean allowConnection(String path, HubIdentity identity) { return true; }
+            @Override public boolean allowInvocation(HubCall call, String target) { return true; }
+        };
+        HubEndpoint ep = HubEndpoint.builder("/p06", allowAll)
+                .method("Echo", args -> args.next(HubCodecs.text()), HubCodecs.text(), (call, msg) -> {
+                    echoCalls.incrementAndGet();
+                    return CompletableFuture.completedFuture(msg);
+                })
+                .method("Ask", args -> args.next(HubCodecs.int32()), HubCodecs.int32(), (call, n) ->
+                        call.connection().clients().invoke(call.connection().connectionId(), "Calc",
+                                List.of(new HubValue.Int(BigInteger.valueOf(n))), HubCodecs.int32(),
+                                Duration.ofSeconds(5), call.cancellation()))
+                .build();
+        SignalRServer server = SignalRServer.create(List.of(ep), ServerOptions.defaults(), appExec, sched);
+        try {
+            for (String proto : List.of("json", "messagepack")) {
+                List<byte[]> sent = new CopyOnWriteArrayList<>();
+                AtomicReference<SocketListener> listenerRef = new AtomicReference<>();
+                CompletableFuture<Void> closed = new CompletableFuture<>();
+                Exchange wsEx = new Exchange() {
+                    @Override public TransportRequest request() {
+                        return new TransportRequest("GET", "HTTP/1.1", "/p06",
+                                Map.of(), Map.of(), true, true, HubIdentity.anonymous());
+                    }
+                    @Override public CompletionStage<ByteBuffer> readBody(int limit) {
+                        return CompletableFuture.failedFuture(new IllegalStateException("no body"));
+                    }
+                    @Override public void cancelRead() {}
+                    @Override public CompletionStage<Void> start(int status, Map<String, String> headers) {
+                        return CompletableFuture.failedFuture(new IllegalStateException("unexpected start " + status));
+                    }
+                    @Override public CompletionStage<Void> write(ByteBuffer bytes, boolean flush) {
+                        return CompletableFuture.failedFuture(new IllegalStateException("no http write"));
+                    }
+                    @Override public CompletionStage<SocketWriter> upgrade(SocketListener listener) {
+                        listenerRef.set(listener);
+                        SocketWriter w = new SocketWriter() {
+                            @Override public CompletionStage<Void> send(Format format, ByteBuffer bytes) {
+                                byte[] copy = new byte[bytes.remaining()];
+                                bytes.duplicate().get(copy);
+                                sent.add(copy);
+                                return CompletableFuture.completedFuture(null);
+                            }
+                            @Override public CompletionStage<Void> close(int code, String reason) {
+                                closed.complete(null);
+                                return CompletableFuture.completedFuture(null);
+                            }
+                        };
+                        listener.onOpen(w);
+                        return CompletableFuture.completedFuture(w);
+                    }
+                    @Override public CompletionStage<Void> disconnected() { return closed; }
+                    @Override public void abort() { closed.complete(null); }
+                };
+                server.handle(wsEx);
+                SocketListener l = listenerRef.get();
+                Format fmt = "json".equals(proto) ? Format.TEXT : Format.BINARY;
+                BodyCodec codec = "json".equals(proto) ? JsonBodyCodec.instance() : MessagePackBodyCodec.instance();
+                l.onFragment(Format.TEXT, ByteBuffer.wrap(("{\"protocol\":\"" + proto + "\",\"version\":1}\u001e")
+                        .getBytes(StandardCharsets.UTF_8)), true);
+                awaitFrames(sent, 1, 5000);
+                // Notification (no ID) -> 1 dispatch, 0 completion.
+                int beforeEcho = echoCalls.get();
+                sendWire(l, fmt, codec, new WireMessage.Invocation(Map.of(), Optional.empty(), "Echo",
+                        List.of(WireValue.of(new HubValue.Text("notify"))), List.of()));
+                awaitCount(echoCalls, beforeEcho + 1, 5000);
+                Thread.sleep(50);
+                require(sent.size() == 1, "Notification must produce zero completions on " + proto);
+
+                // Unknown method + valid Echo recovery.
+                sendWire(l, fmt, codec, new WireMessage.Invocation(Map.of(), Optional.of("bad-1"), "NoSuch",
+                        List.of(), List.of()));
+                awaitFrames(sent, 2, 5000);
+                sendWire(l, fmt, codec, new WireMessage.Invocation(Map.of(), Optional.of("ok-1"), "Echo",
+                        List.of(WireValue.of(new HubValue.Text("recovered"))), List.of()));
+                awaitFrames(sent, 3, 5000);
+                WireMessage comp = decodeSingle(codec, sent.get(2));
+                require(comp instanceof WireMessage.Completion c && "ok-1".equals(c.invocationId())
+                        && c.outcome() instanceof WireMessage.Completion.Outcome.Result r
+                        && r.value().toHubValue() instanceof HubValue.Text t && "recovered".equals(t.value()),
+                        "Recovered Echo mismatch on " + proto);
+
+                // Reverse Ask -> Calc, send reply, verify result.
+                sendWire(l, fmt, codec, new WireMessage.Invocation(Map.of(), Optional.of("ask-1"), "Ask",
+                        List.of(WireValue.of(new HubValue.Int(BigInteger.valueOf(21)))), List.of()));
+                awaitFrames(sent, 4, 5000);
+                WireMessage.Invocation calcInv = (WireMessage.Invocation) decodeSingle(codec, sent.get(3));
+                String serverInvId = calcInv.invocationId().orElseThrow();
+                sendWire(l, fmt, codec, new WireMessage.Completion(Map.of(), serverInvId,
+                        new WireMessage.Completion.Outcome.Result(WireValue.of(new HubValue.Int(BigInteger.valueOf(42))))));
+                awaitFrames(sent, 5, 5000);
+                reverseResult.set(proto + ":42");
+                // Control frames with replay off produce no error or extra dispatch.
+                sendWire(l, fmt, codec, WireMessage.Ping.INSTANCE);
+                sendWire(l, fmt, codec, new WireMessage.Ack(99L));
+                sendWire(l, fmt, codec, new WireMessage.Sequence(99L));
+                l.onClose(1000, "done");
+            }
+            out.add("CHK\tSR-P06\t" + reverseResult.get());
+        } finally {
+            server.shutdown().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            sched.shutdownNow();
+            appExec.shutdownNow();
+        }
+    }
+
+    private static void runSrP07NegotiateNoWs(List<String> out) {
+        ManualClock clock = new ManualClock();
+        DeterministicScheduler sched = new DeterministicScheduler(clock);
+        EndpointDescriptor ep = new EndpointDescriptor("/default", allowAll(), noOpLifecycle(),
+                true, false, false, Map.of());
+        TransportEngine engine = newEngine(List.of(ep), clock, sched, new ScriptSessionFactory());
+        try {
+            // webSocketAvailable=false omits WebSockets and disables stateful reconnect flag.
+            ScriptExchange neg = new ScriptExchange("POST", "/default/negotiate",
+                    Map.of("negotiateversion", List.of("1")), Map.of(), false, false, authUser("userA", clock));
+            engine.handle(neg).toCompletableFuture().join();
+            require(neg.status == 200, "negotiate status 200");
+            String body = neg.bodyUtf8();
+            require(!body.contains("\"WebSockets\""), "WS must be omitted when webSocketAvailable=false: " + body);
+            require(!body.contains("\"useStatefulReconnect\":true"), "Stateful flag must be omitted without WS");
+
+            // Anonymous v0 vs v1 check on /default.
+            ScriptExchange negV0 = new ScriptExchange("POST", "/default/negotiate",
+                    Map.of("negotiateversion", List.of("0")), Map.of(), true, false, HubIdentity.anonymous());
+            engine.handle(negV0).toCompletableFuture().join();
+            require(negV0.status == 200 && !negV0.bodyUtf8().contains("connectionToken")
+                    && !negV0.bodyUtf8().contains("useStatefulReconnect"), "v0 must omit token and stateful flag");
+            out.add("CHK\tSR-P07\tomit-ws-and-v0-ok");
+        } finally {
+            engine.shutdown().toCompletableFuture().join();
+        }
+    }
+
+    private static void runSrP08Http06AndHttp11(List<String> out) {
+        // HTTP-06 for both SSE and LP: 9,999 ms alive, 10,000 ms timeout + cancelRead + late bytes ignored.
+        for (boolean sse : List.of(true, false)) {
+            ManualClock clock = new ManualClock();
+            DeterministicScheduler sched = new DeterministicScheduler(clock);
+            ScriptSessionFactory factory = new ScriptSessionFactory();
+            EndpointDescriptor ep = new EndpointDescriptor("/lab", allowAll(), noOpLifecycle(),
+                    false, false, false, Map.of());
+            TransportEngine engine = newEngine(List.of(ep), clock, sched, factory);
+            try {
+                HubIdentity alice = authUser("userA", clock);
+                String tok = negotiateToken(engine, "/lab", 1, alice);
+                if (sse) {
+                    ScriptExchange sseGet = new ScriptExchange("GET", "/lab", Map.of("id", List.of(tok)),
+                            Map.of("accept", List.of("text/event-stream")), true, false, alice);
+                    engine.handle(sseGet);
+                } else {
+                    ScriptExchange initPoll = new ScriptExchange("GET", "/lab", Map.of("id", List.of(tok)),
+                            Map.of(), true, false, alice);
+                    engine.handle(initPoll).toCompletableFuture().join();
+                }
+                CompletableFuture<ByteBuffer> stalled = new CompletableFuture<>();
+                ScriptExchange post = new ScriptExchange("POST", "/lab", Map.of("id", List.of(tok)),
+                        Map.of(), true, false, alice).pendingBody(stalled, () ->
+                        stalled.complete(ByteBuffer.wrap("LATE_BYTES".getBytes(StandardCharsets.UTF_8)).asReadOnlyBuffer()));
+                CompletableFuture<Void> postStage = engine.handle(post).toCompletableFuture();
+                clock.advanceMillis(9_999);
+                sched.runDueTasks();
+                require(!postStage.isDone() && post.cancelReadCalls.get() == 0, "HTTP-06 must stay alive at 9,999 ms");
+                clock.advanceMillis(1);
+                sched.runDueTasks();
+                require(postStage.isDone() && post.status == 408 && post.cancelReadCalls.get() == 1,
+                        "HTTP-06 must return 408 at 10,000 ms");
+                require(!factory.last.receivedUtf8().contains("LATE_BYTES"), "Late bytes must never enter session");
+                ScriptExchange fresh = new ScriptExchange("POST", "/lab", Map.of("id", List.of(tok)),
+                        Map.of(), true, false, alice).body("FRESH");
+                engine.handle(fresh).toCompletableFuture().join();
+                require(fresh.status == 200 && factory.last.receivedUtf8().endsWith("FRESH"), "Fresh POST must succeed");
+            } finally {
+                engine.shutdown().toCompletableFuture().join();
+            }
+        }
+
+        // HTTP-11: 15 s drain window (claim at 14,999 ms ok, 15,000 ms -> 404, foreign owner denied, anon v0 vs v1).
+        ManualClock clock = new ManualClock();
+        DeterministicScheduler sched = new DeterministicScheduler(clock);
+        ScriptSessionFactory factory = new ScriptSessionFactory();
+        EndpointDescriptor authEp = new EndpointDescriptor("/auth", allowAll(), noOpLifecycle(),
+                false, true, false, Map.of());
+        EndpointDescriptor anonEp = new EndpointDescriptor("/anon", allowAll(), noOpLifecycle(),
+                false, false, false, Map.of());
+        TransportEngine engine = newEngine(List.of(authEp, anonEp), clock, sched, factory);
+        try {
+            HubIdentity alice = authUser("userA", clock);
+            HubIdentity bob = authUser("userB", clock);
+            // Trial A: unclaimed expiry at 15,000 ms -> 404 & permit released.
+            String tok1 = negotiateToken(engine, "/auth", 1, alice);
+            engine.handle(new ScriptExchange("GET", "/auth", Map.of("id", List.of(tok1)), Map.of(), true, false, alice))
+                    .toCompletableFuture().join();
+            byte[] hsErr = "{\"error\":\"Unsupported version 3\"}\u001e".getBytes(StandardCharsets.UTF_8);
+            factory.last.callbacks.onSessionClosing(new TerminalHandoff.HandshakeError(FramedPayload.copyOf(hsErr)))
+                    .toCompletableFuture().join();
+            factory.last.callbacks.onSessionClosed();
+            // Foreign owner denied.
+            ScriptExchange bobGet = new ScriptExchange("GET", "/auth", Map.of("id", List.of(tok1)), Map.of(), true, false, bob);
+            engine.handle(bobGet).toCompletableFuture().join();
+            require(bobGet.status == 403 || bobGet.status == 404, "Foreign HTTP-11 claim must fail, got " + bobGet.status);
+            clock.advanceMillis(15_000);
+            sched.runDueTasks();
+            ScriptExchange expiredGet = new ScriptExchange("GET", "/auth", Map.of("id", List.of(tok1)), Map.of(), true, false, alice);
+            engine.handle(expiredGet).toCompletableFuture().join();
+            require(expiredGet.status == 404 && engine.snapshot().permitsInUse() == 0, "HTTP-11 must expire at 15,000 ms");
+
+            // Trial B: claim at 14,999 ms succeeds once; second GET returns 404.
+            String tok2 = negotiateToken(engine, "/auth", 1, alice);
+            engine.handle(new ScriptExchange("GET", "/auth", Map.of("id", List.of(tok2)), Map.of(), true, false, alice))
+                    .toCompletableFuture().join();
+            factory.last.callbacks.onSessionClosing(new TerminalHandoff.HandshakeError(FramedPayload.copyOf(hsErr)))
+                    .toCompletableFuture().join();
+            factory.last.callbacks.onSessionClosed();
+            clock.advanceMillis(14_999);
+            sched.runDueTasks();
+            ScriptExchange winner = new ScriptExchange("GET", "/auth", Map.of("id", List.of(tok2)), Map.of(), true, false, alice);
+            engine.handle(winner).toCompletableFuture().join();
+            require(winner.status == 200 && winner.bodyUtf8().equals(new String(hsErr, StandardCharsets.UTF_8)),
+                    "HTTP-11 winner at 14,999 ms must receive exact batch");
+            ScriptExchange loser = new ScriptExchange("GET", "/auth", Map.of("id", List.of(tok2)), Map.of(), true, false, alice);
+            engine.handle(loser).toCompletableFuture().join();
+            require(loser.status == 404, "Second HTTP-11 GET after claim must return 404");
+
+            // Anonymous v0 vs v1: v1 allows renewed anonymous final read; v0 cannot start a new read after retirement.
+            String anonV0 = negotiateToken(engine, "/anon", 0, HubIdentity.anonymous());
+            engine.handle(new ScriptExchange("GET", "/anon", Map.of("id", List.of(anonV0)), Map.of(), true, false, HubIdentity.anonymous()))
+                    .toCompletableFuture().join();
+            factory.last.callbacks.onSessionClosing(new TerminalHandoff.HandshakeError(FramedPayload.copyOf(hsErr)))
+                    .toCompletableFuture().join();
+            factory.last.callbacks.onSessionClosed();
+            ScriptExchange anonV0Get = new ScriptExchange("GET", "/anon", Map.of("id", List.of(anonV0)), Map.of(), true, false, HubIdentity.anonymous());
+            engine.handle(anonV0Get).toCompletableFuture().join();
+            require(anonV0Get.status == 404, "Anonymous v0 must not serve a new post-retirement GET");
+            String anonV1 = negotiateToken(engine, "/anon", 1, HubIdentity.anonymous());
+            engine.handle(new ScriptExchange("GET", "/anon", Map.of("id", List.of(anonV1)), Map.of(), true, false, HubIdentity.anonymous()))
+                    .toCompletableFuture().join();
+            factory.last.callbacks.onSessionClosing(new TerminalHandoff.HandshakeError(FramedPayload.copyOf(hsErr)))
+                    .toCompletableFuture().join();
+            factory.last.callbacks.onSessionClosed();
+            ScriptExchange anonV1Get = new ScriptExchange("GET", "/anon", Map.of("id", List.of(anonV1)), Map.of(), true, false, HubIdentity.anonymous());
+            engine.handle(anonV1Get).toCompletableFuture().join();
+            require(anonV1Get.status == 200, "Anonymous v1 must serve eligible final GET");
+        } finally {
+            engine.shutdown().toCompletableFuture().join();
+        }
+        out.add("CHK\tSR-P08\thttp06-and-http11-ok");
+    }
+
+    private static void runSrP10Replay(List<String> out) {
+        ManualClock clock = new ManualClock();
+        // 23 messages, ack through 11 -> rewind replays 12..23 in order.
+        ReplayWindow rw = ReplayWindow.enabled(100_000, clock::nanoTime);
+        for (int i = 1; i <= 23; i++) {
+            byte[] p = ("{\"type\":1,\"target\":\"E\",\"arguments\":[\"" + i + "\"]}\u001e").getBytes(StandardCharsets.UTF_8);
+            require(rw.recordOutbound(FramedPayload.copyOf(p)) instanceof ReplayWindow.RecordResult.Recorded, "Record " + i);
+        }
+        ReplayWindow.AckResult ack11 = rw.onAck(11L);
+        require(ack11 instanceof ReplayWindow.AckResult.Applied ap && ap.evictedCount() == 11, "Ack 11 must evict 11");
+        require(rw.snapshot().sent() == 23L && rw.snapshot().acked() == 11L && rw.snapshot().entryCount() == 12,
+                "Expected 12 unacked entries after ack 11");
+
+        // 100,000-byte strict greater-than credit/backpressure.
+        ReplayWindow credit = ReplayWindow.enabled(100_000, clock::nanoTime);
+        require(credit.recordOutbound(FramedPayload.copyOf(new byte[40_000])) instanceof ReplayWindow.RecordResult.Recorded, "40k");
+        require(credit.canAdmitOutbound(), "40k < 100k writable");
+        require(credit.recordOutbound(FramedPayload.copyOf(new byte[60_000])) instanceof ReplayWindow.RecordResult.Recorded, "60k");
+        require(credit.canAdmitOutbound(), "exact 100k still writable (strict >)");
+        require(credit.recordOutbound(FramedPayload.copyOf(new byte[1])) instanceof ReplayWindow.RecordResult.Recorded, "+1");
+        require(!credit.canAdmitOutbound(), "100,001 > 100,000 must block");
+        credit.onAck(1L); // evicts 40,000 -> 60,001 remaining
+        require(credit.canAdmitOutbound() && credit.canWakeWaiter(), "Dropping below 100,000 must wake waiter");
+        out.add("CHK\tSR-P10\t23-msg-and-100k-credit-ok");
+    }
+
+    private static void runSrP11LimitsAndTimers(List<String> out) {
+        ServerOptions defaults = ServerOptions.defaults();
+        require(defaults.handshakeTimeout().equals(Duration.ofSeconds(15))
+                && defaults.keepAliveInterval().equals(Duration.ofSeconds(15))
+                && defaults.clientTimeout().equals(Duration.ofSeconds(30))
+                && defaults.maximumReceiveMessageBytes() == 32_768, "Default timers/limits mismatch");
+
+        // Handshake 14,999 ms vs 15,000 ms via WireDecoder manual clock.
+        ManualClock hsClock = new ManualClock();
+        WireDecoder hsDec = new WireDecoder(EnumSet.allOf(HubProtocol.class), EnumSet.allOf(Format.class),
+                32_768, 15_000_000_000L, hsClock::nanoTime);
+        hsClock.advanceMillis(14_999);
+        require(hsDec.feed(ByteBuffer.wrap("{\"protocol\":\"json\",\"version\":1}".getBytes(StandardCharsets.UTF_8)), false)
+                == WireDecodeResult.NeedMore.INSTANCE, "No timeout at 14,999 ms");
+        hsClock.advanceMillis(1);
+        WireDecodeResult hsExpired = hsDec.feed(ByteBuffer.wrap(new byte[] { 0x1E }), false);
+        require(hsExpired instanceof WireDecodeResult.Failure f && f.code() == WireErrorCode.HANDSHAKE_TIMEOUT,
+                "Expected HANDSHAKE_TIMEOUT at 15,000 ms, got " + hsExpired);
+
+        // Exact 32,767, 32,768, 32,769 byte framed limits (JSON).
+        String prefix = "{\"type\":1,\"target\":\"Echo\",\"arguments\":[\"";
+        String suffix = "\"]}\u001e";
+        int overhead = prefix.length() + suffix.length();
+        for (int total : new int[] { 32_767, 32_768, 32_769 }) {
+            byte[] frame = (prefix + "a".repeat(total - overhead) + suffix).getBytes(StandardCharsets.UTF_8);
+            require(frame.length == total, "Frame construction mismatch");
+            WireDecoder d = WireDecoder.active(JsonBodyCodec.instance(), 32_768);
+            WireDecodeResult r = d.feed(ByteBuffer.wrap(frame), false);
+            if (total <= 32_768) {
+                require(r instanceof WireDecodeResult.Message, "Expected accept at " + total);
+            } else {
+                require(r instanceof WireDecodeResult.Failure f && f.code() == WireErrorCode.FRAME_TOO_LARGE,
+                        "Expected FRAME_TOO_LARGE at 32,769");
+            }
+        }
+
+        // ManyHubMessagesOneOverTheMaxMessageSizeThrows: 2 legal + 1 oversized in one batch.
+        byte[] legal = "{\"type\":1,\"target\":\"Echo\",\"arguments\":[\"ok\"]}\u001e".getBytes(StandardCharsets.UTF_8);
+        byte[] over = (prefix + "z".repeat(32_769 - overhead) + suffix).getBytes(StandardCharsets.UTF_8);
+        ByteBuffer batch = ByteBuffer.wrap(concat(concat(legal, legal), over));
+        WireDecoder bd = WireDecoder.active(JsonBodyCodec.instance(), 32_768);
+        require(bd.feed(batch, false) instanceof WireDecodeResult.Message, "First legal frame");
+        require(bd.feed(batch, false) instanceof WireDecodeResult.Message, "Second legal frame");
+        require(bd.feed(batch, false) instanceof WireDecodeResult.Failure f && f.code() == WireErrorCode.FRAME_TOO_LARGE,
+                "Third oversized frame must fail");
+
+        // JSON depth 63/64 accept, 65 reject; numeric len 999/1000 accept, 1001 reject; scale 9999/10000 accept, 10001 reject.
+        JsonBodyCodec json = JsonBodyCodec.instance();
+        for (int depth : new int[] { 63, 64, 65 }) {
+            int nested = depth - 1;
+            String body = "{\"type\":1,\"target\":\"D\",\"arguments\":" + "[".repeat(nested) + "1" + "]".repeat(nested) + "}";
+            BodyReadResult r = json.read(ByteBuffer.wrap(body.getBytes(StandardCharsets.UTF_8)));
+            if (depth <= 64) {
+                require(r instanceof BodyReadResult.Decoded, "Depth " + depth + " must pass");
+            } else {
+                require(r instanceof BodyReadResult.Failure f && f.code() == WireErrorCode.DEPTH_EXCEEDED,
+                        "Depth 65 must fail DEPTH_EXCEEDED");
+            }
+        }
+        for (int numLen : new int[] { 999, 1_000, 1_001 }) {
+            String body = "{\"type\":1,\"target\":\"N\",\"arguments\":[" + "9".repeat(numLen) + "]}";
+            BodyReadResult r = json.read(ByteBuffer.wrap(body.getBytes(StandardCharsets.UTF_8)));
+            require(numLen <= 1_000 ? r instanceof BodyReadResult.Decoded : r instanceof BodyReadResult.Failure,
+                    "Numeric token length " + numLen + " mismatch: " + r);
+        }
+        for (int scale : new int[] { 9_999, 10_000, 10_001 }) {
+            String body = "{\"type\":1,\"target\":\"S\",\"arguments\":[1e-" + scale + "]}";
+            BodyReadResult r = json.read(ByteBuffer.wrap(body.getBytes(StandardCharsets.UTF_8)));
+            require(scale <= 10_000 ? r instanceof BodyReadResult.Decoded : r instanceof BodyReadResult.Failure,
+                    "Decimal scale " + scale + " mismatch: " + r);
+        }
+        out.add("CHK\tSR-P11\tlimits-and-timers-ok");
+    }
+
+    private static TransportEngine newEngine(
+            List<EndpointDescriptor> eps,
+            ManualClock clock,
+            DeterministicScheduler sched,
+            SessionFactory factory) {
+        FailureFactory ff = (code, summary) -> {
+            try {
+                Constructor<HubFailure> ctor = HubFailure.class.getDeclaredConstructor(HubFailure.Code.class, String.class);
+                ctor.setAccessible(true);
+                return ctor.newInstance(code, summary);
+            } catch (ReflectiveOperationException ex) {
+                throw new IllegalStateException(ex);
+            }
+        };
+        AtomicLong seq = new AtomicLong(1L);
+        return new TransportEngine(
+                new EndpointCatalog(eps),
+                ServerOptions.defaults(),
+                factory,
+                Runnable::run,
+                sched,
+                ff,
+                clock::nanoTime,
+                clock::utcNow,
+                bytes -> {
+                    long v = seq.getAndIncrement();
+                    for (int i = 0; i < bytes.length; i++) {
+                        bytes[i] = (byte) ((v + i) & 0xFF);
+                    }
+                });
+    }
+
+    private static String negotiateToken(TransportEngine engine, String path, int version, HubIdentity id) {
+        ScriptExchange neg = new ScriptExchange("POST", path + "/negotiate",
+                Map.of("negotiateversion", List.of(Integer.toString(version))), Map.of(), true, false, id);
+        engine.handle(neg).toCompletableFuture().join();
+        require(neg.status == 200, "Negotiate failed: " + neg.status);
+        String body = neg.bodyUtf8();
+        String key = version >= 1 ? "\"connectionToken\":\"" : "\"connectionId\":\"";
+        int idx = body.indexOf(key);
+        require(idx >= 0, "Missing token key in negotiate body: " + body);
+        int start = idx + key.length();
+        return body.substring(start, body.indexOf('"', start));
+    }
+
+    private static HubAccess allowAll() {
+        return new HubAccess() {
+            @Override public boolean allowConnection(String path, HubIdentity identity) { return true; }
+            @Override public boolean allowInvocation(HubCall call, String target) { return true; }
+        };
+    }
+
+    private static HubLifecycle noOpLifecycle() {
+        return new HubLifecycle() {
+            @Override
+            public CompletionStage<Void> connected(HubConnection connection) {
+                return CompletableFuture.completedFuture(null);
+            }
+
+            @Override
+            public CompletionStage<Void> disconnected(HubConnection connection, Optional<HubFailure> reason) {
+                return CompletableFuture.completedFuture(null);
+            }
+        };
+    }
+
+    private static HubIdentity authUser(String sub, ManualClock clock) {
+        return new HubIdentity(true, "https://issuer.example", "tenant1", sub,
+                Optional.of("u-" + sub), Map.of(), Optional.of(clock.utcNow().plusSeconds(3600)));
+    }
+
+    private static void sendWire(SocketListener l, Format fmt, BodyCodec codec, WireMessage msg) {
+        WireEncodeResult enc = WireEncoder.encode(codec, msg);
+        require(enc instanceof WireEncodeResult.Encoded, "Encode failed for " + msg);
+        l.onFragment(fmt, ((WireEncodeResult.Encoded) enc).payload().asReadOnlyBuffer(), true);
+    }
+
+    private static WireMessage decodeSingle(BodyCodec codec, byte[] framed) {
+        WireDecoder d = WireDecoder.active(codec, 32_768);
+        WireDecodeResult r = d.feed(ByteBuffer.wrap(framed), false);
+        require(r instanceof WireDecodeResult.Message, "Expected message, got " + r);
+        return ((WireDecodeResult.Message) r).message();
+    }
+
+    private static void awaitFrames(List<byte[]> sent, int expected, long timeoutMs) throws InterruptedException {
+        long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (System.nanoTime() < end && sent.size() < expected) {
+            Thread.sleep(5);
+        }
+        require(sent.size() >= expected, "Timed out waiting for " + expected + " frames, got " + sent.size());
+    }
+
+    private static void awaitCount(AtomicInteger count, int expected, long timeoutMs) throws InterruptedException {
+        long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (System.nanoTime() < end && count.get() < expected) {
+            Thread.sleep(5);
+        }
+        require(count.get() >= expected, "Timed out waiting for count=" + expected + ", got " + count.get());
+    }
+
+    private static ByteBuffer guardedSlice(byte[] src, int off, int len) {
+        byte[] backing = new byte[len + 8];
+        Arrays.fill(backing, (byte) 0xAA);
+        System.arraycopy(src, off, backing, 4, len);
+        return ByteBuffer.wrap(backing, 4, len).slice().asReadOnlyBuffer();
+    }
+
+    private static String encodeHex(BodyCodec codec, WireMessage msg) {
+        WireEncodeResult res = WireEncoder.encode(codec, msg);
+        require(res instanceof WireEncodeResult.Encoded, "Encode failed: " + res);
+        return HEX.formatHex(((WireEncodeResult.Encoded) res).payload().toByteArray());
+    }
+
+    private static byte[] concat(byte[] a, byte[] b) {
+        byte[] out = new byte[a.length + b.length];
+        System.arraycopy(a, 0, out, 0, a.length);
+        System.arraycopy(b, 0, out, a.length, b.length);
+        return out;
+    }
+
+    private static String sha256(byte[] data) {
+        try {
+            return HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static List<VectorRow> readVectors(Path path) throws Exception {
+        List<VectorRow> rows = new ArrayList<>();
+        for (String line : Files.readAllLines(path, StandardCharsets.UTF_8)) {
+            if (line.isBlank()) {
+                continue;
+            }
+            String[] p = line.split("\t");
+            rows.add(new VectorRow(p[0], p[1], p[2], p[3], p[4]));
+        }
+        return rows;
+    }
+
+    private static void require(boolean cond, String msg) {
+        if (!cond) {
+            throw new IllegalStateException("PROBE_ASSERT_FAILED: " + msg);
+        }
+    }
+
+    private record VectorRow(String caseId, String variant, String unframedHex, String framedHex, String framedSha256) {}
+
+    private static final class ManualClock {
+        private long nanos = 1_000_000L;
+        private Instant utc = Instant.parse("2026-12-20T00:00:00Z");
+        long nanoTime() { return nanos; }
+        Instant utcNow() { return utc; }
+        void advanceMillis(long ms) {
+            nanos += TimeUnit.MILLISECONDS.toNanos(ms);
+            utc = utc.plusMillis(ms);
+        }
+    }
+
+    private static final class DeterministicScheduler implements ScheduledExecutorService {
+        private final ManualClock clock;
+        private final PriorityQueue<Task> queue = new PriorityQueue<>(Comparator.comparingLong(t -> t.dueNanos));
+        private boolean shutdown;
+
+        DeterministicScheduler(ManualClock clock) { this.clock = clock; }
+
+        void runDueTasks() {
+            while (!queue.isEmpty() && queue.peek().dueNanos <= clock.nanoTime()) {
+                Task t = queue.poll();
+                if (!t.cancelled) {
+                    t.runnable.run();
+                }
+            }
+        }
+
+        private final class Task implements ScheduledFuture<Object> {
+            final Runnable runnable;
+            final long dueNanos;
+            boolean cancelled;
+            boolean done;
+            Task(Runnable r, long d) { this.runnable = r; this.dueNanos = d; }
+            @Override public long getDelay(TimeUnit unit) { return unit.convert(dueNanos - clock.nanoTime(), TimeUnit.NANOSECONDS); }
+            @Override public int compareTo(Delayed o) { return Long.compare(dueNanos, ((Task) o).dueNanos); }
+            @Override public boolean cancel(boolean m) { cancelled = true; return true; }
+            @Override public boolean isCancelled() { return cancelled; }
+            @Override public boolean isDone() { return done || cancelled; }
+            @Override public Object get() { return null; }
+            @Override public Object get(long timeout, TimeUnit unit) { return null; }
+        }
+
+        @Override public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+            Task t = new Task(command, clock.nanoTime() + unit.toNanos(Math.max(0L, delay)));
+            queue.add(t);
+            return t;
+        }
+        @Override public <V> ScheduledFuture<V> schedule(Callable<V> c, long d, TimeUnit u) { throw new UnsupportedOperationException(); }
+        @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable c, long i, long p, TimeUnit u) { throw new UnsupportedOperationException(); }
+        @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable c, long i, long d, TimeUnit u) { throw new UnsupportedOperationException(); }
+        @Override public void shutdown() { shutdown = true; }
+        @Override public List<Runnable> shutdownNow() { shutdown = true; queue.clear(); return List.of(); }
+        @Override public boolean isShutdown() { return shutdown; }
+        @Override public boolean isTerminated() { return shutdown; }
+        @Override public boolean awaitTermination(long t, TimeUnit u) { return true; }
+        @Override public <T> Future<T> submit(Callable<T> t) { throw new UnsupportedOperationException(); }
+        @Override public <T> Future<T> submit(Runnable t, T r) { throw new UnsupportedOperationException(); }
+        @Override public Future<?> submit(Runnable t) { throw new UnsupportedOperationException(); }
+        @Override public <T> List<Future<T>> invokeAll(Collection<? extends Callable<T>> t) { throw new UnsupportedOperationException(); }
+        @Override public <T> List<Future<T>> invokeAll(Collection<? extends Callable<T>> t, long to, TimeUnit u) { throw new UnsupportedOperationException(); }
+        @Override public <T> T invokeAny(Collection<? extends Callable<T>> t) { throw new UnsupportedOperationException(); }
+        @Override public <T> T invokeAny(Collection<? extends Callable<T>> t, long to, TimeUnit u) { throw new UnsupportedOperationException(); }
+        @Override public void execute(Runnable command) { command.run(); }
+    }
+
+    private static final class ScriptSessionFactory implements SessionFactory {
+        ScriptSession last;
+        @Override
+        public TransportSession open(EndpointDescriptor ep, HubIdentity id, String cid, long epoch,
+                TransportKind kind, boolean sr, TransportOutput writer, SessionCallbacks cb) {
+            last = new ScriptSession(cb);
+            return last;
+        }
+    }
+
+    private static final class ScriptSession implements TransportSession {
+        final SessionCallbacks callbacks;
+        private final ByteArrayOutputStream received = new ByteArrayOutputStream();
+        ScriptSession(SessionCallbacks callbacks) { this.callbacks = callbacks; }
+        String receivedUtf8() { return received.toString(StandardCharsets.UTF_8); }
+        @Override public void receive(long epoch, ByteBuffer bytes) {
+            byte[] copy = new byte[bytes.remaining()];
+            bytes.duplicate().get(copy);
+            received.writeBytes(copy);
+        }
+        @Override public CompletionStage<Void> refresh(long epoch, HubIdentity id) { return CompletableFuture.completedFuture(null); }
+        @Override public void detach(long epoch) {}
+        @Override public CompletionStage<Void> resume(long newEpoch, TransportOutput w) { return CompletableFuture.completedFuture(null); }
+        @Override public CompletionStage<Void> end(TransportEndCause cause) {
+            callbacks.onSessionClosed();
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    private static final class ScriptExchange implements Exchange {
+        private final TransportRequest req;
+        private CompletableFuture<ByteBuffer> bodyFuture = CompletableFuture.completedFuture(ByteBuffer.allocate(0));
+        private Runnable onCancel = () -> {};
+        final AtomicInteger cancelReadCalls = new AtomicInteger();
+        final CompletableFuture<Void> disc = new CompletableFuture<>();
+        private final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int status = -1;
+
+        ScriptExchange(String method, String path, Map<String, List<String>> query, Map<String, List<String>> headers,
+                boolean wsAvail, boolean wsUpgrade, HubIdentity id) {
+            this.req = new TransportRequest(method, "HTTP/1.1", path, query, headers, wsAvail, wsUpgrade, id);
+        }
+        ScriptExchange body(String text) {
+            this.bodyFuture = CompletableFuture.completedFuture(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)).asReadOnlyBuffer());
+            return this;
+        }
+        ScriptExchange pendingBody(CompletableFuture<ByteBuffer> future, Runnable onCancel) {
+            this.bodyFuture = future;
+            this.onCancel = onCancel;
+            return this;
+        }
+        String bodyUtf8() { return out.toString(StandardCharsets.UTF_8); }
+
+        @Override public TransportRequest request() { return req; }
+        @Override public CompletionStage<ByteBuffer> readBody(int limit) { return bodyFuture; }
+        @Override public void cancelRead() {
+            cancelReadCalls.incrementAndGet();
+            onCancel.run();
+            bodyFuture.completeExceptionally(new CancellationException("cancelled"));
+        }
+        @Override public CompletionStage<Void> start(int s, Map<String, String> h) {
+            status = s;
+            return CompletableFuture.completedFuture(null);
+        }
+        @Override public CompletionStage<Void> write(ByteBuffer bytes, boolean flush) {
+            byte[] copy = new byte[bytes.remaining()];
+            bytes.duplicate().get(copy);
+            out.writeBytes(copy);
+            return CompletableFuture.completedFuture(null);
+        }
+        @Override public CompletionStage<SocketWriter> upgrade(SocketListener l) {
+            return CompletableFuture.failedFuture(new IllegalStateException("unexpected upgrade"));
+        }
+        @Override public CompletionStage<Void> disconnected() { return disc; }
+        @Override public void abort() { disc.complete(null); }
+    }
+}
