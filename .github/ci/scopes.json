@@ -34,5 +34,7 @@
   "mxc-all":     { "ci": true, "build": true, "rehearsal": true, "performanceLinux": true, "performanceMacOS": true, "performanceWindows": true, "allHosts": ["checkHost"] },
   "signalr":        { "srCore": true },
   "signalr-spring": { "srCore": true, "srSpring": true },
-  "all":            ["mxc-all", "signalr-spring", "doc"]
+  "signalr-lab":    { "srLab": true },
+  "signalr-all":    { "srCore": true, "srSpring": true, "srLab": true },
+  "all":            ["mxc-all", "signalr-all", "doc"]
 }

@@ -93,7 +93,42 @@ jobs:
           test -z "$(git status --porcelain)"
           root=$(mktemp -d "$RUNNER_TEMP/signalr.XXXXXXXX")
           RUN="$root/candidate/run.json"
+          init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          init_script="$init_dir/central-mirror-offline.init.gradle.kts"
+          cleanup() { rm -f "$init_script"; }
+          trap cleanup EXIT
+          mkdir -p "$init_dir"
+          cat > "$init_script" <<'EOF'
+          import java.net.URI
+
+          if (gradle.startParameter.isOffline) {
+              val mirrorUrl = URI("https://maven-central.storage-download.googleapis.com/maven2/")
+              beforeSettings {
+                  pluginManagement.repositories.maven {
+                      url = mirrorUrl
+                      content {
+                          excludeGroupAndSubgroups("org.gradle.toolchains")
+                          excludeModule("org.gradle.kotlin.kotlin-dsl", "org.gradle.kotlin.kotlin-dsl.gradle.plugin")
+                          excludeModule("org.gradle.kotlin", "gradle-kotlin-dsl-plugins")
+                      }
+                  }
+                  dependencyResolutionManagement.repositories.maven {
+                      url = mirrorUrl
+                  }
+              }
+              beforeProject {
+                  afterEvaluate {
+                      if (repositories.isNotEmpty()) {
+                          repositories.maven {
+                              url = mirrorUrl
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
           ./gradlew --no-daemon --offline :signalr-lab:prepareRun "-PsrRun=$RUN" --no-build-cache --rerun-tasks
+          rm -f "$init_script"
           ./gradlew --no-daemon :signalr-lab:checkAll "-PsrRun=$RUN" --parallel --continue --no-build-cache --rerun-tasks
 
   signalr-gate:
