@@ -168,6 +168,32 @@ test('SignalR warmup retries transient downloads while prepareRun and checkAll r
   assert.match(signalr, /curl .*--retry 2 --retry-delay 120/);
 });
 
+test('SignalR offline prepareRun temporarily registers the Google Central mirror only when offline and cleans up before checkAll', () => {
+  const signalr = readFileSync(new URL('../workflows/signalr.yml', import.meta.url), 'utf8');
+  const gradleJs = readFileSync(new URL('./gradle.mjs', import.meta.url), 'utf8');
+  const step = signalr.split('name: Seal immutable candidate and run qualification readers')[1].split('\n  signalr-gate:')[0];
+  const mirror = 'https://maven-central.storage-download.googleapis.com/maven2/';
+
+  assert.match(step, /init_dir="\$\{GRADLE_USER_HOME:-\$HOME\/\.gradle\}\/init\.d"/);
+  assert.match(step, /init_script="\$init_dir\/central-mirror-offline\.init\.gradle\.kts"/);
+  assert.match(step, /trap cleanup EXIT/);
+  assert.match(step, /if \(gradle\.startParameter\.isOffline\)/);
+  assert.ok(step.includes(mirror));
+  assert.match(step, /excludeGroupAndSubgroups\("org\.gradle\.toolchains"\)/);
+  assert.match(step, /excludeModule\("org\.gradle\.kotlin\.kotlin-dsl", "org\.gradle\.kotlin\.kotlin-dsl\.gradle\.plugin"\)/);
+  assert.match(step, /excludeModule\("org\.gradle\.kotlin", "gradle-kotlin-dsl-plugins"\)/);
+  assert.match(step, /beforeSettings \{[\s\S]*pluginManagement\.repositories\.maven \{[\s\S]*dependencyResolutionManagement\.repositories\.maven \{/);
+  assert.match(step, /beforeProject \{[\s\S]*afterEvaluate \{[\s\S]*if \(repositories\.isNotEmpty\(\)\) \{[\s\S]*repositories\.maven \{/);
+
+  const writePos = step.indexOf('cat > "$init_script"');
+  const preparePos = step.indexOf('./gradlew --no-daemon --offline :signalr-lab:prepareRun');
+  const removePos = step.indexOf('rm -f "$init_script"', preparePos);
+  const checkAllPos = step.indexOf('./gradlew --no-daemon :signalr-lab:checkAll');
+  assert.ok(writePos > 0 && writePos < preparePos, 'init script must be created before offline prepareRun');
+  assert.ok(removePos > preparePos && removePos < checkAllPos, 'init script must be removed before checkAll');
+  assert.doesNotMatch(gradleJs, /central-mirror-offline/);
+});
+
 test('uses the caller checkout, forwards arguments, and preserves stdout and stderr', () => {
   const checkout = mkdtempSync(join(tmpdir(), 'gradle worktree '));
   const windows = process.platform === 'win32';
