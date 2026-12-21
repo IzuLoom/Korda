@@ -31,6 +31,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 /**
@@ -65,6 +66,8 @@ public final class ServletExchange implements Exchange {
     private final Consumer<Runnable> unregisterAbortable;
     private final int writeChunkSize;
 
+    /** Outermost per-exchange lock serializing Servlet container accesses and fencing container recycle callbacks. */
+    private final ReentrantLock servletAccessLock = new ReentrantLock();
     private final Object lifecycleLock = new Object();
     private HttpServletRequest request;
     private HttpServletResponse response;
@@ -232,33 +235,61 @@ public final class ServletExchange implements Exchange {
             throw new IllegalArgumentException("limit must be positive");
         }
 
+        servletAccessLock.lock();
         HttpServletRequest req;
-        synchronized (lifecycleLock) {
-            if (mode != Mode.HTTP_ASYNC || responseStarted) {
-                throw new IllegalStateException("Cannot read body after response start or WebSocket upgrade");
-            }
-            req = request;
-            if (aborted || asyncCompleted.get() || req == null) {
-                return CompletableFuture.failedStage(new IOException("Exchange is no longer open"));
-            }
-            activeServletCalls++;
-        }
+        boolean retained = false;
+        boolean lockReleased = false;
         try {
-            return initializeRead(req, limit);
+            synchronized (lifecycleLock) {
+                if (mode != Mode.HTTP_ASYNC || responseStarted) {
+                    throw new IllegalStateException("Cannot read body after response start or WebSocket upgrade");
+                }
+                req = request;
+                if (aborted || asyncCompleted.get() || req == null) {
+                    return CompletableFuture.failedStage(new IOException("Exchange is no longer open"));
+                }
+                activeServletCalls++;
+                retained = true;
+            }
+            ReadSetup setup = prepareRead(req, limit);
+            if (setup.input() != null) {
+                // Release servletAccessLock BEFORE setReadListener(): Tomcat invokes DISPATCH_EXECUTE
+                // (acquiring SocketWrapperBase.getLock()), which must stay outside servletAccessLock.
+                servletAccessLock.unlock();
+                lockReleased = true;
+                if (!aborted && !asyncCompleted.get()) {
+                    try {
+                        setup.input().setReadListener(new ExchangeReadListener(setup.input(), setup.generation()));
+                    } catch (Throwable t) {
+                        if (t instanceof VirtualMachineError vmError) {
+                            throw vmError;
+                        }
+                        failReadGeneration(setup.generation(), t);
+                    }
+                }
+            }
+            return setup.stage();
         } finally {
-            releaseServletCall();
+            if (lockReleased) {
+                releaseCompletionClaim();
+            } else if (retained) {
+                releaseServletCall();
+            } else {
+                servletAccessLock.unlock();
+            }
         }
     }
 
     /**
-     * Registers one read generation while the request is retained across framing checks and listener setup.
+     * Registers one read generation and validates request framing under {@link #servletAccessLock}, returning the
+     * {@link ServletInputStream} when a {@link ReadListener} must be attached after releasing the lock.
      *
      * @param req active Servlet request
      * @param limit maximum accepted body length
-     * @return read-only view of the body operation
+     * @return read setup pairing the observation stage with any input stream awaiting listener registration
      * @throws IllegalStateException if the request was already read
      */
-    private CompletionStage<ByteBuffer> initializeRead(HttpServletRequest req, int limit) {
+    private ReadSetup prepareRead(HttpServletRequest req, int limit) {
         long myGen;
         CompletableFuture<ByteBuffer> future;
         synchronized (readLock) {
@@ -267,11 +298,12 @@ public final class ServletExchange implements Exchange {
             }
             readStarted = true;
             if (aborted || asyncCompleted.get()) {
-                return CompletableFuture.failedStage(new IOException("Exchange is no longer open"));
+                return new ReadSetup(CompletableFuture.failedStage(new IOException("Exchange is no longer open")), null, 0L);
             }
             if (readCancelled) {
                 readTerminal = true;
-                return CompletableFuture.failedStage(new CancellationException("Read already cancelled"));
+                return new ReadSetup(
+                        CompletableFuture.failedStage(new CancellationException("Read already cancelled")), null, 0L);
             }
             myGen = ++readGeneration;
             readLimit = limit;
@@ -284,7 +316,7 @@ public final class ServletExchange implements Exchange {
         if (!contentEncodings.isEmpty()) {
             if (contentEncodings.size() > 1 || !"identity".equalsIgnoreCase(contentEncodings.getFirst().trim())) {
                 failReadGeneration(myGen, new IOException("Compressed Content-Encoding is not supported"));
-                return future.minimalCompletionStage();
+                return new ReadSetup(future.minimalCompletionStage(), null, myGen);
             }
         }
 
@@ -293,16 +325,16 @@ public final class ServletExchange implements Exchange {
         List<String> contentLengths = RequestValidator.headerValues(req, "Content-Length");
         if (contentLengths.size() > 1) {
             failReadGeneration(myGen, new IOException("Multiple Content-Length headers are not allowed"));
-            return future.minimalCompletionStage();
+            return new ReadSetup(future.minimalCompletionStage(), null, myGen);
         }
         if (!transferEncodings.isEmpty() && !contentLengths.isEmpty()) {
             failReadGeneration(myGen, new IOException("Ambiguous Transfer-Encoding and Content-Length"));
-            return future.minimalCompletionStage();
+            return new ReadSetup(future.minimalCompletionStage(), null, myGen);
         }
         if (!transferEncodings.isEmpty()) {
             if (transferEncodings.size() > 1 || !"chunked".equalsIgnoreCase(transferEncodings.getFirst().trim())) {
                 failReadGeneration(myGen, new IOException("Unsupported Transfer-Encoding"));
-                return future.minimalCompletionStage();
+                return new ReadSetup(future.minimalCompletionStage(), null, myGen);
             }
         }
 
@@ -312,7 +344,7 @@ public final class ServletExchange implements Exchange {
             parsedLength = parseNonNegativeLong(rawLen);
             if (parsedLength < 0L) {
                 failReadGeneration(myGen, new IOException("Invalid Content-Length header"));
-                return future.minimalCompletionStage();
+                return new ReadSetup(future.minimalCompletionStage(), null, myGen);
             }
         } else if (transferEncodings.isEmpty()) {
             long servletLen = req.getContentLengthLong();
@@ -323,24 +355,24 @@ public final class ServletExchange implements Exchange {
 
         if (parsedLength > limit) {
             failReadGeneration(myGen, new BodyTooLargeException());
-            return future.minimalCompletionStage();
+            return new ReadSetup(future.minimalCompletionStage(), null, myGen);
         }
 
         synchronized (readLock) {
             if (readGeneration != myGen || readCancelled || readTerminal) {
-                return future.minimalCompletionStage();
+                return new ReadSetup(future.minimalCompletionStage(), null, myGen);
             }
             declaredContentLength = parsedLength;
         }
 
         if (parsedLength == 0L && transferEncodings.isEmpty()) {
             completeReadGeneration(myGen, EMPTY_READ_ONLY);
-            return future.minimalCompletionStage();
+            return new ReadSetup(future.minimalCompletionStage(), null, myGen);
         }
 
         synchronized (readLock) {
             if (readGeneration != myGen || readCancelled || readTerminal) {
-                return future.minimalCompletionStage();
+                return new ReadSetup(future.minimalCompletionStage(), null, myGen);
             }
             int initialCap = parsedLength > 0L ? (int) Math.min(parsedLength, 8_192L) : 1_024;
             readBuffer = new ByteArrayOutputStream(initialCap);
@@ -348,14 +380,14 @@ public final class ServletExchange implements Exchange {
 
         try {
             ServletInputStream input = req.getInputStream();
-            input.setReadListener(new ExchangeReadListener(input, myGen));
+            return new ReadSetup(future.minimalCompletionStage(), input, myGen);
         } catch (Throwable t) {
             if (t instanceof VirtualMachineError vmError) {
                 throw vmError;
             }
             failReadGeneration(myGen, t);
+            return new ReadSetup(future.minimalCompletionStage(), null, myGen);
         }
-        return future.minimalCompletionStage();
     }
 
     /**
@@ -402,85 +434,94 @@ public final class ServletExchange implements Exchange {
     @Override
     public CompletionStage<Void> start(int status, Map<String, String> headers) {
         Objects.requireNonNull(headers, "headers");
+        servletAccessLock.lock();
         HttpServletRequest req;
         HttpServletResponse resp;
-        synchronized (lifecycleLock) {
-            if (mode == Mode.WS_UPGRADED) {
-                throw new IllegalStateException("Cannot start HTTP response after WebSocket upgrade");
-            }
-            if (responseStarted) {
-                throw new IllegalStateException("HTTP response has already started");
-            }
-            if (aborted || asyncCompleted.get() || response == null) {
-                return CompletableFuture.failedStage(new IOException("Exchange is closed"));
-            }
-            if (mode == Mode.WS_PENDING) {
-                if (Thread.currentThread() != requestThread) {
-                    throw new IllegalStateException("WebSocket pre-upgrade rejection must run on the request thread");
-                }
-                req = request;
-                resp = response;
-                mode = Mode.HTTP_ASYNC;
-                enterAsyncMode(req, resp);
-            } else {
-                resp = response;
-            }
-            responseStarted = true;
-            activeServletCalls++;
-        }
-
+        boolean retained = false;
         try {
-            if (resp.isCommitted()) {
-                IOException committed = new IOException("Servlet response already committed");
-                abort(committed);
-                return CompletableFuture.failedStage(committed);
-            }
-            resp.setStatus(status);
-            boolean hasCacheControl = false;
-            String existingVary = null;
-            for (Map.Entry<String, String> entry : headers.entrySet()) {
-                String name = entry.getKey();
-                String value = entry.getValue();
-                if (name == null || value == null) {
-                    continue;
+            synchronized (lifecycleLock) {
+                if (mode == Mode.WS_UPGRADED) {
+                    throw new IllegalStateException("Cannot start HTTP response after WebSocket upgrade");
                 }
-                if (name.equalsIgnoreCase("Cache-Control")) {
-                    hasCacheControl = true;
+                if (responseStarted) {
+                    throw new IllegalStateException("HTTP response has already started");
                 }
-                if (name.equalsIgnoreCase("Vary")) {
-                    existingVary = value;
+                if (aborted || asyncCompleted.get() || response == null) {
+                    return CompletableFuture.failedStage(new IOException("Exchange is closed"));
                 }
-                if (name.equalsIgnoreCase("Content-Length")) {
-                    if (status != 204) {
-                        resp.setContentLengthLong(Long.parseLong(value));
+                if (mode == Mode.WS_PENDING) {
+                    if (Thread.currentThread() != requestThread) {
+                        throw new IllegalStateException("WebSocket pre-upgrade rejection must run on the request thread");
                     }
+                    req = request;
+                    resp = response;
+                    mode = Mode.HTTP_ASYNC;
+                    enterAsyncMode(req, resp);
                 } else {
-                    resp.setHeader(name, value);
+                    resp = response;
                 }
+                responseStarted = true;
+                activeServletCalls++;
+                retained = true;
             }
-            if (!hasCacheControl) {
-                resp.setHeader("Cache-Control", "no-store");
-            }
-            if (approvedOrigin != null) {
-                resp.setHeader("Access-Control-Allow-Origin", approvedOrigin);
-                if (existingVary == null || existingVary.isBlank()) {
-                    resp.setHeader("Vary", "Origin");
-                } else if (!existingVary.toLowerCase(java.util.Locale.ROOT).contains("origin")) {
-                    resp.setHeader("Vary", existingVary + ", Origin");
+
+            try {
+                if (resp.isCommitted()) {
+                    IOException committed = new IOException("Servlet response already committed");
+                    abort(committed);
+                    return CompletableFuture.failedStage(committed);
                 }
-                if (security.allowCredentials()) {
-                    resp.setHeader("Access-Control-Allow-Credentials", "true");
+                resp.setStatus(status);
+                boolean hasCacheControl = false;
+                String existingVary = null;
+                for (Map.Entry<String, String> entry : headers.entrySet()) {
+                    String name = entry.getKey();
+                    String value = entry.getValue();
+                    if (name == null || value == null) {
+                        continue;
+                    }
+                    if (name.equalsIgnoreCase("Cache-Control")) {
+                        hasCacheControl = true;
+                    }
+                    if (name.equalsIgnoreCase("Vary")) {
+                        existingVary = value;
+                    }
+                    if (name.equalsIgnoreCase("Content-Length")) {
+                        if (status != 204) {
+                            resp.setContentLengthLong(Long.parseLong(value));
+                        }
+                    } else {
+                        resp.setHeader(name, value);
+                    }
                 }
+                if (!hasCacheControl) {
+                    resp.setHeader("Cache-Control", "no-store");
+                }
+                if (approvedOrigin != null) {
+                    resp.setHeader("Access-Control-Allow-Origin", approvedOrigin);
+                    if (existingVary == null || existingVary.isBlank()) {
+                        resp.setHeader("Vary", "Origin");
+                    } else if (!existingVary.toLowerCase(java.util.Locale.ROOT).contains("origin")) {
+                        resp.setHeader("Vary", existingVary + ", Origin");
+                    }
+                    if (security.allowCredentials()) {
+                        resp.setHeader("Access-Control-Allow-Credentials", "true");
+                    }
+                }
+            } catch (Throwable failure) {
+                if (failure instanceof VirtualMachineError vmError) {
+                    throw vmError;
+                }
+                return CompletableFuture.failedStage(failure);
             }
-        } catch (Throwable failure) {
-            if (failure instanceof VirtualMachineError vmError) {
-                throw vmError;
-            }
-            return CompletableFuture.failedStage(failure);
+            return CompletableFuture.completedStage(null);
         } finally {
-            releaseServletCall();
+            if (retained) {
+                releaseServletCall();
+            } else {
+                servletAccessLock.unlock();
+            }
         }
-        return CompletableFuture.completedStage(null);
     }
 
     /**
@@ -543,19 +584,30 @@ public final class ServletExchange implements Exchange {
             if (!retainServletCall()) {
                 return item.future.minimalCompletionStage();
             }
+            boolean lockReleased = false;
             try {
                 ServletOutputStream out = resp.getOutputStream();
                 synchronized (writeLock) {
                     outputStream = out;
                 }
-                out.setWriteListener(new ExchangeWriteListener());
+                // Release servletAccessLock BEFORE setWriteListener(): Tomcat invokes DISPATCH_EXECUTE
+                // (acquiring SocketWrapperBase.getLock()), which must stay outside servletAccessLock.
+                servletAccessLock.unlock();
+                lockReleased = true;
+                if (!aborted && !asyncCompleted.get()) {
+                    out.setWriteListener(new ExchangeWriteListener());
+                }
             } catch (Throwable failure) {
                 if (failure instanceof VirtualMachineError vmError) {
                     throw vmError;
                 }
                 abort(failure);
             } finally {
-                releaseServletCall();
+                if (lockReleased) {
+                    releaseCompletionClaim();
+                } else {
+                    releaseServletCall();
+                }
             }
         } else if (scheduleDrain) {
             try {
@@ -649,21 +701,38 @@ public final class ServletExchange implements Exchange {
      */
     private void abort(Throwable failure) {
         Runnable cancelSocket;
-        synchronized (lifecycleLock) {
-            if (aborted || asyncCompleted.get()) {
-                return;
-            }
-            aborted = true;
-            cancelSocket = socketAbort;
-            if (failure instanceof RejectedExecutionException && response != null) {
-                try {
-                    if (!response.isCommitted()) {
-                        response.resetBuffer();
-                        writeSynchronousError(response, 503, approvedOrigin, security);
+        if (failure instanceof RejectedExecutionException) {
+            servletAccessLock.lock();
+            try {
+                HttpServletResponse resp;
+                synchronized (lifecycleLock) {
+                    if (aborted || asyncCompleted.get()) {
+                        return;
                     }
-                } catch (IllegalStateException ignored) {
-                    // A concurrent container commit won. Preserve its status and finish aborting below.
+                    aborted = true;
+                    cancelSocket = socketAbort;
+                    resp = response;
                 }
+                if (resp != null) {
+                    try {
+                        if (!resp.isCommitted()) {
+                            resp.resetBuffer();
+                            writeSynchronousError(resp, 503, approvedOrigin, security);
+                        }
+                    } catch (IllegalStateException ignored) {
+                        // A concurrent container commit won. Preserve its status and finish aborting below.
+                    }
+                }
+            } finally {
+                servletAccessLock.unlock();
+            }
+        } else {
+            synchronized (lifecycleLock) {
+                if (aborted || asyncCompleted.get()) {
+                    return;
+                }
+                aborted = true;
+                cancelSocket = socketAbort;
             }
         }
         if (cancelSocket != null) {
@@ -850,28 +919,58 @@ public final class ServletExchange implements Exchange {
     }
 
     /**
-     * Retains the async context across a Servlet operation without holding a monitor during container I/O.
+     * Acquires {@link #servletAccessLock} and retains the async context across a Servlet container operation.
      *
-     * @return whether the caller may access the stream and must release its claim in a finally block
+     * @return whether the caller acquired {@link #servletAccessLock}, may access the stream, and must call
+     *     {@link #releaseServletCall()} in a {@code finally} block
      */
     private boolean retainServletCall() {
+        servletAccessLock.lock();
+        boolean retained;
         synchronized (lifecycleLock) {
             if (aborted || asyncCompleted.get()) {
-                return false;
+                retained = false;
+            } else {
+                activeServletCalls++;
+                retained = true;
             }
-            activeServletCalls++;
-            return true;
+        }
+        if (!retained) {
+            servletAccessLock.unlock();
+        }
+        return retained;
+    }
+
+    /**
+     * Releases one Servlet operation, finishing deferred async completion under {@link #servletAccessLock} before
+     * unlocking so no waiting container recycle fence can return ahead of {@link AsyncContext#complete()}.
+     */
+    private void releaseServletCall() {
+        try {
+            boolean finishNow;
+            synchronized (lifecycleLock) {
+                finishNow = (--activeServletCalls == 0 && asyncCompleted.get());
+            }
+            if (finishNow) {
+                finishAsyncContext();
+            }
+        } finally {
+            servletAccessLock.unlock();
         }
     }
 
-    /** Releases one Servlet operation and finishes deferred completion when the final operation returns. */
-    private void releaseServletCall() {
+    /**
+     * Releases a deferred async-completion claim whose {@link #servletAccessLock} was already dropped before a
+     * container listener-registration call, completing the async context if this was the final active call.
+     */
+    private void releaseCompletionClaim() {
+        boolean finishNow;
         synchronized (lifecycleLock) {
-            if (--activeServletCalls != 0 || !asyncCompleted.get()) {
-                return;
-            }
+            finishNow = (--activeServletCalls == 0 && asyncCompleted.get());
         }
-        finishAsyncContext();
+        if (finishNow) {
+            finishAsyncContext();
+        }
     }
 
     /** Retires the exchange immediately, deferring container recycling until outstanding Servlet calls return. */
@@ -884,23 +983,37 @@ public final class ServletExchange implements Exchange {
         finishAsyncContext();
     }
 
-    /** Clears retained references before completing the async context once outside the lifecycle lock. */
+    /** Clears retained references and completes the async context once under {@link #servletAccessLock}. */
     private void finishAsyncContext() {
-        AsyncContext ctx;
-        synchronized (lifecycleLock) {
-            ctx = asyncContext;
-            asyncContext = null;
-            request = null;
-            response = null;
-        }
-        removeAbortHookOnce();
-        if (ctx != null) {
-            try {
-                ctx.complete();
-            } catch (Throwable ignored) {
-                // Already completed by container
+        servletAccessLock.lock();
+        try {
+            AsyncContext ctx;
+            synchronized (lifecycleLock) {
+                ctx = asyncContext;
+                asyncContext = null;
+                request = null;
+                response = null;
             }
+            removeAbortHookOnce();
+            if (ctx != null) {
+                try {
+                    ctx.complete();
+                } catch (Throwable ignored) {
+                    // Already completed by container
+                }
+            }
+        } finally {
+            servletAccessLock.unlock();
         }
+    }
+
+    /**
+     * Waits for any in-flight Servlet container I/O on this exchange to release {@link #servletAccessLock}
+     * before returning from a container terminal callback that immediately recycles the underlying processor.
+     */
+    private void fenceContainerRecycle() {
+        servletAccessLock.lock();
+        servletAccessLock.unlock();
     }
 
     /**
@@ -986,17 +1099,32 @@ public final class ServletExchange implements Exchange {
      * flushes.
      */
     private void drainOutput() {
+        FlushHandoff flushHandoff = null;
         if (retainServletCall()) {
             try {
-                pumpOutput();
+                flushHandoff = pumpOutput();
             } finally {
                 releaseServletCall();
             }
         }
+        if (flushHandoff != null) {
+            PendingWrite head = flushHandoff.head();
+            ServletOutputStream out = flushHandoff.out();
+            try {
+                ioExecutor.execute(() -> runFlushOnIoPool(head, out));
+            } catch (RejectedExecutionException rejected) {
+                abort(rejected);
+            }
+        }
     }
 
-    /** Writes ready chunks under the sole output permit, validating each readiness result against cancellation. */
-    private void pumpOutput() {
+    /**
+     * Writes ready chunks under the sole output permit, returning any explicit flush handoff to execute on
+     * {@link #ioExecutor} after {@link #servletAccessLock} is released.
+     *
+     * @return deferred flush handoff, or {@code null} when no I/O-pool flush is required
+     */
+    private FlushHandoff pumpOutput() {
         while (true) {
             PendingWrite head;
             ServletOutputStream out;
@@ -1004,7 +1132,7 @@ public final class ServletExchange implements Exchange {
             synchronized (writeLock) {
                 if (writeClosed || aborted || asyncCompleted.get()) {
                     draining = false;
-                    return;
+                    return null;
                 }
                 drainAgain = false;
                 writePossibleFired = false;
@@ -1020,10 +1148,10 @@ public final class ServletExchange implements Exchange {
             }
             if (shouldCompleteAsync) {
                 completeAsyncOnce();
-                return;
+                return null;
             }
             if (head == null || out == null) {
-                return;
+                return null;
             }
 
             try {
@@ -1031,7 +1159,7 @@ public final class ServletExchange implements Exchange {
                     synchronized (writeLock) {
                         if (writeClosed || aborted || asyncCompleted.get()) {
                             draining = false;
-                            return;
+                            return null;
                         }
                         if (writePossibleFired) {
                             writePossibleFired = false;
@@ -1040,11 +1168,11 @@ public final class ServletExchange implements Exchange {
                         waitingForWritePossible = true;
                         draining = false;
                     }
-                    return;
+                    return null;
                 }
 
                 if (aborted || asyncCompleted.get()) {
-                    return;
+                    return null;
                 }
                 if (head.offset < head.data.length) {
                     int chunk = Math.min(head.data.length - head.offset, writeChunkSize);
@@ -1064,17 +1192,12 @@ public final class ServletExchange implements Exchange {
                     synchronized (writeLock) {
                         if (writeClosed || aborted || asyncCompleted.get()) {
                             draining = false;
-                            return;
+                            return null;
                         }
                         flushInFlight = true;
                         draining = false;
                     }
-                    try {
-                        ioExecutor.execute(() -> runFlushOnIoPool(head, out));
-                    } catch (RejectedExecutionException rejected) {
-                        abort(rejected);
-                    }
-                    return;
+                    return new FlushHandoff(head, out);
                 }
 
                 synchronized (writeLock) {
@@ -1086,7 +1209,7 @@ public final class ServletExchange implements Exchange {
                     throw vmError;
                 }
                 abort(failure);
-                return;
+                return null;
             }
         }
     }
@@ -1247,31 +1370,39 @@ public final class ServletExchange implements Exchange {
             boolean unexpected;
             synchronized (lifecycleLock) {
                 unexpected = !asyncCompleted.getAndSet(true) && !aborted;
-                asyncContext = null;
-                request = null;
-                response = null;
             }
-            removeAbortHookOnce();
             if (unexpected) {
                 IOException closed = new IOException("Servlet async context completed prematurely");
                 failPendingReadOnAbort(closed);
                 failPendingWrites(closed);
                 disconnectedFuture.complete(null);
             }
+            servletAccessLock.lock();
+            try {
+                synchronized (lifecycleLock) {
+                    asyncContext = null;
+                    request = null;
+                    response = null;
+                }
+            } finally {
+                servletAccessLock.unlock();
+            }
+            removeAbortHookOnce();
         }
 
         /**
-         * Handles unexpected container async timeouts by aborting the exchange once.
+         * Handles unexpected container async timeouts by aborting the exchange once and fencing container recycle.
          *
          * @param event container async event
          */
         @Override
         public void onTimeout(AsyncEvent event) {
             abort();
+            fenceContainerRecycle();
         }
 
         /**
-         * Handles container async errors by failing pending operations and aborting the exchange once.
+         * Handles container async errors by failing pending operations, aborting once, and fencing container recycle.
          *
          * @param event container async event
          */
@@ -1281,6 +1412,7 @@ public final class ServletExchange implements Exchange {
                     ? event.getThrowable()
                     : new IOException("Servlet async error");
             abort(err);
+            fenceContainerRecycle();
         }
 
         /**
@@ -1292,12 +1424,17 @@ public final class ServletExchange implements Exchange {
         public void onStartAsync(AsyncEvent event) {
             if (event != null && event.getAsyncContext() != null) {
                 AsyncContext next = event.getAsyncContext();
-                synchronized (lifecycleLock) {
-                    if (!aborted && !asyncCompleted.get()) {
-                        asyncContext = next;
-                        next.setTimeout(0L);
-                        next.addListener(this);
+                servletAccessLock.lock();
+                try {
+                    synchronized (lifecycleLock) {
+                        if (!aborted && !asyncCompleted.get()) {
+                            asyncContext = next;
+                            next.setTimeout(0L);
+                            next.addListener(this);
+                        }
                     }
+                } finally {
+                    servletAccessLock.unlock();
                 }
             }
         }
@@ -1440,7 +1577,7 @@ public final class ServletExchange implements Exchange {
         }
 
         /**
-         * Propagates an input stream error to the read stage only if this read generation is still active.
+         * Propagates an input stream error to the read stage if still active and fences container recycle.
          *
          * @param t container read error
          */
@@ -1448,6 +1585,7 @@ public final class ServletExchange implements Exchange {
         public void onError(Throwable t) {
             Throwable err = t != null ? t : new IOException("Servlet input stream error");
             failReadGeneration(generation, err);
+            fenceContainerRecycle();
         }
     }
 
@@ -1485,7 +1623,7 @@ public final class ServletExchange implements Exchange {
         }
 
         /**
-         * Fails pending writes and aborts the exchange when the container signals an output error.
+         * Fails pending writes, aborts the exchange, and fences container recycle on an output error.
          *
          * @param t container write error
          */
@@ -1493,7 +1631,29 @@ public final class ServletExchange implements Exchange {
         public void onError(Throwable t) {
             Throwable err = t != null ? t : new IOException("Servlet output stream error");
             abort(err);
+            fenceContainerRecycle();
         }
+    }
+
+    /**
+     * Deferred flush handoff returned by {@link #pumpOutput()} so {@link #drainOutput()} submits
+     * {@link #runFlushOnIoPool(PendingWrite, ServletOutputStream)} after releasing {@link #servletAccessLock}.
+     *
+     * @param head queued write requiring an explicit flush
+     * @param out active Servlet output stream
+     */
+    private record FlushHandoff(PendingWrite head, ServletOutputStream out) {
+    }
+
+    /**
+     * Setup result produced by {@link #prepareRead(HttpServletRequest, int)} so {@link #readBody(int)} attaches
+     * {@link ExchangeReadListener} only after releasing {@link #servletAccessLock}.
+     *
+     * @param stage observation-only read completion stage
+     * @param input non-null input stream when a {@link ReadListener} must be attached, or {@code null} otherwise
+     * @param generation active read generation identifier
+     */
+    private record ReadSetup(CompletionStage<ByteBuffer> stage, ServletInputStream input, long generation) {
     }
 
     /**

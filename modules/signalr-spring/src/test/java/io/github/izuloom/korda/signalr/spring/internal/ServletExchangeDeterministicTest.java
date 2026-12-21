@@ -534,6 +534,302 @@ final class ServletExchangeDeterministicTest {
     }
 
     /**
+     * Verifies container {@link WriteListener#onError(Throwable)} and unexpected
+     * {@link AsyncListener#onComplete(AsyncEvent)} fence an in-flight {@code ioExecutor} flush before
+     * returning to container request/response recycling, while still failing pending writes and signalling
+     * {@link ServletExchange#disconnected()} promptly.
+     *
+     * @throws Exception if thread coordination fails
+     */
+    @Test
+    void containerErrorAndCompletionFenceInFlightIoPoolFlushBeforeContainerRecycle() throws Exception {
+        // 1. WriteListener.onError must fence an in-flight ioExecutor flush before container recycle.
+        FakeServletHarness errorHarness = new FakeServletHarness("GET", "/chat", Map.of());
+        ServletExchange errorExchange = newExchange(errorHarness, "GET", "/chat", false);
+        errorExchange.start(200, Map.of("Content-Type", "text/event-stream")).toCompletableFuture().join();
+
+        CountDownLatch flushEntered = new CountDownLatch(1);
+        CountDownLatch allowFlushReturn = new CountDownLatch(1);
+        errorHarness.outputStream.onFlushHook = () -> {
+            flushEntered.countDown();
+            try {
+                allowFlushReturn.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            errorHarness.outputStream.touchAfterFlush();
+        };
+
+        CompletionStage<Void> write = errorExchange.write(
+                ByteBuffer.wrap("data: hi\n\n".getBytes(StandardCharsets.UTF_8)), true);
+        errorHarness.outputStream.ready = true;
+        errorHarness.outputStream.fireWritePossible();
+        assertTrue(flushEntered.await(5, TimeUnit.SECONDS), "Expected ioExecutor flush to enter");
+
+        Thread containerErr = new Thread(() -> {
+            errorHarness.outputStream.fireError(new IOException("Broken pipe"));
+            errorHarness.markRecycled();
+        }, "container-write-error");
+        containerErr.start();
+
+        try {
+            assertThrows(
+                    java.util.concurrent.ExecutionException.class,
+                    () -> write.toCompletableFuture().get(5, TimeUnit.SECONDS));
+            errorExchange.disconnected().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            containerErr.join(100);
+            assertTrue(containerErr.isAlive(), "Container onError must not return while ioExecutor flush is in flight");
+            assertFalse(errorHarness.recycled.get(), "Container must not recycle stream before flush returns");
+        } finally {
+            allowFlushReturn.countDown();
+        }
+        containerErr.join(5_000);
+        assertFalse(containerErr.isAlive(), "Container onError must finish once flush returns");
+        assertTrue(errorHarness.recycled.get());
+        assertEquals(0, errorHarness.recycledAccesses.get());
+        assertEquals(1, errorHarness.asyncContext.completeCalls.get());
+
+        // 2. Unexpected AsyncListener.onComplete must also fence an in-flight ioExecutor flush before recycle.
+        FakeServletHarness completeHarness = new FakeServletHarness("GET", "/chat", Map.of());
+        ServletExchange completeExchange = newExchange(completeHarness, "GET", "/chat", false);
+        completeExchange.start(200, Map.of("Content-Type", "text/event-stream")).toCompletableFuture().join();
+
+        CountDownLatch flushEntered2 = new CountDownLatch(1);
+        CountDownLatch allowFlushReturn2 = new CountDownLatch(1);
+        completeHarness.outputStream.onFlushHook = () -> {
+            flushEntered2.countDown();
+            try {
+                allowFlushReturn2.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            completeHarness.outputStream.touchAfterFlush();
+        };
+
+        CompletionStage<Void> write2 = completeExchange.write(
+                ByteBuffer.wrap("data: hi2\n\n".getBytes(StandardCharsets.UTF_8)), true);
+        completeHarness.outputStream.ready = true;
+        completeHarness.outputStream.fireWritePossible();
+        assertTrue(flushEntered2.await(5, TimeUnit.SECONDS), "Expected second ioExecutor flush to enter");
+
+        Thread containerComplete = new Thread(() -> {
+            try {
+                completeHarness.asyncListeners.getFirst().onComplete(new AsyncEvent(completeHarness.asyncContext));
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+            completeHarness.markRecycled();
+        }, "container-async-complete");
+        containerComplete.start();
+
+        try {
+            assertThrows(
+                    java.util.concurrent.ExecutionException.class,
+                    () -> write2.toCompletableFuture().get(5, TimeUnit.SECONDS));
+            completeExchange.disconnected().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            containerComplete.join(100);
+            assertTrue(
+                    containerComplete.isAlive(),
+                    "Container onComplete must not return while ioExecutor flush is in flight");
+            assertFalse(completeHarness.recycled.get(), "Container must not recycle stream before flush returns");
+        } finally {
+            allowFlushReturn2.countDown();
+        }
+        containerComplete.join(5_000);
+        assertFalse(containerComplete.isAlive(), "Container onComplete must finish once flush returns");
+        assertTrue(completeHarness.recycled.get());
+        assertEquals(0, completeHarness.recycledAccesses.get());
+    }
+
+    /**
+     * Regression test for the Tomcat 11 ABBA deadlock between {@code SocketWrapperBase.getLock()} (held across
+     * container callbacks and acquired by {@code DISPATCH_EXECUTE} inside {@code setWriteListener}/{@code setReadListener})
+     * and {@link ServletExchange}'s per-exchange lock. Proves {@code setWriteListener} and {@code setReadListener}
+     * never hold {@code servletAccessLock} when invoking container dispatch hooks concurrently with
+     * {@code onWritePossible}, {@code WriteListener.onError}, {@code onDataAvailable}, or {@code ReadListener.onError}.
+     *
+     * @throws Exception if synchronization fails
+     */
+    @Test
+    void listenerRegistrationDoesNotDeadlockWithContainerLockInCallbacks() throws Exception {
+        // 1. setWriteListener() vs container onWritePossible() holding outer container lock.
+        {
+            FakeServletHarness harness = new FakeServletHarness("GET", "/chat", Map.of());
+            ServletExchange exchange = newExchange(harness, "GET", "/chat", false);
+            exchange.start(200, Map.of("Content-Type", "text/event-stream")).toCompletableFuture().join();
+
+            java.util.concurrent.locks.ReentrantLock containerLock = new java.util.concurrent.locks.ReentrantLock();
+            CountDownLatch setListenerEntered = new CountDownLatch(1);
+            CountDownLatch containerLocked = new CountDownLatch(1);
+            harness.outputStream.ready = true;
+            harness.outputStream.onSetWriteListenerHook = () -> {
+                setListenerEntered.countDown();
+                try {
+                    assertTrue(containerLocked.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                // Simulate Tomcat DISPATCH_EXECUTE -> AbstractProcessor.executeDispatches() -> socketWrapper.getLock().
+                containerLock.lock();
+                containerLock.unlock();
+            };
+
+            AtomicReference<CompletionStage<Void>> writeStage = new AtomicReference<>();
+            Thread worker = new Thread(
+                    () -> writeStage.set(exchange.write(
+                            ByteBuffer.wrap("hi".getBytes(StandardCharsets.UTF_8)), false)),
+                    "worker-set-write-listener");
+            worker.setDaemon(true);
+            worker.start();
+            assertTrue(setListenerEntered.await(5, TimeUnit.SECONDS));
+
+            Thread container = new Thread(() -> {
+                containerLock.lock();
+                try {
+                    containerLocked.countDown();
+                    try {
+                        Thread.sleep(50);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    harness.outputStream.fireWritePossible();
+                } finally {
+                    containerLock.unlock();
+                }
+            }, "container-on-write-possible");
+            container.setDaemon(true);
+            container.start();
+
+            worker.join(3_000);
+            container.join(3_000);
+            boolean deadlocked = worker.isAlive() || container.isAlive();
+            if (deadlocked) {
+                worker.interrupt();
+                container.interrupt();
+            }
+            assertFalse(deadlocked, "ABBA deadlock between setWriteListener() and onWritePossible()");
+            writeStage.get().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        }
+
+        // 2. setWriteListener() vs container WriteListener.onError() holding outer container lock.
+        {
+            FakeServletHarness harness = new FakeServletHarness("GET", "/chat", Map.of());
+            ServletExchange exchange = newExchange(harness, "GET", "/chat", false);
+            exchange.start(200, Map.of("Content-Type", "text/event-stream")).toCompletableFuture().join();
+
+            java.util.concurrent.locks.ReentrantLock containerLock = new java.util.concurrent.locks.ReentrantLock();
+            CountDownLatch setListenerEntered = new CountDownLatch(1);
+            CountDownLatch containerLocked = new CountDownLatch(1);
+            harness.outputStream.onSetWriteListenerHook = () -> {
+                setListenerEntered.countDown();
+                try {
+                    assertTrue(containerLocked.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                containerLock.lock();
+                containerLock.unlock();
+            };
+
+            AtomicReference<CompletionStage<Void>> writeStage = new AtomicReference<>();
+            Thread worker = new Thread(
+                    () -> writeStage.set(exchange.write(
+                            ByteBuffer.wrap("hi".getBytes(StandardCharsets.UTF_8)), false)),
+                    "worker-set-write-listener-err");
+            worker.setDaemon(true);
+            worker.start();
+            assertTrue(setListenerEntered.await(5, TimeUnit.SECONDS));
+
+            Thread container = new Thread(() -> {
+                containerLock.lock();
+                try {
+                    containerLocked.countDown();
+                    try {
+                        Thread.sleep(50);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    harness.outputStream.fireError(new IOException("Broken pipe"));
+                } finally {
+                    containerLock.unlock();
+                }
+            }, "container-on-write-error");
+            container.setDaemon(true);
+            container.start();
+
+            worker.join(3_000);
+            container.join(3_000);
+            boolean deadlocked = worker.isAlive() || container.isAlive();
+            if (deadlocked) {
+                worker.interrupt();
+                container.interrupt();
+            }
+            assertFalse(deadlocked, "ABBA deadlock between setWriteListener() and WriteListener.onError()");
+            assertTrue(writeStage.get().toCompletableFuture().isCompletedExceptionally());
+        }
+
+        // 3. setReadListener() vs container ReadListener.onDataAvailable() and onError() holding outer container lock.
+        {
+            FakeServletHarness harness = new FakeServletHarness(
+                    "POST", "/chat", Map.of("Transfer-Encoding", List.of("chunked")));
+            ServletExchange exchange = newExchange(harness, "POST", "/chat", false);
+
+            java.util.concurrent.locks.ReentrantLock containerLock = new java.util.concurrent.locks.ReentrantLock();
+            CountDownLatch setListenerEntered = new CountDownLatch(1);
+            CountDownLatch containerLocked = new CountDownLatch(1);
+            harness.inputStream.enqueueChunk("hello".getBytes(StandardCharsets.UTF_8));
+            harness.inputStream.ready = true;
+            harness.inputStream.onSetReadListenerHook = () -> {
+                setListenerEntered.countDown();
+                try {
+                    assertTrue(containerLocked.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                containerLock.lock();
+                containerLock.unlock();
+            };
+
+            AtomicReference<CompletionStage<ByteBuffer>> readStage = new AtomicReference<>();
+            Thread worker = new Thread(() -> readStage.set(exchange.readBody(1024)), "worker-set-read-listener");
+            worker.setDaemon(true);
+            worker.start();
+            assertTrue(setListenerEntered.await(5, TimeUnit.SECONDS));
+
+            Thread container = new Thread(() -> {
+                containerLock.lock();
+                try {
+                    containerLocked.countDown();
+                    try {
+                        Thread.sleep(50);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    harness.inputStream.fireDataAvailable();
+                    harness.inputStream.fireAllDataRead();
+                } finally {
+                    containerLock.unlock();
+                }
+            }, "container-on-data-available");
+            container.setDaemon(true);
+            container.start();
+
+            worker.join(3_000);
+            container.join(3_000);
+            boolean deadlocked = worker.isAlive() || container.isAlive();
+            if (deadlocked) {
+                worker.interrupt();
+                container.interrupt();
+            }
+            assertFalse(deadlocked, "ABBA deadlock between setReadListener() and ReadListener.onDataAvailable()");
+            ByteBuffer buf = readStage.get().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            byte[] bytes = new byte[buf.remaining()];
+            buf.get(bytes);
+            assertEquals("hello", new String(bytes, StandardCharsets.UTF_8));
+        }
+    }
+
+    /**
      * Verifies WebSocket pre-upgrade rejection enters async mode synchronously on the request thread, installs
      * {@link WriteListener} only for nonempty refusal bodies, and never leaves an undecided request as empty 200.
      */
@@ -1083,7 +1379,7 @@ final class ServletExchangeDeterministicTest {
         final AtomicReference<Long> asyncTimeout = new AtomicReference<>(-1L);
         final List<AsyncListener> asyncListeners = new CopyOnWriteArrayList<>();
         final FakeInputStream inputStream = new FakeInputStream();
-        final FakeOutputStream outputStream = new FakeOutputStream(writeListenerInstalled);
+        final FakeOutputStream outputStream = new FakeOutputStream(writeListenerInstalled, recycled, recycledAccesses);
         final FakeAsyncContext asyncContext = new FakeAsyncContext(this);
         final HttpServletRequest request;
         final HttpServletResponse response;
@@ -1296,6 +1592,7 @@ final class ServletExchangeDeterministicTest {
         volatile boolean finished;
         volatile ReadListener listener;
         volatile Runnable onReadyHook;
+        volatile Runnable onSetReadListenerHook;
 
         /**
          * Enqueues a chunk to be returned by subsequent {@link #read(byte[], int, int)} calls.
@@ -1357,6 +1654,10 @@ final class ServletExchangeDeterministicTest {
         @Override
         public void setReadListener(ReadListener readListener) {
             this.listener = readListener;
+            Runnable hook = onSetReadListenerHook;
+            if (hook != null) {
+                hook.run();
+            }
         }
 
         /** Reads one byte. @return next byte or -1 */
@@ -1397,6 +1698,8 @@ final class ServletExchangeDeterministicTest {
     private static final class FakeOutputStream extends ServletOutputStream {
 
         private final AtomicBoolean installedFlag;
+        private final AtomicBoolean recycled;
+        private final AtomicInteger recycledAccesses;
         final ByteArrayOutputStream written = new ByteArrayOutputStream();
         final AtomicInteger writeCalls = new AtomicInteger(0);
         final AtomicInteger flushCalls = new AtomicInteger(0);
@@ -1404,15 +1707,40 @@ final class ServletExchangeDeterministicTest {
         volatile boolean ready;
         volatile WriteListener listener;
         volatile Runnable onFlushHook;
+        volatile Runnable onSetWriteListenerHook;
         volatile java.util.function.BooleanSupplier customIsReadyHook;
 
         /**
-         * Creates a fake output stream updating {@code installedFlag} when a {@link WriteListener} is attached.
+         * Creates a fake output stream updating {@code installedFlag} when a {@link WriteListener} is attached
+         * and tracking post-recycle accesses.
          *
          * @param installedFlag flag flipped on {@link #setWriteListener}
+         * @param recycled shared container recycle flag
+         * @param recycledAccesses counter incremented on post-recycle stream touches
          */
-        FakeOutputStream(AtomicBoolean installedFlag) {
+        FakeOutputStream(AtomicBoolean installedFlag, AtomicBoolean recycled, AtomicInteger recycledAccesses) {
             this.installedFlag = installedFlag;
+            this.recycled = recycled;
+            this.recycledAccesses = recycledAccesses;
+        }
+
+        /**
+         * Triggers {@link WriteListener#onError(Throwable)}.
+         *
+         * @param t container write error
+         */
+        void fireError(Throwable t) {
+            listener.onError(t);
+        }
+
+        /**
+         * Simulates touching the underlying container output buffer right before flush returns,
+         * recording a recycled access if the container already recycled the stream.
+         */
+        void touchAfterFlush() {
+            if (recycled.get()) {
+                recycledAccesses.incrementAndGet();
+            }
         }
 
         /**
@@ -1441,6 +1769,10 @@ final class ServletExchangeDeterministicTest {
         public void setWriteListener(WriteListener writeListener) {
             this.listener = writeListener;
             installedFlag.set(true);
+            Runnable hook = onSetWriteListenerHook;
+            if (hook != null) {
+                hook.run();
+            }
         }
 
         /** Writes one byte. @param b byte */

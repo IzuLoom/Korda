@@ -33,7 +33,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -619,6 +622,147 @@ final class TomcatNetworkAndUpgradeTest {
                         out, true, 1, ("{\"protocol\":\"json\",\"version\":1}" + RS).getBytes(StandardCharsets.UTF_8));
                 assertEquals("{}" + RS, readUntilRs(in));
             }
+        }
+    }
+
+    /**
+     * Regression test verifying concurrent SSE streams that abruptly close TCP sockets while server broadcasts
+     * are flushing on {@code ioExecutor} never poison recycled Tomcat processors or cause subsequent
+     * {@code POST /chat/negotiate} tokens to be rolled back into HTTP 404 on immediate SSE attach.
+     *
+     * @throws Exception if socket I/O or thread coordination fails
+     */
+    @Test
+    void concurrentSseAbruptDisconnectFlushesDoNotPoisonSubsequentNegotiateTokens() throws Exception {
+        try (TomcatTestSupport.RunningHost host = TomcatTestSupport.startHost(
+                "", true, false, Map.of(), FullHubMvcConfig.class)) {
+            SignalRServer server = host.context.getBean("signalRServer", SignalRServer.class);
+            AtomicBoolean running = new AtomicBoolean(true);
+            AtomicInteger negotiatedAndAttached = new AtomicInteger(0);
+            AtomicReference<Throwable> firstFailure = new AtomicReference<>();
+            String broadcastPayload = "b".repeat(2048);
+
+            ExecutorService pool = Executors.newFixedThreadPool(7);
+            try {
+                // Broadcaster keeps SSE ioExecutor flushes active while sockets abruptly disconnect.
+                pool.execute(() -> {
+                    HubAudience all = new HubAudience(HubAudience.Kind.ALL, Set.of(), Set.of());
+                    List<HubValue> args = List.of(new HubValue.Text(broadcastPayload));
+                    while (running.get()) {
+                        try {
+                            server.clients("/chat").send(all, "Tick", args);
+                            Thread.sleep(5);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        } catch (Throwable ignored) {
+                            // Transient disconnects are expected during churn.
+                        }
+                    }
+                });
+
+                // 4 SSE churn workers establish SSE streams, handshake, and abruptly RST sockets mid-flush.
+                for (int w = 0; w < 4; w++) {
+                    pool.execute(() -> {
+                        while (running.get()) {
+                            Socket sse = null;
+                            try {
+                                TomcatTestSupport.RawHttpResponse neg =
+                                        post(host, "/chat/negotiate?negotiateVersion=1", "alice", new byte[0]);
+                                if (neg.status() != 200) {
+                                    continue;
+                                }
+                                String token = TomcatTestSupport.extractJsonString(neg.bodyText(), "connectionToken");
+                                if (token == null) {
+                                    continue;
+                                }
+                                sse = host.openHttpSocket(5_000);
+                                OutputStream out = sse.getOutputStream();
+                                out.write(("GET /chat?id=" + token + " HTTP/1.1\r\nHost: localhost\r\nX-User: alice\r\n"
+                                        + "Accept: text/event-stream\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                                out.flush();
+                                BufferedInputStream in = new BufferedInputStream(sse.getInputStream());
+                                TomcatTestSupport.RawHttpResponse hdrs = TomcatTestSupport.readHttpResponse(in, false);
+                                if (hdrs.status() == 200) {
+                                    readNextSseChunk(in, hdrs);
+                                    post(
+                                            host,
+                                            "/chat?id=" + token,
+                                            "alice",
+                                            ("{\"protocol\":\"json\",\"version\":1}" + RS)
+                                                    .getBytes(StandardCharsets.UTF_8));
+                                    Thread.sleep(10);
+                                }
+                                sse.setSoLinger(true, 0);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                return;
+                            } catch (Throwable ignored) {
+                                // Expected on abrupt resets.
+                            } finally {
+                                if (sse != null) {
+                                    try {
+                                        sse.close();
+                                    } catch (Exception ignored) {
+                                        // Best-effort close.
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+
+                // 2 verifier workers perform POST /negotiate -> immediate GET /chat?id=<token> SSE attach (zero 404s).
+                int perWorker = 80;
+                CountDownLatch verifiersDone = new CountDownLatch(2);
+                for (int v = 0; v < 2; v++) {
+                    pool.execute(() -> {
+                        try {
+                            for (int i = 0; i < perWorker && firstFailure.get() == null; i++) {
+                                TomcatTestSupport.RawHttpResponse neg =
+                                        post(host, "/chat/negotiate?negotiateVersion=1", "alice", new byte[0]);
+                                assertEquals(200, neg.status(), "POST /chat/negotiate failed");
+                                String token = TomcatTestSupport.extractJsonString(neg.bodyText(), "connectionToken");
+                                assertNotNull(token, "Missing connectionToken in negotiate response");
+
+                                try (Socket attach = host.openHttpSocket(5_000)) {
+                                    OutputStream out = attach.getOutputStream();
+                                    out.write(("GET /chat?id=" + token
+                                            + " HTTP/1.1\r\nHost: localhost\r\nX-User: alice\r\n"
+                                            + "Accept: text/event-stream\r\n\r\n")
+                                            .getBytes(StandardCharsets.ISO_8859_1));
+                                    out.flush();
+                                    BufferedInputStream in = new BufferedInputStream(attach.getInputStream());
+                                    TomcatTestSupport.RawHttpResponse resp =
+                                            TomcatTestSupport.readHttpResponse(in, false);
+                                    assertEquals(
+                                            200,
+                                            resp.status(),
+                                            "Negotiated token " + token + " failed immediate SSE attach with HTTP "
+                                                    + resp.status());
+                                    readNextSseChunk(in, resp);
+                                    negotiatedAndAttached.incrementAndGet();
+                                }
+                            }
+                        } catch (Throwable t) {
+                            firstFailure.compareAndSet(null, t);
+                        } finally {
+                            verifiersDone.countDown();
+                        }
+                    });
+                }
+
+                assertTrue(verifiersDone.await(30, TimeUnit.SECONDS), "Verifier workers timed out");
+            } finally {
+                running.set(false);
+                pool.shutdownNow();
+                pool.awaitTermination(10, TimeUnit.SECONDS);
+            }
+
+            if (firstFailure.get() != null) {
+                throw new AssertionError("Concurrent SSE churn poisoned negotiate token", firstFailure.get());
+            }
+            assertEquals(160, negotiatedAndAttached.get());
         }
     }
 
