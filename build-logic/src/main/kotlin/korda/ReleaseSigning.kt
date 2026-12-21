@@ -135,7 +135,7 @@ internal fun extractSignedMaven(bundle: Path, artifacts: ReleaseArtifacts, targe
             zip.getInputStream(requireNotNull(zip.getEntry(path))).use { Files.copy(it, file) }
         }
     }
-    return ReleaseArtifacts(target, artifacts.groupPath.replace('/', '.'), artifacts.module, artifacts.version).also {
+    return artifacts.at(target).also {
         require(it.digest() == before) { "Readback did not recover exactly the signed Maven bytes" }
     }
 }
@@ -146,19 +146,28 @@ internal enum class PublicReleaseState { MISSING, PARTIAL, PUBLISHED }
 internal fun readPublicRelease(
     artifacts: ReleaseArtifacts, output: Path, hashes: Map<String, String> = artifacts.fingerprints()
 ): PublicReleaseState {
-    require(hashes.keys == artifacts.names && hashes.values.all(releaseDigest::matches)) {
-        "Public readback requires expected hashes for exactly the four Maven artifacts"
-    }
     val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build()
+    return readReleaseFiles(artifacts, output, hashes) { path, temporary ->
+        val request = HttpRequest.newBuilder(URI.create("$centralRepository/$path")).timeout(Duration.ofSeconds(45)).GET().build()
+        downloadPublicArtifact(client, request, temporary, path.substringAfterLast('/'))
+    }
+}
+
+/** Check every expected file across all modules. Only an entirely missing release permits an upload. */
+internal fun readReleaseFiles(
+    artifacts: ReleaseArtifacts, output: Path, hashes: Map<String, String>, download: (String, Path) -> Boolean
+): PublicReleaseState {
+    require(hashes.keys == artifacts.names && hashes.values.all(releaseDigest::matches)) {
+        "Public readback requires expected hashes for every Maven artifact"
+    }
     var present = 0
     for (path in artifacts.paths) {
         val name = path.substringAfterLast('/')
-        val request = HttpRequest.newBuilder(URI.create("$centralRepository/$path")).timeout(Duration.ofSeconds(45)).GET().build()
         val local = output.resolve(path)
         local.parent.createDirectories()
         val temporary = Files.createTempFile(local.parent, "central-", ".partial")
         withNativeCleanup({ Files.deleteIfExists(temporary) }) {
-            if (downloadPublicArtifact(client, request, temporary, name)) {
+            if (download(path, temporary)) {
                 require(releaseHash(temporary) == hashes[name]) { "Public artifact differs from the approved candidate: $name" }
                 Files.move(temporary, local, StandardCopyOption.REPLACE_EXISTING)
                 present++

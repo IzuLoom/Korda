@@ -43,13 +43,13 @@ public final class PrepareRunCli {
      * Validates clean Git HEAD, UPSTREAM commit, GA JDK 27 identity, tracked digests, and non-empty 71.0 JARs,
      * then atomically acquires the exclusive run directory before publication writes begin.
      *
-     * @param args {@code [preflight, srRun, kordaRoot, upstreamRoot, coreJar, springJar]}
+     * @param args {@code [preflight, srRun, kordaRoot, upstreamRoot, coreJar, springJar, expectedHead]}
      * @throws IOException if validation or exclusive directory creation fails
      */
     private static void runPreflight(String[] args) throws IOException {
-        if (args.length != 6) {
+        if (args.length != 7) {
             throw new IllegalArgumentException(
-                "Usage: preflight <srRun> <kordaRoot> <upstreamRoot> <coreJar> <springJar>");
+                "Usage: preflight <srRun> <kordaRoot> <upstreamRoot> <coreJar> <springJar> <expectedHead>");
         }
         String rawSrRun = args[1];
         Path kordaRoot = Path.of(args[2]).toAbsolutePath().normalize();
@@ -58,7 +58,7 @@ public final class PrepareRunCli {
         Path springJar = Path.of(args[5]);
 
         JvmIdentity.validateCurrent(null);
-        String kordaHead = requireCleanGitHead(kordaRoot);
+        String kordaHead = requirePreparationHead(kordaRoot, args[6]);
         verifyUpstreamCheckout(upstreamRaw);
         DigestSets.computeFixturesDigest(kordaRoot);
         DigestSets.computeLocksDigest(kordaRoot);
@@ -77,21 +77,21 @@ public final class PrepareRunCli {
      * Validates staged publications under {@code <runDir>/repo}, hashes every staged file,
      * and atomically seals {@code run.json}.
      *
-     * @param args {@code [seal, srRun, kordaRoot, upstreamRoot, gradleVersion]}
+     * @param args {@code [seal, srRun, kordaRoot, upstreamRoot, gradleVersion, expectedHead]}
      * @throws IOException if staging validation or atomic manifest write fails
      */
     private static void runSeal(String[] args) throws IOException {
-        if (args.length != 5) {
-            throw new IllegalArgumentException("Usage: seal <srRun> <kordaRoot> <upstreamRoot> <gradleVersion>");
+        if (args.length != 6) {
+            throw new IllegalArgumentException("Usage: seal <srRun> <kordaRoot> <upstreamRoot> <gradleVersion> <expectedHead>");
         }
         String rawSrRun = args[1];
         Path kordaRoot = Path.of(args[2]).toAbsolutePath().normalize();
+        String kordaHead = requirePreparationHead(kordaRoot, args[5]);
         Path upstreamRoot = verifyUpstreamCheckout(args[3]);
         String gradleVersion = args[4];
 
         JvmIdentity jdk = JvmIdentity.validateCurrent(null);
-        String kordaHead = requireCleanGitHead(kordaRoot);
-        String version = "0.1.0-sr." + kordaHead;
+        String version = PublicationVersion.current().forCommit(kordaHead);
         Path manifestPath = WorkRoots.validateRunManifestPath(rawSrRun, kordaRoot);
         Path runDir = manifestPath.getParent();
 
@@ -217,6 +217,23 @@ public final class PrepareRunCli {
         }
         System.out.printf(Locale.ROOT, "Verified run %s across all %d mandatory readers.%n",
             verdict.runId(), StagingVerifier.REQUIRED_READERS.size());
+    }
+
+    /**
+     * Rejects a checkout change between Gradle configuration, publication preflight and manifest sealing,
+     * including when both revisions would produce identical stable artifact names.
+     *
+     * @param kordaRoot Korda repository root
+     * @param expectedHead commit selected before the producer tasks started
+     * @return clean checkout SHA matching the configured source
+     * @throws IOException if Git inspection fails
+     */
+    private static String requirePreparationHead(Path kordaRoot, String expectedHead) throws IOException {
+        String head = requireCleanGitHead(kordaRoot);
+        if (!head.equals(expectedHead)) {
+            throw new IllegalStateException("Korda HEAD changed during preparation: expected " + expectedHead + ", got " + head);
+        }
+        return head;
     }
 
     /**

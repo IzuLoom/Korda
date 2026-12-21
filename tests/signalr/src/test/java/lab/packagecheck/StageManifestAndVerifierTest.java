@@ -33,6 +33,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import lab.bootstrap.DigestSets;
 import lab.bootstrap.JvmIdentity;
+import lab.bootstrap.PublicationVersion;
 import lab.bootstrap.RunManifest;
 import lab.stage.PublicationStageVerifier;
 import lab.stage.StageManifest;
@@ -51,7 +52,7 @@ public final class StageManifestAndVerifierTest {
     /** Fixed 40-char lowercase synthetic SHA used in isolated unit fixtures. */
     private static final String SAMPLE_SHA = "4f124b9ea4c0015abdfe4a4ec412b696699fccd1";
     /** Matching synthetic immutable publication version. */
-    private static final String SAMPLE_VERSION = "0.1.0-sr." + SAMPLE_SHA;
+    private static final String SAMPLE_VERSION = PublicationVersion.current().forCommit(SAMPLE_SHA);
     /** Fixed 64-char synthetic SHA-256 digest used in manifest parsing controls. */
     private static final String SAMPLE_HASH = "a".repeat(64);
     /** Lowercase hex encoder for synthetic checksum sidecar generation. */
@@ -135,6 +136,49 @@ public final class StageManifestAndVerifierTest {
 
     /** Creates the fast SR-PACKAGE manifest and stage verifier unit test suite. */
     public StageManifestAndVerifierTest() {}
+
+    /** Keeps release coordinates isolated from SHA-qualified candidates and rejects noncanonical versions. */
+    @Test
+    void releaseSelectionRequiresAnExactStableVersionAndFullCommit() {
+        var qualification = new PublicationVersion(null);
+        String qualified = "0.1.0-sr." + SAMPLE_SHA;
+        assertEquals(qualified, qualification.forCommit(SAMPLE_SHA));
+        qualification.requireStaged(qualified);
+        assertThrows(IllegalArgumentException.class, () -> qualification.requireStaged("0.1.0"));
+        assertThrows(IllegalArgumentException.class, () -> qualification.requireStaged(qualified + "a"));
+        for (String version : List.of("0.1.0", "12.34.56")) {
+            var release = new PublicationVersion(version);
+            assertEquals(version, release.forCommit(SAMPLE_SHA));
+            release.requireStaged(version);
+            assertThrows(IllegalArgumentException.class, () -> release.forCommit(SAMPLE_SHA.substring(1)));
+            assertThrows(IllegalArgumentException.class, () -> release.requireStaged("0.1.1"));
+            assertThrows(IllegalArgumentException.class, () -> release.requireStaged(qualified));
+        }
+        for (String invalid : List.of("", " ", "v0.1.0", "0.1", "0.1.0.1", "00.1.0", "0.01.0", "0.1.00",
+                "0.1.0\n", " 0.1.0", "0.1.0-SNAPSHOT", "0.1.0+build", "0.1.0-rc.1", qualified, "../0.1.0")) {
+            assertThrows(IllegalArgumentException.class, () -> new PublicationVersion(invalid), invalid);
+        }
+    }
+
+    /**
+     * Rejects a manifest or repository from the opposite mode before inspecting any staged bytes.
+     *
+     * @param root empty directory to distinguish version rejection from missing artifact failures
+     */
+    @Test
+    void manifestAndStageRequireTheRequestedVersion(@TempDir Path root) {
+        String release = System.getenv("KORDA_SIGNALR_RELEASE_VERSION");
+        String qualified = "0.1.0-sr." + SAMPLE_SHA;
+        assertEquals(release == null ? qualified : release, SAMPLE_VERSION);
+        String other = release == null ? "0.1.0" : qualified;
+        String differentRelease = "0.1.1".equals(release) ? "1.0.0" : "0.1.1";
+        String json = sampleManifest("/tmp/verified-upstream").toJson();
+        for (String wrong : List.of(other, differentRelease, "0.1.0-sr." + "b".repeat(40), "0-SNAPSHOT")) {
+            assertThrows(IllegalArgumentException.class, () -> StageManifest.parseStrict(json.replace(
+                "\"version\":\"" + SAMPLE_VERSION + "\"", "\"version\":\"" + wrong + "\"")));
+        }
+        assertThrows(IllegalArgumentException.class, () -> PublicationStageVerifier.verify(root, other, null));
+    }
 
     /**
      * Verifies canonical round-trip serialization and strict parsing across all 13 SR-LAB top-level

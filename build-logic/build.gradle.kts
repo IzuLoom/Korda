@@ -27,6 +27,10 @@ gradlePlugin {
             id = "korda.mxc"
             implementationClass = "korda.MxcPlugin"
         }
+        create("signalrRelease") {
+            id = "korda.signalr-release"
+            implementationClass = "korda.SignalrReleasePlugin"
+        }
     }
 }
 

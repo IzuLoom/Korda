@@ -16,6 +16,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import lab.bootstrap.DigestSets;
 import lab.bootstrap.JvmIdentity;
+import lab.bootstrap.PublicationVersion;
 import lab.bootstrap.RunManifest;
 import lab.bootstrap.WorkRoots;
 
@@ -186,7 +187,7 @@ public final class StageManifest {
         Path verifiedUpstream = verifyUpstreamCheckout(upstreamRoot);
         JvmIdentity jdk = JvmIdentity.validateCurrent(null);
 
-        String version = "0.1.0-sr." + kordaHead;
+        String version = PublicationVersion.current().forCommit(kordaHead);
         PublicationStageVerifier.verify(runDir, version, normalizedKorda);
         List<RunManifest.StagedFile> files = RunManifest.inventoryRepository(runDir);
         String fixtures = DigestSets.computeFixturesDigest(normalizedKorda);

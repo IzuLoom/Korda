@@ -11,9 +11,11 @@ internal val releaseSha = Regex("[0-9a-f]{40}")
 internal val releaseDigest = Regex("[0-9a-f]{64}")
 private val releaseCredentials = setOf("CENTRAL_USERNAME", "CENTRAL_PASSWORD", "MAVEN_GPG_KEY", "MAVEN_GPG_PASSPHRASE")
 
-/** Resolve a stable release version. The historical bootstrap is immutable. */
-internal fun stableReleaseVersion(version: String): String {
-    require(stableRelease.matches(version) && version != "0.1.0") { "Expected a new stable release version" }
+/** Resolve a stable product version while keeping MXC's audited 0.1.0 bootstrap immutable. */
+internal fun stableReleaseVersion(version: String, product: String = "mxc"): String {
+    require(stableRelease.matches(version) && (version != "0.1.0" || product == "signalr")) {
+        "Expected a new stable release version for $product"
+    }
     return version
 }
 
@@ -88,6 +90,11 @@ internal fun validateLiveReleaseTag(project: Project, create: Boolean = false): 
     val kind = environment.getValue("GITHUB_EVENT_NAME")
     require(kind == "workflow_dispatch" || kind == "repository_dispatch") { "Expected a release event" }
     val manual = kind == "workflow_dispatch"
+    if (module == "signalr") {
+        require(manual && environment["GITHUB_REPOSITORY"] == "IzuLoom/Korda") {
+            "SignalR releases require a manual dispatch on IzuLoom/Korda"
+        }
+    }
     val push = (event["client_payload"] as? Map<*, *>)?.get("push") as? Map<*, *>
     val inputs = event["inputs"] as? Map<*, *>
     val requestedVersion = if (manual) {
@@ -102,7 +109,7 @@ internal fun validateLiveReleaseTag(project: Project, create: Boolean = false): 
         require(ref.startsWith("refs/tags/$module/v")) { "Tag must select the registered product" }
         ref.removePrefix("refs/tags/$module/v")
     }
-    val version = stableReleaseVersion(requestedVersion)
+    val version = stableReleaseVersion(requestedVersion, module)
     val tag = "$module/v$version"
     val ref = "refs/tags/$tag"
     val peeledRef = "$ref^{}"

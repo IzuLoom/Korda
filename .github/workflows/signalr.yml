@@ -7,6 +7,14 @@ on:
         description: SignalR lanes selected by the PR title
         required: true
         type: string
+      release_version:
+        description: Qualify this stable version only for the manual main release
+        type: string
+        default: ''
+    outputs:
+      candidate_digest:
+        description: SHA-256 of the verified release files and their Maven paths
+        value: ${{ jobs.lab.outputs.candidate_digest }}
 
 permissions:
   contents: read
@@ -46,9 +54,19 @@ jobs:
     if: fromJSON(inputs.selected).srLab
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    outputs:
+      candidate_digest: ${{ steps.candidate.outputs.candidate_digest }}
     steps:
       - *checkout
       - *jdk
+      - name: Require a manual release of both modules from main
+        if: inputs.release_version != ''
+        env:
+          VERSION: ${{ inputs.release_version }}
+          TRUSTED: ${{ github.repository == 'IzuLoom/Korda' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.inputs.product == 'signalr' && github.event.inputs.version == inputs.release_version }}
+        run: |
+          test "$TRUSTED" = true
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
       - name: Provision pinned .NET 11.0.101 and Node 24.23.0
         run: |
           set -eu
@@ -88,48 +106,38 @@ jobs:
       - name: Warm producer inputs with download retries
         run: node "$GITHUB_WORKSPACE/.github/ci/gradle.mjs" --no-daemon :signalr-lab:warmInputs
       - name: Seal immutable candidate and run qualification readers
+        id: candidate
+        env:
+          VERSION: ${{ inputs.release_version }}
         run: |
           set -eu
           test -z "$(git status --porcelain)"
           root=$(mktemp -d "$RUNNER_TEMP/signalr.XXXXXXXX")
           RUN="$root/candidate/run.json"
-          init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
-          init_script="$init_dir/central-mirror-offline.init.gradle.kts"
-          cleanup() { rm -f "$init_script"; }
-          trap cleanup EXIT
-          mkdir -p "$init_dir"
-          cat > "$init_script" <<'EOF'
-          import java.net.URI
-
-          if (gradle.startParameter.isOffline) {
-              val mirrorUrl = URI("https://maven-central.storage-download.googleapis.com/maven2/")
-              beforeSettings {
-                  pluginManagement.repositories.maven {
-                      url = mirrorUrl
-                      content {
-                          excludeGroupAndSubgroups("org.gradle.toolchains")
-                          excludeModule("org.gradle.kotlin.kotlin-dsl", "org.gradle.kotlin.kotlin-dsl.gradle.plugin")
-                          excludeModule("org.gradle.kotlin", "gradle-kotlin-dsl-plugins")
-                      }
-                  }
-                  dependencyResolutionManagement.repositories.maven {
-                      url = mirrorUrl
-                  }
-              }
-              beforeProject {
-                  afterEvaluate {
-                      if (repositories.isNotEmpty()) {
-                          repositories.maven {
-                              url = mirrorUrl
-                          }
-                      }
-                  }
-              }
-          }
-          EOF
-          ./gradlew --no-daemon --offline :signalr-lab:prepareRun "-PsrRun=$RUN" --no-build-cache --rerun-tasks
-          rm -f "$init_script"
-          ./gradlew --no-daemon :signalr-lab:checkAll "-PsrRun=$RUN" --parallel --continue --no-build-cache --rerun-tasks
+          if [[ -n "$VERSION" ]]; then export KORDA_SIGNALR_RELEASE_VERSION="$VERSION"; fi
+          # Only the outer build runs offline. Independent consumers keep their own cold and offline runs.
+          init=.github/ci/central-mirror-offline.init.gradle.kts
+          ./gradlew --no-daemon --offline --init-script "$init" :signalr-lab:prepareRun "-PsrRun=$RUN" --no-build-cache --rerun-tasks
+          ./gradlew --no-daemon --offline --init-script "$init" :signalr-lab:checkAll "-PsrRun=$RUN" --parallel --continue --no-build-cache --rerun-tasks
+          if [[ -n "$VERSION" ]]; then
+            node .github/ci/signalr-candidate.mjs "$RUN" "$RUNNER_TEMP/signalr-release" "$VERSION" "$GITHUB_SHA"
+          fi
+      - name: Rehearse signing with a temporary key
+        if: inputs.release_version != ''
+        env:
+          VERSION: ${{ inputs.release_version }}
+          RELEASE_CANDIDATE_SHA256: ${{ steps.candidate.outputs.candidate_digest }}
+        run: |
+          ./gradlew --no-daemon --offline --init-script .github/ci/central-mirror-offline.init.gradle.kts :signalr:rehearseRelease \
+            "-PreleaseVersion=$VERSION" "-PreleaseRoot=$RUNNER_TEMP/signalr-release"
+      - name: Transfer only the ten verified publication files
+        if: inputs.release_version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signalr-${{ steps.candidate.outputs.candidate_digest }}
+          path: ${{ runner.temp }}/signalr-release
+          if-no-files-found: error
+          retention-days: 7
 
   signalr-gate:
     name: SignalR gate

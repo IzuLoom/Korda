@@ -1,0 +1,156 @@
+name: Release SignalR
+
+on:
+  workflow_dispatch:
+    inputs:
+      product:
+        description: Product family to publish together
+        type: choice
+        options: [signalr]
+        required: true
+      version:
+        description: Stable version for both modules (MAJOR.MINOR.PATCH)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signalr-release
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    if: github.repository == 'IzuLoom/Korda' && github.ref == 'refs/heads/main' && inputs.product == 'signalr'
+    uses: ./.github/workflows/signalr.yml
+    with:
+      selected: '{"srCore":true,"srSpring":true,"srLab":true}'
+      release_version: ${{ inputs.version }}
+
+  security:
+    if: github.repository == 'IzuLoom/Korda' && github.ref == 'refs/heads/main' && inputs.product == 'signalr'
+    uses: ./.github/workflows/security.yml
+    with:
+      analyze: true
+      commit: ${{ github.sha }}
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: write
+
+  tag:
+    name: Tag the qualified revision
+    needs: [qualify, security]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      tag_oid: ${{ steps.tag.outputs.tag_oid }}
+      version: ${{ steps.tag.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - &jdk
+        uses: ./.github/actions/setup-jdk
+        with:
+          signalr: 'true'
+      - name: Create or verify the annotated product tag
+        id: tag
+        env:
+          DIGEST: ${{ needs.qualify.outputs.candidate_digest }}
+        run: |
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          node .github/ci/gradle.mjs --no-daemon -q :signalr:prepareReleaseTag
+
+  publish:
+    name: Publish both verified modules to Maven Central
+    needs: [tag, qualify, security]
+    if: github.ref == 'refs/heads/main' && needs.tag.outputs.commit == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: maven-central
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+      RELEASE_SOURCE_SHA: ${{ needs.tag.outputs.commit }}
+      RELEASE_TAG_OID: ${{ needs.tag.outputs.tag_oid }}
+      RELEASE_CANDIDATE_SHA256: ${{ needs.qualify.outputs.candidate_digest }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - *jdk
+      - uses: ./.github/actions/download-artifact
+        with:
+          name: signalr-${{ needs.qualify.outputs.candidate_digest }}
+          path: ${{ runner.temp }}/signalr-release
+      - name: Check the live tag and warm Gradle before loading signing credentials
+        run: node .github/ci/gradle.mjs --no-daemon -q :signalr:validateReleaseTag
+      - name: Sign and submit the approved bundle once
+        env:
+          MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon --offline --init-script .github/ci/central-mirror-offline.init.gradle.kts :signalr:publishRelease \
+            "-PreleaseVersion=$VERSION" "-PreleaseRoot=$RUNNER_TEMP/signalr-release"
+      - name: Compare every public Maven artifact with the approved bytes
+        run: |
+          ./gradlew --no-daemon --offline --init-script .github/ci/central-mirror-offline.init.gradle.kts :signalr:verifyPublicRelease \
+            "-PreleaseVersion=$VERSION" "-PreleaseRoot=$RUNNER_TEMP/signalr-release"
+
+  github-release:
+    name: Publish usage notes after Central readback
+    needs: [tag, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      RELEASE_SOURCE_SHA: ${{ needs.tag.outputs.commit }}
+      RELEASE_TAG_OID: ${{ needs.tag.outputs.tag_oid }}
+      TAG: ${{ needs.tag.outputs.tag }}
+      VERSION: ${{ needs.tag.outputs.version }}
+    steps:
+      - *checkout
+      - *jdk
+      - name: Verify the same release annotation
+        run: node .github/ci/gradle.mjs --no-daemon -q :signalr:validateReleaseTag
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --json tagName,isDraft,isPrerelease > "$RUNNER_TEMP/release.json"; then
+            jq -e --arg tag "$TAG" '.tagName == $tag and (.isDraft == false) and (.isPrerelease == false)' "$RUNNER_TEMP/release.json"
+            exit 0
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<EOF_NOTES
+          Korda SignalR provides a Java 27 server for ASP.NET Core SignalR clients.
+          It supports WebSockets, long polling and Server-Sent Events, with JSON and
+          MessagePack on transports that support binary frames.
+
+          ## Maven Central
+
+          Use the core library for a framework-independent server, or the Spring
+          adapter for Spring MVC and Spring Boot. The adapter includes the core
+          library as a transitive dependency.
+
+          - [io.github.izuloom.korda:signalr:$VERSION](https://central.sonatype.com/artifact/io.github.izuloom.korda/signalr/$VERSION)
+          - [io.github.izuloom.korda:signalr-spring:$VERSION](https://central.sonatype.com/artifact/io.github.izuloom.korda/signalr-spring/$VERSION)
+
+          ## Compatibility
+
+          Requires JDK 27. The server supports single-process operation. The JVM
+          qualification runs the official .NET and TypeScript clients against MVC
+          and Boot and checks both Maven and Gradle consumers.
+          EOF_NOTES
+          gh release create "$TAG" --verify-tag --title "SignalR $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

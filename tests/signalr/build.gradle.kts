@@ -85,6 +85,13 @@ val upstreamProvider = providers.environmentVariable("UPSTREAM").map { it.trim()
 val isPrepareRunInvocation = gradle.startParameter.taskNames.any {
     it == ":signalr-lab:prepareRun" || it == "signalr-lab:prepareRun" || it == "prepareRun"
 }
+// A stable version no longer carries the Git SHA in its filename. Pin it before any producer task runs.
+val preparationHead = if (isPrepareRunInvocation) {
+    providers.gradleProperty("srKordaSha").orNull ?: providers.exec {
+        workingDir(rootDir)
+        commandLine("git", "rev-parse", "HEAD")
+    }.standardOutput.asText.get().trim()
+} else null
 if (isPrepareRunInvocation) {
     require(gradle.startParameter.taskNames.size == 1 && gradle.startParameter.excludedTaskNames.isEmpty()) {
         "Run :signalr-lab:prepareRun alone, without task exclusions or readers"
@@ -186,6 +193,7 @@ val bootstrapSelfCheck = tasks.register<JavaExec>("bootstrapSelfCheck") {
 }
 
 tasks.named<Test>("test") {
+    inputs.property("signalrReleaseVersion", providers.environmentVariable("KORDA_SIGNALR_RELEASE_VERSION")).optional(true)
     // Qualification and optional native tests require an explicit selector, even when test sources exist.
     useJUnitPlatform { excludeTags(*readerSpecs.map { it.name }.toTypedArray()) }
     onlyIf { fileTree("src/test/java") { include("**/*.java") }.files.isNotEmpty() }
@@ -268,7 +276,8 @@ val preflightPrepareRun = tasks.register<JavaExec>("preflightPrepareRun") {
             rootDir.absolutePath,
             upstream,
             coreJar.get().asFile.absolutePath,
-            springJar.get().asFile.absolutePath
+            springJar.get().asFile.absolutePath,
+            requireNotNull(preparationHead)
         )
     }
 }
@@ -306,7 +315,7 @@ tasks.register<JavaExec>("prepareRun") {
             meta.installationPath.asFile.toPath(),
             jvmArgs + allJvmArgs
         )
-        args("seal", srRun, rootDir.absolutePath, upstream, gradleVer)
+        args("seal", srRun, rootDir.absolutePath, upstream, gradleVer, requireNotNull(preparationHead))
     }
 }
 
