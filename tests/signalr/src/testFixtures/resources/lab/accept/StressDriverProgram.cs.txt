@@ -36,6 +36,7 @@ public sealed class StressOptions
     public string ControlTokenFile { get; set; } = "";
     public string Profile { get; set; } = "";
     public long HostPid { get; set; }
+    public string Jcmd { get; set; } = "";
     public int CyclesPerPair { get; set; } = 100;
     public int WarmupSeconds { get; set; } = 300;
     public int SustainedSeconds { get; set; } = 3600;
@@ -57,6 +58,7 @@ public sealed class StressOptions
                 case "--control-url": opts.ControlUrl = Next().TrimEnd('/'); break;
                 case "--control-token-file": opts.ControlTokenFile = Next(); break;
                 case "--profile": opts.Profile = Next(); break;
+                case "--jcmd": opts.Jcmd = Next(); break;
                 case "--host-pid": opts.HostPid = long.Parse(Next(), CultureInfo.InvariantCulture); break;
                 case "--cycles-per-pair": opts.CyclesPerPair = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                 case "--warmup-seconds": opts.WarmupSeconds = int.Parse(Next(), CultureInfo.InvariantCulture); break;
@@ -72,6 +74,10 @@ public sealed class StressOptions
             || string.IsNullOrWhiteSpace(opts.OutputPath) || string.IsNullOrWhiteSpace(opts.TelemetryOutputPath))
         {
             throw new ArgumentException("Missing required stress driver CLI options");
+        }
+        if (!Path.IsPathFullyQualified(opts.Jcmd) || !File.Exists(opts.Jcmd) || opts.HostPid <= 0)
+        {
+            throw new ArgumentException("An absolute JDK jcmd path and the Java host PID are required");
         }
         if (opts.CyclesPerPair < 1 || opts.WarmupSeconds < 1 || opts.SustainedSeconds < 1)
         {
@@ -322,6 +328,39 @@ public static class ProcStats
         return (threads, rssBytes, fds, cpuTicks);
     }
 
+    // One bounded JVM measurement per telemetry record, using the exact JDK selected by the launcher.
+    public static async Task<long> HeapBytesAsync(StressOptions opts, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo(opts.Jcmd)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            ArgumentList = { opts.HostPid.ToString(CultureInfo.InvariantCulture), "GC.heap_info" }
+        };
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot launch jcmd");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
+            var match = System.Text.RegularExpressions.Regex.Match(output, @"\bused\s+(\d+)K\b");
+            if (process.ExitCode != 0 || !match.Success)
+            {
+                throw new InvalidOperationException("Missing heap observation from jcmd GC.heap_info");
+            }
+            return long.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) * 1024L;
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(CancellationToken.None);
+            }
+        }
+    }
+
     private static long ParseFirstLong(ReadOnlySpan<char> span)
     {
         span = span.Trim();
@@ -524,6 +563,17 @@ public sealed class Program
         return totalCycles;
     }
 
+    // Invoke against a shared monotonic epoch. Never advance early on a rounded timer.
+    private static async Task DelayUntilAsync(long epoch, int targetMs, CancellationToken ct)
+    {
+        while (true)
+        {
+            var remaining = targetMs - Stopwatch.GetElapsedTime(epoch).TotalMilliseconds;
+            if (remaining <= 0) return;
+            await Task.Delay((int)Math.Ceiling(remaining), ct);
+        }
+    }
+
     private static async Task<object> RunSustainedWorkloadAsync(
         StressOptions opts,
         HostClient host,
@@ -536,7 +586,10 @@ public sealed class Program
         var conns = new HubConnection[20];
         var initialIds = new string[20];
         var slotPairIdx = new int[20];
-        var opTicks = new long[20];
+        var opsBySlot = new long[20];
+        var missedSchedules = 0L;
+        var pendingGroupBytes = 0L;
+        var pendingGroupBytesPeak = 0L;
 
         var admittedOps = 0L;
         var completedOps = 0L;
@@ -556,6 +609,7 @@ public sealed class Program
         var pairLatencies = Enumerable.Range(0, 5).Select(_ => new ConcurrentQueue<double>()).ToArray();
         var pairFailures = new int[5];
         var windowLatencies = Enumerable.Range(0, 6).Select(_ => new ConcurrentQueue<double>()).ToArray();
+        var windowAdmitted = new long[6];
         var windowCompleted = new long[6];
         var windowFailed = new long[6];
 
@@ -565,6 +619,7 @@ public sealed class Program
         var groupSignals = new ConcurrentDictionary<string, TaskCompletionSource<bool>>(StringComparer.Ordinal);
         var groupExpectedTotal = 0L;
         var groupObservedTotal = 0L;
+        var deliveriesBySlot = new long[20];
         var groupDuplicates = 0L;
         var groupCrossLeaks = 0L;
         var groupMissing = 0L;
@@ -610,6 +665,7 @@ public sealed class Program
                     if (seen == 1)
                     {
                         Interlocked.Increment(ref groupObservedTotal);
+                        Interlocked.Increment(ref deliveriesBySlot[capturedSlot]);
                         if (arr[0] >= 1 && arr[1] >= 1 && arr[2] >= 1 && arr[3] >= 1
                             && groupSignals.TryGetValue(payload, out var tcs))
                         {
@@ -654,16 +710,15 @@ public sealed class Program
         }
 
         var warmupStart = Stopwatch.GetTimestamp();
-        var sustainedStart = 0L;
-        var currentPhase = "warmup";
-        var inSustained = false;
+        var durationSeconds = opts.WarmupSeconds + opts.SustainedSeconds;
+        var minWsHoldMs = long.MaxValue;
+        var minHttpStallMs = long.MaxValue;
+        var injections = new List<object>();
         var verifiedWsCuts = 0;
         var verifiedHttpStalls = 0;
         var expectedWsCuts = opts.SustainedSeconds >= 60 ? opts.SustainedSeconds / 60 : 1;
         var expectedHttpStalls = opts.SustainedSeconds >= 60 ? opts.SustainedSeconds / 60 : 1;
-        var groupPendingTasks = new ConcurrentQueue<Task>();
 
-        var loadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var loadTasks = new Task[20];
         for (var s = 0; s < 20; s++)
         {
@@ -671,18 +726,27 @@ public sealed class Program
             var pairIdx = slotPairIdx[slot];
             loadTasks[slot] = Task.Run(async () =>
             {
-                await Task.Delay(slot * 50, loadCts.Token);
-                using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-                while (await timer.WaitForNextTickAsync(loadCts.Token))
+                // Fixed ticks avoid coalesced PeriodicTimer events and a cancellation race at the end.
+                // The last slot starts at 780 ms, leaving time for ordinary scheduler jitter.
+                for (var second = 0; second < durationSeconds; second++)
                 {
-                    var tick = Interlocked.Increment(ref opTicks[slot]);
-                    var phaseIsSustained = Volatile.Read(ref inSustained);
-                    var windowIdx = -1;
+                    var targetMs = second * 1000 + slot * 40 + 20;
+                    await DelayUntilAsync(warmupStart, targetMs, ct);
+                    var lateMs = Stopwatch.GetElapsedTime(warmupStart).TotalMilliseconds - targetMs;
+                    if (lateMs >= 1000)
+                    {
+                        Interlocked.Increment(ref missedSchedules);
+                        RecordFailure($"Missed schedule slot {slot}, second {second}, late by {lateMs:F1} ms");
+                        continue;
+                    }
+                    var tick = second + 1;
+                    var sustainedSecond = second - opts.WarmupSeconds;
+                    var phaseIsSustained = sustainedSecond >= 0;
+                    var windowIdx = phaseIsSustained ? sustainedSecond * 6 / opts.SustainedSeconds : -1;
                     if (phaseIsSustained)
                     {
-                        var susSec = Stopwatch.GetElapsedTime(Volatile.Read(ref sustainedStart)).TotalSeconds;
-                        var winLen = Math.Max(1.0, opts.SustainedSeconds / 6.0);
-                        windowIdx = Math.Clamp((int)(susSec / winLen), 0, 5);
+                        Interlocked.Increment(ref windowAdmitted[windowIdx]);
+                        opsBySlot[slot]++;
                     }
 
                     var curInFlight = Interlocked.Increment(ref inFlight);
@@ -723,27 +787,32 @@ public sealed class Program
                                 groupReceipts.TryAdd(payload, new int[4]);
                                 groupSignals[payload] = tcs;
                                 Interlocked.Add(ref groupExpectedTotal, 4);
-                                await conn.InvokeAsync("Publish", $"pair-{pairIdx}", payload, opCts.Token);
-                                var verifier = tcs.Task.WaitAsync(TimeSpan.FromSeconds(15), CancellationToken.None)
-                                    .ContinueWith(t =>
-                                    {
-                                        if (t.IsFaulted || !t.Result)
-                                        {
-                                            var arr = groupReceipts.GetOrAdd(payload, _ => new int[4]);
-                                            var missing = arr.Count(v => v == 0);
-                                            Interlocked.Add(ref groupMissing, missing);
-                                            RecordFailure($"Missing {missing} group receipts for {payload}");
-                                        }
-                                        // Evict old verification entries once settled to keep memory flat across 65 min.
-                                        groupSignals.TryRemove(payload, out _);
-                                        groupReceipts.TryRemove(payload, out _);
-                                    }, TaskScheduler.Default);
-                                groupPendingTasks.Enqueue(verifier);
+                                var charge = Encoding.UTF8.GetByteCount(payload);
+                                UpdatePeak(ref pendingGroupBytesPeak, Interlocked.Add(ref pendingGroupBytes, charge));
+                                try
+                                {
+                                    await conn.InvokeAsync("Publish", $"pair-{pairIdx}", payload, opCts.Token);
+                                    await tcs.Task.WaitAsync(opCts.Token);
+                                }
+                                catch
+                                {
+                                    var missing = groupReceipts[payload].Count(v => v == 0);
+                                    Interlocked.Add(ref groupMissing, missing);
+                                    RecordFailure($"Missing {missing} group receipts for {payload}");
+                                    throw;
+                                }
+                                finally
+                                {
+                                    expectedGroups.TryRemove(payload, out _);
+                                    groupSignals.TryRemove(payload, out _);
+                                    groupReceipts.TryRemove(payload, out _);
+                                    Interlocked.Add(ref pendingGroupBytes, -charge);
+                                }
                                 break;
                             }
                             case 3:
                             {
-                                var n = (int)(tick % 1000) + 1;
+                                var n = slot * durationSeconds + tick;
                                 var res = await conn.InvokeAsync<int>("AskClient", n, opCts.Token);
                                 if (res != n * 2) throw new InvalidOperationException($"AskClient mismatch slot {slot}: {res}");
                                 break;
@@ -757,10 +826,6 @@ public sealed class Program
                             windowLatencies[windowIdx].Enqueue(elapsedMs);
                             Interlocked.Increment(ref windowCompleted[windowIdx]);
                         }
-                    }
-                    catch (OperationCanceledException) when (loadCts.IsCancellationRequested)
-                    {
-                        break;
                     }
                     catch (Exception ex)
                     {
@@ -777,7 +842,7 @@ public sealed class Program
                         Interlocked.Decrement(ref inFlight);
                     }
                 }
-            }, loadCts.Token);
+            }, ct);
         }
 
         // Start 10-second telemetry sampler.
@@ -785,32 +850,36 @@ public sealed class Program
         if (!string.IsNullOrEmpty(telDir)) Directory.CreateDirectory(telDir);
         using var telWriter = new StreamWriter(opts.TelemetryOutputPath, false, new UTF8Encoding(false)) { AutoFlush = true };
         var telSamples = 0;
-        var telCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var telTask = Task.Run(async () =>
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
-            while (await timer.WaitForNextTickAsync(telCts.Token))
+            // Sample in the middle of each 10 s interval, away from phase and window boundaries.
+            for (var second = 5; second < durationSeconds; second += 10)
             {
+                await DelayUntilAsync(warmupStart, second * 1000, ct);
                 var elapsed = Stopwatch.GetElapsedTime(warmupStart).TotalSeconds;
-                var phase = Volatile.Read(ref currentPhase);
-                var win = "W0";
-                if (phase == "sustained")
+                if (elapsed >= second + 5)
                 {
-                    var susSec = Stopwatch.GetElapsedTime(Volatile.Read(ref sustainedStart)).TotalSeconds;
-                    var winLen = Math.Max(1.0, opts.SustainedSeconds / 6.0);
-                    win = $"W{Math.Clamp((int)(susSec / winLen) + 1, 1, 6)}";
+                    throw new InvalidOperationException($"Missing telemetry interval at second {second}");
                 }
-                var active = await host.GetActiveConnectionsAsync(telCts.Token);
+                var sustainedSecond = second - opts.WarmupSeconds;
+                var phase = sustainedSecond < 0 ? "warmup" : "sustained";
+                var win = sustainedSecond < 0 ? "W0" : $"W{1 + sustainedSecond * 6 / opts.SustainedSeconds}";
+                var active = await host.GetActiveConnectionsAsync(ct);
                 var (threads, rssBytes, fdCount, cpuTicks) = ProcStats.Sample(opts.HostPid);
+                var observed = Interlocked.Read(ref groupObservedTotal);
+                var expected = Interlocked.Read(ref groupExpectedTotal);
                 var sample = new
                 {
-                    elapsedSeconds = Math.Round(elapsed, 2),
+                    elapsedSeconds = elapsed,
                     phase,
                     window = win,
                     admittedOps = Interlocked.Read(ref admittedOps),
                     completedOps = Interlocked.Read(ref completedOps),
                     failedOps = Interlocked.Read(ref failedOps),
                     inFlightPeak = Interlocked.Read(ref inFlightPeak),
+                    pendingGroupBytesPeak = Interlocked.Read(ref pendingGroupBytesPeak),
+                    outstandingGroupDeliveries = expected - observed,
+                    heapBytes = await ProcStats.HeapBytesAsync(opts, ct),
                     relayWsFrames = Interlocked.Read(ref totalWsFrames),
                     relayWsBytes = Interlocked.Read(ref totalWsBytes),
                     relayHttpRequests = Interlocked.Read(ref totalHttpReqs),
@@ -818,8 +887,8 @@ public sealed class Program
                     verifiedWsCuts = Volatile.Read(ref verifiedWsCuts),
                     verifiedHttpStalls = Volatile.Read(ref verifiedHttpStalls),
                     unexpectedReconnects = Interlocked.Read(ref unexpectedReconnects),
-                    groupExpected = Interlocked.Read(ref groupExpectedTotal),
-                    groupObserved = Interlocked.Read(ref groupObservedTotal),
+                    groupExpected = expected,
+                    groupObserved = observed,
                     groupMissing = Interlocked.Read(ref groupMissing),
                     groupDuplicates = Interlocked.Read(ref groupDuplicates),
                     groupCrossLeaks = Interlocked.Read(ref groupCrossLeaks),
@@ -832,39 +901,23 @@ public sealed class Program
                 await telWriter.WriteLineAsync(JsonSerializer.Serialize(sample));
                 Interlocked.Increment(ref telSamples);
             }
-        }, telCts.Token);
+        }, ct);
 
-        // Wait for warmup.
-        await Task.Delay(TimeSpan.FromSeconds(opts.WarmupSeconds), ct);
-        Volatile.Write(ref sustainedStart, Stopwatch.GetTimestamp());
-        Volatile.Write(ref currentPhase, "sustained");
-        Volatile.Write(ref inSustained, true);
+        await DelayUntilAsync(warmupStart, opts.WarmupSeconds * 1000, ct);
+        var sustainedStart = Stopwatch.GetTimestamp();
 
-        // Sustained phase with per-minute WS cuts (slots 0..7) and HTTP stalls (slots 8..19).
+        // Per-minute WS cuts (slots 0..7) and long-poll GET stalls (slots 12..19).
         var faultIterations = opts.SustainedSeconds >= 60 ? opts.SustainedSeconds / 60 : 1;
         for (var m = 1; m <= faultIterations; m++)
         {
-            var targetTime = TimeSpan.FromSeconds(opts.SustainedSeconds >= 60 ? (m - 1) * 60 + 15 : 4);
-            var elapsedSus = Stopwatch.GetElapsedTime(sustainedStart);
-            if (targetTime > elapsedSus)
-            {
-                await Task.Delay(targetTime - elapsedSus, ct);
-            }
+            var targetSecond = opts.SustainedSeconds >= 60 ? (m - 1) * 60 + 15 : 4;
+            await DelayUntilAsync(sustainedStart, targetSecond * 1000, ct);
 
             // 1. WS cut + 250 ms replacement hold on rotating WS slot (0..7).
             var wsSlot = (m - 1) % 8;
             var wsRelay = relays[wsSlot];
             var wsBarrier = $"ws-rep-{m}";
-            await wsRelay.AddRuleAsync(new Dictionary<string, object?>
-            {
-                ["id"] = $"ws-cut-{m}",
-                ["required"] = true,
-                ["expectedHits"] = 1,
-                ["maxHits"] = 1,
-                ["direction"] = "client_to_server",
-                ["messageType"] = 1,
-                ["action"] = "cut_after_frame",
-            }, ct);
+            // Arm the replacement barrier before allowing the first matching invocation to cut the socket.
             await wsRelay.AddRuleAsync(new Dictionary<string, object?>
             {
                 ["id"] = $"ws-hold-{m}",
@@ -876,8 +929,21 @@ public sealed class Program
                 ["action"] = "hold_http",
                 ["barrierName"] = wsBarrier,
             }, ct);
+            await wsRelay.AddRuleAsync(new Dictionary<string, object?>
+            {
+                ["id"] = $"ws-cut-{m}",
+                ["required"] = true,
+                ["expectedHits"] = 1,
+                ["maxHits"] = 1,
+                ["direction"] = "client_to_server",
+                ["messageType"] = 1,
+                ["action"] = "cut_after_frame",
+            }, ct);
             await wsRelay.WaitBarrierAsync(wsBarrier, 15000, ct);
-            await Task.Delay(250, ct);
+            var wsHeld = Stopwatch.GetTimestamp();
+            await DelayUntilAsync(wsHeld, 250, ct);
+            var wsHoldMs = (long)Stopwatch.GetElapsedTime(wsHeld).TotalMilliseconds;
+            minWsHoldMs = Math.Min(minWsHoldMs, wsHoldMs);
             await wsRelay.ReleaseBarrierAsync(wsBarrier, "forward", ct);
             await wsRelay.VerifyRulesAsync(ct);
 
@@ -897,8 +963,8 @@ public sealed class Program
             Interlocked.Add(ref totalFaultCuts, wsDelta.FaultCuts);
             Interlocked.Increment(ref verifiedWsCuts);
 
-            // 2. HTTP stall (500 ms) on rotating HTTP slot (8..19).
-            var httpSlot = 8 + ((m - 1) % 12);
+            // A connected SSE slot only issues sends. Hold a new poll, never a POST.
+            var httpSlot = 12 + ((m - 1) % 8);
             var httpRelay = relays[httpSlot];
             var httpBarrier = $"http-stall-{m}";
             await httpRelay.AddRuleAsync(new Dictionary<string, object?>
@@ -908,12 +974,16 @@ public sealed class Program
                 ["expectedHits"] = 1,
                 ["maxHits"] = 1,
                 ["isWebSocketUpgrade"] = false,
+                ["httpMethod"] = "GET",
                 ["pathContains"] = "/lab",
                 ["action"] = "hold_http",
                 ["barrierName"] = httpBarrier,
             }, ct);
             await httpRelay.WaitBarrierAsync(httpBarrier, 15000, ct);
-            await Task.Delay(500, ct);
+            var httpHeld = Stopwatch.GetTimestamp();
+            await DelayUntilAsync(httpHeld, 500, ct);
+            var httpHoldMs = (long)Stopwatch.GetElapsedTime(httpHeld).TotalMilliseconds;
+            minHttpStallMs = Math.Min(minHttpStallMs, httpHoldMs);
             await httpRelay.ReleaseBarrierAsync(httpBarrier, "forward", ct);
             await httpRelay.VerifyRulesAsync(ct);
             var httpDelta = await httpRelay.DrainEventsAndResetAsync(ct);
@@ -922,6 +992,12 @@ public sealed class Program
             Interlocked.Add(ref totalHttpReqs, httpDelta.HttpRequests);
             Interlocked.Add(ref totalHttpResps, httpDelta.HttpResponses);
             Interlocked.Increment(ref verifiedHttpStalls);
+            var completedAtMs = (long)Stopwatch.GetElapsedTime(sustainedStart).TotalMilliseconds;
+            if (opts.SustainedSeconds >= 60 && completedAtMs >= m * 60_000L)
+            {
+                throw new InvalidOperationException($"Fault injection missed minute {m}");
+            }
+            injections.Add(new { minute = m, wsSlot, wsHoldMs, httpSlot, httpHoldMs, completedAtMs });
 
             // Drain and reset all other slots once per minute so relay event lists stay bounded over 65 minutes.
             for (var s = 0; s < 20; s++)
@@ -940,23 +1016,11 @@ public sealed class Program
         }
 
         // Finish remaining sustained duration.
-        var remainingSus = TimeSpan.FromSeconds(opts.SustainedSeconds) - Stopwatch.GetElapsedTime(sustainedStart);
-        if (remainingSus > TimeSpan.Zero)
-        {
-            await Task.Delay(remainingSus, ct);
-        }
+        await DelayUntilAsync(sustainedStart, opts.SustainedSeconds * 1000, ct);
 
-        // Stop workload loops and await pending deliveries cleanly.
-        loadCts.Cancel();
-        try
-        {
-            await Task.WhenAll(loadTasks);
-        }
-        catch (OperationCanceledException)
-        {
-            // Expected load cancellation.
-        }
-        await Task.WhenAll(groupPendingTasks.ToArray());
+        // Complete all scheduled operations, including the final slot and any outstanding group deliveries.
+        await Task.WhenAll(loadTasks);
+        await telTask;
 
         // Final drain of relay event counters.
         for (var s = 0; s < 20; s++)
@@ -970,16 +1034,6 @@ public sealed class Program
             {
                 Interlocked.Add(ref totalExtraWsHandshakes, d.HubHandshakes);
             }
-        }
-
-        telCts.Cancel();
-        try
-        {
-            await telTask;
-        }
-        catch (OperationCanceledException)
-        {
-            // Expected telemetry cancellation.
         }
 
         // Stop all 20 connections cleanly.
@@ -1009,6 +1063,7 @@ public sealed class Program
             var ls = ComputeStats(windowLatencies[w].ToArray(), (int)windowFailed[w]);
             windows[$"W{w + 1}"] = new
             {
+                admitted = windowAdmitted[w],
                 completed = windowCompleted[w],
                 failed = windowFailed[w],
                 p50Ms = ls.P50Ms,
@@ -1026,6 +1081,13 @@ public sealed class Program
             cyclesTotal = cyclesCompleted,
             warmupSeconds = opts.WarmupSeconds,
             sustainedSeconds = opts.SustainedSeconds,
+            opsBySlot,
+            deliveriesBySlot,
+            missedSchedules,
+            minWsHoldMs,
+            minHttpStallMs,
+            injections,
+            pendingGroupBytes,
             expectedWsCuts,
             verifiedWsCuts,
             expectedHttpStalls,

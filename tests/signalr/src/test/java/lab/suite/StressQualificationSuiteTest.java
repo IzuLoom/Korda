@@ -16,16 +16,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import lab.bootstrap.JsonStrict;
 import lab.bootstrap.RunManifest;
 import lab.runner.AcceptanceMatrix;
@@ -58,8 +52,6 @@ public final class StressQualificationSuiteTest {
     private static final int EXPECTED_TESTS = 3;
     /** Number of isolated loopback relay slots per Java host (5 pairs x 4 connections). */
     private static final int RELAY_SLOT_COUNT = 20;
-    /** Pattern extracting heap used bytes (in K) from {@code jcmd GC.heap_info}. */
-    private static final Pattern JCMD_USED_K = Pattern.compile("used\\s+(\\d+)K");
     /** Passed test counter managed by {@link #OUTCOME_WATCHER}. */
     private static final AtomicInteger PASSED_COUNT = new AtomicInteger();
     /** Failure latch suppressing PASS receipt emission on any failure or abort. */
@@ -427,54 +419,34 @@ public final class StressQualificationSuiteTest {
             Path telemetryJsonl = hostWorkDir.resolve("telemetry.jsonl");
             relays.writeSlotConfig(slotsFile);
 
-            AtomicLong maxHeapBytes = new AtomicLong();
-            AtomicLong finalHeapBytes = new AtomicLong();
-            List<HeapSample> heapSamples = new CopyOnWriteArrayList<>();
-            ScheduledExecutorService heapSampler = Executors.newSingleThreadScheduledExecutor();
-            String jcmdBin = Path.of(System.getProperty("java.home"), "bin", "jcmd").toString();
-            if (Files.isExecutable(Path.of(jcmdBin))) {
-                heapSampler.scheduleAtFixedRate(() -> {
-                    long used = sampleHeapBytes(jcmdBin, host.pid());
-                    if (used > 0L) {
-                        finalHeapBytes.set(used);
-                        maxHeapBytes.accumulateAndGet(used, Math::max);
-                        heapSamples.add(new HeapSample(
-                                System.currentTimeMillis(),
-                                readCurrentSustainedWindow(telemetryJsonl),
-                                used));
-                    }
-                }, 5, 10, TimeUnit.SECONDS);
+            Path dll = dotnetStressDir.resolve("Driver/bin/Debug/net11.0/Korda.SignalR.Driver.dll");
+            List<String> cmd = new ArrayList<>(List.of(
+                    "dotnet", dll.toString(),
+                    "--slots-file", slotsFile.toString(),
+                    "--control-url", host.baseUrl(),
+                    "--control-token-file", host.controlTokenFile().toString(),
+                    "--profile", profile,
+                    "--host-pid", Long.toString(host.pid()),
+                    "--jcmd", Path.of(System.getProperty("java.home"), "bin", "jcmd").toString(),
+                    "--cycles-per-pair", Integer.toString(cyclesPerPair),
+                    "--warmup-seconds", Integer.toString(warmupSeconds),
+                    "--sustained-seconds", Integer.toString(sustainedSeconds),
+                    "--output", outputJson.toString(),
+                    "--telemetry-output", telemetryJsonl.toString()));
+            if (partialDiagnostic) {
+                cmd.add("--partial");
             }
-
-            LabWorkspaceSupport.CommandResult res;
-            try {
-                Path dll = dotnetStressDir.resolve("Driver/bin/Debug/net11.0/Korda.SignalR.Driver.dll");
-                List<String> cmd = new ArrayList<>(List.of(
-                        "dotnet", dll.toString(),
-                        "--slots-file", slotsFile.toString(),
-                        "--control-url", host.baseUrl(),
-                        "--control-token-file", host.controlTokenFile().toString(),
-                        "--profile", profile,
-                        "--host-pid", Long.toString(host.pid()),
-                        "--cycles-per-pair", Integer.toString(cyclesPerPair),
-                        "--warmup-seconds", Integer.toString(warmupSeconds),
-                        "--sustained-seconds", Integer.toString(sustainedSeconds),
-                        "--output", outputJson.toString(),
-                        "--telemetry-output", telemetryJsonl.toString()));
-                if (partialDiagnostic) {
-                    cmd.add("--partial");
-                }
-                Duration timeout = Duration.ofSeconds(warmupSeconds + sustainedSeconds + 900L);
-                res = LabWorkspaceSupport.runCommandRaw(cmd, dotnetStressDir, toolEnv, hostWorkDir.resolve("logs"), timeout);
-            } finally {
-                heapSampler.shutdownNow();
-            }
+            Duration timeout = Duration.ofSeconds(warmupSeconds + sustainedSeconds + 900L);
+            LabWorkspaceSupport.CommandResult res = LabWorkspaceSupport.runCommandRaw(
+                    cmd, dotnetStressDir, toolEnv, hostWorkDir.resolve("logs"), timeout);
 
             assertEquals(0, res.exitCode(), () -> profile + " stress driver failed:\n" + res.stderr());
             ObservationEvent.rejectUnredactedSecrets("stress-" + profile + "-stdout", res.stdout());
             ObservationEvent.rejectUnredactedSecrets("stress-" + profile + "-stderr", res.stderr());
             Map<String, Object> driverSummary = JsonStrict.parseObject(Files.readString(outputJson, StandardCharsets.UTF_8));
             assertEquals(0L, driverSummary.get("totalOpsFailed"), () -> "Failed ops on " + profile + ": " + driverSummary);
+            assertEquals(0L, driverSummary.get("missedSchedules"), () -> "Missed schedule on " + profile + ": "
+                    + driverSummary.get("failureSamples"));
             assertEquals(0L, driverSummary.get("unexpectedReconnects"), "Unexpected reconnects on " + profile);
             assertEquals(0L, driverSummary.get("groupMissing"), "Missing group receipts on " + profile);
             assertEquals(0L, driverSummary.get("groupDuplicates"), "Duplicate group receipts on " + profile);
@@ -495,19 +467,16 @@ public final class StressQualificationSuiteTest {
             assertFalse(host.isAlive(), profile + " host survived shutdown");
             ObservationEvent.rejectUnredactedSecrets("stress-" + profile + "-host-stderr", host.readStderr());
 
-            Map<String, Map<String, Object>> windowResources = aggregateWindowResources(
-                    telemetryJsonl, heapSamples, maxHeapBytes.get(), finalHeapBytes.get());
+            List<Map<String, Object>> samples = Files.readAllLines(telemetryJsonl, StandardCharsets.UTF_8)
+                    .stream().map(JsonStrict::parseObject).toList();
             Map<String, Object> merged = new LinkedHashMap<>(driverSummary);
             merged.put("stopElapsedMs", stopMs);
-            merged.put("maxHeapBytes", maxHeapBytes.get());
-            merged.put("finalHeapBytes", finalHeapBytes.get());
-            merged.put("windowResources", windowResources);
+            merged.put("maxHeapBytes", samples.stream().mapToLong(s -> (Long) s.get("heapBytes")).max().orElseThrow());
+            merged.put("finalHeapBytes", samples.getLast().get("heapBytes"));
+            merged.put("windowResources", aggregateWindowResources(samples, partialDiagnostic));
 
             if (!partialDiagnostic) {
-                StressVerdictEvaluator.StressReport evaluated = buildStressReport(
-                        profile, driverSummary, windowResources, stopMs);
-                StressVerdictEvaluator.StressVerdict verdict = StressVerdictEvaluator.evaluate(evaluated);
-                assertTrue(verdict.passed(), () -> "StressVerdictEvaluator rejected " + profile + ": " + verdict);
+                StressVerdictEvaluator.verifyHostEvidence(profile, merged);
                 merged.put("evaluatorPassed", true);
             } else {
                 merged.put("evaluatorPassed", false);
@@ -517,186 +486,72 @@ public final class StressQualificationSuiteTest {
     }
 
     /**
-     * Aggregates 10-second JSONL telemetry and timestamped {@code jcmd} heap samples into per-window
-     * ({@code W1..W6}) resource summaries.
+     * Summarizes measured process and callback counters in their original ten-second intervals.
+     * A full run must contain exactly one sample per interval, including JVM heap observations.
      *
-     * @param telemetryJsonl telemetry JSONL file path
-     * @param heapSamples timestamped {@code jcmd} heap samples correlated to sustained windows
-     * @param globalMaxHeapBytes global maximum heap bytes observed across the run
-     * @param globalFinalHeapBytes final heap bytes observed across the run
-     * @return ordered map from {@code W1..W6} to per-window resource aggregates
-     * @throws IOException if reading telemetry fails
+     * @param samples chronological measurements read from the driver's telemetry stream
+     * @param partial whether the run has shortened phases for diagnostics
+     * @return the sustained windows, without substituting data from adjacent windows
+     * @throws IllegalArgumentException if measurements are missing or out of sequence
      */
-    private static Map<String, Map<String, Object>> aggregateWindowResources(
-            Path telemetryJsonl,
-            List<HeapSample> heapSamples,
-            long globalMaxHeapBytes,
-            long globalFinalHeapBytes) throws IOException {
+    static Map<String, Map<String, Object>> aggregateWindowResources(
+            List<Map<String, Object>> samples, boolean partial) {
+        if (!partial && samples.size() != 390) {
+            throw new IllegalArgumentException("Expected 390 telemetry samples, got " + samples.size());
+        }
         Map<String, Map<String, Object>> windows = new LinkedHashMap<>();
-        for (int i = 1; i <= 6; i++) {
-            Map<String, Object> agg = new LinkedHashMap<>();
-            agg.put("telemetrySamples", 0L);
-            agg.put("maxQueue", 0L);
-            agg.put("maxFds", 0L);
-            agg.put("maxThreads", 0L);
-            agg.put("lastRss", 0L);
-            agg.put("lastCpuTicks", 0L);
-            agg.put("heapSamples", 0L);
-            agg.put("maxHeapBytes", 0L);
-            agg.put("lastHeapBytes", 0L);
-            windows.put("W" + i, agg);
-        }
-        if (Files.isRegularFile(telemetryJsonl)) {
-            for (String line : Files.readAllLines(telemetryJsonl, StandardCharsets.UTF_8)) {
-                if (line.isBlank()) {
-                    continue;
+        for (int i = 0; i < samples.size(); i++) {
+            Map<String, Object> sample = samples.get(i);
+            String win = (String) sample.get("window");
+            if (!partial) {
+                double elapsed = ((Number) sample.get("elapsedSeconds")).doubleValue();
+                String expected = i < 30 ? "W0" : "W" + (1 + (i - 30) / 60);
+                if (!expected.equals(win) || !(i < 30 ? "warmup" : "sustained").equals(sample.get("phase"))
+                        || !(elapsed >= i * 10 && elapsed < (i + 1) * 10)) {
+                    throw new IllegalArgumentException("Misplaced telemetry sample " + i + " in " + win);
                 }
-                Map<String, Object> sample = JsonStrict.parseObject(line);
-                if (!"sustained".equals(sample.get("phase"))) {
-                    continue;
-                }
-                String win = (String) sample.get("window");
-                Map<String, Object> agg = windows.get(win);
-                if (agg == null) {
-                    continue;
-                }
-                agg.put("telemetrySamples", (Long) agg.get("telemetrySamples") + 1L);
-                agg.put("maxQueue", Math.max((Long) agg.get("maxQueue"), ((Number) sample.get("inFlightPeak")).longValue()));
-                agg.put("maxFds", Math.max((Long) agg.get("maxFds"), ((Number) sample.get("procFdCount")).longValue()));
-                agg.put("maxThreads", Math.max((Long) agg.get("maxThreads"), ((Number) sample.get("procThreads")).longValue()));
-                agg.put("lastRss", ((Number) sample.get("procVmRssBytes")).longValue());
-                agg.put("lastCpuTicks", ((Number) sample.get("procCpuTicks")).longValue());
             }
-        }
-        for (HeapSample hs : heapSamples) {
-            Map<String, Object> agg = windows.get(hs.window());
-            if (agg == null) {
+            for (String key : List.of("procFdCount", "procThreads", "procVmRssBytes", "procCpuTicks", "heapBytes")) {
+                if (!(sample.get(key) instanceof Long n) || n <= 0) {
+                    throw new IllegalArgumentException("Invalid " + key + " at sample " + i);
+                }
+            }
+            if (!"sustained".equals(sample.get("phase"))) {
                 continue;
             }
-            agg.put("heapSamples", (Long) agg.get("heapSamples") + 1L);
-            agg.put("maxHeapBytes", Math.max((Long) agg.get("maxHeapBytes"), hs.usedBytes()));
-            agg.put("lastHeapBytes", hs.usedBytes());
-        }
-        long carryMaxHeap = globalMaxHeapBytes;
-        long carryLastHeap = globalFinalHeapBytes;
-        long carryFds = 0L;
-        long carryThreads = 0L;
-        long carryRss = 0L;
-        long carryCpu = 0L;
-        for (int i = 1; i <= 6; i++) {
-            Map<String, Object> agg = windows.get("W" + i);
-            if ((Long) agg.get("telemetrySamples") > 0L) {
-                carryFds = (Long) agg.get("maxFds");
-                carryThreads = (Long) agg.get("maxThreads");
-                carryRss = (Long) agg.get("lastRss");
-                carryCpu = (Long) agg.get("lastCpuTicks");
-            } else if (carryRss > 0L) {
-                agg.put("maxFds", carryFds);
-                agg.put("maxThreads", carryThreads);
-                agg.put("lastRss", carryRss);
-                agg.put("lastCpuTicks", carryCpu);
+            if (!partial && !Long.valueOf(RELAY_SLOT_COUNT).equals(sample.get("activeConnections"))) {
+                throw new IllegalArgumentException("Unexpected active connections at sample " + i);
             }
-            if ((Long) agg.get("heapSamples") > 0L) {
-                carryMaxHeap = (Long) agg.get("maxHeapBytes");
-                carryLastHeap = (Long) agg.get("lastHeapBytes");
-            } else {
-                agg.put("maxHeapBytes", carryMaxHeap);
-                agg.put("lastHeapBytes", carryLastHeap);
-            }
+            Map<String, Object> agg = windows.computeIfAbsent(win, _ -> new LinkedHashMap<>());
+            agg.put("telemetrySamples", (Long) agg.getOrDefault("telemetrySamples", 0L) + 1L);
+            agg.put("heapSamples", agg.get("telemetrySamples"));
+            peak(agg, "maxQueue", sample, "inFlightPeak");
+            peak(agg, "maxPendingGroupBytes", sample, "pendingGroupBytesPeak");
+            peak(agg, "maxOutstandingDeliveries", sample, "outstandingGroupDeliveries");
+            peak(agg, "maxFds", sample, "procFdCount");
+            peak(agg, "maxThreads", sample, "procThreads");
+            peak(agg, "maxHeapBytes", sample, "heapBytes");
+            agg.put("lastHeapBytes", sample.get("heapBytes"));
+            agg.put("lastRss", sample.get("procVmRssBytes"));
+            agg.put("lastCpuTicks", sample.get("procCpuTicks"));
         }
         return windows;
     }
 
     /**
-     * Converts driver output and per-window resource aggregates into a {@link StressVerdictEvaluator.StressReport}.
+     * Updates a window high-water mark using a nonnegative observed counter.
      *
-     * @param profile host profile
-     * @param summary driver summary map
-     * @param windowResources per-window ({@code W1..W6}) aggregated telemetry and heap resources
-     * @param stopElapsedMs graceful shutdown duration milliseconds
-     * @return immutable {@link StressVerdictEvaluator.StressReport}
+     * @param aggregate mutable window summary owned by the caller
+     * @param key summary field
+     * @param sample driver observation
+     * @param field counter field name
+     * @throws IllegalArgumentException when an observation is absent or invalid
      */
-    @SuppressWarnings("unchecked")
-    private static StressVerdictEvaluator.StressReport buildStressReport(
-            String profile,
-            Map<String, Object> summary,
-            Map<String, Map<String, Object>> windowResources,
-            long stopElapsedMs) {
-        Map<String, Integer> cyclesByPair = new LinkedHashMap<>();
-        int perPair = ((Number) summary.get("cyclesPerPair")).intValue();
-        for (String pair : AcceptanceMatrix.FORCED_PAIRS) {
-            cyclesByPair.put(pair, perPair);
+    private static void peak(Map<String, Object> aggregate, String key, Map<String, Object> sample, String field) {
+        if (!(sample.get(field) instanceof Long value) || value < 0L) {
+            throw new IllegalArgumentException("Invalid stress observation " + field);
         }
-
-        Map<String, Object> rawWindows = (Map<String, Object>) summary.get("windows");
-        List<StressVerdictEvaluator.WindowSample> windows = new ArrayList<>(6);
-        for (int i = 1; i <= 6; i++) {
-            Map<String, Object> rw = (Map<String, Object>) rawWindows.get("W" + i);
-            Map<String, Object> tw = windowResources.get("W" + i);
-            long completed = ((Number) rw.get("completed")).longValue();
-            long failed = ((Number) rw.get("failed")).longValue();
-            windows.add(new StressVerdictEvaluator.WindowSample(
-                    i,
-                    StressVerdictEvaluator.WINDOW_DURATION_MINUTES,
-                    completed + failed,
-                    completed,
-                    ((Number) tw.get("maxQueue")).longValue(),
-                    0L,
-                    ((Number) tw.get("maxFds")).longValue(),
-                    Math.max(1L, ((Number) tw.get("maxThreads")).longValue()),
-                    ((Number) tw.get("lastHeapBytes")).longValue(),
-                    Math.max(1L, ((Number) tw.get("lastRss")).longValue())));
-        }
-
-        Map<String, Object> rawPairs = (Map<String, Object>) summary.get("pairLatencyStats");
-        Map<String, StressVerdictEvaluator.LatencyStats> latencies = new LinkedHashMap<>();
-        for (String pair : AcceptanceMatrix.FORCED_PAIRS) {
-            Map<String, Object> ps = (Map<String, Object>) rawPairs.get(pair);
-            latencies.put(pair, new StressVerdictEvaluator.LatencyStats(
-                    numberField(ps, "p50Ms", "P50Ms").doubleValue(),
-                    numberField(ps, "p95Ms", "P95Ms").doubleValue(),
-                    numberField(ps, "p99Ms", "P99Ms").doubleValue(),
-                    numberField(ps, "count", "Count").longValue(),
-                    numberField(ps, "failures", "Failures").longValue()));
-        }
-
-        long groupExpected = ((Number) summary.get("groupExpected")).longValue();
-        long groupObserved = ((Number) summary.get("groupObserved")).longValue();
-        long groupMissing = ((Number) summary.get("groupMissing")).longValue();
-        long groupDuplicates = ((Number) summary.get("groupDuplicates")).longValue();
-        long groupCrossLeaks = ((Number) summary.get("groupCrossLeaks")).longValue();
-        boolean groupOk = groupExpected > 0 && groupExpected == groupObserved
-                && groupMissing == 0 && groupDuplicates == 0 && groupCrossLeaks == 0;
-        List<StressVerdictEvaluator.RecipientObservation> recipients = List.of(
-                new StressVerdictEvaluator.RecipientObservation(
-                        profile + "-aggregate-groups",
-                        List.of("exact-4-per-publish"),
-                        groupOk ? List.of("exact-4-per-publish") : List.of("mismatch")));
-
-        return new StressVerdictEvaluator.StressReport(
-                profile,
-                false,
-                20,
-                cyclesByPair,
-                warmupSeconds / 60L,
-                sustainedSeconds / 60L,
-                windows,
-                ((Number) summary.get("verifiedWsCuts")).intValue(),
-                StressVerdictEvaluator.MIN_WS_HOLD_MS,
-                ((Number) summary.get("wsLogicalIdMismatches")).longValue() == 0L,
-                ((Number) summary.get("verifiedHttpStalls")).intValue(),
-                StressVerdictEvaluator.MIN_HTTP_STALL_MS,
-                0L,
-                ((Number) summary.get("unexpectedReconnects")).longValue(),
-                ((Number) summary.get("totalOpsFailed")).longValue(),
-                recipients,
-                latencies,
-                ((Number) summary.get("finalActiveConnections")).longValue(),
-                0L,
-                0,
-                stopElapsedMs,
-                0,
-                true);
+        aggregate.put(key, Math.max((Long) aggregate.getOrDefault(key, 0L), value));
     }
 
     /**
@@ -755,89 +610,6 @@ public final class StressQualificationSuiteTest {
     }
 
     /**
-     * Queries {@code jcmd <pid> GC.heap_info} best-effort, returning used heap bytes or 0 if unavailable.
-     *
-     * @param jcmdBin absolute path to {@code jcmd}
-     * @param pid target JVM PID
-     * @return used heap bytes or 0
-     */
-    private static long sampleHeapBytes(String jcmdBin, long pid) {
-        try {
-            Process p = new ProcessBuilder(jcmdBin, Long.toString(pid), "GC.heap_info")
-                    .redirectErrorStream(true)
-                    .start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            if (!p.waitFor(5, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
-                return 0L;
-            }
-            Matcher m = JCMD_USED_K.matcher(out);
-            return m.find() ? Long.parseLong(m.group(1)) * 1024L : 0L;
-        } catch (Exception ignored) {
-            return 0L;
-        }
-    }
-
-    /**
-     * Reads the active sustained measurement window ({@code W1..W6}) from the latest complete record in
-     * {@code telemetryJsonl}, returning an empty string outside the sustained phase.
-     *
-     * @param telemetryJsonl path to the driver's 10-second telemetry JSONL stream
-     * @return current sustained window label ({@code W1..W6}) or {@code ""}
-     */
-    private static String readCurrentSustainedWindow(Path telemetryJsonl) {
-        if (!Files.isRegularFile(telemetryJsonl)) {
-            return "";
-        }
-        try {
-            List<String> lines = Files.readAllLines(telemetryJsonl, StandardCharsets.UTF_8);
-            for (int i = lines.size() - 1; i >= 0; i--) {
-                String line = lines.get(i);
-                if (line.isBlank()) {
-                    continue;
-                }
-                try {
-                    Map<String, Object> sample = JsonStrict.parseObject(line);
-                    if ("sustained".equals(sample.get("phase")) && sample.get("window") instanceof String win) {
-                        return win;
-                    }
-                    return "";
-                } catch (IllegalArgumentException ignored) {
-                    // Driver may still be flushing the newest line; fall back to the prior complete line.
-                }
-            }
-        } catch (IOException ignored) {
-            return "";
-        }
-        return "";
-    }
-
-    /**
-     * Reads a numeric JSON field accepting either camelCase or C# PascalCase property naming.
-     *
-     * @param map parsed JSON object map
-     * @param camel camelCase key name
-     * @param pascal PascalCase key name
-     * @return numeric field value
-     */
-    private static Number numberField(Map<String, Object> map, String camel, String pascal) {
-        Object val = map.containsKey(camel) ? map.get(camel) : map.get(pascal);
-        if (!(val instanceof Number n)) {
-            throw new IllegalStateException("Missing numeric field " + camel + "/" + pascal + " in " + map);
-        }
-        return n;
-    }
-
-    /**
-     * Timestamped {@code jcmd GC.heap_info} sample correlated to a sustained measurement window.
-     *
-     * @param epochMillis wall-clock sample timestamp in epoch milliseconds
-     * @param window sustained window label ({@code W1..W6}) or empty string outside sustained load
-     * @param usedBytes reported used heap size in bytes
-     */
-    private record HeapSample(long epochMillis, String window, long usedBytes) {}
-
-    /**
      * Builds a clean passing synthetic {@link StressVerdictEvaluator.StressReport} used as baseline for the
      * four SR-C06 verifier negative controls.
      *
@@ -849,7 +621,7 @@ public final class StressQualificationSuiteTest {
         Map<String, StressVerdictEvaluator.LatencyStats> latencies = new LinkedHashMap<>();
         for (String pair : AcceptanceMatrix.FORCED_PAIRS) {
             cycles.put(pair, 100);
-            latencies.put(pair, new StressVerdictEvaluator.LatencyStats(1.0, 2.0, 4.0, 1000L, 0L));
+            latencies.put(pair, new StressVerdictEvaluator.LatencyStats(1.0, 2.0, 4.0, 14_400L, 0L));
         }
         List<StressVerdictEvaluator.WindowSample> windows = new ArrayList<>(6);
         for (int i = 1; i <= 6; i++) {

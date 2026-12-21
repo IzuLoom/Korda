@@ -2,6 +2,7 @@ package lab.suite;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -15,11 +16,12 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -31,6 +33,8 @@ import lab.runner.DifferentialComparator;
 import lab.runner.LabWorkspaceSupport;
 import lab.runner.ObservationEvent;
 import lab.runner.ProtocolVerdictEvaluator;
+import lab.runner.ProtocolVerdictEvaluator.DefectCode;
+import lab.runner.ProtocolVerdictEvaluator.VectorObservation;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -49,7 +53,7 @@ import org.junit.jupiter.api.extension.TestWatcher;
  * JDK 27 processes, cross-checks all 32 {@code F01}–{@code F16} frames bidirectionally with {@code dotnet/Codec},
  * executes {@code RawPeerCli} ({@code sr-p10}, {@code sr-p12}, and {@code live}) first against {@code ReferenceHost}
  * ({@code kestrel}) then against sealed {@code mvc} and {@code boot} hosts with {@code DEV-07}-scoped comparison,
- * verifies all 10 {@code SR-P12} mutations on the live bundle, and atomically writes {@code protocol-evidence.json}
+ * verifies the {@code SR-P12} mutations on independent Codec and raw-peer observations, and writes {@code protocol-evidence.json}
  * plus schema-1 {@code receipt.json}.
  */
 @Tag("protocolTest")
@@ -69,7 +73,8 @@ public final class ProtocolQualificationSuiteTest {
     private static String coreJarSha;
     private static String springJarSha;
     private static List<Map<String, Object>> fVectors;
-    private static Map<String, String> defaultEncodedHex = new LinkedHashMap<>();
+    private static final Map<String, String> defaultEncodedHex = new LinkedHashMap<>();
+    private static final List<VectorObservation> CODEC_OBSERVATIONS = new ArrayList<>();
     private static final List<AcceptanceMatrix.StepKey> OBSERVED_PROBE_STEPS = new ArrayList<>();
 
     /** JUnit test watcher enforcing fail-closed PASS receipt emission. */
@@ -109,6 +114,7 @@ public final class ProtocolQualificationSuiteTest {
         ANY_FAILURE.set(false);
         EVIDENCE.clear();
         defaultEncodedHex.clear();
+        CODEC_OBSERVATIONS.clear();
         OBSERVED_PROBE_STEPS.clear();
 
         ctx = LabWorkspaceSupport.openAttempt("protocolTest");
@@ -128,6 +134,8 @@ public final class ProtocolQualificationSuiteTest {
         EVIDENCE.put("version", ctx.manifest().version());
         EVIDENCE.put("toolsJava", ctx.manifest().tools().java());
         EVIDENCE.put("manifestSha256", ctx.manifestSha256());
+        EVIDENCE.put("upstream", ctx.manifest().upstream());
+        EVIDENCE.put("coreJarSha256", coreJarSha);
         EVIDENCE.put("skippedCount", 0L);
         EVIDENCE.put("skippedVariants", List.of());
     }
@@ -241,7 +249,8 @@ public final class ProtocolQualificationSuiteTest {
                     assertEquals("PASS", parts[3], line);
                     OBSERVED_PROBE_STEPS.add(new AcceptanceMatrix.StepKey(parts[1], mode, parts[2]));
                 } else if ("VEC".equals(parts[0]) && "default".equals(mode)) {
-                    defaultEncodedHex.put(parts[1] + "::" + parts[2], parts[3]);
+                    String key = parts[1] + "::" + parts[2];
+                    assertNull(defaultEncodedHex.putIfAbsent(key, parts[3]), "Duplicate Java vector " + key);
                 }
             }
         }
@@ -260,12 +269,19 @@ public final class ProtocolQualificationSuiteTest {
     @Test
     @Order(2)
     void bidirectionalDotnetCodecRoundTripsAll32FVectors() throws Exception {
-        int decodedCount = 0;
+        Map<String, Map<String, Object>> fixtures = new LinkedHashMap<>();
         for (Map<String, Object> v : fVectors) {
-            String caseId = (String) v.get("caseId");
-            String variant = (String) v.get("variant");
-            String key = caseId + "::" + variant;
-            String javaHex = defaultEncodedHex.get(key);
+            String key = v.get("caseId") + "::" + v.get("variant");
+            assertNull(fixtures.putIfAbsent(key, v), "Duplicate fixture " + key);
+        }
+        assertEquals(fixtures.keySet(), defaultEncodedHex.keySet(), "Java vector inventory");
+        for (var frame : defaultEncodedHex.entrySet()) {
+            String key = frame.getKey();
+            String[] parts = key.split("::", 2);
+            String caseId = parts[0];
+            String variant = parts[1];
+            String javaHex = frame.getValue();
+            Map<String, Object> v = fixtures.get(key);
             assertEquals(v.get("framedHex"), javaHex, "Java encoded hex mismatch for " + key);
             // Cross-check Java-encoded bytes using the independent Microsoft Codec decoder.
             String binder = (String) v.get("binder");
@@ -287,7 +303,7 @@ public final class ProtocolQualificationSuiteTest {
                 "Microsoft Codec consumedBytes mismatch for " + key);
             assertEquals(0L, decoded.get("remainingBytes"),
                 "Microsoft Codec left unexpected trailing bytes for " + key);
-            decodedCount++;
+            CODEC_OBSERVATIONS.add(decodedVector(key, variant, javaHex, decoded));
         }
         // Cross-check Microsoft Codec encode -> exact F12 Ping bytes produced by Java.
         for (String proto : List.of("json", "messagepack")) {
@@ -319,7 +335,7 @@ public final class ProtocolQualificationSuiteTest {
         OBSERVED_PROBE_STEPS.add(new AcceptanceMatrix.StepKey("SR-P01", "unsafe-deny", "dotnet-codec-bidirectional"));
         AcceptanceMatrix.requireExactSetEquality("SealedCoreProtocolProbe",
             matrix.expectedProtocolProbeSteps(), OBSERVED_PROBE_STEPS);
-        EVIDENCE.put("codecCrossCheckedVectors", (long) decodedCount);
+        EVIDENCE.put("codecCrossCheckedVectors", (long) CODEC_OBSERVATIONS.size());
     }
 
     /**
@@ -336,14 +352,39 @@ public final class ProtocolQualificationSuiteTest {
         // Standalone deterministic sr-p10 and sr-p12 runs.
         for (String mode : List.of("sr-p10", "sr-p12")) {
             Path logDir = ctx.attemptDir().resolve("logs/raw-" + mode);
+            String attempt = UUID.randomUUID().toString();
             String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
             LabWorkspaceSupport.CommandResult res = LabWorkspaceSupport.runCommandChecked(
                 List.of(javaBin, "-cp", rawClassesDir.toString(), "lab.raw.RawPeerCli",
                     "--mode", mode, "--output", logDir.resolve("obs.jsonl").toString(),
-                    "--run-id", ctx.manifest().runId(), "--attempt", UUID.randomUUID().toString()),
+                    "--run-id", ctx.manifest().runId(), "--attempt", attempt),
                 ctx.attemptDir(), toolEnv, logDir, Duration.ofMinutes(2));
             Map<String, Object> summary = JsonStrict.parseObject(res.stdout().trim());
             assertEquals(Boolean.TRUE, summary.get("ok"), "RawPeerCli failed in mode " + mode);
+            assertEquals(mode, summary.get("mode"));
+            assertEquals(ctx.manifest().runId(), summary.get("runId"));
+            assertEquals(attempt, summary.get("attempt"));
+            Path output = logDir.resolve("obs.jsonl");
+            assertEquals(DigestSets.sha256Hex(output), summary.get("observationStreamSha256"));
+            List<ObservationEvent> events = ObservationEvent.parseJsonlFile(output);
+            assertEquals(1L, summary.get("observationCount"));
+            assertEquals(1, events.size());
+            ObservationEvent event = events.getFirst();
+            assertEquals(ctx.manifest().runId(), event.runId());
+            assertEquals(attempt, event.attempt());
+            assertEquals(mode.toUpperCase(java.util.Locale.ROOT), event.caseId());
+            assertEquals("deterministic", event.profile());
+            assertEquals("raw-self-verify", event.source());
+            assertEquals("raw-peer", event.processRole());
+            assertEquals("self_verify_passed", event.event());
+            assertEquals("pass", event.outcome());
+            List<?> checks = (List<?>) summary.get("checks");
+            assertEquals(checks.size(), event.dispatchCount());
+            if ("sr-p12".equals(mode)) {
+                EVIDENCE.put("srP12RawMutationsVerified", verifyRawControls(checks));
+            } else {
+                assertEquals(8, checks.size());
+            }
         }
 
         // 1. ReferenceHost (kestrel) FIRST.
@@ -408,61 +449,183 @@ public final class ProtocolQualificationSuiteTest {
     }
 
     /**
-     * Executes all 10 {@link ProtocolVerdictEvaluator} {@code SR-P12} negative mutations against the live
-     * verified 32-vector bundle from this run and asserts every mutation fails with its exact defect code.
+     * Confirms all nine independent raw mutations, including write ownership and foreign-token rejection,
+     * before accepting the raw peer's untouched control. Neither transport property is a wire-vector field.
+     *
+     * @param checks ordered raw-peer control results
+     * @return number of rejected mutations, excluding the final clean pass
      */
+    static long verifyRawControls(List<?> checks) {
+        List<String> defects = List.of("MISSING_VECTOR", "DUPLICATE_VECTOR_KEY", "SHA256_MISMATCH",
+            "FRAMING_OFFSET_MISMATCH", "NULL_VS_ABSENT_COMPLETION", "REVERSED_STREAM_ITEMS",
+            "WRONG_WRITE_RELEASE", "ACCEPTED_FOREIGN_TOKEN", "MISSING_READ_MARKED_PASSED");
+        assertEquals(defects.size() + 1, checks.size());
+        for (int i = 0; i < defects.size(); i++) {
+            String prefix = "SR-P12 negative control rejected as expected: " + defects.get(i) + " (";
+            assertTrue(((String) checks.get(i)).startsWith(prefix), "Expected " + defects.get(i));
+        }
+        assertEquals("SR-P12 clean untouched control passed", checks.getLast());
+        return checks.size() - 1L;
+    }
+
+    /**
+     * Projects the reviewed fixture onto the fields exposed by the Microsoft Codec. Wire digests cover
+     * fields such as invocation headers and argument bytes that Codec reports only in aggregate.
+     *
+     * @param vector frozen entry from {@code wire-f-cases.json}
+     * @return protocol expectation independent of the sealed Java encoder and the live Codec process
+     */
+    static VectorObservation expectedVector(Map<String, Object> vector) {
+        Map<?, ?> fields = (Map<?, ?>) vector.get("semanticFields");
+        Map<String, Object> message = new TreeMap<>();
+        message.put("class", vector.get("messageType") + "Message");
+        message.put("type", fields.get("type"));
+        for (String field : List.of("invocationId", "target", "item", "allowReconnect", "sequenceId")) {
+            if (fields.containsKey(field)) {
+                message.put(field, fields.get(field));
+            }
+        }
+        if (fields.containsKey("arguments")) {
+            message.put("argumentCount", ((List<?>) fields.get("arguments")).size());
+            message.put("streamIdCount", fields.get("streamIds") instanceof List<?> ids ? ids.size() : 0);
+        }
+        if (fields.containsKey("errorPresent")) {
+            message.put("error", fields.get("error"));
+        }
+        String kind = "none";
+        if (fields.containsKey("completionKind")) {
+            message.put("hasResult", fields.get("resultPresent"));
+            message.put("result", fields.get("result"));
+            kind = switch ((String) fields.get("completionKind")) {
+                case "result" -> fields.get("result") == null ? "null" : "value";
+                case "void" -> "void";
+                case "error" -> "error";
+                default -> throw new AssertionError("Unknown completion in " + vector.get("sourceKey"));
+            };
+        }
+        List<String> items = Boolean.TRUE.equals(fields.get("itemPresent"))
+            ? List.of(JsonStrict.stringify(fields.get("item"))) : List.of();
+        return new VectorObservation((String) vector.get("sourceKey"), (String) vector.get("variant"),
+            (String) vector.get("framedSha256"), Math.toIntExact((Long) vector.get("expectedConsumedLength")),
+            kind, items, null, 0, true, true, JsonStrict.stringify(message));
+    }
+
+    /**
+     * Reads the independent decoder's message, preserving explicit nulls and its actual consumed offset.
+     *
+     * @param key Java probe case and codec key
+     * @param codec decoder selected on the Codec command line
+     * @param hex framed bytes emitted by the sealed Java encoder
+     * @param decoded parsed stdout from the Microsoft Codec process
+     * @return observation constructed without consulting the frozen expectation
+     */
+    static VectorObservation decodedVector(String key, String codec, String hex, Map<String, Object> decoded) {
+        Map<String, Object> message = new TreeMap<>();
+        ((Map<?, ?>) decoded.get("message")).forEach((name, value) -> message.put((String) name, value));
+        assertEquals(decoded.get("messageType"), message.get("class"), key);
+        String kind = "none";
+        if (Long.valueOf(3).equals(message.get("type"))) {
+            if (message.get("error") != null) {
+                kind = "error";
+            } else if (Boolean.TRUE.equals(message.get("hasResult"))) {
+                kind = message.get("result") == null ? "null" : "value";
+            } else {
+                kind = "void";
+            }
+        }
+        List<String> items = message.containsKey("item") ? List.of(JsonStrict.stringify(message.get("item"))) : List.of();
+        boolean passed = Boolean.TRUE.equals(decoded.get("parsed")) && decoded.get("error") == null
+            && Long.valueOf(0).equals(decoded.get("remainingBytes"));
+        return new VectorObservation("design/wire-cases.md::" + key, codec,
+            DigestSets.sha256Hex(HexFormat.of().parseHex(hex)), Math.toIntExact((Long) decoded.get("consumedBytes")),
+            kind, items, null, 0, true, passed, JsonStrict.stringify(message));
+    }
+
+    /** Checks the untouched output before and after corrupting separate copies of the 32 actual decoder reports. */
     @Test
     @Order(4)
-    void all10SrP12MutationsFailAgainstLiveVerifiedVectorBundle() {
-        List<ProtocolVerdictEvaluator.VectorObservation> liveBundle = new ArrayList<>();
-        for (Map<String, Object> v : fVectors) {
-            String caseId = (String) v.get("caseId");
-            String variant = (String) v.get("variant");
-            String key = caseId + "::" + variant;
-            String hex = defaultEncodedHex.get(key);
-            int len = ((Long) v.get("framedLength")).intValue();
-            liveBundle.add(new ProtocolVerdictEvaluator.VectorObservation(
-                key, variant, DigestSets.sha256Hex(java.util.HexFormat.of().parseHex(hex)),
-                len, "value", List.of("item-0", "item-1"), "lease-a", 404, true, true, "fp-" + caseId));
-        }
-        assertTrue(ProtocolVerdictEvaluator.evaluate(liveBundle, liveBundle).passed());
+    void srP12MutationsFailAgainstLiveVerifiedVectorBundle() {
+        List<VectorObservation> expected = fVectors.stream().map(ProtocolQualificationSuiteTest::expectedVector).toList();
+        List<String> verified = verifyCodecControls(expected, List.copyOf(CODEC_OBSERVATIONS));
+        EVIDENCE.put("srP12LiveMutations", verified);
+        EVIDENCE.put("srP12LiveMutationsVerified", (long) verified.size());
+    }
 
-        ProtocolVerdictEvaluator.VectorObservation first = liveBundle.getFirst();
-        assertEquals(ProtocolVerdictEvaluator.DefectCode.EMPTY_INVENTORY,
-            ProtocolVerdictEvaluator.evaluate(liveBundle, List.of()).defectCode());
-        assertEquals(ProtocolVerdictEvaluator.DefectCode.MISSING_VECTOR,
-            ProtocolVerdictEvaluator.evaluate(liveBundle, liveBundle.subList(1, liveBundle.size())).defectCode());
-        List<ProtocolVerdictEvaluator.VectorObservation> dup = new ArrayList<>(liveBundle);
-        dup.set(1, first);
-        assertEquals(ProtocolVerdictEvaluator.DefectCode.DUPLICATE_VECTOR_KEY,
-            ProtocolVerdictEvaluator.evaluate(liveBundle, dup).defectCode());
-        List<ProtocolVerdictEvaluator.VectorObservation> extra = new ArrayList<>(liveBundle);
-        extra.add(new ProtocolVerdictEvaluator.VectorObservation(
-            "F99::json", "json", "0".repeat(64), 4, "void", List.of(), "lease-a", 404, true, true, null));
-        assertEquals(ProtocolVerdictEvaluator.DefectCode.UNEXPECTED_VECTOR,
-            ProtocolVerdictEvaluator.evaluate(liveBundle, extra).defectCode());
-        assertEquals(ProtocolVerdictEvaluator.DefectCode.VECTOR_SHA256_MISMATCH,
-            ProtocolVerdictEvaluator.evaluate(liveBundle, replaceAt(liveBundle, 0,
-                mutate(first, "f".repeat(64), first.consumedOffset(), "value", first.streamItems(), "lease-a", 404, true, first.semanticFingerprint()))).defectCode());
-        assertEquals(ProtocolVerdictEvaluator.DefectCode.FRAMING_OFFSET_MISMATCH,
-            ProtocolVerdictEvaluator.evaluate(liveBundle, replaceAt(liveBundle, 0,
-                mutate(first, first.sha256(), first.consumedOffset() - 1, "value", first.streamItems(), "lease-a", 404, true, first.semanticFingerprint()))).defectCode());
-        assertEquals(ProtocolVerdictEvaluator.DefectCode.NULL_VS_VOID_COMPLETION_MISMATCH,
-            ProtocolVerdictEvaluator.evaluate(liveBundle, replaceAt(liveBundle, 0,
-                mutate(first, first.sha256(), first.consumedOffset(), "void", first.streamItems(), "lease-a", 404, true, first.semanticFingerprint()))).defectCode());
-        assertEquals(ProtocolVerdictEvaluator.DefectCode.STREAM_ITEM_ORDER_MISMATCH,
-            ProtocolVerdictEvaluator.evaluate(liveBundle, replaceAt(liveBundle, 0,
-                mutate(first, first.sha256(), first.consumedOffset(), "value", List.of("item-1", "item-0"), "lease-a", 404, true, first.semanticFingerprint()))).defectCode());
-        assertEquals(ProtocolVerdictEvaluator.DefectCode.WRONG_WRITE_LEASE_RELEASED,
-            ProtocolVerdictEvaluator.evaluate(liveBundle, replaceAt(liveBundle, 0,
-                mutate(first, first.sha256(), first.consumedOffset(), "value", first.streamItems(), "lease-b", 404, true, first.semanticFingerprint()))).defectCode());
-        assertEquals(ProtocolVerdictEvaluator.DefectCode.FOREIGN_TOKEN_ACCEPTED,
-            ProtocolVerdictEvaluator.evaluate(liveBundle, replaceAt(liveBundle, 0,
-                mutate(first, first.sha256(), first.consumedOffset(), "value", first.streamItems(), "lease-a", 200, true, first.semanticFingerprint()))).defectCode());
-        assertEquals(ProtocolVerdictEvaluator.DefectCode.MISSING_READ_MARKED_PASSED,
-            ProtocolVerdictEvaluator.evaluate(liveBundle, replaceAt(liveBundle, 0,
-                mutate(first, first.sha256(), first.consumedOffset(), "value", first.streamItems(), "lease-a", 404, false, first.semanticFingerprint()))).defectCode());
-        EVIDENCE.put("srP12LiveMutationsVerified", 11L);
+    /**
+     * Corrupts one property at a time, including exchanging F07 and F09 completion shapes and reversing the
+     * F04 and F05 stream items. Retains the original observations so a clean replay must still pass.
+     *
+     * @param expected frozen wire expectations
+     * @param observed actual sealed Java frames and independent Microsoft reads
+     * @return exact defect codes observed in order
+     */
+    static List<String> verifyCodecControls(List<VectorObservation> expected, List<VectorObservation> observed) {
+        var clean = ProtocolVerdictEvaluator.evaluate(expected, observed);
+        assertTrue(clean.passed(), clean::toString);
+        List<String> verified = new ArrayList<>();
+        for (DefectCode defect : List.of(DefectCode.EMPTY_INVENTORY, DefectCode.MISSING_VECTOR,
+                DefectCode.DUPLICATE_VECTOR_KEY, DefectCode.UNEXPECTED_VECTOR, DefectCode.VECTOR_SHA256_MISMATCH,
+                DefectCode.FRAMING_OFFSET_MISMATCH, DefectCode.NULL_VS_VOID_COMPLETION_MISMATCH,
+                DefectCode.STREAM_ITEM_ORDER_MISMATCH, DefectCode.MISSING_READ_MARKED_PASSED,
+                DefectCode.VECTOR_NOT_PASSED, DefectCode.CROSS_CODEC_DISAGREEMENT)) {
+            List<VectorObservation> corrupted = new ArrayList<>(observed);
+            switch (defect) {
+                case EMPTY_INVENTORY -> corrupted.clear();
+                case MISSING_VECTOR -> corrupted.removeFirst();
+                case DUPLICATE_VECTOR_KEY -> corrupted.set(1, corrupted.getFirst());
+                case UNEXPECTED_VECTOR -> corrupted.add(mutate(corrupted.getFirst(), defect, null));
+                case NULL_VS_VOID_COMPLETION_MISMATCH -> swapEvidence(corrupted, defect, "F07", "F09");
+                case STREAM_ITEM_ORDER_MISMATCH -> swapEvidence(corrupted, defect, "F04", "F05");
+                default -> corrupted.set(0, mutate(corrupted.getFirst(), defect, null));
+            }
+            var verdict = ProtocolVerdictEvaluator.evaluate(expected, corrupted);
+            assertFalse(verdict.passed(), defect.name());
+            assertEquals(defect, verdict.defectCode(), verdict::toString);
+            verified.add(verdict.defectCode().name());
+        }
+        var replay = ProtocolVerdictEvaluator.evaluate(expected, observed);
+        assertTrue(replay.passed(), replay::toString);
+        return List.copyOf(verified);
+    }
+
+    /**
+     * Swaps only the relevant evidence between two real JSON reports, leaving vector identities intact.
+     *
+     * @param rows mutable copy of the observed reports
+     * @param defect completion-shape or stream-order control
+     * @param first first case identifier
+     * @param second second case identifier
+     */
+    private static void swapEvidence(List<VectorObservation> rows, DefectCode defect, String first, String second) {
+        List<String> keys = rows.stream().map(VectorObservation::key).toList();
+        int a = keys.indexOf("design/wire-cases.md::" + first + "::json");
+        int b = keys.indexOf("design/wire-cases.md::" + second + "::json");
+        VectorObservation left = rows.get(a);
+        VectorObservation right = rows.get(b);
+        rows.set(a, mutate(left, defect, right));
+        rows.set(b, mutate(right, defect, left));
+    }
+
+    /**
+     * Creates one targeted corruption without changing unrelated observations.
+     *
+     * @param row observed vector
+     * @param defect intended negative control
+     * @param other counterpart for stream and completion swaps, otherwise null
+     * @return copy with one field changed
+     */
+    private static VectorObservation mutate(VectorObservation row, DefectCode defect, VectorObservation other) {
+        return new VectorObservation(
+            defect == DefectCode.UNEXPECTED_VECTOR ? "design/wire-cases.md::F99::json" : row.key(),
+            row.codec(),
+            defect == DefectCode.VECTOR_SHA256_MISMATCH ? "f".repeat(64) : row.sha256(),
+            defect == DefectCode.FRAMING_OFFSET_MISMATCH ? row.consumedOffset() - 1 : row.consumedOffset(),
+            defect == DefectCode.NULL_VS_VOID_COMPLETION_MISMATCH ? other.completionKind() : row.completionKind(),
+            defect == DefectCode.STREAM_ITEM_ORDER_MISMATCH ? other.streamItems() : row.streamItems(),
+            row.leaseOwner(), row.foreignTokenHttpStatus(),
+            defect != DefectCode.MISSING_READ_MARKED_PASSED && row.readExecuted(),
+            defect != DefectCode.VECTOR_NOT_PASSED && row.markedPassed(),
+            defect == DefectCode.CROSS_CODEC_DISAGREEMENT ? "{}" : row.semanticFingerprint());
     }
 
     /**
@@ -494,6 +657,9 @@ public final class ProtocolQualificationSuiteTest {
 
         Map<String, Object> summary = JsonStrict.parseObject(res.stdout().trim());
         assertEquals(Boolean.TRUE, summary.get("ok"));
+        assertEquals("live", summary.get("mode"));
+        assertEquals(ctx.manifest().runId(), summary.get("runId"));
+        assertEquals(attempt, summary.get("attempt"));
         assertEquals(58L, summary.get("totalChecks"));
         assertEquals(23L, summary.get("observationCount"));
         assertEquals(DigestSets.sha256Hex(obsPath), summary.get("observationStreamSha256"));
@@ -508,16 +674,10 @@ public final class ProtocolQualificationSuiteTest {
         }
         assertTrue(remainingSuites.isEmpty(), "Missing raw suites: " + remainingSuites.keySet());
 
-        List<ObservationEvent> events = ObservationEvent.parseJsonlFile(obsPath);
-        Set<AcceptanceMatrix.StepKey> keys = new LinkedHashSet<>();
-        for (ObservationEvent ev : events) {
-            assertEquals(ctx.manifest().runId(), ev.runId());
-            assertEquals(attempt, ev.attempt());
-            assertEquals(profile, ev.profile());
-            assertEquals("raw-peer", ev.processRole());
-            keys.add(ev.stepKey());
-        }
-        AcceptanceMatrix.requireExactSetEquality("raw-live-" + profile, matrix.expectedRawLiveSteps(), keys);
+        List<ObservationEvent> events = ObservationEvent.readDriverStream(
+            obsPath, ctx.manifest().runId(), attempt, profile, "raw-peer");
+        AcceptanceMatrix.requireExactSetEquality("raw-live-" + profile, matrix.expectedRawLiveSteps(),
+            events.stream().map(ObservationEvent::stepKey).toList());
         return events;
     }
 
@@ -579,50 +739,5 @@ public final class ProtocolQualificationSuiteTest {
             count = host.activeConnectionCount();
         }
         return count;
-    }
-
-    /**
-     * Returns a copy of {@code list} with element {@code index} replaced.
-     *
-     * @param list source list
-     * @param index target index
-     * @param replacement replacement value
-     * @return mutated list copy
-     */
-    private static List<ProtocolVerdictEvaluator.VectorObservation> replaceAt(
-            List<ProtocolVerdictEvaluator.VectorObservation> list,
-            int index,
-            ProtocolVerdictEvaluator.VectorObservation replacement) {
-        List<ProtocolVerdictEvaluator.VectorObservation> copy = new ArrayList<>(list);
-        copy.set(index, replacement);
-        return copy;
-    }
-
-    /**
-     * Creates a mutated copy of a {@link ProtocolVerdictEvaluator.VectorObservation}.
-     *
-     * @param src source observation
-     * @param sha256 SHA-256 override
-     * @param offset framing offset override
-     * @param kind completion kind override
-     * @param items stream items override
-     * @param lease lease owner override
-     * @param foreignStatus foreign token HTTP status override
-     * @param readExecuted read execution flag override
-     * @param fp semantic fingerprint override
-     * @return mutated vector observation
-     */
-    private static ProtocolVerdictEvaluator.VectorObservation mutate(
-            ProtocolVerdictEvaluator.VectorObservation src,
-            String sha256,
-            int offset,
-            String kind,
-            List<String> items,
-            String lease,
-            int foreignStatus,
-            boolean readExecuted,
-            String fp) {
-        return new ProtocolVerdictEvaluator.VectorObservation(
-            src.key(), src.codec(), sha256, offset, kind, items, lease, foreignStatus, readExecuted, true, fp);
     }
 }

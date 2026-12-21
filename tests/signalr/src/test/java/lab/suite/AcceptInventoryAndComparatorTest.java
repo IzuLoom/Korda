@@ -114,7 +114,7 @@ final class AcceptInventoryAndComparatorTest {
      */
     @Test
     void observationEventRejectsSchemaAndSecretViolations() {
-        ObservationEvent clean = sampleEvent("SR-I03", "WebSockets-json", "complete",
+        ObservationEvent clean = sampleEvent("kestrel", "SR-I03", "WebSockets-json", "complete",
             "WebSockets", "json", "echo_ok", "pass", null, 1, SHA_A, 64, "conn-1");
         String line = clean.toJsonLine();
         ObservationEvent reparsed = ObservationEvent.parseLine(line);
@@ -235,16 +235,16 @@ final class AcceptInventoryAndComparatorTest {
             SHA_A, SHA_A, SHA_B, SHA_B, 0, 0L, 0, 500L);
 
         List<ObservationEvent> refEvents = List.of(
-            sampleEvent("SR-I01", "pre-connection-integrity", "integrity-check", "local", "both", "ok", "pass", null, 0, SHA_A, null, null),
-            sampleEvent("SR-I03", "WebSockets-json", "complete", "WebSockets", "json", "echo_result", "pass", null, 1, SHA_A, 64, "conn-1"),
-            sampleEvent("SR-I08", "WebSockets-json", "reconnected", "WebSockets", "json", "reconnected", "pass", null, 1, SHA_A, 64, "conn-2"),
-            sampleEvent("SR-I09", "WebSockets-json", "complete", "WebSockets", "json", "resumed", "pass", null, 1, SHA_A, 64, "conn-3")
+            sampleEvent("kestrel", "SR-I01", "pre-connection-integrity", "integrity-check", "local", "both", "ok", "pass", null, 0, SHA_A, null, null),
+            sampleEvent("kestrel", "SR-I03", "WebSockets-json", "complete", "WebSockets", "json", "echo_result", "pass", null, 1, SHA_A, 64, "conn-1"),
+            sampleEvent("kestrel", "SR-I08", "WebSockets-json", "reconnected", "WebSockets", "json", "reconnected", "pass", null, 1, SHA_A, 64, "conn-2"),
+            sampleEvent("kestrel", "SR-I09", "WebSockets-json", "complete", "WebSockets", "json", "resumed", "pass", null, 1, SHA_A, 64, "conn-3")
         );
         List<ObservationEvent> candEvents = List.of(
-            sampleEvent("SR-I01", "pre-connection-integrity", "integrity-check", "local", "both", "ok", "pass", null, 0, SHA_B, null, null),
-            sampleEvent("SR-I03", "WebSockets-json", "complete", "WebSockets", "json", "echo_result", "pass", null, 1, SHA_A, 64, "conn-1"),
-            sampleEvent("SR-I08", "WebSockets-json", "reconnected", "WebSockets", "json", "reconnected", "pass", null, 1, SHA_A, 64, "conn-2"),
-            sampleEvent("SR-I09", "WebSockets-json", "complete", "WebSockets", "json", "resumed", "pass", null, 1, SHA_A, 64, "conn-3")
+            sampleEvent("mvc", "SR-I01", "pre-connection-integrity", "integrity-check", "local", "both", "ok", "pass", null, 0, SHA_B, null, null),
+            sampleEvent("mvc", "SR-I03", "WebSockets-json", "complete", "WebSockets", "json", "echo_result", "pass", null, 1, SHA_A, 64, "conn-1"),
+            sampleEvent("mvc", "SR-I08", "WebSockets-json", "reconnected", "WebSockets", "json", "reconnected", "pass", null, 1, SHA_A, 64, "conn-2"),
+            sampleEvent("mvc", "SR-I09", "WebSockets-json", "complete", "WebSockets", "json", "resumed", "pass", null, 1, SHA_A, 64, "conn-3")
         );
         Set<AcceptanceMatrix.StepKey> keys = new LinkedHashSet<>();
         refEvents.forEach(e -> keys.add(e.stepKey()));
@@ -272,47 +272,46 @@ final class AcceptInventoryAndComparatorTest {
 
         // 4. Unexpected case row
         List<ObservationEvent> extra = new ArrayList<>(candEvents);
-        extra.add(sampleEvent("SR-I99", "x", "y", "WebSockets", "json", "ok", "pass", null, 1, SHA_A, 10, "conn-9"));
+        extra.add(sampleEvent("mvc", "SR-I99", "x", "y", "WebSockets", "json", "ok", "pass", null, 1, SHA_A, 10, "conn-9"));
         assertEquals(DifferentialComparator.DefectCode.UNEXPECTED_CASE_ROW,
             DifferentialComparator.compare(keys, refProv, refEvents, javaProv, extra).defectCode());
 
         // 5. Unchanged ID on ordinary reconnect (same alias as SR-I03)
         List<ObservationEvent> unchanged = new ArrayList<>(candEvents);
-        unchanged.set(2, sampleEvent("SR-I08", "WebSockets-json", "reconnected", "WebSockets", "json",
+        unchanged.set(2, sampleEvent("mvc", "SR-I08", "WebSockets-json", "reconnected", "WebSockets", "json",
             "reconnected", "pass", null, 1, SHA_A, 64, "conn-1"));
         assertEquals(DifferentialComparator.DefectCode.UNCHANGED_ID_ON_ORDINARY_RECONNECT,
             DifferentialComparator.compare(keys, refProv, refEvents, javaProv, unchanged).defectCode());
 
         // 6. Changed ID on stateful replay
         List<ObservationEvent> changed = new ArrayList<>(candEvents);
-        changed.set(3, sampleEvent("SR-I09", "WebSockets-json", "complete", "WebSockets", "json",
-            "new_connection_id", "pass", null, 1, SHA_A, 64, "conn-3"));
+        changed.set(3, sampleEvent("mvc", "SR-I09", "WebSockets-json", "complete", "WebSockets", "json",
+            "resumed", "pass", null, 1, SHA_A, 64, "conn-2"));
         assertEquals(DifferentialComparator.DefectCode.CHANGED_ID_ON_STATEFUL_REPLAY,
             DifferentialComparator.compare(keys, refProv, refEvents, javaProv, changed).defectCode());
 
         // 7. Downgraded transport
         List<ObservationEvent> downgrade = new ArrayList<>(candEvents);
-        downgrade.set(1, sampleEvent("SR-I03", "WebSockets-json", "complete", "LongPolling", "json",
+        downgrade.set(1, sampleEvent("mvc", "SR-I03", "WebSockets-json", "complete", "LongPolling", "json",
             "echo_result", "pass", null, 1, SHA_A, 64, "conn-1"));
         assertEquals(DifferentialComparator.DefectCode.DOWNGRADED_TRANSPORT,
             DifferentialComparator.compare(keys, refProv, refEvents, javaProv, downgrade).defectCode());
 
         // 8. Wrong codec
         List<ObservationEvent> wrongCodec = new ArrayList<>(candEvents);
-        wrongCodec.set(1, sampleEvent("SR-I03", "WebSockets-json", "complete", "WebSockets", "messagepack",
+        wrongCodec.set(1, sampleEvent("mvc", "SR-I03", "WebSockets-json", "complete", "WebSockets", "messagepack",
             "echo_result", "pass", null, 1, SHA_A, 64, "conn-1"));
         assertEquals(DifferentialComparator.DefectCode.WRONG_CODEC,
             DifferentialComparator.compare(keys, refProv, refEvents, javaProv, wrongCodec).defectCode());
 
         // 9. Lost completion & repeated stream item
         List<ObservationEvent> lost = new ArrayList<>(candEvents);
-        lost.set(1, sampleEvent("SR-I03", "WebSockets-json", "complete", "WebSockets", "json",
-            "lost_completion", "timeout", "TimeoutError", 1, SHA_A, 64, "conn-1"));
+        lost.set(1, sampleEvent("mvc", "SR-I03", "WebSockets-json", "complete", "WebSockets", "json",
+            "echo_result", "timeout", "TimeoutError", 1, SHA_A, 64, "conn-1"));
         assertEquals(DifferentialComparator.DefectCode.LOST_COMPLETION,
             DifferentialComparator.compare(keys, refProv, refEvents, javaProv, lost).defectCode());
         List<ObservationEvent> repeated = new ArrayList<>(candEvents);
-        repeated.set(1, sampleEvent("SR-I03", "WebSockets-json", "complete", "WebSockets", "json",
-            "repeated_stream_item", "pass", null, 1, SHA_A, 64, "conn-1"));
+        repeated.set(1, InteropMutations.change(repeated.get(1), "ordinal", 2L));
         assertEquals(DifferentialComparator.DefectCode.REPEATED_STREAM_ITEM,
             DifferentialComparator.compare(keys, refProv, refEvents, javaProv, repeated).defectCode());
 
@@ -325,9 +324,9 @@ final class AcceptInventoryAndComparatorTest {
             DifferentialComparator.compare(keys, refProv, refEvents, leakProv, candEvents).defectCode());
 
         // DEV-07 permits ONLY exact nonpositive handshake version strict rejection when enabled.
-        ObservationEvent devRef = sampleEvent("SR-P03", "handshake-version-0", "handshake-version-0",
+        ObservationEvent devRef = sampleEvent("kestrel", "SR-P03", "handshake-version-0", "handshake-version-0",
             "WebSockets", "json", "accepted_reference_quirk", "reference_accepted", null, 1, SHA_A, 30, "conn-1");
-        ObservationEvent devCand = sampleEvent("SR-P03", "handshake-version-0", "handshake-version-0",
+        ObservationEvent devCand = sampleEvent("mvc", "SR-P03", "handshake-version-0", "handshake-version-0",
             "WebSockets", "json", "handshake_error", "expected_error", "HandshakeError", 1, SHA_B, 30, "conn-1");
         Set<AcceptanceMatrix.StepKey> devKeys = Set.of(devRef.stepKey());
         assertFalse(DifferentialComparator.compare(devKeys, refProv, List.of(devRef), javaProv, List.of(devCand), Set.of()).passed());
@@ -352,9 +351,9 @@ final class AcceptInventoryAndComparatorTest {
         // Exact five forced pairs pass only when waiver is enabled and record explicit citation.
         for (String pair : AcceptanceMatrix.FORCED_PAIRS) {
             String[] parts = pair.split("-", 2);
-            ObservationEvent ref = sampleEvent("SR-I11-testhub-core", pair, "upload-error",
+            ObservationEvent ref = sampleEvent("kestrel", "SR-I11-testhub-core", pair, "upload-error",
                 parts[0], parts[1], "upload_error", "pass", "HubException", 1, SHA_A, 64, "conn-1");
-            ObservationEvent cand = sampleEvent("SR-I11-testhub-core", pair, "upload-error",
+            ObservationEvent cand = sampleEvent("mvc", "SR-I11-testhub-core", pair, "upload-error",
                 parts[0], parts[1], "upload_error", "pass", "Error", 1, SHA_A, 64, "conn-1");
             Set<AcceptanceMatrix.StepKey> keys = Set.of(ref.stepKey());
 
@@ -370,47 +369,47 @@ final class AcceptInventoryAndComparatorTest {
         }
 
         // Negative controls: every mutation outside the exact key/label/field contract must fail closed.
-        ObservationEvent wrongStepRef = sampleEvent("SR-I11-testhub-core", "WebSockets-json", "stream-error",
+        ObservationEvent wrongStepRef = sampleEvent("kestrel", "SR-I11-testhub-core", "WebSockets-json", "stream-error",
             "WebSockets", "json", "upload_error", "pass", "HubException", 1, SHA_A, 64, "conn-1");
-        ObservationEvent wrongStepCand = sampleEvent("SR-I11-testhub-core", "WebSockets-json", "stream-error",
+        ObservationEvent wrongStepCand = sampleEvent("mvc", "SR-I11-testhub-core", "WebSockets-json", "stream-error",
             "WebSockets", "json", "upload_error", "pass", "Error", 1, SHA_A, 64, "conn-1");
         assertEquals(DifferentialComparator.DefectCode.ERROR_CLASS_MISMATCH,
             DifferentialComparator.compare(Set.of(wrongStepRef.stepKey()), refProv, List.of(wrongStepRef),
                 javaProv, List.of(wrongStepCand), waiver).defectCode());
 
-        ObservationEvent wrongCaseRef = sampleEvent("SR-I11-other", "WebSockets-json", "upload-error",
+        ObservationEvent wrongCaseRef = sampleEvent("kestrel", "SR-I11-other", "WebSockets-json", "upload-error",
             "WebSockets", "json", "upload_error", "pass", "HubException", 1, SHA_A, 64, "conn-1");
-        ObservationEvent wrongCaseCand = sampleEvent("SR-I11-other", "WebSockets-json", "upload-error",
+        ObservationEvent wrongCaseCand = sampleEvent("mvc", "SR-I11-other", "WebSockets-json", "upload-error",
             "WebSockets", "json", "upload_error", "pass", "Error", 1, SHA_A, 64, "conn-1");
         assertEquals(DifferentialComparator.DefectCode.ERROR_CLASS_MISMATCH,
             DifferentialComparator.compare(Set.of(wrongCaseRef.stepKey()), refProv, List.of(wrongCaseRef),
                 javaProv, List.of(wrongCaseCand), waiver).defectCode());
 
-        ObservationEvent nonForcedRef = sampleEvent("SR-I11-testhub-core", "Auto-json", "upload-error",
+        ObservationEvent nonForcedRef = sampleEvent("kestrel", "SR-I11-testhub-core", "Auto-json", "upload-error",
             "WebSockets", "json", "upload_error", "pass", "HubException", 1, SHA_A, 64, "conn-1");
-        ObservationEvent nonForcedCand = sampleEvent("SR-I11-testhub-core", "Auto-json", "upload-error",
+        ObservationEvent nonForcedCand = sampleEvent("mvc", "SR-I11-testhub-core", "Auto-json", "upload-error",
             "WebSockets", "json", "upload_error", "pass", "Error", 1, SHA_A, 64, "conn-1");
         assertEquals(DifferentialComparator.DefectCode.ERROR_CLASS_MISMATCH,
             DifferentialComparator.compare(Set.of(nonForcedRef.stepKey()), refProv, List.of(nonForcedRef),
                 javaProv, List.of(nonForcedCand), waiver).defectCode());
 
-        ObservationEvent baseRef = sampleEvent("SR-I11-testhub-core", "WebSockets-json", "upload-error",
+        ObservationEvent baseRef = sampleEvent("kestrel", "SR-I11-testhub-core", "WebSockets-json", "upload-error",
             "WebSockets", "json", "upload_error", "pass", "HubException", 1, SHA_A, 64, "conn-1");
         Set<AcceptanceMatrix.StepKey> baseKeys = Set.of(baseRef.stepKey());
         assertEquals(DifferentialComparator.DefectCode.ERROR_CLASS_MISMATCH,
             DifferentialComparator.compare(baseKeys, refProv, List.of(baseRef), javaProv,
-                List.of(sampleEvent("SR-I11-testhub-core", "WebSockets-json", "upload-error",
+                List.of(sampleEvent("mvc", "SR-I11-testhub-core", "WebSockets-json", "upload-error",
                     "WebSockets", "json", "upload_error", "pass", "TimeoutError", 1, SHA_A, 64, "conn-1")),
                 waiver).defectCode());
         assertEquals(DifferentialComparator.DefectCode.ERROR_CLASS_MISMATCH,
             DifferentialComparator.compare(baseKeys, refProv, List.of(baseRef), javaProv,
-                List.of(sampleEvent("SR-I11-testhub-core", "WebSockets-json", "upload-error",
+                List.of(sampleEvent("mvc", "SR-I11-testhub-core", "WebSockets-json", "upload-error",
                     "WebSockets", "json", "upload_error", "pass", null, 1, SHA_A, 64, "conn-1")),
                 waiver).defectCode());
 
-        ObservationEvent reversedRef = sampleEvent("SR-I11-testhub-core", "WebSockets-json", "upload-error",
+        ObservationEvent reversedRef = sampleEvent("kestrel", "SR-I11-testhub-core", "WebSockets-json", "upload-error",
             "WebSockets", "json", "upload_error", "pass", "Error", 1, SHA_A, 64, "conn-1");
-        ObservationEvent reversedCand = sampleEvent("SR-I11-testhub-core", "WebSockets-json", "upload-error",
+        ObservationEvent reversedCand = sampleEvent("mvc", "SR-I11-testhub-core", "WebSockets-json", "upload-error",
             "WebSockets", "json", "upload_error", "pass", "HubException", 1, SHA_A, 64, "conn-1");
         assertEquals(DifferentialComparator.DefectCode.ERROR_CLASS_MISMATCH,
             DifferentialComparator.compare(baseKeys, refProv, List.of(reversedRef), javaProv,
@@ -418,17 +417,17 @@ final class AcceptInventoryAndComparatorTest {
 
         assertEquals(DifferentialComparator.DefectCode.OUTCOME_MISMATCH,
             DifferentialComparator.compare(baseKeys, refProv, List.of(baseRef), javaProv,
-                List.of(sampleEvent("SR-I11-testhub-core", "WebSockets-json", "upload-error",
+                List.of(sampleEvent("mvc", "SR-I11-testhub-core", "WebSockets-json", "upload-error",
                     "WebSockets", "json", "upload_error", "fail", "Error", 1, SHA_A, 64, "conn-1")),
                 waiver).defectCode());
         assertEquals(DifferentialComparator.DefectCode.OUTCOME_MISMATCH,
             DifferentialComparator.compare(baseKeys, refProv, List.of(baseRef), javaProv,
-                List.of(sampleEvent("SR-I11-testhub-core", "WebSockets-json", "upload-error",
+                List.of(sampleEvent("mvc", "SR-I11-testhub-core", "WebSockets-json", "upload-error",
                     "WebSockets", "json", "other_event", "pass", "Error", 1, SHA_A, 64, "conn-1")),
                 waiver).defectCode());
         assertEquals(DifferentialComparator.DefectCode.PAYLOAD_DIGEST_MISMATCH,
             DifferentialComparator.compare(baseKeys, refProv, List.of(baseRef), javaProv,
-                List.of(sampleEvent("SR-I11-testhub-core", "WebSockets-json", "upload-error",
+                List.of(sampleEvent("mvc", "SR-I11-testhub-core", "WebSockets-json", "upload-error",
                     "WebSockets", "json", "upload_error", "pass", "Error", 1, SHA_B, 64, "conn-1")),
                 waiver).defectCode());
     }
@@ -558,6 +557,7 @@ final class AcceptInventoryAndComparatorTest {
     /**
      * Builds a synthetic observation event for unit tests.
      *
+     * @param profile target host profile
      * @param caseId case identifier
      * @param variant variant identifier
      * @param step step label
@@ -573,6 +573,7 @@ final class AcceptInventoryAndComparatorTest {
      * @return immutable observation event
      */
     private static ObservationEvent sampleEvent(
+            String profile,
             String caseId,
             String variant,
             String step,
@@ -586,7 +587,7 @@ final class AcceptInventoryAndComparatorTest {
             Integer frameLength,
             String connAlias) {
         return new ObservationEvent(
-            RUN_ID, ATTEMPT_ID, caseId, variant, "unit", step, "dotnet-driver", "kestrel",
+            RUN_ID, ATTEMPT_ID + "-" + profile, caseId, variant, "dotnet-driver", step, "dotnet-driver", profile,
             transport, encoding, 1, "server_to_client", connAlias, "c2s-inv-1",
             event, 1L, digest, frameLength, null, null, outcome, errorClass,
             dispatchCount, false, 0L, 1000L
@@ -660,7 +661,7 @@ final class AcceptInventoryAndComparatorTest {
         Map<String, StressVerdictEvaluator.LatencyStats> latencies = new LinkedHashMap<>();
         for (String pair : AcceptanceMatrix.FORCED_PAIRS) {
             cycles.put(pair, 100);
-            latencies.put(pair, new StressVerdictEvaluator.LatencyStats(1.2, 3.4, 7.8, 1200L, 0L));
+            latencies.put(pair, new StressVerdictEvaluator.LatencyStats(1.2, 3.4, 7.8, 14_400L, 0L));
         }
         List<StressVerdictEvaluator.WindowSample> windows = new ArrayList<>();
         for (int i = 1; i <= 6; i++) {

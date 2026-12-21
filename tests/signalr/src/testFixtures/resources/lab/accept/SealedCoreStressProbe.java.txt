@@ -662,11 +662,13 @@ public final class SealedCoreStressProbe {
         ManualExecutor appExec = new ManualExecutor();
         EndpointDescriptor ep = new EndpointDescriptor("/shut", allowAllAccess(), ValueChecks.noOpLifecycle(),
                 true, false, false, Map.of(
+                        "echo", TargetRegistration.method("Echo", a -> a.next(HubCodecs.text()), HubCodecs.text(),
+                                (_, text) -> CompletableFuture.completedStage(text)),
                         "upload", TargetRegistration.method("Upload", a -> a.upload(HubCodecs.text()), HubCodecs.text(),
                                 (_, src) -> {
                                     CompletableFuture<String> cf = new CompletableFuture<>();
                                     src.subscribe(new Flow.Subscriber<>() {
-                                        /** Requests unbounded upload demand once subscribed. */
+                                        /** Requests one upload item and then withholds further demand. */
                                         @Override public void onSubscribe(Flow.Subscription s) { s.request(1); }
                                         /** Retains upload item without completing invocation. */
                                         @Override public void onNext(String item) {}
@@ -716,7 +718,7 @@ public final class SealedCoreStressProbe {
                 "{\"type\":1,\"invocationId\":\"r1\",\"target\":\"Ask\",\"arguments\":[]}\u001e"
                         .getBytes(StandardCharsets.UTF_8));
 
-        // (d) Detached WS awaiting replay
+        // (d) Replay a real unacknowledged reply, delaying its completion on the replacement writer.
         ScriptedExchange repNeg = negotiate(assembly, "/shut", user, true, scheduler, appExec);
         String repTok = extractJsonString(repNeg.bodyUtf8(), "connectionToken");
         ScriptedExchange repWs = new ScriptedExchange(new TransportRequest(
@@ -724,7 +726,26 @@ public final class SealedCoreStressProbe {
         assembly.handle(repWs);
         repWs.deliverWsBytes(Format.TEXT, "{\"protocol\":\"json\",\"version\":2}\u001e".getBytes(StandardCharsets.UTF_8));
         scheduler.pumpUntilIdle(appExec);
+        repWs.deliverWsBytes(Format.TEXT,
+                "{\"type\":1,\"invocationId\":\"rp\",\"target\":\"Echo\",\"arguments\":[\"replay\"]}\u001e"
+                        .getBytes(StandardCharsets.UTF_8));
+        scheduler.pumpUntilIdle(appExec);
         repWs.socketListener().onError(new IOException("drop-for-replay"));
+        scheduler.pumpUntilIdle(appExec);
+        requireEq(1, assembly.snapshot().transport().detachedConnections(), "one detached WS");
+        ScriptedExchange replay = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/shut", Map.of("id", List.of(repTok)), Map.of(), true, true, user));
+        replay.socketWriter().setDelaySends(true);
+        CompletableFuture<Void> replayDone = assembly.handle(replay).toCompletableFuture();
+        scheduler.pumpUntilIdle(appExec);
+        require(replay.socketWriter().completeNextSend(), "replacement must write Sequence first");
+        scheduler.pumpUntilIdle(appExec);
+        List<WireMessage> resent = decode(HubProtocol.JSON, replay.socketWriter().heldFrames);
+        requireEq(2, resent.size(), "Sequence and one replayed response");
+        requireEq(new WireMessage.Sequence(1L), resent.getFirst(), "replay starts at sequence 1");
+        require(resent.getLast() instanceof WireMessage.Completion c && "rp".equals(c.invocationId()),
+                "expected replay of pending Echo completion");
+        requireEq(1, replay.socketWriter().pending.size(), "replayed completion still pending");
 
         // (e) Final LP drain
         ScriptedExchange lpNeg = negotiate(assembly, "/shut", user, false, scheduler, appExec);
@@ -735,20 +756,35 @@ public final class SealedCoreStressProbe {
                 "POST", "HTTP/1.1", "/shut", Map.of("id", List.of(lpTok)), Map.of(), true, false, user),
                 "{\"protocol\":\"bad\",\"version\":1}\u001e".getBytes(StandardCharsets.UTF_8)));
 
-        // (f) Reader cancellation + rejecting worker executor + repeated shutdown + late timers.
+        // (f) Keep a POST reader outstanding on a different LP session from the terminal drain.
+        ScriptedExchange readNeg = negotiate(assembly, "/shut", user, false, scheduler, appExec);
+        String readTok = extractJsonString(readNeg.bodyUtf8(), "connectionToken");
+        await(assembly.handle(new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/shut", Map.of("id", List.of(readTok)), Map.of(), true, false, user))));
         ScriptedExchange postCancel = new ScriptedExchange(new TransportRequest(
-                "POST", "HTTP/1.1", "/shut", Map.of("id", List.of(lpTok)), Map.of(), true, false, user),
-                new byte[0]);
-        postCancel.triggerDisconnect();
-        assembly.handle(postCancel);
-
+                "POST", "HTTP/1.1", "/shut", Map.of("id", List.of(readTok)), Map.of(), true, false, user));
+        postCancel.pendingRead = new CompletableFuture<>();
+        CompletableFuture<Void> postDone = assembly.handle(postCancel).toCompletableFuture();
+        scheduler.pumpUntilIdle(appExec);
+        require(!postDone.isDone(), "POST remains pending until shutdown");
+        requireEq(1, assembly.snapshot().totalActiveUploads(), "upload active before shutdown");
+        requireEq(1, assembly.snapshot().totalPendingReverseCalls(), "reverse call active before shutdown");
+        requireEq(1, assembly.snapshot().transport().drainingPolls(), "LP drain active before shutdown");
+        requireEq(1, assembly.snapshot().transport().activeBodyReaders(), "reader active before shutdown");
+        require(assembly.snapshot().transport().queuedOutboundBytes() > 0, "replay write pending before shutdown");
         CompletionStage<Void> s1 = assembly.shutdown();
         CompletionStage<Void> s2 = assembly.shutdown();
         require(s1 == s2, "Repeated shutdown must return identical stage");
+        replay.socketWriter().setDelaySends(false);
+        require(replay.socketWriter().completeNextSend(), "release blocked replay after shutdown begins");
         clock.advanceMillis(30_000);
         scheduler.pumpUntilIdle(appExec);
         s1.toCompletableFuture().join();
 
+        require(replayDone.isDone() && replay.socketWriter().pending.isEmpty(), "shutdown must retire replay");
+        require(postDone.isDone() && !postDone.isCompletedExceptionally(), "shutdown must finish pending POST");
+        require(postCancel.readCancelled && postCancel.pendingRead.isCancelled(), "shutdown must cancel pending read");
+        requireEq(404, postCancel.status(), "retired POST response");
         verifyZeroAssemblySnapshot(assembly, "/shut", "clean-shutdown");
 
         AtomicInteger sentinel = new AtomicInteger();
@@ -813,6 +849,8 @@ public final class SealedCoreStressProbe {
         requireEq(0, snap.totalPendingReverseCalls(), label + " reverse calls");
         requireEq(0, snap.totalActiveUploads(), label + " uploads");
         requireEq(0, snap.totalActiveStreams(), label + " streams");
+        requireEq(0L, snap.transport().queuedOutboundBytes(), label + " transport bytes");
+        requireEq(0, snap.transport().activeBodyReaders(), label + " readers");
         requireEq(0, snap.transport().permitsInUse(), label + " permits");
         requireEq(0, snap.transport().scheduledTimers(), label + " transport timers");
         requireEq(new HubDirectory.Snapshot(0, 0, 0, 0, 0), snap.directories().get(path), label + " directory");
@@ -1262,6 +1300,8 @@ public final class SealedCoreStressProbe {
     private static final class ScriptedSocketWriter implements SocketWriter {
         /** Pending deferred send stages. */
         final Deque<CompletableFuture<Void>> pending = new ArrayDeque<>();
+        /** Exact bytes of delayed writes, copied before the caller can release the buffer. */
+        private final List<byte[]> heldFrames = new ArrayList<>();
         /** Whether sends wait for explicit completion. */
         private boolean delaySends;
         /** Whether the socket has closed. */
@@ -1296,6 +1336,9 @@ public final class SealedCoreStressProbe {
             if (!delaySends) {
                 return CompletableFuture.completedStage(null);
             }
+            byte[] bytes = new byte[payload.remaining()];
+            payload.duplicate().get(bytes);
+            heldFrames.add(bytes);
             CompletableFuture<Void> cf = new CompletableFuture<>();
             pending.addLast(cf);
             return cf;
@@ -1324,6 +1367,8 @@ public final class SealedCoreStressProbe {
         private final CompletableFuture<Void> disconnectedStage = new CompletableFuture<>();
         /** Whether {@link #cancelRead()} has been called. */
         private volatile boolean readCancelled;
+        /** Optional suspended POST completion, installed before admission by the shutdown test. */
+        private CompletableFuture<ByteBuffer> pendingRead;
         /** Captured WebSocket listener. */
         private SocketListener wsListener;
         /** Number of upgrade calls. */
@@ -1362,12 +1407,18 @@ public final class SealedCoreStressProbe {
                 return CompletableFuture.failedStage(
                         new io.github.izuloom.korda.signalr.spi.BodyTooLargeException());
             }
+            if (pendingRead != null) {
+                return pendingRead;
+            }
             return CompletableFuture.completedStage(ByteBuffer.wrap(bodyBytes.clone()).asReadOnlyBuffer());
         }
 
         /** Retires pending input idempotently. */
         @Override public void cancelRead() {
             readCancelled = true;
+            if (pendingRead != null) {
+                pendingRead.cancel(false);
+            }
         }
 
         /** Starts a response with status and headers. */
@@ -1401,11 +1452,6 @@ public final class SealedCoreStressProbe {
         @Override public void abort() {
             readCancelled = true;
             disconnectedStage.complete(null);
-        }
-
-        /** Triggers peer disconnection. */
-        void triggerDisconnect() {
-            abort();
         }
 
         /**

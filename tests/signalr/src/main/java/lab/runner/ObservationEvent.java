@@ -220,6 +220,49 @@ public record ObservationEvent(
     }
 
     /**
+     * Reads observations bound to the actual driver invocation, including the first row. A matching
+     * file digest alone does not establish the identity of the events inside it.
+     *
+     * @param file driver output file
+     * @param runId sealed run identifier
+     * @param attempt unique invocation identifier supplied to the driver
+     * @param profile challenged host profile
+     * @param driver emitting executable's role
+     * @return immutable rows in emission order
+     * @throws IOException if the file cannot be read
+     * @throws IllegalArgumentException if the stream is empty, malformed or contains an unrelated event
+     */
+    public static List<ObservationEvent> readDriverStream(
+            Path file, String runId, String attempt, String profile, String driver) throws IOException {
+        List<ObservationEvent> events = parseJsonlFile(file);
+        if (events.isEmpty()) {
+            throw new IllegalArgumentException("Empty observation stream for " + profile);
+        }
+        for (int index = 0; index < events.size(); index++) {
+            ObservationEvent event = events.get(index);
+            if (!event.matchesOrigin(runId, attempt, profile, driver)) {
+                throw new IllegalArgumentException("Unexpected observation origin at " + index + " ("
+                    + event.stepKey() + ") for " + driver + "/" + profile + " attempt " + attempt);
+            }
+        }
+        return events;
+    }
+
+    /**
+     * Checks that the event belongs to one driver invocation.
+     *
+     * @param expectedRun sealed run identifier
+     * @param expectedAttempt driver attempt
+     * @param expectedProfile host profile
+     * @param driver emitting source and process role
+     * @return true when all five identity fields match
+     */
+    boolean matchesOrigin(String expectedRun, String expectedAttempt, String expectedProfile, String driver) {
+        return runId.equals(expectedRun) && attempt.equals(expectedAttempt) && profile.equals(expectedProfile)
+            && source.equals(driver) && processRole.equals(driver);
+    }
+
+    /**
      * Parses a list of JSONL lines into immutable {@link ObservationEvent} instances.
      *
      * @param lines UTF-8 JSONL lines
