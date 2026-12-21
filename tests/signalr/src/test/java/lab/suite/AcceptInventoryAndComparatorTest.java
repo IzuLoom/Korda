@@ -46,6 +46,32 @@ final class AcceptInventoryAndComparatorTest {
     AcceptInventoryAndComparatorTest() {}
 
     /**
+     * Checks the Plan graph's node inventory, including shared validation owners, the optional
+     * native case and an incomplete node set accompanied by an otherwise valid summary.
+     *
+     * @param tempDir isolated directory for the graph fixtures
+     * @throws Exception if the frozen matrix or a graph fixture cannot be read or written
+     */
+    @Test
+    void readsPlanNodesAndRejectsMissingValidationEvenWithACompleteSummary(@TempDir Path tempDir) throws Exception {
+        AcceptanceMatrix matrix = AcceptanceMatrix.loadFromCheckout(LabWorkspaceSupport.locateKordaRoot());
+        Path graph = tempDir.resolve("implementation-graph.json");
+        List<String> cases = new ArrayList<>(AcceptanceMatrix.MANDATORY_GROUP_IDS);
+        var nodes = List.of(
+            Map.of("id", "SR-BUILD", "validation", List.of("SR-B01", "SR-B02")),
+            Map.of("id", "SR-ACCEPT", "validation", cases),
+            Map.of("id", "SR-NATIVE", "validation", List.of("SR-S03")));
+        Files.writeString(graph, JsonStrict.stringify(Map.of("nodes", nodes)));
+        matrix.crossCheckImplementationGraph(graph);
+
+        assertTrue(cases.remove("SR-P12"));
+        Files.writeString(graph, JsonStrict.stringify(Map.of(
+            "nodes", nodes, "mandatoryValidationIds", AcceptanceMatrix.MANDATORY_GROUP_IDS)));
+        var missing = assertThrows(IllegalStateException.class, () -> matrix.crossCheckImplementationGraph(graph));
+        assertTrue(missing.getMessage().contains("SR-P12"));
+    }
+
+    /**
      * Verifies the frozen matrix declares exactly 38 mandatory groups, marks {@code SR-S03} optional,
      * cross-checks vectors, enforces exact set equality, and validates optional implementation-graph matching.
      *

@@ -606,37 +606,39 @@ public final class AcceptanceMatrix {
     }
 
     /**
-     * Cross-checks the 38 mandatory group IDs against an optional implementation graph JSON file,
-     * requiring exact equality once optional {@code SR-S03} is excluded.
+     * Cross-checks the 38 mandatory group IDs against the union of the Plan nodes' validation
+     * lists, excluding optional {@code SR-S03}. The node inventory takes precedence over
+     * legacy task lists and summaries because several nodes may own the same group.
      *
      * @param graphPath path to {@code implementation-graph.json}
      * @throws IOException if reading the graph file fails
+     * @throws IllegalArgumentException if the inventory is missing or malformed
+     * @throws IllegalStateException if a mandatory group is missing or an unknown group is present
      */
     public void crossCheckImplementationGraph(Path graphPath) throws IOException {
         Path normalized = graphPath.toAbsolutePath().normalize();
         WorkRoots.rejectSymlinkComponents(normalized);
         Map<String, Object> graph = JsonStrict.parseObject(Files.readString(normalized, StandardCharsets.UTF_8));
         Set<String> discovered = new LinkedHashSet<>();
-        if (graph.containsKey("mandatoryValidationIds")) {
-            discovered.addAll(requireStringList(graph, "mandatoryValidationIds"));
-        } else if (graph.containsKey("tasks")) {
-            for (Object item : requireList(graph, "tasks")) {
-                Map<String, Object> task = requireObjectMap(item, "tasks[]");
-                if (task.containsKey("validation")) {
-                    for (String id : requireStringList(task, "validation")) {
-                        if (!OPTIONAL_GROUP_ID.equals(id)) {
-                            discovered.add(id);
-                        }
-                    }
-                }
+        if (graph.containsKey("nodes") || graph.containsKey("tasks")) {
+            String key = graph.containsKey("nodes") ? "nodes" : "tasks";
+            for (Object item : requireList(graph, key)) {
+                Map<String, Object> node = requireObjectMap(item, key + "[]");
+                discovered.addAll(requireStringList(node, "validation"));
             }
+            discovered.remove(OPTIONAL_GROUP_ID);
+        } else if (graph.containsKey("mandatoryValidationIds")) {
+            discovered.addAll(requireStringList(graph, "mandatoryValidationIds"));
         } else {
-            throw new IllegalArgumentException("Implementation graph lacks mandatoryValidationIds or tasks");
+            throw new IllegalArgumentException("Implementation graph lacks nodes, tasks or mandatoryValidationIds");
         }
         Set<String> expected = new LinkedHashSet<>(MANDATORY_GROUP_IDS);
         if (!expected.equals(discovered)) {
-            throw new IllegalStateException("Implementation graph mandatory validation IDs mismatch: expected "
-                + expected + ", got " + discovered);
+            Set<String> missing = new LinkedHashSet<>(expected);
+            missing.removeAll(discovered);
+            discovered.removeAll(expected);
+            throw new IllegalStateException("Implementation graph mandatory validation IDs mismatch: missing "
+                + missing + ", unexpected " + discovered);
         }
     }
 
