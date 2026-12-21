@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import lab.runner.AcceptanceRunVerifier;
 
 /**
  * Command-line entry point invoked by {@code :signalr-lab} Gradle tasks to execute preflight validation,
@@ -197,11 +198,12 @@ public final class PrepareRunCli {
     }
 
     /**
-     * Verifies the sealed {@code run.json}, all staged repository hashes, current JVM identity,
-     * and all seven mandatory reader receipts under {@code <runDir>/results/}.
+     * Reconciles the sealed candidate, the reviewed inventory, all seven mandatory reader receipts
+     * and their evidence. Reports success only after the same reduction used by the standalone CLI.
      *
      * @param args {@code [verify-run, srRun, kordaRoot]}
-     * @throws IOException if verification fails
+     * @throws IOException if the candidate cannot be read
+     * @throws IllegalStateException if a required check failed
      */
     private static void runVerifyRun(String[] args) throws IOException {
         if (args.length != 3) {
@@ -209,10 +211,12 @@ public final class PrepareRunCli {
         }
         Path kordaRoot = Path.of(args[2]).toAbsolutePath().normalize();
         Path manifestPath = Path.of(args[1]);
-        RunManifest manifest = verifyCandidate(manifestPath, kordaRoot);
-        StagingVerifier.verifyAllReaderReceipts(manifestPath.getParent(), manifest);
+        var verdict = AcceptanceRunVerifier.verify(manifestPath, kordaRoot);
+        if (!verdict.passed()) {
+            throw new IllegalStateException("SignalR qualification failed: " + String.join(" | ", verdict.errors()));
+        }
         System.out.printf(Locale.ROOT, "Verified run %s across all %d mandatory readers.%n",
-            manifest.runId(), StagingVerifier.REQUIRED_READERS.size());
+            verdict.runId(), StagingVerifier.REQUIRED_READERS.size());
     }
 
     /**

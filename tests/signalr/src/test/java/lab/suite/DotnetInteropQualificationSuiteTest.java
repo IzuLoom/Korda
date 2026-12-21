@@ -238,7 +238,8 @@ public final class DotnetInteropQualificationSuiteTest {
 
             ObservationEvent.rejectUnredactedSecrets("ref-dotnet-stdout", res.stdout());
             ObservationEvent.rejectUnredactedSecrets("ref-dotnet-stderr", res.stderr());
-            refEvents = ObservationEvent.parseJsonlFile(obsPath);
+            refEvents = ObservationEvent.readDriverStream(
+                    obsPath, ctx.manifest().runId(), attempt, "kestrel", "dotnet-driver");
             AcceptanceMatrix.requireExactSetEquality(
                     "kestrel-dotnet", expectedSteps, refEvents.stream().map(ObservationEvent::stepKey).toList());
 
@@ -307,8 +308,8 @@ public final class DotnetInteropQualificationSuiteTest {
     }
 
     /**
-     * Proves all 10 SR-I12 negative mutations fail closed against copies of the real {@code mvc} vs
-     * {@code kestrel} observation stream and emits {@code interop-evidence.json}.
+     * Verifies all ten SR-I12 controls for each Java host using driver observations and paired
+     * test checkpoints for aggregate results, then records the evidence.
      *
      * @throws Exception if any mutation fails to trigger its expected defect or writing evidence fails
      */
@@ -317,8 +318,11 @@ public final class DotnetInteropQualificationSuiteTest {
     void srI12MutationsFailClosedAndEmitEvidence() throws Exception {
         ProfileResult mvc = PROFILE_RESULTS.get("mvc");
         ProfileResult boot = PROFILE_RESULTS.get("boot");
-        List<String> mutationChecks = verifyAllTenSrI12Mutations(expectedSteps, refProvenance, refEvents,
-                mvc.provenance(), mvc.events(), "SR-I08", "SR-I09");
+        Set<String> deviations = Set.of();
+        List<String> mutationChecks = InteropMutations.verify(expectedSteps, refProvenance, refEvents,
+                mvc.provenance(), mvc.events(), deviations);
+        assertEquals(mutationChecks, InteropMutations.verify(expectedSteps, refProvenance, refEvents,
+                boot.provenance(), boot.events(), deviations));
         assertEquals(10, mutationChecks.size());
 
         RunManifest.readAndVerify(ctx.manifestPath(), ctx.kordaRoot());
@@ -420,7 +424,8 @@ public final class DotnetInteropQualificationSuiteTest {
 
             ObservationEvent.rejectUnredactedSecrets("dotnet-" + profile + "-stdout", res.stdout());
             ObservationEvent.rejectUnredactedSecrets("dotnet-" + profile + "-stderr", res.stderr());
-            List<ObservationEvent> events = ObservationEvent.parseJsonlFile(obsPath);
+            List<ObservationEvent> events = ObservationEvent.readDriverStream(
+                    obsPath, ctx.manifest().runId(), attempt, profile, "dotnet-driver");
             AcceptanceMatrix.requireExactSetEquality(
                     profile + "-dotnet", expectedSteps, events.stream().map(ObservationEvent::stepKey).toList());
 
@@ -554,170 +559,6 @@ public final class DotnetInteropQualificationSuiteTest {
                 "Missing Microsoft.AspNetCore.App 11.0.1:\n" + runtimes.stdout());
         assertTrue(runtimes.stdout().contains("Microsoft.NETCore.App 11.0.1 "),
                 "Missing Microsoft.NETCore.App 11.0.1:\n" + runtimes.stdout());
-    }
-
-    /**
-     * Applies all 10 required SR-I12 mutations to copies of the real observation stream and asserts each fails
-     * closed with its exact {@link DifferentialComparator.DefectCode}.
-     *
-     * @param keys frozen step keys
-     * @param refProv reference provenance
-     * @param refStream reference events
-     * @param candProv candidate provenance
-     * @param candStream candidate events
-     * @param ordinaryReconnectCase ordinary reconnect case ID
-     * @param statefulReplayCase stateful WS replay case ID
-     * @return list of verified mutation names
-     */
-    private static List<String> verifyAllTenSrI12Mutations(
-            Set<AcceptanceMatrix.StepKey> keys,
-            DifferentialComparator.PeerProvenance refProv,
-            List<ObservationEvent> refStream,
-            DifferentialComparator.PeerProvenance candProv,
-            List<ObservationEvent> candStream,
-            String ordinaryReconnectCase,
-            String statefulReplayCase) {
-        List<String> verified = new ArrayList<>();
-
-        // 1. Substituted endpoint role
-        DifferentialComparator.PeerProvenance subProv = new DifferentialComparator.PeerProvenance(
-                "reference-host", "kestrel", candProv.pid(), candProv.expectedPid(),
-                candProv.challenge(), candProv.expectedChallenge(), candProv.javaVersion(),
-                candProv.expectedJavaVersion(), candProv.coreJarSha256(), candProv.expectedCoreJarSha256(),
-                candProv.springJarSha256(), candProv.expectedSpringJarSha256(), 0, 0L, 0, candProv.stopElapsedMs());
-        assertDefect(DifferentialComparator.DefectCode.SUBSTITUTED_ENDPOINT_ROLE,
-                DifferentialComparator.compare(keys, refProv, refStream, subProv, candStream));
-        verified.add("substituted_endpoint_role");
-
-        // 2. Lost completion
-        List<ObservationEvent> lost = new ArrayList<>(candStream);
-        ObservationEvent first = lost.get(1);
-        lost.set(1, withEventOutcome(first, "lost_completion", "timeout", first.connectionAlias(), first.transport(), first.encoding(), first.ordinal()));
-        assertDefect(DifferentialComparator.DefectCode.LOST_COMPLETION,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, lost));
-        verified.add("lost_completion");
-
-        // 3. Repeated stream item
-        List<ObservationEvent> repeated = new ArrayList<>(candStream);
-        ObservationEvent repTarget = repeated.get(1);
-        repeated.set(1, withEventOutcome(repTarget, "repeated_stream_item", repTarget.outcome(), repTarget.connectionAlias(), repTarget.transport(), repTarget.encoding(), 1L));
-        assertDefect(DifferentialComparator.DefectCode.REPEATED_STREAM_ITEM,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, repeated));
-        verified.add("repeated_stream_item");
-
-        // 4. Wrong codec
-        List<ObservationEvent> wrongCodec = new ArrayList<>(candStream);
-        int codecIdx = findIndex(wrongCodec, e -> e.encoding() != null);
-        ObservationEvent ce = wrongCodec.get(codecIdx);
-        String flippedCodec = "json".equals(ce.encoding()) ? "messagepack" : "json";
-        wrongCodec.set(codecIdx, withEventOutcome(ce, ce.event(), ce.outcome(), ce.connectionAlias(), ce.transport(), flippedCodec, ce.ordinal()));
-        assertDefect(DifferentialComparator.DefectCode.WRONG_CODEC,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, wrongCodec));
-        verified.add("wrong_codec");
-
-        // 5. Downgraded transport
-        List<ObservationEvent> downTx = new ArrayList<>(candStream);
-        int txIdx = findIndex(downTx, e -> "WebSockets".equals(e.transport()));
-        ObservationEvent te = downTx.get(txIdx);
-        downTx.set(txIdx, withEventOutcome(te, te.event(), te.outcome(), te.connectionAlias(), "LongPolling", te.encoding(), te.ordinal()));
-        assertDefect(DifferentialComparator.DefectCode.DOWNGRADED_TRANSPORT,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, downTx));
-        verified.add("downgraded_transport");
-
-        // 6. Unchanged ID on ordinary reconnect
-        List<ObservationEvent> sameId = new ArrayList<>(candStream);
-        int ordIdx = findIndex(sameId, e -> ordinaryReconnectCase.equals(e.caseId()));
-        ObservationEvent oe = sameId.get(ordIdx);
-        sameId.set(ordIdx, withEventOutcome(oe, "unchanged_id", oe.outcome(), oe.connectionAlias(), oe.transport(), oe.encoding(), oe.ordinal()));
-        assertDefect(DifferentialComparator.DefectCode.UNCHANGED_ID_ON_ORDINARY_RECONNECT,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, sameId));
-        verified.add("unchanged_id_on_ordinary_reconnect");
-
-        // 7. Changed ID on stateful replay
-        List<ObservationEvent> changedId = new ArrayList<>(candStream);
-        int repIdx = findIndex(changedId, e -> e.caseId().startsWith(statefulReplayCase));
-        ObservationEvent re = changedId.get(repIdx);
-        changedId.set(repIdx, withEventOutcome(re, "changed_id", re.outcome(), re.connectionAlias(), re.transport(), re.encoding(), re.ordinal()));
-        assertDefect(DifferentialComparator.DefectCode.CHANGED_ID_ON_STATEFUL_REPLAY,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, changedId));
-        verified.add("changed_id_on_stateful_replay");
-
-        // 8. Missing case row
-        List<ObservationEvent> missing = new ArrayList<>(candStream.subList(0, candStream.size() - 1));
-        assertDefect(DifferentialComparator.DefectCode.MISSING_CASE_ROW,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, missing));
-        verified.add("missing_case_row");
-
-        // 9. Duplicate case row
-        List<ObservationEvent> duplicate = new ArrayList<>(candStream);
-        duplicate.add(candStream.getFirst());
-        assertDefect(DifferentialComparator.DefectCode.DUPLICATE_CASE_ROW,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, duplicate));
-        verified.add("duplicate_case_row");
-
-        // 10. Surviving process
-        DifferentialComparator.PeerProvenance aliveProv = new DifferentialComparator.PeerProvenance(
-                candProv.role(), candProv.profile(), candProv.pid(), candProv.expectedPid(),
-                candProv.challenge(), candProv.expectedChallenge(), candProv.javaVersion(),
-                candProv.expectedJavaVersion(), candProv.coreJarSha256(), candProv.expectedCoreJarSha256(),
-                candProv.springJarSha256(), candProv.expectedSpringJarSha256(), 1, 0L, 0, candProv.stopElapsedMs());
-        assertDefect(DifferentialComparator.DefectCode.SURVIVING_PROCESS_OR_LEAK,
-                DifferentialComparator.compare(keys, refProv, refStream, aliveProv, candStream));
-        verified.add("surviving_process");
-
-        return verified;
-    }
-
-    /**
-     * Asserts that a comparator verdict failed with the expected defect code.
-     *
-     * @param expected expected defect code
-     * @param verdict actual verdict
-     */
-    private static void assertDefect(
-            DifferentialComparator.DefectCode expected, DifferentialComparator.ComparisonVerdict verdict) {
-        assertFalse(verdict.passed(), () -> "Expected mutation defect " + expected + " but passed");
-        assertEquals(expected, verdict.defectCode(), () -> "Unexpected mutation defect: " + verdict);
-    }
-
-    /**
-     * Finds the first element index matching {@code predicate}.
-     *
-     * @param events observation list
-     * @param predicate match condition
-     * @return matching zero-based index
-     */
-    private static int findIndex(List<ObservationEvent> events, java.util.function.Predicate<ObservationEvent> predicate) {
-        for (int i = 0; i < events.size(); i++) {
-            if (predicate.test(events.get(i))) {
-                return i;
-            }
-        }
-        throw new IllegalStateException("No matching observation event found for SR-I12 mutation");
-    }
-
-    /**
-     * Returns a mutated copy of {@code e} replacing only selected event/transport/encoding/ordinal fields.
-     *
-     * @param e original observation event
-     * @param event replacement event name
-     * @param outcome replacement outcome
-     * @param connAlias replacement connection alias
-     * @param transport replacement transport
-     * @param encoding replacement encoding
-     * @param ordinal replacement ordinal
-     * @return mutated event copy
-     */
-    private static ObservationEvent withEventOutcome(
-            ObservationEvent e, String event, String outcome, String connAlias,
-            String transport, String encoding, Long ordinal) {
-        return new ObservationEvent(
-                e.runId(), e.attempt(), e.caseId(), e.variant(), e.source(), e.step(),
-                e.processRole(), e.profile(), transport, encoding, e.hubVersion(),
-                e.direction(), connAlias, e.invocationAlias(), event, ordinal,
-                e.payloadDigest(), e.frameLength(), e.splitOffset(), e.faultPhase(),
-                outcome, e.errorClass(), e.dispatchCount(), e.cancelled(),
-                e.resourceDelta(), e.elapsedNanos());
     }
 
     /**

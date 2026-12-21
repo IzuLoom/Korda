@@ -10,7 +10,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -260,7 +259,8 @@ public final class TsInteropQualificationSuiteTest {
 
             ObservationEvent.rejectUnredactedSecrets("ref-ts-stdout", res.stdout());
             ObservationEvent.rejectUnredactedSecrets("ref-ts-stderr", res.stderr());
-            refEvents = ObservationEvent.parseJsonlFile(obsPath);
+            refEvents = ObservationEvent.readDriverStream(
+                    obsPath, ctx.manifest().runId(), attempt, "kestrel", "ts-driver");
             AcceptanceMatrix.requireExactSetEquality(
                     "kestrel-ts", expectedSteps, refEvents.stream().map(ObservationEvent::stepKey).toList());
 
@@ -329,8 +329,8 @@ public final class TsInteropQualificationSuiteTest {
     }
 
     /**
-     * Proves all 10 SR-I12 mutations fail closed on copies of the real TypeScript observations and writes
-     * {@code ts-interop-evidence.json}.
+     * Verifies all ten SR-I12 controls for each Java host using driver observations and paired
+     * test checkpoints for aggregate results, then records the evidence.
      *
      * @throws Exception if any mutation fails to detect its defect or evidence writing fails
      */
@@ -339,8 +339,11 @@ public final class TsInteropQualificationSuiteTest {
     void srI12MutationsFailClosedAndEmitEvidence() throws Exception {
         ProfileResult mvc = PROFILE_RESULTS.get("mvc");
         ProfileResult boot = PROFILE_RESULTS.get("boot");
-        List<String> mutationChecks = verifyAllTenSrI12Mutations(expectedSteps, refProvenance, refEvents,
-                mvc.provenance(), mvc.events());
+        Set<String> deviations = Set.of(DifferentialComparator.SR_RUN_UPLOAD_ERROR_LABEL);
+        List<String> mutationChecks = InteropMutations.verify(expectedSteps, refProvenance, refEvents,
+                mvc.provenance(), mvc.events(), deviations);
+        assertEquals(mutationChecks, InteropMutations.verify(expectedSteps, refProvenance, refEvents,
+                boot.provenance(), boot.events(), deviations));
         assertEquals(10, mutationChecks.size());
 
         RunManifest.readAndVerify(ctx.manifestPath(), ctx.kordaRoot());
@@ -443,7 +446,8 @@ public final class TsInteropQualificationSuiteTest {
 
             ObservationEvent.rejectUnredactedSecrets("ts-" + profile + "-stdout", res.stdout());
             ObservationEvent.rejectUnredactedSecrets("ts-" + profile + "-stderr", res.stderr());
-            List<ObservationEvent> events = ObservationEvent.parseJsonlFile(obsPath);
+            List<ObservationEvent> events = ObservationEvent.readDriverStream(
+                    obsPath, ctx.manifest().runId(), attempt, profile, "ts-driver");
             AcceptanceMatrix.requireExactSetEquality(
                     profile + "-ts", expectedSteps, events.stream().map(ObservationEvent::stepKey).toList());
 
@@ -571,156 +575,6 @@ public final class TsInteropQualificationSuiteTest {
                 List.of("node", "-v"), attemptDir, env,
                 attemptDir.resolve("logs/node-version"), Duration.ofSeconds(30));
         assertEquals("v24.23.0", ver.stdout().trim(), "Pinned Node v24.23.0 required");
-    }
-
-    /**
-     * Proves all 10 SR-I12 mutations fail closed on copies of the real TypeScript observations.
-     *
-     * @param keys frozen expected step keys
-     * @param refProv reference provenance
-     * @param refStream reference events
-     * @param candProv candidate provenance
-     * @param candStream candidate events
-     * @return verified mutation names
-     */
-    private static List<String> verifyAllTenSrI12Mutations(
-            Set<AcceptanceMatrix.StepKey> keys,
-            DifferentialComparator.PeerProvenance refProv,
-            List<ObservationEvent> refStream,
-            DifferentialComparator.PeerProvenance candProv,
-            List<ObservationEvent> candStream) {
-        List<String> verified = new ArrayList<>();
-
-        Set<String> tsEquiv = Set.of(DifferentialComparator.SR_RUN_UPLOAD_ERROR_LABEL);
-        DifferentialComparator.PeerProvenance subProv = new DifferentialComparator.PeerProvenance(
-                "reference-host", "kestrel", candProv.pid(), candProv.expectedPid(),
-                candProv.challenge(), candProv.expectedChallenge(), candProv.javaVersion(),
-                candProv.expectedJavaVersion(), candProv.coreJarSha256(), candProv.expectedCoreJarSha256(),
-                candProv.springJarSha256(), candProv.expectedSpringJarSha256(), 0, 0L, 0, candProv.stopElapsedMs());
-        assertDefect(DifferentialComparator.DefectCode.SUBSTITUTED_ENDPOINT_ROLE,
-                DifferentialComparator.compare(keys, refProv, refStream, subProv, candStream, tsEquiv));
-        verified.add("substituted_endpoint_role");
-
-        List<ObservationEvent> lost = new ArrayList<>(candStream);
-        ObservationEvent first = lost.get(1);
-        lost.set(1, withFields(first, "lost_completion", "timeout", first.connectionAlias(), first.transport(), first.encoding(), first.ordinal()));
-        assertDefect(DifferentialComparator.DefectCode.LOST_COMPLETION,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, lost, tsEquiv));
-        verified.add("lost_completion");
-
-        List<ObservationEvent> repeated = new ArrayList<>(candStream);
-        ObservationEvent rep = repeated.get(1);
-        repeated.set(1, withFields(rep, "repeated_stream_item", rep.outcome(), rep.connectionAlias(), rep.transport(), rep.encoding(), 1L));
-        assertDefect(DifferentialComparator.DefectCode.REPEATED_STREAM_ITEM,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, repeated, tsEquiv));
-        verified.add("repeated_stream_item");
-
-        List<ObservationEvent> wrongCodec = new ArrayList<>(candStream);
-        int codecIdx = findIndex(wrongCodec, e -> e.encoding() != null);
-        ObservationEvent ce = wrongCodec.get(codecIdx);
-        String flipped = "json".equals(ce.encoding()) ? "messagepack" : "json";
-        wrongCodec.set(codecIdx, withFields(ce, ce.event(), ce.outcome(), ce.connectionAlias(), ce.transport(), flipped, ce.ordinal()));
-        assertDefect(DifferentialComparator.DefectCode.WRONG_CODEC,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, wrongCodec, tsEquiv));
-        verified.add("wrong_codec");
-
-        List<ObservationEvent> downTx = new ArrayList<>(candStream);
-        int txIdx = findIndex(downTx, e -> "WebSockets".equals(e.transport()));
-        ObservationEvent te = downTx.get(txIdx);
-        downTx.set(txIdx, withFields(te, te.event(), te.outcome(), te.connectionAlias(), "LongPolling", te.encoding(), te.ordinal()));
-        assertDefect(DifferentialComparator.DefectCode.DOWNGRADED_TRANSPORT,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, downTx, tsEquiv));
-        verified.add("downgraded_transport");
-
-        List<ObservationEvent> sameId = new ArrayList<>(candStream);
-        int ordIdx = findIndex(sameId, e -> "SR-I11-ordinary-reconnect".equals(e.caseId()));
-        ObservationEvent oe = sameId.get(ordIdx);
-        sameId.set(ordIdx, withFields(oe, "unchanged_id", oe.outcome(), oe.connectionAlias(), oe.transport(), oe.encoding(), oe.ordinal()));
-        assertDefect(DifferentialComparator.DefectCode.UNCHANGED_ID_ON_ORDINARY_RECONNECT,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, sameId, tsEquiv));
-        verified.add("unchanged_id_on_ordinary_reconnect");
-
-        List<ObservationEvent> changedId = new ArrayList<>(candStream);
-        int stIdx = findIndex(changedId, e -> e.caseId().startsWith("SR-I11-stateful-ws"));
-        ObservationEvent se = changedId.get(stIdx);
-        changedId.set(stIdx, withFields(se, "changed_id", se.outcome(), se.connectionAlias(), se.transport(), se.encoding(), se.ordinal()));
-        assertDefect(DifferentialComparator.DefectCode.CHANGED_ID_ON_STATEFUL_REPLAY,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, changedId, tsEquiv));
-        verified.add("changed_id_on_stateful_replay");
-
-        List<ObservationEvent> missing = new ArrayList<>(candStream.subList(0, candStream.size() - 1));
-        assertDefect(DifferentialComparator.DefectCode.MISSING_CASE_ROW,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, missing, tsEquiv));
-        verified.add("missing_case_row");
-
-        List<ObservationEvent> duplicate = new ArrayList<>(candStream);
-        duplicate.add(candStream.getFirst());
-        assertDefect(DifferentialComparator.DefectCode.DUPLICATE_CASE_ROW,
-                DifferentialComparator.compare(keys, refProv, refStream, candProv, duplicate, tsEquiv));
-        verified.add("duplicate_case_row");
-
-        DifferentialComparator.PeerProvenance aliveProv = new DifferentialComparator.PeerProvenance(
-                candProv.role(), candProv.profile(), candProv.pid(), candProv.expectedPid(),
-                candProv.challenge(), candProv.expectedChallenge(), candProv.javaVersion(),
-                candProv.expectedJavaVersion(), candProv.coreJarSha256(), candProv.expectedCoreJarSha256(),
-                candProv.springJarSha256(), candProv.expectedSpringJarSha256(), 1, 0L, 0, candProv.stopElapsedMs());
-        assertDefect(DifferentialComparator.DefectCode.SURVIVING_PROCESS_OR_LEAK,
-                DifferentialComparator.compare(keys, refProv, refStream, aliveProv, candStream, tsEquiv));
-        verified.add("surviving_process");
-
-        return verified;
-    }
-
-    /**
-     * Asserts that {@code verdict} failed with the expected defect code.
-     *
-     * @param expected expected defect code
-     * @param verdict actual verdict
-     */
-    private static void assertDefect(
-            DifferentialComparator.DefectCode expected, DifferentialComparator.ComparisonVerdict verdict) {
-        assertFalse(verdict.passed(), () -> "Expected mutation defect " + expected + " but passed");
-        assertEquals(expected, verdict.defectCode(), () -> "Unexpected mutation defect: " + verdict);
-    }
-
-    /**
-     * Finds the first element index matching {@code predicate}.
-     *
-     * @param events observation list
-     * @param predicate match predicate
-     * @return zero-based index
-     */
-    private static int findIndex(List<ObservationEvent> events, java.util.function.Predicate<ObservationEvent> predicate) {
-        for (int i = 0; i < events.size(); i++) {
-            if (predicate.test(events.get(i))) {
-                return i;
-            }
-        }
-        throw new IllegalStateException("No matching observation event found for TS SR-I12 mutation");
-    }
-
-    /**
-     * Returns a copy of {@code e} with selected fields replaced for mutation testing.
-     *
-     * @param e source event
-     * @param event replacement event name
-     * @param outcome replacement outcome
-     * @param connAlias replacement connection alias
-     * @param transport replacement transport
-     * @param encoding replacement encoding
-     * @param ordinal replacement ordinal
-     * @return mutated event copy
-     */
-    private static ObservationEvent withFields(
-            ObservationEvent e, String event, String outcome, String connAlias,
-            String transport, String encoding, Long ordinal) {
-        return new ObservationEvent(
-                e.runId(), e.attempt(), e.caseId(), e.variant(), e.source(), e.step(),
-                e.processRole(), e.profile(), transport, encoding, e.hubVersion(),
-                e.direction(), connAlias, e.invocationAlias(), event, ordinal,
-                e.payloadDigest(), e.frameLength(), e.splitOffset(), e.faultPhase(),
-                outcome, e.errorClass(), e.dispatchCount(), e.cancelled(),
-                e.resourceDelta(), e.elapsedNanos());
     }
 
     /**

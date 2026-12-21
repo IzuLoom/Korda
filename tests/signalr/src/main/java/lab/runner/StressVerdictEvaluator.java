@@ -1,6 +1,8 @@
 package lab.runner;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -257,6 +259,210 @@ public final class StressVerdictEvaluator {
     }
 
     /**
+     * Reconstructs and validates one complete host from measured driver and process data.
+     * Used both before writing evidence and when independently reducing a saved run.
+     *
+     * @param profile expected host key, either mvc or boot
+     * @param host parsed host evidence with six resource windows
+     * @throws IllegalArgumentException if required observations are absent, inconsistent or out of bounds
+     */
+    public static void verifyHostEvidence(String profile, Map<String, Object> host) {
+        if (!Set.of("mvc", "boot").contains(profile) || !profile.equals(host.get("profile"))
+                || !Boolean.FALSE.equals(host.get("partial")) || !List.of().equals(host.get("failureSamples"))) {
+            throw new IllegalArgumentException("Invalid profile, partial workload or recorded failure on " + profile);
+        }
+        long warmup = MIN_WARMUP_MINUTES * 60;
+        long sustained = MIN_SUSTAINED_MINUTES * 60;
+        long operations = (warmup + sustained) * REQUIRED_CONNECTIONS_PER_HOST;
+        requireCount(host, "warmupSeconds", warmup);
+        requireCount(host, "sustainedSeconds", sustained);
+        requireCount(host, "cyclesPerPair", MIN_CYCLES_PER_PAIR);
+        requireCount(host, "cyclesTotal", MIN_TOTAL_CYCLES_PER_HOST);
+        requireCount(host, "telemetrySamples", (warmup + sustained) / 10);
+        requireCount(host, "totalOpsAdmitted", operations);
+        requireCount(host, "totalOpsCompleted", operations);
+        requireCount(host, "groupExpected", operations);
+        requireCount(host, "groupObserved", operations);
+        for (String key : List.of("groupMissing", "groupDuplicates", "groupCrossLeaks", "extraWsHandshakes",
+                "pendingGroupBytes", "totalOpsFailed", "missedSchedules", "unexpectedReconnects",
+                "wsLogicalIdMismatches", "finalActiveConnections")) {
+            requireCount(host, key, 0L);
+        }
+
+        List<?> ops = list(host, "opsBySlot", REQUIRED_CONNECTIONS_PER_HOST);
+        List<?> deliveries = list(host, "deliveriesBySlot", REQUIRED_CONNECTIONS_PER_HOST);
+        List<RecipientObservation> recipients = new ArrayList<>();
+        for (int slot = 0; slot < REQUIRED_CONNECTIONS_PER_HOST; slot++) {
+            if (!Long.valueOf(sustained).equals(ops.get(slot))) {
+                throw new IllegalArgumentException("Incomplete 1-Hz workload on slot " + slot);
+            }
+            // Each of the four senders publishes once every four seconds to the entire pair.
+            if (!Long.valueOf(warmup + sustained).equals(deliveries.get(slot))) {
+                throw new IllegalArgumentException("Missing or extra group deliveries on slot " + slot);
+            }
+            recipients.add(new RecipientObservation("slot-" + slot, List.of(Long.toString(warmup + sustained)),
+                    List.of(deliveries.get(slot).toString())));
+        }
+        verifyInjections(host);
+
+        Map<String, Integer> cycles = new LinkedHashMap<>();
+        Map<String, LatencyStats> latencies = new LinkedHashMap<>();
+        Map<?, ?> pairs = object(host, "pairLatencyStats");
+        if (!pairs.keySet().equals(Set.copyOf(AcceptanceMatrix.FORCED_PAIRS))) {
+            throw new IllegalArgumentException("Expected observations for exactly five forced pairs");
+        }
+        for (String pair : AcceptanceMatrix.FORCED_PAIRS) {
+            cycles.put(pair, Math.toIntExact(count(host, "cyclesPerPair")));
+            Map<?, ?> stats = object(pairs, pair);
+            latencies.put(pair, new LatencyStats(latency(stats, "P50Ms"), latency(stats, "P95Ms"),
+                    latency(stats, "P99Ms"), count(stats, "Count"), count(stats, "Failures")));
+        }
+
+        List<WindowSample> windows = new ArrayList<>();
+        Map<?, ?> load = object(host, "windows");
+        Map<?, ?> resources = object(host, "windowResources");
+        if (load.size() != REQUIRED_WINDOWS || resources.size() != REQUIRED_WINDOWS) {
+            throw new IllegalArgumentException("Expected six complete measurement windows");
+        }
+        for (int i = 1; i <= REQUIRED_WINDOWS; i++) {
+            String name = "W" + i;
+            Map<?, ?> window = object(load, name);
+            Map<?, ?> sample = object(resources, name);
+            requireCount(window, "failed", 0L);
+            requireCount(sample, "telemetrySamples", WINDOW_DURATION_MINUTES * 6);
+            requireCount(sample, "heapSamples", WINDOW_DURATION_MINUTES * 6);
+            if (count(sample, "lastCpuTicks") <= 0 || count(sample, "maxHeapBytes") < count(sample, "lastHeapBytes")
+                    || count(sample, "maxOutstandingDeliveries") < 0) {
+                throw new IllegalArgumentException("Invalid observations in " + name);
+            }
+            windows.add(new WindowSample(i, WINDOW_DURATION_MINUTES, count(window, "admitted"),
+                    count(window, "completed"), count(sample, "maxQueue"), count(sample, "maxPendingGroupBytes"),
+                    count(sample, "maxFds"), count(sample, "maxThreads"), count(sample, "lastHeapBytes"),
+                    count(sample, "lastRss")));
+        }
+
+        StressVerdict verdict = evaluate(new StressReport(profile, false, ops.size(), cycles,
+                warmup / 60, sustained / 60, windows, Math.toIntExact(count(host, "verifiedWsCuts")),
+                count(host, "minWsHoldMs"), count(host, "wsLogicalIdMismatches") == 0,
+                Math.toIntExact(count(host, "verifiedHttpStalls")), count(host, "minHttpStallMs"),
+                count(host, "missedSchedules"), count(host, "unexpectedReconnects"), count(host, "totalOpsFailed"),
+                recipients, latencies, count(host, "finalActiveConnections"), count(host, "pendingGroupBytes"),
+                0, count(host, "stopElapsedMs"), 0, true));
+        if (!verdict.passed()) {
+            throw new IllegalArgumentException("SR-C06 " + profile + " " + verdict);
+        }
+    }
+
+    /**
+     * Verifies that each minute interrupted the scheduled socket and a rotating long-poll GET.
+     *
+     * @param host measured driver summary
+     * @throws IllegalArgumentException if a trigger is missing, duplicated, late or held too briefly
+     */
+    private static void verifyInjections(Map<?, ?> host) {
+        for (String key : List.of("expectedWsCuts", "verifiedWsCuts", "relayFaultCuts",
+                "expectedHttpStalls", "verifiedHttpStalls")) {
+            requireCount(host, key, MIN_SUSTAINED_MINUTES);
+        }
+        long minWs = Long.MAX_VALUE;
+        long minHttp = Long.MAX_VALUE;
+        int i = 0;
+        for (Object item : list(host, "injections", (int) MIN_SUSTAINED_MINUTES)) {
+            if (!(item instanceof Map<?, ?> fault)) {
+                throw new IllegalArgumentException("Missing injection details at minute " + (i + 1));
+            }
+            requireCount(fault, "minute", i + 1);
+            requireCount(fault, "wsSlot", i % 8);
+            requireCount(fault, "httpSlot", 12 + i % 8);
+            long elapsed = count(fault, "completedAtMs");
+            if (elapsed < i * 60_000L || elapsed >= (i + 1) * 60_000L) {
+                throw new IllegalArgumentException("Injection outside minute " + (i + 1));
+            }
+            minWs = Math.min(minWs, count(fault, "wsHoldMs"));
+            minHttp = Math.min(minHttp, count(fault, "httpHoldMs"));
+            i++;
+        }
+        requireCount(host, "minWsHoldMs", minWs);
+        requireCount(host, "minHttpStallMs", minHttp);
+    }
+
+    /**
+     * Reads one nested observation object without coercing scalar or null fields.
+     *
+     * @param parent enclosing JSON object
+     * @param key field to read
+     * @return the required nested object
+     * @throws IllegalArgumentException if the field is absent or has the wrong type
+     */
+    private static Map<?, ?> object(Map<?, ?> parent, String key) {
+        if (parent.get(key) instanceof Map<?, ?> result) {
+            return result;
+        }
+        throw new IllegalArgumentException("Missing stress object " + key);
+    }
+
+    /**
+     * Reads a complete ordered vector of driver observations.
+     *
+     * @param parent enclosing JSON object
+     * @param key field to read
+     * @param size exact number of entries
+     * @return measured vector
+     * @throws IllegalArgumentException if the field is absent or has the wrong shape
+     */
+    private static List<?> list(Map<?, ?> parent, String key, int size) {
+        if (parent.get(key) instanceof List<?> result && result.size() == size) {
+            return result;
+        }
+        throw new IllegalArgumentException("Expected " + size + " observations in " + key);
+    }
+
+    /**
+     * Reads a sample count without accepting floating-point truncation.
+     *
+     * @param parent enclosing JSON object
+     * @param key counter name
+     * @return measured integer
+     * @throws IllegalArgumentException for a missing or non-integer counter
+     */
+    private static long count(Map<?, ?> parent, String key) {
+        if (parent.get(key) instanceof Long value) {
+            return value;
+        }
+        throw new IllegalArgumentException("Missing integer stress field " + key);
+    }
+
+    /**
+     * Requires an exact observation count.
+     *
+     * @param parent enclosing JSON object
+     * @param key counter name
+     * @param expected required value
+     * @throws IllegalArgumentException for a missing or different count
+     */
+    private static void requireCount(Map<?, ?> parent, String key, long expected) {
+        long actual = count(parent, key);
+        if (actual != expected) {
+            throw new IllegalArgumentException(key + " expected " + expected + ", got " + actual);
+        }
+    }
+
+    /**
+     * Reads a latency percentile measured by the driver.
+     *
+     * @param stats statistics for one transport pair
+     * @param key percentile name
+     * @return observed latency in milliseconds
+     * @throws IllegalArgumentException for a missing or nonnumeric field
+     */
+    private static double latency(Map<?, ?> stats, String key) {
+        if (stats.get(key) instanceof Number value) {
+            return value.doubleValue();
+        }
+        throw new IllegalArgumentException("Missing stress latency " + key);
+    }
+
+    /**
      * Evaluates a full SR-C06 stress report strictly for qualification acceptance.
      *
      * @param report collected host stress report
@@ -346,22 +552,29 @@ public final class StressVerdictEvaluator {
 
         for (String pair : AcceptanceMatrix.FORCED_PAIRS) {
             LatencyStats stats = report.latenciesByPair().get(pair);
-            if (stats == null || stats.sampleCount() <= 0L || stats.timeoutCount() != 0L
+            long scheduled = MIN_SUSTAINED_MINUTES * 60L * REQUIRED_CONNECTIONS_PER_HOST
+                    / AcceptanceMatrix.FORCED_PAIRS.size();
+            if (stats == null || stats.sampleCount() != scheduled || stats.timeoutCount() != 0L
                     || !Double.isFinite(stats.p50Ms()) || !Double.isFinite(stats.p95Ms()) || !Double.isFinite(stats.p99Ms())
                     || stats.p50Ms() < 0.0 || stats.p50Ms() > stats.p95Ms() || stats.p95Ms() > stats.p99Ms()) {
                 return StressVerdict.fail(DefectCode.MISSING_LATENCY_PERCENTILES,
                     "Missing or invalid latency percentiles for pair " + pair,
-                    "sampleCount>0,timeouts=0,0<=p50<=p95<=p99", String.valueOf(stats));
+                    "sampleCount=" + scheduled + ",timeouts=0,0<=p50<=p95<=p99", String.valueOf(stats));
             }
         }
 
         WindowSample first = report.windows().getFirst();
         WindowSample last = report.windows().getLast();
         for (WindowSample w : report.windows()) {
-            if (w.admittedOps() <= 0L || w.completedOps() != w.admittedOps()
-                    || w.maxQueuePeak() < 0L || w.maxQueuePeak() > 1_024L
+            long scheduled = WINDOW_DURATION_MINUTES * 60L * REQUIRED_CONNECTIONS_PER_HOST;
+            if (w.admittedOps() != scheduled || w.completedOps() != scheduled) {
+                return StressVerdict.fail(DefectCode.MISSED_SCHEDULE_OR_TIMEOUT,
+                    "Incomplete or repeated operation in window " + w.windowIndex(),
+                    "admitted=completed=" + scheduled, "admitted=" + w.admittedOps() + ",completed=" + w.completedOps());
+            }
+            if (w.maxQueuePeak() < 0L || w.maxQueuePeak() > 1_024L
                     || w.maxRetainedBytes() < 0L || w.maxRetainedBytes() > 16L * 1024L * 1024L
-                    || w.maxOpenFds() < 0L || w.maxThreads() <= 0L || w.rssBytes() <= 0L) {
+                    || w.maxOpenFds() <= 0L || w.maxThreads() <= 0L || w.heapBytes() <= 0L || w.rssBytes() <= 0L) {
                 return StressVerdict.fail(DefectCode.BOUNDED_RESOURCE_VIOLATION,
                     "Window resource or operation invariant violated in window " + w.windowIndex(),
                     "completed==admitted,queue<=1024,retained<=16MiB",

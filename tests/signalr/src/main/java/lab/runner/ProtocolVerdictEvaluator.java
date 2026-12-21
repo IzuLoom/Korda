@@ -1,7 +1,5 @@
 package lab.runner;
 
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +42,14 @@ public final class ProtocolVerdictEvaluator {
         FOREIGN_TOKEN_ACCEPTED,
         /** A required read step was marked passed without having actually executed. */
         MISSING_READ_MARKED_PASSED,
+        /** A required read step was skipped and was not marked passed. */
+        READ_NOT_EXECUTED,
+        /** A required read ran but the reported check failed. */
+        VECTOR_NOT_PASSED,
+        /** The selected codec differed from the codec specified by the frozen vector. */
+        CODEC_MISMATCH,
+        /** Decoder semantics differed from the frozen fixture, even if both codecs agreed. */
+        SEMANTIC_FINGERPRINT_MISMATCH,
         /** Paired JSON and MessagePack vectors disagreed on their logical semantic fingerprint. */
         CROSS_CODEC_DISAGREEMENT
     }
@@ -181,17 +187,15 @@ public final class ProtocolVerdictEvaluator {
         }
 
         Map<String, VectorObservation> observedMap = new LinkedHashMap<>();
-        Set<String> seenObs = new HashSet<>();
         for (VectorObservation obs : observed) {
             if (obs == null) {
                 return ProtocolVerdict.fail(DefectCode.EMPTY_INVENTORY, "", "observed", "non-null", "null",
                     "Null entry in observed vector list");
             }
-            if (!seenObs.add(obs.key())) {
+            if (observedMap.putIfAbsent(obs.key(), obs) != null) {
                 return ProtocolVerdict.fail(DefectCode.DUPLICATE_VECTOR_KEY, obs.key(), "key",
                     "unique", "duplicate", "Duplicate observed vector key: " + obs.key());
             }
-            observedMap.put(obs.key(), obs);
         }
 
         Set<String> missing = new TreeSet<>(expectedMap.keySet());
@@ -210,15 +214,24 @@ public final class ProtocolVerdictEvaluator {
                 "absent", first, "Unexpected extra vector key(s): " + unexpected);
         }
 
-        Map<String, Map<String, String>> fingerprintsByBase = new HashMap<>();
         for (Map.Entry<String, VectorObservation> entry : expectedMap.entrySet()) {
             String key = entry.getKey();
             VectorObservation exp = entry.getValue();
             VectorObservation obs = observedMap.get(key);
 
-            if (obs.markedPassed() && !obs.readExecuted()) {
-                return ProtocolVerdict.fail(DefectCode.MISSING_READ_MARKED_PASSED, key, "readExecuted",
-                    "true", "false", "Vector marked passed without executing required read: " + key);
+            if (!obs.readExecuted()) {
+                DefectCode defect = obs.markedPassed()
+                    ? DefectCode.MISSING_READ_MARKED_PASSED : DefectCode.READ_NOT_EXECUTED;
+                return ProtocolVerdict.fail(defect, key, "readExecuted",
+                    "true", "false", "Required read did not execute for vector " + key);
+            }
+            if (!obs.markedPassed()) {
+                return ProtocolVerdict.fail(DefectCode.VECTOR_NOT_PASSED, key, "markedPassed",
+                    "true", "false", "Read did not pass for vector " + key);
+            }
+            if (!exp.codec().equals(obs.codec())) {
+                return ProtocolVerdict.fail(DefectCode.CODEC_MISMATCH, key, "codec",
+                    exp.codec(), obs.codec(), "Unexpected decoder for vector " + key);
             }
             if (!exp.sha256().equals(obs.sha256())) {
                 return ProtocolVerdict.fail(DefectCode.VECTOR_SHA256_MISMATCH, key, "sha256",
@@ -251,25 +264,19 @@ public final class ProtocolVerdictEvaluator {
                     Integer.toString(exp.foreignTokenHttpStatus()), Integer.toString(obs.foreignTokenHttpStatus()),
                     "Foreign token was not rejected with expected HTTP status for vector " + key);
             }
-            if (obs.semanticFingerprint() != null && !obs.semanticFingerprint().isBlank()) {
-                String base = logicalBaseKey(key, obs.codec());
-                if (base != null) {
-                    Map<String, String> byCodec = fingerprintsByBase.computeIfAbsent(base, k -> new LinkedHashMap<>());
-                    byCodec.put(obs.codec(), obs.semanticFingerprint());
-                }
+            VectorObservation peer = pairedVector(observedMap, obs);
+            if (!Objects.equals(exp.semanticFingerprint(), obs.semanticFingerprint())) {
+                DefectCode defect = peer != null && !Objects.equals(peer.semanticFingerprint(), obs.semanticFingerprint())
+                    ? DefectCode.CROSS_CODEC_DISAGREEMENT : DefectCode.SEMANTIC_FINGERPRINT_MISMATCH;
+                return ProtocolVerdict.fail(defect, key, "semanticFingerprint",
+                    String.valueOf(exp.semanticFingerprint()), String.valueOf(obs.semanticFingerprint()),
+                    "Decoded message differs from frozen semantics for vector " + key);
             }
-        }
-
-        for (Map.Entry<String, Map<String, String>> entry : fingerprintsByBase.entrySet()) {
-            Map<String, String> byCodec = entry.getValue();
-            if (byCodec.size() > 1) {
-                String jsonFp = byCodec.get("json");
-                String packFp = byCodec.get("messagepack");
-                if (jsonFp != null && packFp != null && !jsonFp.equals(packFp)) {
-                    return ProtocolVerdict.fail(DefectCode.CROSS_CODEC_DISAGREEMENT, entry.getKey(),
-                        "semanticFingerprint", jsonFp, packFp,
-                        "Cross-codec semantic disagreement for " + entry.getKey());
-                }
+            VectorObservation expectedPeer = pairedVector(expectedMap, exp);
+            if (expectedPeer != null && !Objects.equals(expectedPeer.semanticFingerprint(), exp.semanticFingerprint())) {
+                return ProtocolVerdict.fail(DefectCode.CROSS_CODEC_DISAGREEMENT, key,
+                    "semanticFingerprint", String.valueOf(expectedPeer.semanticFingerprint()),
+                    String.valueOf(exp.semanticFingerprint()), "Frozen codec pair disagrees for " + key);
             }
         }
 
@@ -277,18 +284,22 @@ public final class ProtocolVerdictEvaluator {
     }
 
     /**
-     * Extracts the shared logical base key when a vector key carries a trailing {@code ::json} or
-     * {@code ::messagepack} codec suffix.
+     * Finds the other codec's row for a vector with a protocol-qualified key.
      *
-     * @param key full vector key
-     * @param codec vector codec label
-     * @return shared base key or null when no codec suffix is present
+     * @param rows inventory indexed by full vector key
+     * @param row one JSON or MessagePack vector
+     * @return matching row for the other codec, or null for an unpaired vector
      */
-    private static String logicalBaseKey(String key, String codec) {
-        String suffix = "::" + codec;
-        if (key.endsWith(suffix)) {
-            return key.substring(0, key.length() - suffix.length());
+    private static VectorObservation pairedVector(Map<String, VectorObservation> rows, VectorObservation row) {
+        String suffix = "::" + row.codec();
+        if (!row.key().endsWith(suffix)) {
+            return null;
         }
-        return null;
+        String base = row.key().substring(0, row.key().length() - suffix.length());
+        return switch (row.codec()) {
+            case "json" -> rows.get(base + "::messagepack");
+            case "messagepack" -> rows.get(base + "::json");
+            default -> null;
+        };
     }
 }

@@ -639,6 +639,8 @@ final class ServletExchangeDeterministicTest {
         assertFalse(containerComplete.isAlive(), "Container onComplete must finish once flush returns");
         assertTrue(completeHarness.recycled.get());
         assertEquals(0, completeHarness.recycledAccesses.get());
+        assertEquals(0, completeHarness.asyncContext.completeCalls.get(),
+                "The last flush must not complete a context already completed by the container");
     }
 
     /**

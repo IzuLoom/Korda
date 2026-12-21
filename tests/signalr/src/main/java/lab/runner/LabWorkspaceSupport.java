@@ -167,7 +167,32 @@ public final class LabWorkspaceSupport {
             ? bean : null;
         long total = os != null ? os.getTotalMemorySize() : 8L * 1024L * 1024L * 1024L;
         long free = os != null ? os.getFreeMemorySize() : total / 2L;
-        return livePairLimit(cpus, free, total);
+        return livePairLimit(cpus, availableMemory(total, free), total);
+    }
+
+    /**
+     * Uses Linux's available memory estimate so reclaimable filesystem cache after cold builds
+     * does not serialize independent hosts. Keep the JVM reading for a smaller container limit.
+     *
+     * @param total total memory in bytes visible to the JVM
+     * @param fallback JVM free memory in bytes
+     * @return available memory in bytes within the JVM's memory domain
+     */
+    private static long availableMemory(long total, long fallback) {
+        long hostTotal = 0;
+        long available = 0;
+        try {
+            for (String line : Files.readAllLines(Path.of("/proc/meminfo"))) {
+                if (line.startsWith("MemTotal:")) {
+                    hostTotal = Long.parseLong(line.split("\\s+")[1]) * 1024;
+                } else if (line.startsWith("MemAvailable:")) {
+                    available = Long.parseLong(line.split("\\s+")[1]) * 1024;
+                }
+            }
+        } catch (IOException | NumberFormatException | IndexOutOfBoundsException ignored) {
+            return fallback;
+        }
+        return total == hostTotal && available > 0 && available <= total ? available : fallback;
     }
 
     /**
@@ -898,12 +923,13 @@ public final class LabWorkspaceSupport {
     }
 
     /**
-     * Re-verifies the sealed candidate manifest and atomically writes the schema-1 {@code receipt.json}
-     * inside {@code ctx.attemptDir()}, refusing to overwrite an existing receipt.
+     * Re-verifies the sealed candidate and the completed reader's evidence before atomically writing
+     * the schema-1 {@code receipt.json}. An invalid report cannot acquire a successful receipt.
      *
      * @param ctx verified attempt context
      * @return lowercase SHA-256 hex digest of the written receipt bytes
      * @throws IOException if manifest verification or atomic write fails
+     * @throws IllegalArgumentException if the evidence does not match the required run and workload
      */
     public static String writeSchema1Receipt(AttemptContext ctx) throws IOException {
         RunManifest rechecked = RunManifest.readAndVerify(ctx.manifestPath(), ctx.kordaRoot());
@@ -911,6 +937,10 @@ public final class LabWorkspaceSupport {
         if (!ctx.manifestSha256().equals(actualSha) || !ctx.manifest().runId().equals(rechecked.runId())) {
             throw new IllegalStateException("Sealed manifest changed before receipt emission");
         }
+        Path evidence = ctx.attemptDir().resolve(AcceptanceRunVerifier.REQUIRED_EVIDENCE_FILES.get(ctx.selector()));
+        WorkRoots.rejectSymlinkComponents(evidence);
+        ReaderEvidence.verify(ctx.selector(), ctx.attemptDir(), JsonStrict.parseObject(Files.readString(evidence)),
+            rechecked, actualSha, AcceptanceMatrix.loadFromCheckout(ctx.kordaRoot()));
         Map<String, Object> receipt = new LinkedHashMap<>();
         receipt.put("schema", 1L);
         receipt.put("selector", ctx.selector());

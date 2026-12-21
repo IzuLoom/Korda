@@ -5,7 +5,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -58,6 +57,10 @@ public final class DifferentialComparator {
         DUPLICATE_CASE_ROW,
         /** An unexpected extra case row was emitted. */
         UNEXPECTED_CASE_ROW,
+        /** A step was emitted out of order within one scenario or connection. */
+        EVENT_ORDER_MISMATCH,
+        /** One peer dropped, split, or conflated a connection or invocation alias. */
+        ALIAS_MISMATCH,
         /** Ordinary reconnect failed to rotate to a fresh logical connection ID. */
         UNCHANGED_ID_ON_ORDINARY_RECONNECT,
         /** Stateful WebSocket recovery failed to preserve the same logical connection ID. */
@@ -322,9 +325,21 @@ public final class DifferentialComparator {
         }
 
         // 4. Pairwise field-by-field comparison in reference observation order.
-        Map<String, String> refConnToCandConn = new HashMap<>();
-        Map<String, String> candConnToRefConn = new HashMap<>();
-        Set<String> seenStreamOrdinals = new HashSet<>();
+        ObservationEvent reference = refEvents.getFirst();
+        ObservationEvent candidate = candEvents.getFirst();
+        if (reference.attempt().equals(candidate.attempt())) {
+            return ComparisonVerdict.fail(DefectCode.INVALID_PROVENANCE, 0, candidate.stepKey().toString(),
+                "attempt", "distinct peer attempts", candidate.attempt(), "Launch a separate candidate attempt.");
+        }
+        Map<AcceptanceMatrix.StepKey, Integer> positions = new HashMap<>();
+        for (int i = 0; i < candEvents.size(); i++) {
+            positions.put(candEvents.get(i).stepKey(), i);
+        }
+        Map<Scenario, Integer> scenarioPositions = new HashMap<>();
+        Map<String, Integer> connectionPositions = new HashMap<>();
+        Aliases connections = new Aliases();
+        Map<InvocationScope, Aliases> invocations = new HashMap<>();
+        Set<StreamPosition> seenStreamOrdinals = new HashSet<>();
         boolean allowDev07 = waivers.contains(DEV_07);
         boolean allowUnicodeEscape = waivers.contains(NORMALIZE_JSON_UNICODE_ESCAPING);
         boolean allowRandomConnId = waivers.contains(NORMALIZE_RANDOM_CONN_ID);
@@ -338,26 +353,37 @@ public final class DifferentialComparator {
             ObservationEvent cand = candByKey.get(key);
             String keyStr = key.toString();
 
-            // Check explicit stream-item duplication markers first.
-            if (isRepeatedStreamItem(cand, seenStreamOrdinals)) {
+            if (!ref.matchesOrigin(reference.runId(), reference.attempt(), refProvenance.profile(), reference.source())
+                    || !cand.matchesOrigin(reference.runId(), candidate.attempt(), candProvenance.profile(), reference.source())) {
+                return ComparisonVerdict.fail(DefectCode.INVALID_PROVENANCE, idx, keyStr, "origin",
+                    "one run, driver and attempt per host", ref.profile() + "/" + cand.profile(),
+                    "Inspect the source, process role, profile, run and attempt on " + keyStr + ".");
+            }
+
+            // Independent scenarios may interleave. Never reorder a single scenario or connection by key.
+            int position = positions.get(key);
+            Integer previous = scenarioPositions.put(new Scenario(ref.caseId(), ref.variant()), position);
+            Integer priorOnConnection = ref.connectionAlias() == null ? null
+                : connectionPositions.put(ref.connectionAlias(), position);
+            if ((previous != null && previous > position) || (priorOnConnection != null && priorOnConnection > position)) {
+                return ComparisonVerdict.fail(DefectCode.EVENT_ORDER_MISMATCH, idx, keyStr, "step",
+                    "after previous observation", "candidate index " + position,
+                    "Inspect emission order within the scenario and connection on " + keyStr + ".");
+            }
+
+            if (cand.ordinal() != null && cand.invocationAlias() != null
+                    && !seenStreamOrdinals.add(new StreamPosition(cand.caseId(), cand.variant(), cand.direction(),
+                        cand.connectionAlias(), cand.invocationAlias(), cand.ordinal()))) {
                 return ComparisonVerdict.fail(DefectCode.REPEATED_STREAM_ITEM, idx, keyStr, "ordinal",
                     String.valueOf(ref.ordinal()), String.valueOf(cand.ordinal()),
                     "Inspect stream item delivery on " + keyStr + " (" + candProvenance.profile() + ").");
             }
-            if (isLostCompletion(ref, cand)) {
-                return ComparisonVerdict.fail(DefectCode.LOST_COMPLETION, idx, keyStr, "event",
-                    ref.event(), cand.event(),
+            if (("complete".equals(ref.step()) || "invocation_completed".equals(ref.event())
+                    || "echo_result".equals(ref.event()))
+                    && ("timeout".equals(cand.outcome()) || "missing".equals(cand.outcome()))) {
+                return ComparisonVerdict.fail(DefectCode.LOST_COMPLETION, idx, keyStr, "outcome",
+                    ref.outcome(), cand.outcome(),
                     "Inspect completion delivery on " + keyStr + " (" + candProvenance.profile() + ").");
-            }
-            if (isUnchangedOrdinaryReconnectId(cand)) {
-                return ComparisonVerdict.fail(DefectCode.UNCHANGED_ID_ON_ORDINARY_RECONNECT, idx, keyStr,
-                    "connectionAlias", "fresh rotated connection ID", cand.connectionAlias(),
-                    "Verify ordinary reconnect rotates connection ID on " + keyStr + ".");
-            }
-            if (isChangedStatefulReplayId(cand)) {
-                return ComparisonVerdict.fail(DefectCode.CHANGED_ID_ON_STATEFUL_REPLAY, idx, keyStr,
-                    "connectionAlias", "same logical connection ID", cand.connectionAlias(),
-                    "Verify stateful WS replay preserves logical connection ID on " + keyStr + ".");
             }
             if (cand.resourceDelta() != null && cand.resourceDelta() > 0L
                     && (ref.resourceDelta() == null || ref.resourceDelta() == 0L)) {
@@ -366,6 +392,15 @@ public final class DifferentialComparator {
                     "Check retained resources after " + keyStr + " on " + candProvenance.profile() + ".");
             }
 
+            if (AcceptanceMatrix.FORCED_PAIRS.contains(ref.variant())) {
+                String[] pair = ref.variant().split("-", 2);
+                if (!pair[0].equals(ref.transport()) || !pair[1].equals(ref.encoding())) {
+                    boolean transport = !pair[0].equals(ref.transport());
+                    return ComparisonVerdict.fail(transport ? DefectCode.DOWNGRADED_TRANSPORT : DefectCode.WRONG_CODEC,
+                        idx, keyStr, transport ? "transport" : "encoding", ref.variant(),
+                        ref.transport() + "-" + ref.encoding(), "Check the forced pair on the reference host.");
+                }
+            }
             if (!Objects.equals(ref.transport(), cand.transport())) {
                 return ComparisonVerdict.fail(DefectCode.DOWNGRADED_TRANSPORT, idx, keyStr, "transport",
                     String.valueOf(ref.transport()), String.valueOf(cand.transport()),
@@ -393,6 +428,11 @@ public final class DifferentialComparator {
             }
 
             boolean dev07Waived = allowDev07 && isExactDev07Divergence(ref, cand);
+            boolean expectedRejection = "SR-P03".equals(key.caseId()) && "expected_error".equals(ref.outcome());
+            if (!dev07Waived && !expectedRejection && !"pass".equals(ref.outcome())) {
+                return ComparisonVerdict.fail(DefectCode.OUTCOME_MISMATCH, idx, keyStr, "reference.outcome",
+                    "pass or documented rejection", ref.outcome(), "Verify the reference result on " + keyStr + ".");
+            }
             if (!dev07Waived) {
                 if (!Objects.equals(ref.outcome(), cand.outcome())) {
                     return ComparisonVerdict.fail(DefectCode.OUTCOME_MISMATCH, idx, keyStr, "outcome",
@@ -449,25 +489,27 @@ public final class DifferentialComparator {
                     String.valueOf(ref.resourceDelta()), String.valueOf(cand.resourceDelta()),
                     "Verify resource delta on " + keyStr + ".");
             }
-            if (ref.ordinal() != null && !Objects.equals(ref.ordinal(), cand.ordinal())) {
+            if (!Objects.equals(ref.ordinal(), cand.ordinal())) {
                 return ComparisonVerdict.fail(DefectCode.REPEATED_STREAM_ITEM, idx, keyStr, "ordinal",
                     String.valueOf(ref.ordinal()), String.valueOf(cand.ordinal()),
                     "Verify stream ordinal ordering on " + keyStr + ".");
             }
 
-            // Verify bijective connection-alias equivalence across events (skip when one side is null for a step).
-            if (ref.connectionAlias() != null && cand.connectionAlias() != null) {
-                String mappedCand = refConnToCandConn.putIfAbsent(ref.connectionAlias(), cand.connectionAlias());
-                String mappedRef = candConnToRefConn.putIfAbsent(cand.connectionAlias(), ref.connectionAlias());
-                if ((mappedCand != null && !mappedCand.equals(cand.connectionAlias()))
-                        || (mappedRef != null && !mappedRef.equals(ref.connectionAlias()))) {
-                    DefectCode code = isStatefulReplayCase(ref.caseId(), ref.variant())
-                        ? DefectCode.CHANGED_ID_ON_STATEFUL_REPLAY
-                        : DefectCode.UNCHANGED_ID_ON_ORDINARY_RECONNECT;
-                    return ComparisonVerdict.fail(code, idx, keyStr, "connectionAlias",
-                        mappedCand != null ? mappedCand : ref.connectionAlias(), cand.connectionAlias(),
-                        "Verify logical connection alias continuity on " + keyStr + ".");
-                }
+            if (!connections.match(ref.connectionAlias(), cand.connectionAlias())) {
+                DefectCode code = isStatefulReplayCase(ref.caseId(), ref.variant())
+                    ? DefectCode.CHANGED_ID_ON_STATEFUL_REPLAY
+                    : ("SR-I08".equals(ref.caseId()) || "SR-I11-ordinary-reconnect".equals(ref.caseId()))
+                        ? DefectCode.UNCHANGED_ID_ON_ORDINARY_RECONNECT : DefectCode.ALIAS_MISMATCH;
+                return ComparisonVerdict.fail(code, idx, keyStr, "connectionAlias",
+                    String.valueOf(ref.connectionAlias()), String.valueOf(cand.connectionAlias()),
+                    "Verify logical connection alias continuity on " + keyStr + ".");
+            }
+            InvocationScope scope = new InvocationScope(ref.connectionAlias(), ref.direction());
+            if (!invocations.computeIfAbsent(scope, ignored -> new Aliases())
+                    .match(ref.invocationAlias(), cand.invocationAlias())) {
+                return ComparisonVerdict.fail(DefectCode.ALIAS_MISMATCH, idx, keyStr, "invocationAlias",
+                    String.valueOf(ref.invocationAlias()), String.valueOf(cand.invocationAlias()),
+                    "Check invocation correlation in the same direction and connection on " + keyStr + ".");
             }
             idx++;
         }
@@ -705,73 +747,38 @@ public final class DifferentialComparator {
             && Objects.equals(ref.event(), cand.event());
     }
 
-    /**
-     * Detects repeated stream item events or duplicated non-null stream ordinals within one invocation.
-     *
-     * @param cand candidate observation
-     * @param seenOrdinals tracked ordinal keys
-     * @return {@code true} if a stream item was repeated
-     */
-    private static boolean isRepeatedStreamItem(ObservationEvent cand, Set<String> seenOrdinals) {
-        String ev = cand.event().toLowerCase(Locale.ROOT);
-        if (ev.contains("repeated_stream_item") || ev.contains("duplicate_stream_item") || ev.contains("duplicate_item")) {
-            return true;
-        }
-        if (cand.ordinal() != null && cand.invocationAlias() != null) {
-            String token = cand.caseId() + "|" + cand.variant() + "|" + cand.direction()
-                + "|" + cand.connectionAlias() + "|" + cand.invocationAlias() + "|" + cand.ordinal();
-            return !seenOrdinals.add(token);
-        }
-        return false;
-    }
+    /** A scenario's ordered steps are independent of the execution order of other scenarios. */
+    private record Scenario(String caseId, String variant) {}
 
-    /**
-     * Detects lost or dropped completion events relative to the reference observation.
-     *
-     * @param ref reference observation
-     * @param cand candidate observation
-     * @return {@code true} if a completion was lost
-     */
-    private static boolean isLostCompletion(ObservationEvent ref, ObservationEvent cand) {
-        String ev = cand.event().toLowerCase(Locale.ROOT);
-        if (ev.contains("lost_completion") || ev.contains("missing_completion")) {
-            return true;
-        }
-        String refEv = ref.event().toLowerCase(Locale.ROOT);
-        return (refEv.contains("completion") || refEv.contains("echo_result"))
-            && ("timeout".equalsIgnoreCase(cand.outcome()) || "missing".equalsIgnoreCase(cand.outcome()));
-    }
+    /** Invocation IDs are local to one connection and sending direction. */
+    private record InvocationScope(String connection, String direction) {}
 
-    /**
-     * Detects explicit markers for unchanged logical connection IDs during ordinary reconnect scenarios.
-     *
-     * @param cand candidate observation
-     * @return {@code true} if ordinary reconnect reused the prior connection ID
-     */
-    private static boolean isUnchangedOrdinaryReconnectId(ObservationEvent cand) {
-        if (!"SR-I08".equals(cand.caseId()) && !"SR-I11-ordinary-reconnect".equals(cand.caseId())) {
-            return false;
-        }
-        String ev = cand.event().toLowerCase(Locale.ROOT);
-        String phase = cand.faultPhase() == null ? "" : cand.faultPhase().toLowerCase(Locale.ROOT);
-        return ev.contains("unchanged_id") || ev.contains("same_connection_id")
-            || phase.contains("unchanged_id") || phase.contains("same_id");
-    }
+    /** Unique ordered item position within an invocation. */
+    private record StreamPosition(String caseId, String variant, String direction,
+                                  String connection, String invocation, long ordinal) {}
 
-    /**
-     * Detects explicit markers for changed logical connection IDs during stateful WebSocket recovery.
-     *
-     * @param cand candidate observation
-     * @return {@code true} if stateful replay created a new connection ID
-     */
-    private static boolean isChangedStatefulReplayId(ObservationEvent cand) {
-        if (!isStatefulReplayCase(cand.caseId(), cand.variant())) {
-            return false;
+    /** One bidirectional alias mapping confined to a single comparison. */
+    private static final class Aliases {
+        private final Map<String, String> forward = new HashMap<>();
+        private final Map<String, String> reverse = new HashMap<>();
+
+        /** Starts with no observed aliases. */
+        private Aliases() {}
+
+        /**
+         * Records a fresh alias pair or checks that an earlier pair is still bijective.
+         *
+         * @param reference reference identifier, absent on uncorrelated events
+         * @param candidate candidate identifier, absent on uncorrelated events
+         * @return true for identical absence or a bijective mapping
+         */
+        private boolean match(String reference, String candidate) {
+            if (reference == null || candidate == null) {
+                return reference == candidate;
+            }
+            return forward.computeIfAbsent(reference, ignored -> candidate).equals(candidate)
+                && reverse.computeIfAbsent(candidate, ignored -> reference).equals(reference);
         }
-        String ev = cand.event().toLowerCase(Locale.ROOT);
-        String phase = cand.faultPhase() == null ? "" : cand.faultPhase().toLowerCase(Locale.ROOT);
-        return ev.contains("changed_id") || ev.contains("new_connection_id")
-            || phase.contains("changed_id") || phase.contains("new_id");
     }
 
     /**

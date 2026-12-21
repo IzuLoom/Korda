@@ -23,7 +23,7 @@ import lab.bootstrap.WorkRoots;
  */
 public final class AcceptanceRunVerifier {
     /** Mandatory evidence JSON filenames expected inside their owning reader attempt directory. */
-    private static final Map<String, String> REQUIRED_EVIDENCE_FILES = Map.of(
+    static final Map<String, String> REQUIRED_EVIDENCE_FILES = Map.of(
         "protocolTest", "protocol-evidence.json",
         "interopTest", "interop-evidence.json",
         "tsInteropTest", "ts-interop-evidence.json",
@@ -167,7 +167,11 @@ public final class AcceptanceRunVerifier {
         // 3. Validate UPSTREAM commit SHA and clean src/SignalR.
         try {
             Path upstream = Path.of(manifest.upstreamRoot());
-            WorkRoots.rejectSymlinkComponents(upstream.resolve("src/SignalR"));
+            Path sources = upstream.resolve("src/SignalR");
+            WorkRoots.rejectSymlinkComponents(sources);
+            if (!Files.isDirectory(sources, LinkOption.NOFOLLOW_LINKS)) {
+                errors.add("UPSTREAM_MISSING: src/SignalR is not a directory");
+            }
             String upHead = runGit(upstream, "rev-parse", "HEAD");
             if (!RunManifest.EXPECTED_UPSTREAM_SHA.equals(upHead)) {
                 errors.add("UPSTREAM_HEAD_MISMATCH: expected " + RunManifest.EXPECTED_UPSTREAM_SHA + ", got " + upHead);
@@ -188,10 +192,14 @@ public final class AcceptanceRunVerifier {
         }
 
         // 5. Verify frozen acceptance matrix and optional implementation graph.
+        AcceptanceMatrix matrix = null;
         try {
-            AcceptanceMatrix matrix = matrixOverride != null
+            matrix = matrixOverride != null
                 ? AcceptanceMatrix.load(matrixOverride, normKorda.resolve("tests/signalr/vectors"))
                 : AcceptanceMatrix.loadFromCheckout(normKorda);
+            if (manifest.seed() != matrix.seed()) {
+                errors.add("MATRIX_SEED_MISMATCH: run.json differs from mandatory-matrix.json");
+            }
             if (implementationGraph != null) {
                 matrix.crossCheckImplementationGraph(implementationGraph);
             }
@@ -211,7 +219,7 @@ public final class AcceptanceRunVerifier {
         for (Map.Entry<String, String> entry : REQUIRED_EVIDENCE_FILES.entrySet()) {
             String selector = entry.getKey();
             String fileName = entry.getValue();
-            verifyEvidenceFile(runDir, manifest, manifestSha, selector, fileName, errors, evidenceDigests);
+            verifyEvidenceFile(runDir, manifest, manifestSha, matrix, selector, fileName, errors, evidenceDigests);
         }
 
         return new VerificationResult(
@@ -225,6 +233,7 @@ public final class AcceptanceRunVerifier {
      * @param runDir parent directory of {@code run.json}
      * @param manifest verified manifest
      * @param manifestSha SHA-256 of {@code run.json}
+     * @param matrix frozen inventory, or null if the inventory already failed validation
      * @param selector owning mandatory selector
      * @param fileName expected evidence filename
      * @param errors mutable error collector
@@ -234,6 +243,7 @@ public final class AcceptanceRunVerifier {
             Path runDir,
             RunManifest manifest,
             String manifestSha,
+            AcceptanceMatrix matrix,
             String selector,
             String fileName,
             List<String> errors,
@@ -265,59 +275,23 @@ public final class AcceptanceRunVerifier {
             WorkRoots.rejectSymlinkComponents(evidencePath);
             String raw = Files.readString(evidencePath, StandardCharsets.UTF_8);
             Map<String, Object> obj = JsonStrict.parseObject(raw);
-            if (!Long.valueOf(1L).equals(obj.get("schema"))) {
-                errors.add("EVIDENCE_SCHEMA_INVALID: " + fileName);
+            int before = errors.size();
+            if ("stressTest".equals(selector) && !Boolean.FALSE.equals(obj.get("partialDiagnostic"))) {
+                errors.add("STRESS_PARTIAL_OR_MISSING_FLAG: " + fileName);
             }
-            if (!manifest.runId().equals(obj.get("runId"))) {
-                errors.add("EVIDENCE_RUN_ID_MISMATCH: " + fileName);
+            if (!"packageTest".equals(selector) && !List.of().equals(obj.get("skippedVariants"))) {
+                errors.add("EVIDENCE_SKIPPED_VARIANT: " + fileName + " skippedVariants");
             }
-            if (!manifest.korda().equals(obj.get("korda"))) {
-                errors.add("EVIDENCE_KORDA_MISMATCH: " + fileName);
+            if (matrix == null) {
+                return;
             }
-            if (obj.containsKey("version") && !manifest.version().equals(obj.get("version"))) {
-                errors.add("EVIDENCE_VERSION_MISMATCH: " + fileName);
-            }
-            if (obj.containsKey("toolsJava") && !manifest.tools().java().equals(obj.get("toolsJava"))) {
-                errors.add("EVIDENCE_JAVA_MISMATCH: " + fileName);
-            }
-            if (obj.containsKey("attemptId") && !attemptId.equals(obj.get("attemptId"))) {
-                errors.add("EVIDENCE_ATTEMPT_MISMATCH: " + fileName);
-            }
-            if (obj.containsKey("manifestSha256") && !manifestSha.equals(obj.get("manifestSha256"))) {
-                errors.add("EVIDENCE_MANIFEST_SHA_MISMATCH: " + fileName);
-            }
-            if (!"PASS".equals(obj.get("status"))) {
-                errors.add("EVIDENCE_NOT_PASSED: " + fileName + " status=" + obj.get("status"));
-            }
-            if (obj.containsKey("skippedCount") && !Long.valueOf(0L).equals(obj.get("skippedCount"))) {
-                errors.add("EVIDENCE_HAS_SKIPS: " + fileName);
-            }
-            if (obj.containsKey("skippedVariants")) {
-                Object skipped = obj.get("skippedVariants");
-                if (!(skipped instanceof List<?> list) || !list.isEmpty()) {
-                    errors.add("EVIDENCE_SKIPPED_VARIANT: " + fileName);
-                }
-            }
-            if ("stressTest".equals(selector)) {
-                if (!Boolean.FALSE.equals(obj.get("partialDiagnostic"))) {
-                    errors.add("STRESS_PARTIAL_OR_MISSING_FLAG: " + fileName);
-                }
-            } else if (Boolean.TRUE.equals(obj.get("partialDiagnostic"))) {
-                errors.add("PARTIAL_DIAGNOSTIC_FORBIDDEN: " + fileName);
-            }
-            if ("packageTest".equals(selector)) {
-                if (!Long.valueOf(0L).equals(obj.get("mirrorKordaUpstreamForwardedRequests"))) {
-                    errors.add("PACKAGE_EXTERNAL_KORDA_FORWARD: " + fileName);
-                }
-                Object passedTests = obj.get("passedTests");
-                Object expectedTests = obj.get("expectedTests");
-                if (!(passedTests instanceof Long pt) || !(expectedTests instanceof Long et) || pt <= 0 || pt != et) {
-                    errors.add("PACKAGE_TEST_COUNT_MISMATCH: " + fileName);
-                }
+            ReaderEvidence.verify(selector, attemptDir, obj, manifest, manifestSha, matrix);
+            if (errors.size() != before) {
+                return;
             }
             digests.put(fileName, DigestSets.sha256Hex(raw.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception ex) {
-            errors.add("EVIDENCE_PARSE_FAILED: " + fileName + ": " + safeMsg(ex));
+            errors.add("EVIDENCE_INVALID: " + fileName + ": " + safeMsg(ex));
         }
     }
 
