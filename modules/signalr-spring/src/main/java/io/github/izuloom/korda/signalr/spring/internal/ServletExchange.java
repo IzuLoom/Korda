@@ -1360,8 +1360,8 @@ public final class ServletExchange implements Exchange {
         }
 
         /**
-         * Cleans up references upon async completion; signals {@link #disconnected()} only if the exchange had not
-         * already completed cleanly.
+         * Retires the completed context before waiting for in-flight Servlet calls to finish. Signals
+         * {@link #disconnected()} on unexpected completion and fences request and response recycling.
          *
          * @param event container async event
          */
@@ -1370,6 +1370,9 @@ public final class ServletExchange implements Exchange {
             boolean unexpected;
             synchronized (lifecycleLock) {
                 unexpected = !asyncCompleted.getAndSet(true) && !aborted;
+                // The last in-flight call may run finishAsyncContext() while this callback waits for the I/O lock.
+                // It must not call complete() again on a context the container has already completed.
+                asyncContext = null;
             }
             if (unexpected) {
                 IOException closed = new IOException("Servlet async context completed prematurely");
@@ -1380,7 +1383,6 @@ public final class ServletExchange implements Exchange {
             servletAccessLock.lock();
             try {
                 synchronized (lifecycleLock) {
-                    asyncContext = null;
                     request = null;
                     response = null;
                 }
