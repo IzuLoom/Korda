@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.UUID;
 import lab.bootstrap.DigestSets;
 import lab.bootstrap.JsonStrict;
+import lab.bootstrap.PrepareRunCli;
 import lab.bootstrap.RunManifest;
 import lab.runner.AcceptanceRunVerifier;
 import lab.runner.LabWorkspaceSupport;
@@ -69,6 +70,10 @@ final class AcceptanceEvidenceTest {
         assertTrue(incomplete.errors().stream().anyMatch(error -> error.contains("stress-evidence.json")
             && error.contains("hosts")), incomplete.errors()::toString);
         assertFalse(incomplete.verifiedEvidenceDigests().containsKey("stress-evidence.json"));
+        var failure = assertThrows(IllegalStateException.class, () -> PrepareRunCli.main(
+            new String[] {"verify-run", run.toString(), checkout.toString()}));
+        assertTrue(failure.getMessage().contains("stress-evidence.json")
+            && failure.getMessage().contains("hosts"), failure::getMessage);
         var context = new LabWorkspaceSupport.AttemptContext(checkout, run, root, file.getParent(),
             "stressTest", attempt, DigestSets.sha256Hex(run), manifest);
         var rejection = assertThrows(IllegalArgumentException.class,

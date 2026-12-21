@@ -167,7 +167,11 @@ public final class AcceptanceRunVerifier {
         // 3. Validate UPSTREAM commit SHA and clean src/SignalR.
         try {
             Path upstream = Path.of(manifest.upstreamRoot());
-            WorkRoots.rejectSymlinkComponents(upstream.resolve("src/SignalR"));
+            Path sources = upstream.resolve("src/SignalR");
+            WorkRoots.rejectSymlinkComponents(sources);
+            if (!Files.isDirectory(sources, LinkOption.NOFOLLOW_LINKS)) {
+                errors.add("UPSTREAM_MISSING: src/SignalR is not a directory");
+            }
             String upHead = runGit(upstream, "rev-parse", "HEAD");
             if (!RunManifest.EXPECTED_UPSTREAM_SHA.equals(upHead)) {
                 errors.add("UPSTREAM_HEAD_MISMATCH: expected " + RunManifest.EXPECTED_UPSTREAM_SHA + ", got " + upHead);
