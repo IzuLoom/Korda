@@ -14,6 +14,7 @@ import java.util.UUID;
 import lab.bootstrap.DigestSets;
 import lab.bootstrap.JsonStrict;
 import lab.bootstrap.PrepareRunCli;
+import lab.bootstrap.PublicationVersion;
 import lab.bootstrap.RunManifest;
 import lab.runner.AcceptanceRunVerifier;
 import lab.runner.LabWorkspaceSupport;
@@ -40,7 +41,7 @@ final class AcceptanceEvidenceTest {
         Path repo = Files.createDirectory(root.resolve("repo"));
         Files.writeString(repo.resolve("marker"), "test");
         RunManifest manifest = new RunManifest(1, UUID.randomUUID().toString(), sha,
-            RunManifest.EXPECTED_UPSTREAM_SHA, root.resolve("upstream").toString(), "0.1.0-sr." + sha,
+            RunManifest.EXPECTED_UPSTREAM_SHA, root.resolve("upstream").toString(), PublicationVersion.current().forCommit(sha),
             "repo", RunManifest.inventoryRepository(root),
             new RunManifest.Tools("9.8.1", System.getProperty("java.vendor") + " " + Runtime.version(),
                 "11.0.101", "11.0.1", "24.23.0"),

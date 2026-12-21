@@ -27,7 +27,7 @@ public final class BootstrapSelfCheck {
     /** Fixed branch point used only by synthetic manifests. */
     private static final String SAMPLE_SHA = "4f124b9ea4c0015abdfe4a4ec412b696699fccd1";
     /** Immutable publication version corresponding to the synthetic revision. */
-    private static final String SAMPLE_VERSION = "0.1.0-sr." + SAMPLE_SHA;
+    private static final String SAMPLE_VERSION = PublicationVersion.current().forCommit(SAMPLE_SHA);
 
     /** Prevents instantiation of this test runner class. */
     private BootstrapSelfCheck() {}
@@ -108,12 +108,12 @@ public final class BootstrapSelfCheck {
 
         // Altered org.gradle.jvm.version=25 metadata must fail.
         String badModule = """
-            {"component":{"group":"io.github.izuloom.korda","module":"signalr","version":"0.1.0-sr.%s"},
+            {"component":{"group":"io.github.izuloom.korda","module":"signalr","version":"%s"},
              "variants":[
                {"name":"apiElements","attributes":{"org.gradle.jvm.version":25}},
                {"name":"runtimeElements","attributes":{"org.gradle.jvm.version":27}}
              ]}
-            """.formatted(SAMPLE_SHA);
+            """.formatted(SAMPLE_VERSION);
         expectFailure("altered org.gradle.jvm.version=25", () ->
             StagingVerifier.verifyGradleModuleMetadata(badModule, "signalr", SAMPLE_VERSION, false));
         checks++;
@@ -355,13 +355,20 @@ public final class BootstrapSelfCheck {
         runCmd(fakeRepo, "git", "commit", "-q", "-m", "stage qualification inputs");
         String head = runCmd(fakeRepo, "git", "rev-parse", "HEAD").strip();
         Path candidate = scratch.resolve("reader-inputs/run.json");
+        expectRejection("Korda HEAD changed during preparation", () -> PrepareRunCli.main(new String[] {
+            "preflight", candidate.toString(), fakeRepo.toString(), scratch.toString(), "core.jar", "spring.jar", SAMPLE_SHA
+        }));
+        expectRejection("Korda HEAD changed during preparation", () -> PrepareRunCli.main(new String[] {
+            "seal", candidate.toString(), fakeRepo.toString(), scratch.toString(), "9.8.1", SAMPLE_SHA
+        }));
+        checks += 2;
         Path runDir = WorkRoots.acquireExclusiveRunDirectory(candidate, fakeRepo);
         Files.writeString(runDir.resolve("repo/file.txt"), "staged");
         String fixtures = DigestSets.computeFixturesDigest(fakeRepo);
         String locks = DigestSets.computeLocksDigest(fakeRepo);
         RunManifest inputs = new RunManifest(
             1, UUID.randomUUID().toString(), head, RunManifest.EXPECTED_UPSTREAM_SHA, scratch.toString(),
-            "0.1.0-sr." + head, "repo", RunManifest.inventoryRepository(runDir),
+            PublicationVersion.current().forCommit(head), "repo", RunManifest.inventoryRepository(runDir),
             new RunManifest.Tools("9.8.1", JvmIdentity.current().formatToolsJava(), "11.0.101", "11.0.1", "24.23.0"),
             new RunManifest.Producer("Linux", "amd64"), 114514L, fixtures, locks);
         String[] verify = {"verify-manifest", candidate.toString(), fakeRepo.toString()};

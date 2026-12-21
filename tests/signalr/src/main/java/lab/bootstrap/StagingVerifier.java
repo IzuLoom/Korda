@@ -195,10 +195,11 @@ public final class StagingVerifier {
      * Verifies all staged artifacts and descriptors for both {@code signalr} and {@code signalr-spring} inside {@code <runDir>/repo}.
      *
      * @param runDir run root directory
-     * @param version sealed artifact version ({@code 0.1.0-sr.<40-hex>})
+     * @param version exact release or SHA-qualified version shared by both artifacts
      * @throws IOException if reading staged files fails
      */
     public static void verifyStagedPublications(Path runDir, String version) throws IOException {
+        PublicationVersion.current().requireStaged(version);
         for (String artifact : List.of("signalr", "signalr-spring")) {
             Path dir = runDir.resolve("repo/io/github/izuloom/korda").resolve(artifact).resolve(version);
             WorkRoots.rejectSymlinkComponents(dir);

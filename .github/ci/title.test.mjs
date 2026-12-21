@@ -393,7 +393,7 @@ test('SignalR reusable workflow, CI routing, security analysis and verification 
   assert.match(signalrWorkflow, /11\.0\.101/);
   assert.match(signalrWorkflow, /24\.23\.0/);
   assert.match(signalrWorkflow, /eaa350d1b3433cb72cdc1c80529274914e73374e/);
-  assert.doesNotMatch(signalrWorkflow, /upload-artifact|publishRelease|contents: write|packages: write/);
+  assert.doesNotMatch(signalrWorkflow, /publishRelease|contents: write|packages: write|secrets\./);
 
   const gate = signalrWorkflow.split('\n  signalr-gate:\n')[1];
   assert.match(gate, /needs: \[core, spring, lab\]/);

@@ -12,7 +12,6 @@ import kotlin.io.path.createDirectories
 fun Project.configureRelease() {
     val module = this
     val build = layout.buildDirectory
-    val signingWorkRoot = rootProject.layout.buildDirectory.dir("signing")
     val repo = rootProject.projectDir.toPath()
     val releaseRoot = providers.gradleProperty("releaseRoot").map { file(it).toPath().toAbsolutePath() }
     val consumerReceipts = providers.gradleProperty("consumerReceipts").map { file(it).toPath().toAbsolutePath() }
@@ -26,10 +25,6 @@ fun Project.configureRelease() {
         require(releaseSha.matches(it)) { "Expected the verified release commit SHA" }
     }
 
-    /** Reads the digest issued by candidate verification before allowing signing or publication. */
-    fun approvedDigest(): String = System.getenv("RELEASE_CANDIDATE_SHA256")?.takeIf(releaseDigest::matches)
-        ?: error("Missing verified release candidate digest")
-
     /**
      * Rechecks the staged release bundle against its source, version, receipt directory and optional
      * approved digest.
@@ -41,16 +36,7 @@ fun Project.configureRelease() {
             consumerReceipts.getOrElse(build.dir("receipts").get().asFile.toPath()), expectedDigest
         )
 
-    tasks.register("prepareReleaseTag") {
-        group = "publishing"
-        description = "Create or verify an annotated product release tag from the manual main dispatch."
-        doLast { validateLiveReleaseTag(module, create = true).writeOutputs() }
-    }
-    tasks.register("validateReleaseTag") {
-        group = "publishing"
-        description = "Check the live release annotation, selected source and main ancestry."
-        doLast { validateLiveReleaseTag(module).writeOutputs() }
-    }
+    configureReleaseTags()
     tasks.register("writeReleaseNotes") {
         group = "publishing"
         description = "Generate release notes for this product from the validated tag and GitHub history."
@@ -91,75 +77,7 @@ fun Project.configureRelease() {
             logger.lifecycle("Verified three platform receipts for Maven candidate $digest")
         }
     }
-    tasks.register("rehearseRelease") {
-        group = "verification"
-        description = "Verify receipts, sign with a disposable key and extract the signed Maven files for readback."
-        doLast {
-            val candidate = verifyCandidate()
-            val digest = candidate.digest()
-            val bundle = build.file("rehearsal.zip").get().asFile.toPath()
-            signRelease(candidate, digest, bundle, rehearsal = true,
-                workRoot = signingWorkRoot.get().asFile.toPath())
-            val readback = build.dir("rehearsal-readback").get().asFile.toPath()
-            if (Files.exists(readback)) check(readback.toFile().deleteRecursively()) { "Could not remove prior rehearsal readback" }
-            extractSignedMaven(bundle, candidate, readback)
-            releaseOutput("candidate_digest" to digest)
-            logger.lifecycle("Verified signed rehearsal for Maven candidate $digest")
-        }
-    }
-    tasks.register("publishRelease") {
-        group = "publishing"
-        description = "Promote the verified release bytes to Maven Central with the protected signing credentials."
-        doLast {
-            val digest = approvedDigest()
-            val candidate = verifyCandidate(digest)
-            val tag = validateLiveReleaseTag(module)
-            require(tag.version == candidate.version && tag.commit == sourceCommit()) { "Candidate does not match the live tag" }
-            val temp = Files.createTempDirectory(temporaryDir.toPath(), "central-status-")
-            try {
-                when (readPublicRelease(candidate, temp)) {
-                    PublicReleaseState.PUBLISHED -> logger.lifecycle("The approved release bytes are already public.")
-                    PublicReleaseState.PARTIAL -> error("Only part of the release is public. Check the existing Central deployment.")
-                    PublicReleaseState.MISSING -> {
-                        val bundle = build.file("central-release.zip").get().asFile.toPath()
-                        try {
-                            signRelease(candidate, digest, bundle, rehearsal = false,
-                                workRoot = signingWorkRoot.get().asFile.toPath())
-                            require(validateLiveReleaseTag(module) == tag) { "The tag changed while signing" }
-                            uploadReleaseBundle(bundle, tag.product, tag.version)
-                        } finally {
-                            Files.deleteIfExists(bundle)
-                        }
-                    }
-                }
-            } finally {
-                temp.toFile().deleteRecursively()
-            }
-        }
-    }
-    tasks.register("verifyPublicRelease") {
-        group = "verification"
-        description = "Download and compare all public Maven artifacts for an independent consumer run."
-        doLast {
-            val digest = approvedDigest()
-            val candidate = verifyCandidate(digest)
-            val tag = validateLiveReleaseTag(module)
-            require(tag.version == candidate.version && tag.commit == sourceCommit()) { "Candidate does not match the live tag" }
-            val readback = build.dir("public-readback").get().asFile.toPath()
-            if (Files.exists(readback)) check(readback.toFile().deleteRecursively()) { "Could not remove prior public readback" }
-            var state = PublicReleaseState.MISSING
-            repeat(25) { attempt ->
-                if (state != PublicReleaseState.PUBLISHED) {
-                    if (attempt != 0) Thread.sleep(15_000)
-                    state = readPublicRelease(candidate, readback)
-                }
-            }
-            check(state == PublicReleaseState.PUBLISHED) { "Central has not exposed every Maven artifact for ${tag.name}" }
-            val public = ReleaseArtifacts(readback, module.group.toString(), module.name, candidate.version)
-            require(public.digest() == digest) { "Public Maven bytes changed during readback" }
-            logger.lifecycle("Verified public Maven artifacts for ${tag.name} ($digest)")
-        }
-    }
+    configureReleasePromotion(::verifyCandidate, ::sourceCommit)
     tasks.register("verifyHistoricalRelease") {
         group = "verification"
         description = "Read back and execute the audited immutable bootstrap release."
@@ -187,6 +105,114 @@ fun Project.configureRelease() {
             } finally {
                 downloads.toFile().deleteRecursively()
             }
+        }
+    }
+}
+
+/** Register main-only preparation and validation of the annotated product tag. */
+internal fun Project.configureReleaseTags() {
+    val module = this
+    tasks.register("prepareReleaseTag") {
+        group = "publishing"
+        description = "Create or verify an annotated product release tag from the manual main dispatch."
+        doLast { validateLiveReleaseTag(module, create = true).writeOutputs() }
+    }
+    tasks.register("validateReleaseTag") {
+        group = "publishing"
+        description = "Check the live release annotation, selected source and main ancestry."
+        doLast { validateLiveReleaseTag(module).writeOutputs() }
+    }
+}
+
+/** Rehearse, promote and read back exactly the bytes approved by the product's candidate verifier. */
+internal fun Project.configureReleasePromotion(
+    verifyCandidate: (String?) -> ReleaseArtifacts,
+    sourceCommit: () -> String
+) {
+    val module = this
+    val build = layout.buildDirectory
+    val signingWorkRoot = rootProject.layout.buildDirectory.dir("signing")
+
+    /** Reads the digest issued by candidate verification before allowing signing or publication. */
+    fun approvedDigest(): String = System.getenv("RELEASE_CANDIDATE_SHA256")?.takeIf(releaseDigest::matches)
+        ?: error("Missing verified release candidate digest")
+
+    /** Bind the candidate to the approved source and the current annotation before any Central request. */
+    fun approvedTag(candidate: ReleaseArtifacts): ReleaseTag {
+        val commit = sourceCommit()
+        val tag = validateLiveReleaseTag(module)
+        require(tag.version == candidate.version && tag.commit == commit) { "Candidate does not match the live tag" }
+        return tag
+    }
+
+    tasks.register("rehearseRelease") {
+        group = "verification"
+        description = "Verify the candidate, sign with a disposable key and extract the signed Maven files for readback."
+        doLast {
+            val candidate = verifyCandidate(null)
+            val digest = candidate.digest()
+            val bundle = build.file("rehearsal.zip").get().asFile.toPath()
+            signRelease(candidate, digest, bundle, rehearsal = true,
+                workRoot = signingWorkRoot.get().asFile.toPath())
+            val readback = build.dir("rehearsal-readback").get().asFile.toPath()
+            if (Files.exists(readback)) check(readback.toFile().deleteRecursively()) { "Could not remove prior rehearsal readback" }
+            extractSignedMaven(bundle, candidate, readback)
+            releaseOutput("candidate_digest" to digest)
+            logger.lifecycle("Verified signed rehearsal for Maven candidate $digest")
+        }
+    }
+    tasks.register("publishRelease") {
+        group = "publishing"
+        description = "Promote the verified release bytes to Maven Central with the protected signing credentials."
+        doLast {
+            val digest = approvedDigest()
+            val candidate = verifyCandidate(digest)
+            val tag = approvedTag(candidate)
+            val temp = Files.createTempDirectory(temporaryDir.toPath(), "central-status-")
+            try {
+                when (readPublicRelease(candidate, temp)) {
+                    PublicReleaseState.PUBLISHED -> {
+                        require(candidate.at(temp).digest() == digest) { "The published release differs from the approved digest" }
+                        logger.lifecycle("The approved release bytes are already public.")
+                    }
+                    PublicReleaseState.PARTIAL -> error("Only part of the release is public. Check the existing Central deployment.")
+                    PublicReleaseState.MISSING -> {
+                        val bundle = build.file("central-release.zip").get().asFile.toPath()
+                        try {
+                            signRelease(candidate, digest, bundle, rehearsal = false,
+                                workRoot = signingWorkRoot.get().asFile.toPath())
+                            require(validateLiveReleaseTag(module) == tag) { "The tag changed while signing" }
+                            uploadReleaseBundle(bundle, tag.product, tag.version)
+                        } finally {
+                            Files.deleteIfExists(bundle)
+                        }
+                    }
+                }
+            } finally {
+                temp.toFile().deleteRecursively()
+            }
+        }
+    }
+    tasks.register("verifyPublicRelease") {
+        group = "verification"
+        description = "Download and compare all public Maven artifacts for an independent consumer run."
+        doLast {
+            val digest = approvedDigest()
+            val candidate = verifyCandidate(digest)
+            val tag = approvedTag(candidate)
+            val readback = build.dir("public-readback").get().asFile.toPath()
+            if (Files.exists(readback)) check(readback.toFile().deleteRecursively()) { "Could not remove prior public readback" }
+            var state = PublicReleaseState.MISSING
+            repeat(25) { attempt ->
+                if (state != PublicReleaseState.PUBLISHED) {
+                    if (attempt != 0) Thread.sleep(15_000)
+                    state = readPublicRelease(candidate, readback)
+                }
+            }
+            check(state == PublicReleaseState.PUBLISHED) { "Central has not exposed every Maven artifact for ${tag.name}" }
+            val public = candidate.at(readback)
+            require(public.digest() == digest) { "Public Maven bytes changed during readback" }
+            logger.lifecycle("Verified public Maven artifacts for ${tag.name} ($digest)")
         }
     }
 }

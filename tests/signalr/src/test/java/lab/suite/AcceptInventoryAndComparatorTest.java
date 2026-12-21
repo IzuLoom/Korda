@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import lab.bootstrap.DigestSets;
 import lab.bootstrap.JsonStrict;
+import lab.bootstrap.PublicationVersion;
 import lab.bootstrap.RunManifest;
 import lab.bootstrap.StagingVerifier;
 import lab.runner.AcceptanceMatrix;
@@ -501,7 +502,7 @@ final class AcceptInventoryAndComparatorTest {
         Files.createDirectories(runDir.resolve("results"));
 
         String head = runGit(kordaRoot, "rev-parse", "HEAD");
-        String version = "0.1.0-sr." + head;
+        String version = PublicationVersion.current().forCommit(head);
         Path dummyFile = runDir.resolve("repo/marker.txt");
         Files.writeString(dummyFile, "ok", StandardCharsets.UTF_8);
 

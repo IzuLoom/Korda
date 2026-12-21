@@ -35,7 +35,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
@@ -48,6 +47,7 @@ import javax.xml.xpath.XPathFactory;
 import javax.xml.xpath.XPathNodes;
 import lab.bootstrap.JsonStrict;
 import lab.bootstrap.JvmIdentity;
+import lab.bootstrap.PublicationVersion;
 import lab.bootstrap.WorkRoots;
 import org.w3c.dom.Document;
 import org.w3c.dom.Node;
@@ -63,8 +63,6 @@ import org.xml.sax.SAXException;
 public final class PublicationStageVerifier {
     /** Lowercase hexadecimal encoder for MD5, SHA-1, SHA-256, and SHA-512 comparisons. */
     private static final HexFormat LOWER_HEX = HexFormat.of();
-    /** Strict immutable qualification version format ({@code 0.1.0-sr.<40-hex>}). */
-    private static final Pattern VERSION_PATTERN = Pattern.compile("^0\\.1\\.0-sr\\.[0-9a-f]{40}$");
     /** Exact two publication artifact IDs permitted in the staged repository. */
     private static final List<String> FAMILIES = List.of("signalr", "signalr-spring");
     /** Exact five primary artifact/descriptor suffixes required per version directory. */
@@ -226,7 +224,7 @@ public final class PublicationStageVerifier {
      * entries and committed module sources and rejects any leaked local checkout paths.
      *
      * @param runDir exclusive run directory containing {@code repo/}
-     * @param expectedVersion immutable version string ({@code 0.1.0-sr.<40-hex>})
+     * @param expectedVersion exact release or SHA-qualified version requested for this run
      * @param kordaRoot optional clean Korda repository root for source-freshness checks, or {@code null}
      * @return verified publication summary with class counts and file totals
      * @throws IOException if reading staged files or archives fails
@@ -235,10 +233,7 @@ public final class PublicationStageVerifier {
         if (runDir == null) {
             throw new IllegalArgumentException("runDir must not be null");
         }
-        if (expectedVersion == null || !VERSION_PATTERN.matcher(expectedVersion).matches()) {
-            throw new IllegalArgumentException(
-                "expectedVersion must match 0.1.0-sr.<40-hex>, got: " + expectedVersion);
-        }
+        PublicationVersion.current().requireStaged(expectedVersion);
         Path normalizedRunDir = runDir.toAbsolutePath().normalize();
         Path repoDir = normalizedRunDir.resolve("repo");
         WorkRoots.rejectSymlinkComponents(repoDir);

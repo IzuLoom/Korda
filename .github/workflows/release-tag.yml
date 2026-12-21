@@ -2,7 +2,7 @@ name: Forward product release tag
 
 on:
   push:
-    tags: ['*/v*']
+    tags: ['mxc/v*']
 
 permissions: {}
 

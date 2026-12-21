@@ -29,7 +29,7 @@ import java.util.regex.Pattern;
  * @param korda 40-char lowercase Git commit SHA of Korda
  * @param upstream 40-char lowercase Git commit SHA of Microsoft ASP.NET Core reference
  * @param upstreamRoot absolute path to verified upstream checkout
- * @param version sealed artifact version ({@code 0.1.0-sr.<40-hex>})
+ * @param version exact stable release or SHA-qualified version selected by the producer and readers
  * @param repository relative repository root (must be {@code repo})
  * @param files inventoried files under {@code repo/}
  * @param tools pinned tool version map
@@ -98,7 +98,7 @@ public record RunManifest(
         if (upstreamRoot == null || upstreamRoot.isBlank() || !Path.of(upstreamRoot).isAbsolute()) {
             throw new IllegalArgumentException("Manifest upstreamRoot must be an absolute path: " + upstreamRoot);
         }
-        String expectedVersion = "0.1.0-sr." + korda;
+        String expectedVersion = PublicationVersion.current().forCommit(korda);
         if (!expectedVersion.equals(version)) {
             throw new IllegalArgumentException(
                 "Manifest version must equal '" + expectedVersion + "', got '" + version + "'");

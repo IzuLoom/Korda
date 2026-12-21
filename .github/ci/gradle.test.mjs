@@ -161,22 +161,19 @@ test('SignalR warmup retries transient downloads while prepareRun and checkAll r
   assert.match(signalr, /node "\$GITHUB_WORKSPACE\/\.github\/ci\/gradle\.mjs" --no-daemon --no-build-cache --rerun-tasks :signalr:checkAll/);
   assert.match(signalr, /node "\$GITHUB_WORKSPACE\/\.github\/ci\/gradle\.mjs" --no-daemon --no-build-cache --rerun-tasks :signalr-spring:checkAll/);
   assert.match(signalr, /node "\$GITHUB_WORKSPACE\/\.github\/ci\/gradle\.mjs" --no-daemon :signalr-lab:warmInputs/);
-  assert.match(signalr, /\.\/gradlew --no-daemon --offline :signalr-lab:prepareRun "-PsrRun=\$RUN" --no-build-cache --rerun-tasks/);
-  assert.match(signalr, /\.\/gradlew --no-daemon :signalr-lab:checkAll "-PsrRun=\$RUN" --parallel --continue --no-build-cache --rerun-tasks/);
+  assert.match(signalr, /\.\/gradlew --no-daemon --offline --init-script "\$init" :signalr-lab:prepareRun "-PsrRun=\$RUN" --no-build-cache --rerun-tasks/);
+  assert.match(signalr, /\.\/gradlew --no-daemon --offline --init-script "\$init" :signalr-lab:checkAll "-PsrRun=\$RUN" --parallel --continue --no-build-cache --rerun-tasks/);
   assert.doesNotMatch(signalr, /gradle\.mjs[^\n]*:signalr-lab:(?:prepareRun|checkAll)/);
   assert.doesNotMatch(signalr, /uses: actions\/(?:download-artifact|setup-java)@/);
   assert.match(signalr, /curl .*--retry 2 --retry-delay 120/);
 });
 
-test('SignalR offline prepareRun temporarily registers the Google Central mirror only when offline and cleans up before checkAll', () => {
+test('SignalR uses both warmed repository caches for the outer build without changing consumer homes', () => {
   const signalr = readFileSync(new URL('../workflows/signalr.yml', import.meta.url), 'utf8');
   const gradleJs = readFileSync(new URL('./gradle.mjs', import.meta.url), 'utf8');
-  const step = signalr.split('name: Seal immutable candidate and run qualification readers')[1].split('\n  signalr-gate:')[0];
+  const step = readFileSync(new URL('./central-mirror-offline.init.gradle.kts', import.meta.url), 'utf8');
   const mirror = 'https://maven-central.storage-download.googleapis.com/maven2/';
 
-  assert.match(step, /init_dir="\$\{GRADLE_USER_HOME:-\$HOME\/\.gradle\}\/init\.d"/);
-  assert.match(step, /init_script="\$init_dir\/central-mirror-offline\.init\.gradle\.kts"/);
-  assert.match(step, /trap cleanup EXIT/);
   assert.match(step, /if \(gradle\.startParameter\.isOffline\)/);
   assert.ok(step.includes(mirror));
   assert.match(step, /excludeGroupAndSubgroups\("org\.gradle\.toolchains"\)/);
@@ -185,12 +182,9 @@ test('SignalR offline prepareRun temporarily registers the Google Central mirror
   assert.match(step, /beforeSettings \{[\s\S]*pluginManagement\.repositories\.maven \{[\s\S]*dependencyResolutionManagement\.repositories\.maven \{/);
   assert.match(step, /beforeProject \{[\s\S]*afterEvaluate \{[\s\S]*if \(repositories\.isNotEmpty\(\)\) \{[\s\S]*repositories\.maven \{/);
 
-  const writePos = step.indexOf('cat > "$init_script"');
-  const preparePos = step.indexOf('./gradlew --no-daemon --offline :signalr-lab:prepareRun');
-  const removePos = step.indexOf('rm -f "$init_script"', preparePos);
-  const checkAllPos = step.indexOf('./gradlew --no-daemon :signalr-lab:checkAll');
-  assert.ok(writePos > 0 && writePos < preparePos, 'init script must be created before offline prepareRun');
-  assert.ok(removePos > preparePos && removePos < checkAllPos, 'init script must be removed before checkAll');
+  assert.ok(signalr.includes('init=.github/ci/central-mirror-offline.init.gradle.kts'));
+  assert.doesNotMatch(signalr, /\/init\.d|GRADLE_USER_HOME/);
+  assert.ok(signalr.indexOf(':signalr-lab:prepareRun') < signalr.indexOf(':signalr-lab:checkAll'));
   assert.doesNotMatch(gradleJs, /central-mirror-offline/);
 });
 
@@ -212,4 +206,32 @@ test('uses the caller checkout, forwards arguments, and preserves stdout and std
   } finally {
     rmSync(checkout, { recursive: true });
   }
+});
+
+test('SignalR hands off only the qualified publication from the manual main build', () => {
+  const checks = readFileSync(new URL('../workflows/signalr.yml', import.meta.url), 'utf8');
+  const release = readFileSync(new URL('../workflows/signalr-release.yml', import.meta.url), 'utf8');
+  const ordinary = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  assert.doesNotMatch(ordinary, /release_version|maven-central|signalr-release\.yml/);
+  assert.match(checks, /github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(checks, /github\.event\.inputs\.product == 'signalr' && github\.event\.inputs\.version == inputs\.release_version/);
+  assert.match(checks, /test "\$TRUSTED" = true/);
+  const upload = checks.split('uses: actions/upload-artifact@');
+  assert.equal(upload.length, 2);
+  assert.match(upload[0], /:signalr-lab:checkAll[\s\S]*if \[\[ -n "\$VERSION" \]\]; then\s+node .github\/ci\/signalr-candidate.mjs/);
+  assert.match(upload[0], /:signalr:rehearseRelease[\s\S]*if: inputs.release_version != ''\s*$/);
+  assert.match(upload[1], /path: \$\{\{ runner.temp \}\}\/signalr-release\n/);
+  assert.doesNotMatch(checks, /secrets\.|publishRelease|contents: write|packages: write/);
+  assert.match(release, /selected: '{"srCore":true,"srSpring":true,"srLab":true}'/);
+  assert.match(release, /needs: \[qualify, security\]/);
+  assert.match(release, /needs: \[tag, qualify, security\]/);
+  assert.match(release, /needs: \[tag, publish\]/);
+  assert.match(release, /environment: maven-central/);
+  assert.match(release, /RELEASE_CANDIDATE_SHA256: \$\{\{ needs.qualify.outputs.candidate_digest \}\}/);
+  assert.equal(release.match(/:signalr:publishRelease\b/g)?.length, 1);
+  assert.doesNotMatch(release, /gradle\.mjs.*:signalr:publishRelease|:mxc:|pull_request:/);
+  const [before, publish, after] = release.split(/\n  (?:publish|github-release):\n/);
+  assert.doesNotMatch(before + after, /secrets\./);
+  assert.match(publish, /:signalr:validateReleaseTag[\s\S]*MAVEN_GPG_KEY[\s\S]*:signalr:publishRelease[\s\S]*:signalr:verifyPublicRelease/);
+  assert.match(after, /:signalr:validateReleaseTag[\s\S]*gh release create "\$TAG" --verify-tag/);
 });

@@ -31,7 +31,11 @@ version = if (isPrepareRun && srRunProp != null) {
     require(providers.gradleProperty("srKordaSha").getOrElse(head) == head) {
         "Qualification requires srKordaSha to match the checked-out HEAD ($head)"
     }
-    "0.1.0-sr.$head"
+    providers.environmentVariable("KORDA_SIGNALR_RELEASE_VERSION").orNull?.also {
+        require(it.matches(Regex("""(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"""))) {
+            "KORDA_SIGNALR_RELEASE_VERSION must be a canonical MAJOR.MINOR.PATCH version"
+        }
+    } ?: "0.1.0-sr.$head"
 } else {
     "0-SNAPSHOT"
 }

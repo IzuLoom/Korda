@@ -23,23 +23,41 @@ private val releaseLibraries = mapOf(
     "windows-x86_64" to "mxc_ffi.dll"
 )
 
-/** Bind the four Maven files to their repository paths. */
-internal class ReleaseArtifacts(val repository: Path, group: String, val module: String, val version: String) {
+/** Bind one product's Maven publications to the exact repository layout tested by its consumers. */
+internal class ReleaseArtifacts(
+    val repository: Path, private val group: String, val module: String, val version: String,
+    private val companionModules: Set<String> = emptySet(), private val gradleMetadata: Boolean = false
+) {
     val groupPath: String = group.replace('.', '/')
     val prefix: String = "$groupPath/$module/$version/"
-    val names: Set<String> = listOf(".jar", ".pom", "-sources.jar", "-javadoc.jar").map { "$module-$version$it" }.toSet()
+    val paths: List<String> = (setOf(module) + companionModules).flatMap { artifact ->
+        val base = "$groupPath/$artifact/$version/$artifact-$version"
+        listOf("$base.jar", "$base.pom", "$base-sources.jar", "$base-javadoc.jar") +
+            (if (gradleMetadata) listOf("$base.module") else emptyList())
+    }.sorted()
+    val names: Set<String> = paths.map { it.substringAfterLast('/') }.toSet()
+
     /** Locates the binary JAR in the staged repository for this version. */
     val mainJar: Path get() = repository.resolve("$prefix$module-$version.jar")
-    val paths: List<String> = names.sorted().map { prefix + it }
 
-    /** Check the exact four-file Maven repository and fingerprint every artifact. */
+    /** Check the complete Maven inventory before computing the unique filename hashes used by receipts. */
     fun fingerprints(): Map<String, String> {
-        require(releaseInventory(repository) == paths.toSet()) { "Expected only the four Maven candidate files" }
-        return names.sorted().associateWith { releaseHash(repository.resolve(prefix + it)) }
+        require(names.size == paths.size && releaseInventory(repository) == paths.toSet()) {
+            "Expected exactly ${paths.size} Maven candidate files for $module"
+        }
+        return paths.associate { it.substringAfterLast('/') to releaseHash(repository.resolve(it)) }
     }
 
-    /** Hash the tested Maven filenames together with their byte hashes. */
-    fun digest(): String = releaseHash(JsonOutput.toJson(fingerprints().mapKeys { prefix + it.key }).byteInputStream())
+    /** Hash compact UTF-8 JSON ordered by repository-relative path, including every module in the release. */
+    fun digest(): String {
+        val hashes = fingerprints()
+        val manifest = paths.associateWith { hashes.getValue(it.substringAfterLast('/')) }
+        return releaseHash(JsonOutput.toJson(manifest).byteInputStream())
+    }
+
+    /** Preserve the product's complete inventory when extracting a bundle or reading it back from Central. */
+    fun at(target: Path): ReleaseArtifacts =
+        ReleaseArtifacts(target, group, module, version, companionModules, gradleMetadata)
 
     /** Copy only the tested files to a new staging repository. */
     fun copyTo(target: Path): ReleaseArtifacts {
@@ -49,7 +67,7 @@ internal class ReleaseArtifacts(val repository: Path, group: String, val module:
             path.parent.createDirectories()
             repository.resolve(name).copyTo(path)
         }
-        val copy = ReleaseArtifacts(target, groupPath.replace('/', '.'), module, version)
+        val copy = at(target)
         require(copy.fingerprints() == before && fingerprints() == before) { "Maven artifacts changed during copy" }
         return copy
     }

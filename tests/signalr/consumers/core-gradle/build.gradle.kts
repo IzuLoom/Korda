@@ -12,7 +12,7 @@ val feature = 27
 val srRepo = providers.gradleProperty("srRepo").orNull?.takeIf { it.isNotBlank() }
     ?: throw GradleException("Missing required -PsrRepo=<file://.../repo> pointing to the sealed qualification repository")
 val srVersion = providers.gradleProperty("srVersion").orNull?.takeIf { it.isNotBlank() }
-    ?: throw GradleException("Missing required -PsrVersion=0.1.0-sr.<40-hex> matching the sealed manifest")
+    ?: throw GradleException("Missing required -PsrVersion matching the sealed manifest")
 val srCentralMirror = providers.gradleProperty("srCentralMirror").orNull?.takeIf { it.isNotBlank() }
 val srExpectedJava = providers.gradleProperty("srExpectedJava").orNull?.takeIf { it.isNotBlank() }
     ?: throw GradleException("Missing required -PsrExpectedJava for sealed consumption")
