@@ -1,0 +1,1146 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Korda.SignalR.StressDriver;
+
+public sealed record SlotConfig(
+    [property: JsonPropertyName("slot")] int Slot,
+    [property: JsonPropertyName("pid")] long Pid,
+    [property: JsonPropertyName("relayUri")] string RelayUri,
+    [property: JsonPropertyName("controlUri")] string ControlUri,
+    [property: JsonPropertyName("controlTokenFile")] string ControlTokenFile
+);
+
+public sealed record PairSpec(int Index, string Name, string TransportName, HttpTransportType Transport, string Encoding);
+
+public sealed record LatencyStats(
+    int Count,
+    int Failures,
+    double P50Ms,
+    double P95Ms,
+    double P99Ms,
+    double MaxMs
+);
+
+public sealed class StressOptions
+{
+    public string SlotsFile { get; set; } = "";
+    public string ControlUrl { get; set; } = "";
+    public string ControlTokenFile { get; set; } = "";
+    public string Profile { get; set; } = "";
+    public long HostPid { get; set; }
+    public string Jcmd { get; set; } = "";
+    public int CyclesPerPair { get; set; } = 100;
+    public int WarmupSeconds { get; set; } = 300;
+    public int SustainedSeconds { get; set; } = 3600;
+    public string OutputPath { get; set; } = "";
+    public string TelemetryOutputPath { get; set; } = "";
+    public bool Partial { get; set; }
+
+    public static StressOptions Parse(string[] args)
+    {
+        var opts = new StressOptions();
+        for (var i = 0; i < args.Length; i++)
+        {
+            string Next() => i + 1 < args.Length
+                ? args[++i]
+                : throw new ArgumentException($"Missing value for {args[i]}");
+            switch (args[i])
+            {
+                case "--slots-file": opts.SlotsFile = Next(); break;
+                case "--control-url": opts.ControlUrl = Next().TrimEnd('/'); break;
+                case "--control-token-file": opts.ControlTokenFile = Next(); break;
+                case "--profile": opts.Profile = Next(); break;
+                case "--jcmd": opts.Jcmd = Next(); break;
+                case "--host-pid": opts.HostPid = long.Parse(Next(), CultureInfo.InvariantCulture); break;
+                case "--cycles-per-pair": opts.CyclesPerPair = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+                case "--warmup-seconds": opts.WarmupSeconds = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+                case "--sustained-seconds": opts.SustainedSeconds = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+                case "--output": opts.OutputPath = Next(); break;
+                case "--telemetry-output": opts.TelemetryOutputPath = Next(); break;
+                case "--partial": opts.Partial = true; break;
+                default: throw new ArgumentException($"Unknown stress driver option: {args[i]}");
+            }
+        }
+        if (string.IsNullOrWhiteSpace(opts.SlotsFile) || string.IsNullOrWhiteSpace(opts.ControlUrl)
+            || string.IsNullOrWhiteSpace(opts.ControlTokenFile) || string.IsNullOrWhiteSpace(opts.Profile)
+            || string.IsNullOrWhiteSpace(opts.OutputPath) || string.IsNullOrWhiteSpace(opts.TelemetryOutputPath))
+        {
+            throw new ArgumentException("Missing required stress driver CLI options");
+        }
+        if (!Path.IsPathFullyQualified(opts.Jcmd) || !File.Exists(opts.Jcmd) || opts.HostPid <= 0)
+        {
+            throw new ArgumentException("An absolute JDK jcmd path and the Java host PID are required");
+        }
+        if (opts.CyclesPerPair < 1 || opts.WarmupSeconds < 1 || opts.SustainedSeconds < 1)
+        {
+            throw new ArgumentException("Cycles and durations must be positive");
+        }
+        return opts;
+    }
+}
+
+public sealed class HostClient : IDisposable
+{
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private readonly string _baseUrl;
+    private readonly string _token;
+
+    public HostClient(string baseUrl, string token)
+    {
+        _baseUrl = baseUrl.TrimEnd('/');
+        _token = token;
+    }
+
+    private HttpRequestMessage Req(HttpMethod method, string route, object? body = null)
+    {
+        var req = new HttpRequestMessage(method, _baseUrl + route);
+        req.Headers.Add("X-Lab-Control-Token", _token);
+        if (body is not null)
+        {
+            req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        }
+        return req;
+    }
+
+    public async Task<string> MintTokenAsync(string sub, int lifetimeSeconds, CancellationToken ct)
+    {
+        using var req = Req(HttpMethod.Post, "/__lab/tokens", new
+        {
+            sub,
+            tenant = "tenant1",
+            scopes = new[] { "protected", "chat" },
+            lifetimeSeconds,
+        });
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.GetProperty("token").GetString()
+            ?? throw new InvalidOperationException("Missing minted token");
+    }
+
+    public async Task BarrierAsync(string action, string? name = null, int? count = null, bool disarm = false, int? timeoutMs = null, CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object?> { ["action"] = action };
+        if (name is not null) body["name"] = name;
+        if (count.HasValue) body["count"] = count.Value;
+        if (disarm) body["disarm"] = true;
+        if (timeoutMs.HasValue) body["timeoutMs"] = timeoutMs.Value;
+        using var req = Req(HttpMethod.Post, "/__lab/barrier", body);
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        if (!doc.RootElement.GetProperty("ok").GetBoolean())
+        {
+            throw new InvalidOperationException($"Host barrier {action} ({name}) returned ok=false");
+        }
+    }
+
+    public async Task<int> GetActiveConnectionsAsync(CancellationToken ct)
+    {
+        using var req = Req(HttpMethod.Get, "/__lab/observations");
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        if (doc.RootElement.TryGetProperty("activeConnections", out var el))
+        {
+            return el.ValueKind switch
+            {
+                JsonValueKind.Object => el.EnumerateObject().Count(),
+                JsonValueKind.Number => el.GetInt32(),
+                JsonValueKind.Array => el.GetArrayLength(),
+                _ => throw new InvalidOperationException("Malformed activeConnections observation"),
+            };
+        }
+        throw new InvalidOperationException("Missing activeConnections observation");
+    }
+
+    public void Dispose() => _http.Dispose();
+}
+
+public sealed record RelayDelta(long WsFrames, long WsBytes, long HttpRequests, long HttpResponses, long HubHandshakes, long FaultCuts);
+
+public sealed class RelaySlotClient : IDisposable
+{
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    public SlotConfig Config { get; }
+    private readonly string _token;
+
+    public RelaySlotClient(SlotConfig config)
+    {
+        Config = config;
+        _token = File.ReadAllText(config.ControlTokenFile, Encoding.UTF8).Trim();
+    }
+
+    private HttpRequestMessage Req(HttpMethod method, string route, object? body = null)
+    {
+        var req = new HttpRequestMessage(method, Config.ControlUri.TrimEnd('/') + route);
+        req.Headers.Add("X-Relay-Control-Token", _token);
+        if (body is not null)
+        {
+            req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        }
+        return req;
+    }
+
+    public async Task AddRuleAsync(Dictionary<string, object?> rule, CancellationToken ct)
+    {
+        using var req = Req(HttpMethod.Post, "/__relay/rules", rule);
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+    }
+
+    public async Task WaitBarrierAsync(string barrierName, int timeoutMs, CancellationToken ct)
+    {
+        using var req = Req(HttpMethod.Post, "/__relay/barriers/wait", new { barrierName, timeoutMs });
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        if (!doc.RootElement.GetProperty("reached").GetBoolean())
+        {
+            throw new InvalidOperationException($"Relay slot {Config.Slot} barrier '{barrierName}' not reached");
+        }
+    }
+
+    public async Task ReleaseBarrierAsync(string barrierName, string action, CancellationToken ct)
+    {
+        using var req = Req(HttpMethod.Post, "/__relay/barriers/release", new { barrierName, action });
+        using var resp = await _http.SendAsync(req, ct);
+        resp.EnsureSuccessStatusCode();
+    }
+
+    public async Task VerifyRulesAsync(CancellationToken ct)
+    {
+        using var req = Req(HttpMethod.Post, "/__relay/verify", new { });
+        using var resp = await _http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        if ((int)resp.StatusCode != 200)
+        {
+            throw new InvalidOperationException($"Relay slot {Config.Slot} verify failed ({(int)resp.StatusCode}): {body}");
+        }
+    }
+
+    public async Task<RelayDelta> DrainEventsAndResetAsync(CancellationToken ct)
+    {
+        long wsFrames = 0, wsBytes = 0, httpReqs = 0, httpResps = 0, handshakes = 0, cuts = 0;
+        using (var req = Req(HttpMethod.Get, "/__relay/events"))
+        using (var resp = await _http.SendAsync(req, ct))
+        {
+            resp.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+            if (doc.RootElement.TryGetProperty("events", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var ev in arr.EnumerateArray())
+                {
+                    var kind = ev.TryGetProperty("kind", out var kEl) ? kEl.GetString() : null;
+                    switch (kind)
+                    {
+                        case "signalr_frame":
+                            wsFrames++;
+                            if (ev.TryGetProperty("frameLength", out var fl) && fl.ValueKind == JsonValueKind.Number)
+                            {
+                                wsBytes += fl.GetInt64();
+                            }
+                            break;
+                        case "http_req":
+                        case "http_ws_upgrade_req":
+                            httpReqs++;
+                            break;
+                        case "http_resp":
+                        case "http_ws_upgrade_resp":
+                            httpResps++;
+                            break;
+                        case "hub_handshake":
+                            handshakes++;
+                            break;
+                        case "fault_cut_after":
+                        case "fault_cut_before":
+                            cuts++;
+                            break;
+                    }
+                }
+            }
+        }
+        using (var resetReq = Req(HttpMethod.Post, "/__relay/reset", new { }))
+        using (var resetResp = await _http.SendAsync(resetReq, ct))
+        {
+            resetResp.EnsureSuccessStatusCode();
+        }
+        return new RelayDelta(wsFrames, wsBytes, httpReqs, httpResps, handshakes, cuts);
+    }
+
+    public void Dispose() => _http.Dispose();
+}
+
+public static class ProcStats
+{
+    public static (long Threads, long VmRssBytes, long FdCount, long CpuTicks) Sample(long pid)
+    {
+        if (pid <= 0 || !OperatingSystem.IsLinux())
+        {
+            return (0, 0, 0, 0);
+        }
+        long threads = 0, rssBytes = 0, fds = 0, cpuTicks = 0;
+        try
+        {
+            var statusLines = File.ReadAllLines($"/proc/{pid}/status");
+            foreach (var line in statusLines)
+            {
+                if (line.StartsWith("Threads:", StringComparison.Ordinal))
+                {
+                    threads = ParseFirstLong(line.AsSpan(8));
+                }
+                else if (line.StartsWith("VmRSS:", StringComparison.Ordinal))
+                {
+                    rssBytes = ParseFirstLong(line.AsSpan(6)) * 1024L;
+                }
+            }
+        }
+        catch (IOException) { }
+        try
+        {
+            fds = Directory.EnumerateFileSystemEntries($"/proc/{pid}/fd").Count();
+        }
+        catch (IOException) { }
+        try
+        {
+            var stat = File.ReadAllText($"/proc/{pid}/stat");
+            var closeParen = stat.LastIndexOf(')');
+            if (closeParen > 0)
+            {
+                var fields = stat[(closeParen + 2)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                // utime is field 14 overall => index 11 after comm; stime is field 15 => index 12.
+                if (fields.Length > 12)
+                {
+                    cpuTicks = long.Parse(fields[11], CultureInfo.InvariantCulture)
+                        + long.Parse(fields[12], CultureInfo.InvariantCulture);
+                }
+            }
+        }
+        catch (IOException) { }
+        return (threads, rssBytes, fds, cpuTicks);
+    }
+
+    // One bounded JVM measurement per telemetry record, using the exact JDK selected by the launcher.
+    public static async Task<long> HeapBytesAsync(StressOptions opts, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo(opts.Jcmd)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            ArgumentList = { opts.HostPid.ToString(CultureInfo.InvariantCulture), "GC.heap_info" }
+        };
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot launch jcmd");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
+            var match = System.Text.RegularExpressions.Regex.Match(output, @"\bused\s+(\d+)K\b");
+            if (process.ExitCode != 0 || !match.Success)
+            {
+                throw new InvalidOperationException("Missing heap observation from jcmd GC.heap_info");
+            }
+            return long.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) * 1024L;
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(CancellationToken.None);
+            }
+        }
+    }
+
+    private static long ParseFirstLong(ReadOnlySpan<char> span)
+    {
+        span = span.Trim();
+        var end = 0;
+        while (end < span.Length && char.IsDigit(span[end])) end++;
+        return end > 0 ? long.Parse(span[..end], CultureInfo.InvariantCulture) : 0;
+    }
+}
+
+public sealed class Program
+{
+    private static readonly PairSpec[] Pairs =
+    [
+        new(0, "WebSockets-json", "WebSockets", HttpTransportType.WebSockets, "json"),
+        new(1, "WebSockets-messagepack", "WebSockets", HttpTransportType.WebSockets, "messagepack"),
+        new(2, "ServerSentEvents-json", "ServerSentEvents", HttpTransportType.ServerSentEvents, "json"),
+        new(3, "LongPolling-json", "LongPolling", HttpTransportType.LongPolling, "json"),
+        new(4, "LongPolling-messagepack", "LongPolling", HttpTransportType.LongPolling, "messagepack"),
+    ];
+
+    public static async Task<int> Main(string[] args)
+    {
+        var opts = StressOptions.Parse(args);
+        var slotsJson = await File.ReadAllTextAsync(opts.SlotsFile, Encoding.UTF8);
+        var slotConfigs = JsonSerializer.Deserialize<List<SlotConfig>>(slotsJson)
+            ?? throw new InvalidOperationException("Invalid slots JSON");
+        if (slotConfigs.Count != 20)
+        {
+            throw new InvalidOperationException($"Expected 20 relay slots, got {slotConfigs.Count}");
+        }
+        var controlSecret = File.ReadAllText(opts.ControlTokenFile, Encoding.UTF8).Trim();
+        using var host = new HostClient(opts.ControlUrl, controlSecret);
+        var relays = slotConfigs.Select(s => new RelaySlotClient(s)).ToArray();
+
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            var tokenLifetime = Math.Max(7200, opts.WarmupSeconds + opts.SustainedSeconds + 900);
+            var tokenA = await host.MintTokenAsync("userA", tokenLifetime, cts.Token);
+            var tokenB = await host.MintTokenAsync("userB", tokenLifetime, cts.Token);
+
+            await host.BarrierAsync("reset", ct: cts.Token);
+
+            // Phase A: 100 lifecycle cycles x 5 pairs = 500 cycles per host (sequentially to isolate gate:1 barrier).
+            var cyclesCompleted = await RunLifecycleCyclesAsync(opts, host, relays, tokenA, cts.Token);
+
+            // Reset host barriers before sustained phase so Gate(3) streams freely.
+            await host.BarrierAsync("reset", ct: cts.Token);
+            foreach (var r in relays)
+            {
+                await r.DrainEventsAndResetAsync(cts.Token);
+            }
+
+            // Phase B: Warmup + Sustained 20-connection workload with per-minute WS cuts + HTTP stalls + 10s telemetry.
+            var result = await RunSustainedWorkloadAsync(opts, host, relays, tokenA, tokenB, cyclesCompleted, cts.Token);
+
+            var outDir = Path.GetDirectoryName(Path.GetFullPath(opts.OutputPath));
+            if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+            await File.WriteAllTextAsync(opts.OutputPath, JsonSerializer.Serialize(result, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+            }) + "\n", new UTF8Encoding(false));
+            return 0;
+        }
+        finally
+        {
+            foreach (var r in relays)
+            {
+                r.Dispose();
+            }
+        }
+    }
+
+    private static HubConnection BuildLabConnection(string relayUri, PairSpec pair, string bearerToken)
+    {
+        var builder = new HubConnectionBuilder()
+            .WithUrl(relayUri.TrimEnd('/') + "/lab", options =>
+            {
+                options.Transports = pair.Transport;
+                options.AccessTokenProvider = () => Task.FromResult<string?>(bearerToken);
+            });
+        if (pair.Transport == HttpTransportType.WebSockets)
+        {
+            builder.WithStatefulReconnect();
+        }
+        if (pair.Encoding == "messagepack")
+        {
+            builder.AddMessagePackProtocol();
+        }
+        return builder.Build();
+    }
+
+    private static async Task<int> RunLifecycleCyclesAsync(
+        StressOptions opts,
+        HostClient host,
+        RelaySlotClient[] relays,
+        string tokenA,
+        CancellationToken ct)
+    {
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        var totalCycles = 0;
+
+        foreach (var pair in Pairs)
+        {
+            var slotRelay = relays[pair.Index * 4];
+            for (var c = 0; c < opts.CyclesPerPair; c++)
+            {
+                var groupName = $"cyc-{pair.Index}-{c}";
+                var payload = $"gv-{pair.Index}-{c}";
+                var groupTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                await using var conn = BuildLabConnection(slotRelay.Config.RelayUri, pair, tokenA);
+                conn.On<string>("GroupValue", v => groupTcs.TrySetResult(v));
+                conn.On<int, int>("Calculate", n => n * 2);
+
+                using var cycleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cycleCts.CancelAfter(TimeSpan.FromSeconds(30));
+
+                await conn.StartAsync(cycleCts.Token);
+                var connId = await conn.InvokeAsync<string>("GetCallerConnectionId", cycleCts.Token);
+                if (string.IsNullOrEmpty(connId) || !seenIds.Add(connId))
+                {
+                    throw new InvalidOperationException($"Lifecycle cycle reused connection ID on {pair.Name}");
+                }
+                await conn.InvokeAsync("Join", groupName, cycleCts.Token);
+                var echo = await conn.InvokeAsync<string>("Echo", payload, cycleCts.Token);
+                if (echo != payload)
+                {
+                    throw new InvalidOperationException($"Lifecycle Echo mismatch on {pair.Name}: {echo}");
+                }
+                await conn.InvokeAsync("Publish", groupName, payload, cycleCts.Token);
+                var gotGroup = await groupTcs.Task.WaitAsync(TimeSpan.FromSeconds(15), cycleCts.Token);
+                if (gotGroup != payload)
+                {
+                    throw new InvalidOperationException($"Lifecycle GroupValue mismatch on {pair.Name}: {gotGroup}");
+                }
+                var calc = await conn.InvokeAsync<int>("AskClient", 21, cycleCts.Token);
+                if (calc != 42)
+                {
+                    throw new InvalidOperationException($"Lifecycle AskClient mismatch on {pair.Name}: {calc}");
+                }
+
+                // Gate(5) with controlled gate:1 barrier release and mid-stream cancel.
+                await host.BarrierAsync("arm", "gate:1", ct: cycleCts.Token);
+                using var gateCts = CancellationTokenSource.CreateLinkedTokenSource(cycleCts.Token);
+                var received = new List<int>();
+                var receivedLock = new object();
+                var firstItemTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var gateTask = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await foreach (var item in conn.StreamAsync<int>("Gate", 5, gateCts.Token))
+                        {
+                            int count;
+                            lock (receivedLock)
+                            {
+                                received.Add(item);
+                                count = received.Count;
+                            }
+                            if (count == 1)
+                            {
+                                firstItemTcs.TrySetResult(item);
+                            }
+                            if (count == 2)
+                            {
+                                gateCts.Cancel();
+                                break;
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) when (gateCts.IsCancellationRequested)
+                    {
+                        // Expected mid-stream cancellation after item 1.
+                    }
+                }, cycleCts.Token);
+
+                await host.BarrierAsync("wait", "gate:1", timeoutMs: 15000, ct: cycleCts.Token);
+                var firstItem = await firstItemTcs.Task.WaitAsync(TimeSpan.FromSeconds(15), cycleCts.Token);
+                lock (receivedLock)
+                {
+                    if (firstItem != 0 || received.Count != 1 || received[0] != 0)
+                    {
+                        throw new InvalidOperationException($"Expected Gate(5) paused after [0], got [{string.Join(",", received)}]");
+                    }
+                }
+                await host.BarrierAsync("release", "gate:1", count: 1, disarm: true, ct: cycleCts.Token);
+                await gateTask.WaitAsync(TimeSpan.FromSeconds(15), cycleCts.Token);
+                lock (receivedLock)
+                {
+                    if (received.Count != 2 || received[0] != 0 || received[1] != 1)
+                    {
+                        throw new InvalidOperationException($"Expected Gate(5) items [0,1] before cancel, got [{string.Join(",", received)}]");
+                    }
+                }
+
+                await conn.StopAsync(cycleCts.Token);
+                totalCycles++;
+            }
+        }
+        return totalCycles;
+    }
+
+    // Invoke against a shared monotonic epoch. Never advance early on a rounded timer.
+    private static async Task DelayUntilAsync(long epoch, int targetMs, CancellationToken ct)
+    {
+        while (true)
+        {
+            var remaining = targetMs - Stopwatch.GetElapsedTime(epoch).TotalMilliseconds;
+            if (remaining <= 0) return;
+            await Task.Delay((int)Math.Ceiling(remaining), ct);
+        }
+    }
+
+    private static async Task<object> RunSustainedWorkloadAsync(
+        StressOptions opts,
+        HostClient host,
+        RelaySlotClient[] relays,
+        string tokenA,
+        string tokenB,
+        int cyclesCompleted,
+        CancellationToken ct)
+    {
+        var conns = new HubConnection[20];
+        var initialIds = new string[20];
+        var slotPairIdx = new int[20];
+        var opsBySlot = new long[20];
+        var missedSchedules = 0L;
+        var pendingGroupBytes = 0L;
+        var pendingGroupBytesPeak = 0L;
+
+        var admittedOps = 0L;
+        var completedOps = 0L;
+        var failedOps = 0L;
+        var inFlight = 0L;
+        var inFlightPeak = 0L;
+        var unexpectedReconnects = 0L;
+        var wsLogicalIdMismatches = 0L;
+
+        var totalWsFrames = 0L;
+        var totalWsBytes = 0L;
+        var totalHttpReqs = 0L;
+        var totalHttpResps = 0L;
+        var totalExtraWsHandshakes = 0L;
+        var totalFaultCuts = 0L;
+
+        var pairLatencies = Enumerable.Range(0, 5).Select(_ => new ConcurrentQueue<double>()).ToArray();
+        var pairFailures = new int[5];
+        var windowLatencies = Enumerable.Range(0, 6).Select(_ => new ConcurrentQueue<double>()).ToArray();
+        var windowAdmitted = new long[6];
+        var windowCompleted = new long[6];
+        var windowFailed = new long[6];
+
+        // Group delivery verification: payload -> expected group index + per-slot receipt count.
+        var expectedGroups = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        var groupReceipts = new ConcurrentDictionary<string, int[]>(StringComparer.Ordinal);
+        var groupSignals = new ConcurrentDictionary<string, TaskCompletionSource<bool>>(StringComparer.Ordinal);
+        var groupExpectedTotal = 0L;
+        var groupObservedTotal = 0L;
+        var deliveriesBySlot = new long[20];
+        var groupDuplicates = 0L;
+        var groupCrossLeaks = 0L;
+        var groupMissing = 0L;
+        var failureSamples = new ConcurrentQueue<string>();
+
+        void RecordFailure(string msg)
+        {
+            if (failureSamples.Count < 20)
+            {
+                failureSamples.Enqueue(msg);
+            }
+        }
+
+        // Open all 20 connections (4 per pair: 2 userA + 2 userB).
+        for (var p = 0; p < Pairs.Length; p++)
+        {
+            var pair = Pairs[p];
+            for (var j = 0; j < 4; j++)
+            {
+                var slot = p * 4 + j;
+                slotPairIdx[slot] = p;
+                var token = j < 2 ? tokenA : tokenB;
+                var conn = BuildLabConnection(relays[slot].Config.RelayUri, pair, token);
+                var capturedSlot = slot;
+                var capturedPair = p;
+                conn.On<string>("GroupValue", payload =>
+                {
+                    if (!expectedGroups.TryGetValue(payload, out var expectedPair))
+                    {
+                        Interlocked.Increment(ref groupCrossLeaks);
+                        RecordFailure($"Unexpected group payload on slot {capturedSlot}: {payload}");
+                        return;
+                    }
+                    if (expectedPair != capturedPair)
+                    {
+                        Interlocked.Increment(ref groupCrossLeaks);
+                        RecordFailure($"Cross-group leak: payload for pair-{expectedPair} arrived on slot {capturedSlot} (pair-{capturedPair})");
+                        return;
+                    }
+                    var arr = groupReceipts.GetOrAdd(payload, _ => new int[4]);
+                    var localIdx = capturedSlot % 4;
+                    var seen = Interlocked.Increment(ref arr[localIdx]);
+                    if (seen == 1)
+                    {
+                        Interlocked.Increment(ref groupObservedTotal);
+                        Interlocked.Increment(ref deliveriesBySlot[capturedSlot]);
+                        if (arr[0] >= 1 && arr[1] >= 1 && arr[2] >= 1 && arr[3] >= 1
+                            && groupSignals.TryGetValue(payload, out var tcs))
+                        {
+                            tcs.TrySetResult(true);
+                        }
+                    }
+                    else
+                    {
+                        Interlocked.Increment(ref groupDuplicates);
+                        RecordFailure($"Duplicate GroupValue on slot {capturedSlot}: {payload} count={seen}");
+                    }
+                });
+                conn.On<int, int>("Calculate", n => n * 2);
+                conn.Reconnecting += _ =>
+                {
+                    Interlocked.Increment(ref unexpectedReconnects);
+                    RecordFailure($"Unexpected Reconnecting on slot {capturedSlot} ({pair.Name})");
+                    return Task.CompletedTask;
+                };
+                conn.Reconnected += _ =>
+                {
+                    Interlocked.Increment(ref unexpectedReconnects);
+                    return Task.CompletedTask;
+                };
+
+                await conn.StartAsync(ct);
+                var id = await conn.InvokeAsync<string>("GetCallerConnectionId", ct);
+                initialIds[slot] = id;
+                await conn.InvokeAsync("Join", $"pair-{p}", ct);
+                conns[slot] = conn;
+            }
+        }
+
+        // Snapshot and clear initial handshake events so any subsequent hub_handshake on WS slots is detected!
+        for (var i = 0; i < 20; i++)
+        {
+            var init = await relays[i].DrainEventsAndResetAsync(ct);
+            totalWsFrames += init.WsFrames;
+            totalWsBytes += init.WsBytes;
+            totalHttpReqs += init.HttpRequests;
+            totalHttpResps += init.HttpResponses;
+        }
+
+        var warmupStart = Stopwatch.GetTimestamp();
+        var durationSeconds = opts.WarmupSeconds + opts.SustainedSeconds;
+        var minWsHoldMs = long.MaxValue;
+        var minHttpStallMs = long.MaxValue;
+        var injections = new List<object>();
+        var verifiedWsCuts = 0;
+        var verifiedHttpStalls = 0;
+        var expectedWsCuts = opts.SustainedSeconds >= 60 ? opts.SustainedSeconds / 60 : 1;
+        var expectedHttpStalls = opts.SustainedSeconds >= 60 ? opts.SustainedSeconds / 60 : 1;
+
+        var loadTasks = new Task[20];
+        for (var s = 0; s < 20; s++)
+        {
+            var slot = s;
+            var pairIdx = slotPairIdx[slot];
+            loadTasks[slot] = Task.Run(async () =>
+            {
+                // Fixed ticks avoid coalesced PeriodicTimer events and a cancellation race at the end.
+                // The last slot starts at 780 ms, leaving time for ordinary scheduler jitter.
+                for (var second = 0; second < durationSeconds; second++)
+                {
+                    var targetMs = second * 1000 + slot * 40 + 20;
+                    await DelayUntilAsync(warmupStart, targetMs, ct);
+                    var lateMs = Stopwatch.GetElapsedTime(warmupStart).TotalMilliseconds - targetMs;
+                    if (lateMs >= 1000)
+                    {
+                        Interlocked.Increment(ref missedSchedules);
+                        RecordFailure($"Missed schedule slot {slot}, second {second}, late by {lateMs:F1} ms");
+                        continue;
+                    }
+                    var tick = second + 1;
+                    var sustainedSecond = second - opts.WarmupSeconds;
+                    var phaseIsSustained = sustainedSecond >= 0;
+                    var windowIdx = phaseIsSustained ? sustainedSecond * 6 / opts.SustainedSeconds : -1;
+                    if (phaseIsSustained)
+                    {
+                        Interlocked.Increment(ref windowAdmitted[windowIdx]);
+                        opsBySlot[slot]++;
+                    }
+
+                    var curInFlight = Interlocked.Increment(ref inFlight);
+                    UpdatePeak(ref inFlightPeak, curInFlight);
+                    Interlocked.Increment(ref admittedOps);
+                    var opStart = Stopwatch.GetTimestamp();
+                    try
+                    {
+                        using var opCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                        var conn = conns[slot];
+                        switch (tick % 4)
+                        {
+                            case 0:
+                            {
+                                var msg = $"s{slot}-t{tick}";
+                                var res = await conn.InvokeAsync<string>("Echo", msg, opCts.Token);
+                                if (res != msg) throw new InvalidOperationException($"Echo mismatch slot {slot}: {res}");
+                                break;
+                            }
+                            case 1:
+                            {
+                                var items = new List<int>(3);
+                                await foreach (var item in conn.StreamAsync<int>("Gate", 3, opCts.Token))
+                                {
+                                    items.Add(item);
+                                }
+                                if (items.Count != 3 || items[0] != 0 || items[1] != 1 || items[2] != 2)
+                                {
+                                    throw new InvalidOperationException($"Gate(3) mismatch slot {slot}: [{string.Join(",", items)}]");
+                                }
+                                break;
+                            }
+                            case 2:
+                            {
+                                var payload = $"g-{pairIdx}-{slot}-{tick}";
+                                var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                                expectedGroups[payload] = pairIdx;
+                                groupReceipts.TryAdd(payload, new int[4]);
+                                groupSignals[payload] = tcs;
+                                Interlocked.Add(ref groupExpectedTotal, 4);
+                                var charge = Encoding.UTF8.GetByteCount(payload);
+                                UpdatePeak(ref pendingGroupBytesPeak, Interlocked.Add(ref pendingGroupBytes, charge));
+                                try
+                                {
+                                    await conn.InvokeAsync("Publish", $"pair-{pairIdx}", payload, opCts.Token);
+                                    await tcs.Task.WaitAsync(opCts.Token);
+                                }
+                                catch
+                                {
+                                    var missing = groupReceipts[payload].Count(v => v == 0);
+                                    Interlocked.Add(ref groupMissing, missing);
+                                    RecordFailure($"Missing {missing} group receipts for {payload}");
+                                    throw;
+                                }
+                                finally
+                                {
+                                    expectedGroups.TryRemove(payload, out _);
+                                    groupSignals.TryRemove(payload, out _);
+                                    groupReceipts.TryRemove(payload, out _);
+                                    Interlocked.Add(ref pendingGroupBytes, -charge);
+                                }
+                                break;
+                            }
+                            case 3:
+                            {
+                                var n = slot * durationSeconds + tick;
+                                var res = await conn.InvokeAsync<int>("AskClient", n, opCts.Token);
+                                if (res != n * 2) throw new InvalidOperationException($"AskClient mismatch slot {slot}: {res}");
+                                break;
+                            }
+                        }
+                        var elapsedMs = Stopwatch.GetElapsedTime(opStart).TotalMilliseconds;
+                        Interlocked.Increment(ref completedOps);
+                        if (phaseIsSustained)
+                        {
+                            pairLatencies[pairIdx].Enqueue(elapsedMs);
+                            windowLatencies[windowIdx].Enqueue(elapsedMs);
+                            Interlocked.Increment(ref windowCompleted[windowIdx]);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Interlocked.Increment(ref failedOps);
+                        Interlocked.Increment(ref pairFailures[pairIdx]);
+                        if (windowIdx >= 0)
+                        {
+                            Interlocked.Increment(ref windowFailed[windowIdx]);
+                        }
+                        RecordFailure($"Op failed slot {slot} ({Pairs[pairIdx].Name}): {ex.GetType().Name}: {ex.Message}");
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref inFlight);
+                    }
+                }
+            }, ct);
+        }
+
+        // Start 10-second telemetry sampler.
+        var telDir = Path.GetDirectoryName(Path.GetFullPath(opts.TelemetryOutputPath));
+        if (!string.IsNullOrEmpty(telDir)) Directory.CreateDirectory(telDir);
+        using var telWriter = new StreamWriter(opts.TelemetryOutputPath, false, new UTF8Encoding(false)) { AutoFlush = true };
+        var telSamples = 0;
+        var telTask = Task.Run(async () =>
+        {
+            // Sample in the middle of each 10 s interval, away from phase and window boundaries.
+            for (var second = 5; second < durationSeconds; second += 10)
+            {
+                await DelayUntilAsync(warmupStart, second * 1000, ct);
+                var elapsed = Stopwatch.GetElapsedTime(warmupStart).TotalSeconds;
+                if (elapsed >= second + 5)
+                {
+                    throw new InvalidOperationException($"Missing telemetry interval at second {second}");
+                }
+                var sustainedSecond = second - opts.WarmupSeconds;
+                var phase = sustainedSecond < 0 ? "warmup" : "sustained";
+                var win = sustainedSecond < 0 ? "W0" : $"W{1 + sustainedSecond * 6 / opts.SustainedSeconds}";
+                var active = await host.GetActiveConnectionsAsync(ct);
+                var (threads, rssBytes, fdCount, cpuTicks) = ProcStats.Sample(opts.HostPid);
+                var observed = Interlocked.Read(ref groupObservedTotal);
+                var expected = Interlocked.Read(ref groupExpectedTotal);
+                var sample = new
+                {
+                    elapsedSeconds = elapsed,
+                    phase,
+                    window = win,
+                    admittedOps = Interlocked.Read(ref admittedOps),
+                    completedOps = Interlocked.Read(ref completedOps),
+                    failedOps = Interlocked.Read(ref failedOps),
+                    inFlightPeak = Interlocked.Read(ref inFlightPeak),
+                    pendingGroupBytesPeak = Interlocked.Read(ref pendingGroupBytesPeak),
+                    outstandingGroupDeliveries = expected - observed,
+                    heapBytes = await ProcStats.HeapBytesAsync(opts, ct),
+                    relayWsFrames = Interlocked.Read(ref totalWsFrames),
+                    relayWsBytes = Interlocked.Read(ref totalWsBytes),
+                    relayHttpRequests = Interlocked.Read(ref totalHttpReqs),
+                    relayHttpResponses = Interlocked.Read(ref totalHttpResps),
+                    verifiedWsCuts = Volatile.Read(ref verifiedWsCuts),
+                    verifiedHttpStalls = Volatile.Read(ref verifiedHttpStalls),
+                    unexpectedReconnects = Interlocked.Read(ref unexpectedReconnects),
+                    groupExpected = expected,
+                    groupObserved = observed,
+                    groupMissing = Interlocked.Read(ref groupMissing),
+                    groupDuplicates = Interlocked.Read(ref groupDuplicates),
+                    groupCrossLeaks = Interlocked.Read(ref groupCrossLeaks),
+                    activeConnections = active,
+                    procThreads = threads,
+                    procVmRssBytes = rssBytes,
+                    procFdCount = fdCount,
+                    procCpuTicks = cpuTicks,
+                };
+                await telWriter.WriteLineAsync(JsonSerializer.Serialize(sample));
+                Interlocked.Increment(ref telSamples);
+            }
+        }, ct);
+
+        await DelayUntilAsync(warmupStart, opts.WarmupSeconds * 1000, ct);
+        var sustainedStart = Stopwatch.GetTimestamp();
+
+        // Per-minute WS cuts (slots 0..7) and long-poll GET stalls (slots 12..19).
+        var faultIterations = opts.SustainedSeconds >= 60 ? opts.SustainedSeconds / 60 : 1;
+        for (var m = 1; m <= faultIterations; m++)
+        {
+            var targetSecond = opts.SustainedSeconds >= 60 ? (m - 1) * 60 + 15 : 4;
+            await DelayUntilAsync(sustainedStart, targetSecond * 1000, ct);
+
+            // 1. WS cut + 250 ms replacement hold on rotating WS slot (0..7).
+            var wsSlot = (m - 1) % 8;
+            var wsRelay = relays[wsSlot];
+            var wsBarrier = $"ws-rep-{m}";
+            // Arm the replacement barrier before allowing the first matching invocation to cut the socket.
+            await wsRelay.AddRuleAsync(new Dictionary<string, object?>
+            {
+                ["id"] = $"ws-hold-{m}",
+                ["required"] = true,
+                ["expectedHits"] = 1,
+                ["maxHits"] = 1,
+                ["isWebSocketUpgrade"] = true,
+                ["pathContains"] = "/lab",
+                ["action"] = "hold_http",
+                ["barrierName"] = wsBarrier,
+            }, ct);
+            await wsRelay.AddRuleAsync(new Dictionary<string, object?>
+            {
+                ["id"] = $"ws-cut-{m}",
+                ["required"] = true,
+                ["expectedHits"] = 1,
+                ["maxHits"] = 1,
+                ["direction"] = "client_to_server",
+                ["messageType"] = 1,
+                ["action"] = "cut_after_frame",
+            }, ct);
+            await wsRelay.WaitBarrierAsync(wsBarrier, 15000, ct);
+            var wsHeld = Stopwatch.GetTimestamp();
+            await DelayUntilAsync(wsHeld, 250, ct);
+            var wsHoldMs = (long)Stopwatch.GetElapsedTime(wsHeld).TotalMilliseconds;
+            minWsHoldMs = Math.Min(minWsHoldMs, wsHoldMs);
+            await wsRelay.ReleaseBarrierAsync(wsBarrier, "forward", ct);
+            await wsRelay.VerifyRulesAsync(ct);
+
+            var checkId = await conns[wsSlot].InvokeAsync<string>("GetCallerConnectionId", ct)
+                .WaitAsync(TimeSpan.FromSeconds(15), ct);
+            if (checkId != initialIds[wsSlot])
+            {
+                Interlocked.Increment(ref wsLogicalIdMismatches);
+                RecordFailure($"WS slot {wsSlot} logical ID changed: {initialIds[wsSlot]} -> {checkId}");
+            }
+            var wsDelta = await wsRelay.DrainEventsAndResetAsync(ct);
+            Interlocked.Add(ref totalWsFrames, wsDelta.WsFrames);
+            Interlocked.Add(ref totalWsBytes, wsDelta.WsBytes);
+            Interlocked.Add(ref totalHttpReqs, wsDelta.HttpRequests);
+            Interlocked.Add(ref totalHttpResps, wsDelta.HttpResponses);
+            Interlocked.Add(ref totalExtraWsHandshakes, wsDelta.HubHandshakes);
+            Interlocked.Add(ref totalFaultCuts, wsDelta.FaultCuts);
+            Interlocked.Increment(ref verifiedWsCuts);
+
+            // A connected SSE slot only issues sends. Hold a new poll, never a POST.
+            var httpSlot = 12 + ((m - 1) % 8);
+            var httpRelay = relays[httpSlot];
+            var httpBarrier = $"http-stall-{m}";
+            await httpRelay.AddRuleAsync(new Dictionary<string, object?>
+            {
+                ["id"] = $"http-hold-{m}",
+                ["required"] = true,
+                ["expectedHits"] = 1,
+                ["maxHits"] = 1,
+                ["isWebSocketUpgrade"] = false,
+                ["httpMethod"] = "GET",
+                ["pathContains"] = "/lab",
+                ["action"] = "hold_http",
+                ["barrierName"] = httpBarrier,
+            }, ct);
+            await httpRelay.WaitBarrierAsync(httpBarrier, 15000, ct);
+            var httpHeld = Stopwatch.GetTimestamp();
+            await DelayUntilAsync(httpHeld, 500, ct);
+            var httpHoldMs = (long)Stopwatch.GetElapsedTime(httpHeld).TotalMilliseconds;
+            minHttpStallMs = Math.Min(minHttpStallMs, httpHoldMs);
+            await httpRelay.ReleaseBarrierAsync(httpBarrier, "forward", ct);
+            await httpRelay.VerifyRulesAsync(ct);
+            var httpDelta = await httpRelay.DrainEventsAndResetAsync(ct);
+            Interlocked.Add(ref totalWsFrames, httpDelta.WsFrames);
+            Interlocked.Add(ref totalWsBytes, httpDelta.WsBytes);
+            Interlocked.Add(ref totalHttpReqs, httpDelta.HttpRequests);
+            Interlocked.Add(ref totalHttpResps, httpDelta.HttpResponses);
+            Interlocked.Increment(ref verifiedHttpStalls);
+            var completedAtMs = (long)Stopwatch.GetElapsedTime(sustainedStart).TotalMilliseconds;
+            if (opts.SustainedSeconds >= 60 && completedAtMs >= m * 60_000L)
+            {
+                throw new InvalidOperationException($"Fault injection missed minute {m}");
+            }
+            injections.Add(new { minute = m, wsSlot, wsHoldMs, httpSlot, httpHoldMs, completedAtMs });
+
+            // Drain and reset all other slots once per minute so relay event lists stay bounded over 65 minutes.
+            for (var s = 0; s < 20; s++)
+            {
+                if (s == wsSlot || s == httpSlot) continue;
+                var d = await relays[s].DrainEventsAndResetAsync(ct);
+                Interlocked.Add(ref totalWsFrames, d.WsFrames);
+                Interlocked.Add(ref totalWsBytes, d.WsBytes);
+                Interlocked.Add(ref totalHttpReqs, d.HttpRequests);
+                Interlocked.Add(ref totalHttpResps, d.HttpResponses);
+                if (s < 8)
+                {
+                    Interlocked.Add(ref totalExtraWsHandshakes, d.HubHandshakes);
+                }
+            }
+        }
+
+        // Finish remaining sustained duration.
+        await DelayUntilAsync(sustainedStart, opts.SustainedSeconds * 1000, ct);
+
+        // Complete all scheduled operations, including the final slot and any outstanding group deliveries.
+        await Task.WhenAll(loadTasks);
+        await telTask;
+
+        // Final drain of relay event counters.
+        for (var s = 0; s < 20; s++)
+        {
+            var d = await relays[s].DrainEventsAndResetAsync(ct);
+            Interlocked.Add(ref totalWsFrames, d.WsFrames);
+            Interlocked.Add(ref totalWsBytes, d.WsBytes);
+            Interlocked.Add(ref totalHttpReqs, d.HttpRequests);
+            Interlocked.Add(ref totalHttpResps, d.HttpResponses);
+            if (s < 8)
+            {
+                Interlocked.Add(ref totalExtraWsHandshakes, d.HubHandshakes);
+            }
+        }
+
+        // Stop all 20 connections cleanly.
+        foreach (var conn in conns)
+        {
+            await conn.StopAsync(ct);
+            await conn.DisposeAsync();
+        }
+
+        // Await activeConnections == 0 (SSE clientTimeout=30s; /lab LP cuts can take up to 90s+15s+5s).
+        var finalActive = await host.GetActiveConnectionsAsync(ct);
+        var drainDeadline = Stopwatch.StartNew();
+        while (finalActive > 0 && drainDeadline.Elapsed < TimeSpan.FromSeconds(120))
+        {
+            await Task.Delay(250, ct);
+            finalActive = await host.GetActiveConnectionsAsync(ct);
+        }
+
+        var pairStats = new Dictionary<string, LatencyStats>(StringComparer.Ordinal);
+        for (var p = 0; p < Pairs.Length; p++)
+        {
+            pairStats[Pairs[p].Name] = ComputeStats(pairLatencies[p].ToArray(), pairFailures[p]);
+        }
+        var windows = new Dictionary<string, object>(StringComparer.Ordinal);
+        for (var w = 0; w < 6; w++)
+        {
+            var ls = ComputeStats(windowLatencies[w].ToArray(), (int)windowFailed[w]);
+            windows[$"W{w + 1}"] = new
+            {
+                admitted = windowAdmitted[w],
+                completed = windowCompleted[w],
+                failed = windowFailed[w],
+                p50Ms = ls.P50Ms,
+                p95Ms = ls.P95Ms,
+                p99Ms = ls.P99Ms,
+                maxMs = ls.MaxMs,
+            };
+        }
+
+        return new
+        {
+            profile = opts.Profile,
+            partial = opts.Partial,
+            cyclesPerPair = opts.CyclesPerPair,
+            cyclesTotal = cyclesCompleted,
+            warmupSeconds = opts.WarmupSeconds,
+            sustainedSeconds = opts.SustainedSeconds,
+            opsBySlot,
+            deliveriesBySlot,
+            missedSchedules,
+            minWsHoldMs,
+            minHttpStallMs,
+            injections,
+            pendingGroupBytes,
+            expectedWsCuts,
+            verifiedWsCuts,
+            expectedHttpStalls,
+            verifiedHttpStalls,
+            totalOpsAdmitted = admittedOps,
+            totalOpsCompleted = completedOps,
+            totalOpsFailed = failedOps,
+            inFlightPeak,
+            pairLatencyStats = pairStats,
+            windows,
+            groupExpected = groupExpectedTotal,
+            groupObserved = groupObservedTotal,
+            groupMissing,
+            groupDuplicates,
+            groupCrossLeaks,
+            unexpectedReconnects,
+            extraWsHandshakes = totalExtraWsHandshakes,
+            wsLogicalIdMismatches,
+            relayWsFrames = totalWsFrames,
+            relayWsBytes = totalWsBytes,
+            relayHttpRequests = totalHttpReqs,
+            relayHttpResponses = totalHttpResps,
+            relayFaultCuts = totalFaultCuts,
+            finalActiveConnections = finalActive,
+            telemetrySamples = telSamples,
+            failureSamples = failureSamples.ToArray(),
+        };
+    }
+
+    private static LatencyStats ComputeStats(double[] samples, int failures)
+    {
+        if (samples.Length == 0)
+        {
+            return new LatencyStats(0, failures, 0, 0, 0, 0);
+        }
+        Array.Sort(samples);
+        double Pct(double p)
+        {
+            var idx = (int)Math.Ceiling((p / 100.0) * samples.Length) - 1;
+            return Math.Round(samples[Math.Clamp(idx, 0, samples.Length - 1)], 3);
+        }
+        return new LatencyStats(samples.Length, failures, Pct(50), Pct(95), Pct(99), Math.Round(samples[^1], 3));
+    }
+
+    private static void UpdatePeak(ref long peak, long value)
+    {
+        while (true)
+        {
+            var cur = Volatile.Read(ref peak);
+            if (value <= cur || Interlocked.CompareExchange(ref peak, value, cur) == cur)
+            {
+                return;
+            }
+        }
+    }
+}

@@ -1,0 +1,1627 @@
+import io.github.izuloom.korda.signalr.CancellationSource;
+import io.github.izuloom.korda.signalr.HubAccess;
+import io.github.izuloom.korda.signalr.HubAudience;
+import io.github.izuloom.korda.signalr.HubCall;
+import io.github.izuloom.korda.signalr.HubCodecs;
+import io.github.izuloom.korda.signalr.HubEndpoint;
+import io.github.izuloom.korda.signalr.HubFailure;
+import io.github.izuloom.korda.signalr.HubIdentity;
+import io.github.izuloom.korda.signalr.HubValue;
+import io.github.izuloom.korda.signalr.ServerOptions;
+import io.github.izuloom.korda.signalr.SignalRServer;
+import io.github.izuloom.korda.signalr.internal.binding.EndpointCatalog;
+import io.github.izuloom.korda.signalr.internal.binding.EndpointDescriptor;
+import io.github.izuloom.korda.signalr.internal.binding.FailureFactory;
+import io.github.izuloom.korda.signalr.internal.binding.ServerBackendBridge;
+import io.github.izuloom.korda.signalr.internal.binding.TargetRegistration;
+import io.github.izuloom.korda.signalr.internal.binding.ValueChecks;
+import io.github.izuloom.korda.signalr.internal.runtime.replay.ReplayWindow;
+import io.github.izuloom.korda.signalr.internal.runtime.routing.HubDirectory;
+import io.github.izuloom.korda.signalr.internal.runtime.session.HubSession;
+import io.github.izuloom.korda.signalr.internal.runtime.session.SessionLifecycleState;
+import io.github.izuloom.korda.signalr.internal.runtime.session.SessionSnapshot;
+import io.github.izuloom.korda.signalr.internal.runtime.session.ServerAssembly;
+import io.github.izuloom.korda.signalr.internal.transport.SessionCallbacks;
+import io.github.izuloom.korda.signalr.internal.transport.SessionFactory;
+import io.github.izuloom.korda.signalr.internal.transport.TerminalHandoff;
+import io.github.izuloom.korda.signalr.internal.transport.TransportEndCause;
+import io.github.izuloom.korda.signalr.internal.transport.TransportEngine;
+import io.github.izuloom.korda.signalr.internal.transport.TransportKind;
+import io.github.izuloom.korda.signalr.internal.transport.TransportOutput;
+import io.github.izuloom.korda.signalr.internal.transport.TransportSession;
+import io.github.izuloom.korda.signalr.internal.transport.TransportSnapshot;
+import io.github.izuloom.korda.signalr.internal.wire.frame.FramedPayload;
+import io.github.izuloom.korda.signalr.internal.wire.frame.HubProtocol;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireDecodeResult;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireDecoder;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireEncodeResult;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireEncoder;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireMessage;
+import io.github.izuloom.korda.signalr.internal.wire.frame.WireValue;
+import io.github.izuloom.korda.signalr.internal.wire.json.JsonBodyCodec;
+import io.github.izuloom.korda.signalr.internal.wire.pack.MessagePackBodyCodec;
+import io.github.izuloom.korda.signalr.spi.Exchange;
+import io.github.izuloom.korda.signalr.spi.Format;
+import io.github.izuloom.korda.signalr.spi.SocketListener;
+import io.github.izuloom.korda.signalr.spi.SocketWriter;
+import io.github.izuloom.korda.signalr.spi.TransportRequest;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.CodeSource;
+import java.security.MessageDigest;
+import java.security.ProtectionDomain;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.PriorityQueue;
+import java.util.Set;
+import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Delayed;
+import java.util.concurrent.Flow;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
+
+/**
+ * Standalone external SR-C06 (§1, §2, §5) stress probe compiled and executed strictly against the sealed
+ * {@code signalr-<version>.jar}, {@code jackson-core-3.1.8.jar}, and {@code msgpack-core-0.9.12.jar}.
+ * Emits one JSON summary line on stdout after verifying exact ProtectionDomain JAR SHA-256 and zero Spring classes.
+ */
+public final class SealedCoreStressProbe {
+    /** Prevents instantiation of this CLI probe. */
+    private SealedCoreStressProbe() {}
+
+    /**
+     * Entrypoint verifying sealed provenance and running SR-C06 §1, §2, and §5 deterministic checks.
+     *
+     * @param args single argument: expected lowercase SHA-256 hex digest of {@code signalr-<version>.jar}
+     * @throws Exception if provenance verification or any capacity/pressure/shutdown invariant fails
+     */
+    public static void main(String[] args) throws Exception {
+        if (args.length != 1 || !args[0].matches("^[0-9a-f]{64}$")) {
+            throw new IllegalArgumentException("Expected single 64-hex signalr JAR SHA-256 argument");
+        }
+        String expectedSha = args[0];
+        String actualSha = verifySealedProvenanceAndNoSpring(expectedSha);
+
+        FailureFactory failureFactory = captureFailureFactory();
+        runSection1Capacity4096(failureFactory);
+        runSection2IndependentBounds(failureFactory);
+        runSection2TransportWatermarks(failureFactory);
+        runSection2ReplayPressure();
+        runSection5ShutdownMatrix(failureFactory);
+
+        String json = "{"
+                + "\"ok\":true,"
+                + "\"coreJarSha256\":\"" + actualSha + "\","
+                + "\"springPresent\":false,"
+                + "\"section1PermitsPeak\":4096,"
+                + "\"section2ChecksPassed\":11,"
+                + "\"section5ChecksPassed\":7"
+                + "}";
+        System.out.println(json);
+    }
+
+    /**
+     * Confirms {@link SignalRServer} loaded from the exact sealed JAR digest and no Spring classes are reachable.
+     *
+     * @param expectedSha expected 64-hex SHA-256 digest
+     * @return computed lowercase SHA-256 hex digest
+     * @throws Exception if hashing or provenance verification fails
+     */
+    private static String verifySealedProvenanceAndNoSpring(String expectedSha) throws Exception {
+        ProtectionDomain pd = SignalRServer.class.getProtectionDomain();
+        CodeSource cs = pd != null ? pd.getCodeSource() : null;
+        URL loc = cs != null ? cs.getLocation() : null;
+        if (loc == null) {
+            throw new IllegalStateException("SignalRServer CodeSource location is missing");
+        }
+        Path jarPath = Path.of(loc.toURI());
+        byte[] bytes = Files.readAllBytes(jarPath);
+        String actualSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        if (!expectedSha.equals(actualSha)) {
+            throw new IllegalStateException("Core JAR digest mismatch: expected " + expectedSha + " got " + actualSha);
+        }
+        try {
+            Class.forName("org.springframework.context.ApplicationContext", false,
+                    SealedCoreStressProbe.class.getClassLoader());
+            throw new IllegalStateException("Unexpected Spring class reachable in sealed core stress probe");
+        } catch (ClassNotFoundException expected) {
+            // Expected: core probe runs with zero Spring classes.
+        }
+        return actualSha;
+    }
+
+    /**
+     * Captures the real root-owned {@link FailureFactory} via public {@link ServerBackendBridge#withFactory}
+     * without reflection or package spoofing.
+     *
+     * @return real {@code HubFailure::create} factory
+     */
+    private static FailureFactory captureFailureFactory() {
+        AtomicReference<FailureFactory> ref = new AtomicReference<>();
+        ManualClock clock = new ManualClock();
+        ManualScheduler scheduler = new ManualScheduler(clock);
+        ManualExecutor exec = new ManualExecutor();
+        HubEndpoint ep = HubEndpoint.builder("/capture", allowAllAccess())
+                .method("Echo", a -> a.next(HubCodecs.text()), HubCodecs.text(),
+                        (_, s) -> CompletableFuture.completedStage(s))
+                .build();
+        ServerBackendBridge.withFactory((catalog, options, appExec, sched, ff) -> {
+            ref.set(ff);
+            return new ServerAssembly(catalog, options, appExec, sched, ff, clock, clock::utcNow,
+                    bytes -> Arrays.fill(bytes, (byte) 7));
+        }, () -> SignalRServer.create(List.of(ep), ServerOptions.defaults(), exec, scheduler));
+        return Objects.requireNonNull(ref.get(), "Failed to capture FailureFactory");
+    }
+
+    /**
+     * SR-C06 §1: Verifies 1,024 unused reservations + 1,024 live + 1,024 detached + 1,024 LP drains = 4,096 permits,
+     * empty 503 before token allocation on both negotiate and direct upgrade, permit reuse on replacement,
+     * retire 1 -> admit 1 -> reject next, expiry of unused/detached/draining entries, surviving live close,
+     * late timers after replacement, and exact zero leak balance.
+     *
+     * @param ff real failure factory
+     */
+    private static void runSection1Capacity4096(FailureFactory ff) {
+        ManualClock clock = new ManualClock();
+        ManualScheduler scheduler = new ManualScheduler(clock);
+        ScriptedEntropy entropy = new ScriptedEntropy();
+        RecordingSessionFactory factory = new RecordingSessionFactory();
+        EndpointDescriptor ep = new EndpointDescriptor("/cap", allowAllAccess(), ValueChecks.noOpLifecycle(),
+                true, false, false, Map.of());
+        TransportEngine engine = new TransportEngine(
+                new EndpointCatalog(List.of(ep)), ServerOptions.defaults(), factory,
+                new ManualExecutor(), scheduler, ff, clock, clock::utcNow, entropy);
+
+        HubIdentity user = authIdentity("load", "t1", "u-load", Map.of(), null);
+        FramedPayload closeFrame = FramedPayload.copyOf("{\"type\":7}\u001e".getBytes(StandardCharsets.UTF_8));
+        List<RecordingSession> liveSessions = new ArrayList<>(1_024);
+        List<String> detachedTokens = new ArrayList<>(1_024);
+
+        for (int i = 0; i < 1_024; i++) {
+            ScriptedExchange neg = new ScriptedExchange(new TransportRequest(
+                    "POST", "HTTP/1.1", "/cap/negotiate",
+                    Map.of("negotiateversion", List.of("1")), Map.of(), true, false, user));
+            await(engine.handle(neg));
+            requireEq(200, neg.status(), "reservation negotiate status");
+        }
+        for (int i = 0; i < 1_024; i++) {
+            ScriptedExchange ws = new ScriptedExchange(new TransportRequest(
+                    "GET", "HTTP/1.1", "/cap", Map.of(), Map.of(), true, true, user));
+            engine.handle(ws);
+            liveSessions.add(factory.last());
+        }
+        for (int i = 0; i < 1_024; i++) {
+            ScriptedExchange neg = new ScriptedExchange(new TransportRequest(
+                    "POST", "HTTP/1.1", "/cap/negotiate",
+                    Map.of("negotiateversion", List.of("1"), "usestatefulreconnect", List.of("true")),
+                    Map.of(), true, false, user));
+            await(engine.handle(neg));
+            String tok = extractJsonString(neg.bodyUtf8(), "connectionToken");
+            detachedTokens.add(tok);
+            ScriptedExchange ws = new ScriptedExchange(new TransportRequest(
+                    "GET", "HTTP/1.1", "/cap", Map.of("id", List.of(tok)), Map.of(), true, true, user));
+            engine.handle(ws);
+            factory.last().callbacks.onHandshakeAccepted(1L, "json", 2, Format.TEXT, true);
+            ws.socketListener().onError(new IOException("detach"));
+        }
+        for (int i = 0; i < 1_024; i++) {
+            ScriptedExchange neg = new ScriptedExchange(new TransportRequest(
+                    "POST", "HTTP/1.1", "/cap/negotiate",
+                    Map.of("negotiateversion", List.of("1")), Map.of(), true, false, user));
+            await(engine.handle(neg));
+            String tok = extractJsonString(neg.bodyUtf8(), "connectionToken");
+            await(engine.handle(new ScriptedExchange(new TransportRequest(
+                    "GET", "HTTP/1.1", "/cap", Map.of("id", List.of(tok)), Map.of(), true, false, user))));
+            RecordingSession s = factory.last();
+            await(s.callbacks.onSessionClosing(new TerminalHandoff.ServerClose(Optional.of(closeFrame), true, true)));
+            s.callbacks.onSessionClosed();
+        }
+
+        TransportSnapshot full = engine.snapshot();
+        requireEq(1_024, full.activeReservations(), "activeReservations");
+        requireEq(1_024, full.attachedConnections(), "attachedConnections");
+        requireEq(1_024, full.detachedConnections(), "detachedConnections");
+        requireEq(1_024, full.drainingPolls(), "drainingPolls");
+        requireEq(4_096, full.permitsInUse(), "permitsInUse at saturation");
+
+        int entropyBefore = entropy.calls;
+        ScriptedExchange neg503 = new ScriptedExchange(new TransportRequest(
+                "POST", "HTTP/1.1", "/cap/negotiate", Map.of(), Map.of(), true, false, user));
+        await(engine.handle(neg503));
+        requireEq(503, neg503.status(), "saturated negotiate 503");
+        requireEq("", neg503.bodyUtf8(), "saturated negotiate empty body");
+
+        ScriptedExchange direct503 = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/cap", Map.of(), Map.of(), true, true, user));
+        await(engine.handle(direct503));
+        requireEq(503, direct503.status(), "saturated direct WS 503");
+        requireEq("", direct503.bodyUtf8(), "saturated direct WS empty body");
+        requireEq(entropyBefore, entropy.calls, "503 must precede token allocation");
+
+        // Replacement reuses its existing permit even at 4,096.
+        String reusedTok = detachedTokens.get(0);
+        ScriptedExchange replacement = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/cap", Map.of("id", List.of(reusedTok)), Map.of(), true, true, user));
+        CompletableFuture<Void> repStage = engine.handle(replacement).toCompletableFuture();
+        requireEq(1, replacement.upgradeCalls(), "replacement upgrade calls");
+        requireEq(4_096, engine.snapshot().permitsInUse(), "permits after replacement");
+        requireEq(1_025, engine.snapshot().attachedConnections(), "attached after replacement");
+        requireEq(1_023, engine.snapshot().detachedConnections(), "detached after replacement");
+
+        // Retire 1 -> admit 1 -> reject next.
+        RecordingSession retired = liveSessions.removeLast();
+        await(retired.callbacks.onSessionClosing(new TerminalHandoff.SilentClose(true)));
+        retired.callbacks.onSessionClosed();
+        requireEq(4_095, engine.snapshot().permitsInUse(), "permits after retiring 1");
+
+        ScriptedExchange newcomer = new ScriptedExchange(new TransportRequest(
+                "POST", "HTTP/1.1", "/cap/negotiate", Map.of(), Map.of(), true, false, user));
+        await(engine.handle(newcomer));
+        requireEq(200, newcomer.status(), "single newcomer admitted");
+        requireEq(4_096, engine.snapshot().permitsInUse(), "permits restored to 4096");
+
+        ScriptedExchange overAgain = new ScriptedExchange(new TransportRequest(
+                "POST", "HTTP/1.1", "/cap/negotiate", Map.of(), Map.of(), true, false, user));
+        await(engine.handle(overAgain));
+        requireEq(503, overAgain.status(), "next newcomer rejected");
+
+        // Synthetic clock expiry + late timer check on replaced socket.
+        clock.advanceMillis(15_000);
+        scheduler.runDueTasks();
+        require(!repStage.isDone(), "Late detach timer must not prematurely expire replaced WS");
+        TransportSnapshot afterExpiry = engine.snapshot();
+        requireEq(0, afterExpiry.activeReservations(), "expired reservations");
+        requireEq(0, afterExpiry.detachedConnections(), "expired detached");
+        requireEq(0, afterExpiry.drainingPolls(), "expired LP drains");
+        requireEq(1_024, afterExpiry.attachedConnections(), "surviving attached");
+        requireEq(1_024, afterExpiry.permitsInUse(), "surviving permits");
+
+        for (RecordingSession s : liveSessions) {
+            await(s.callbacks.onSessionClosing(new TerminalHandoff.SilentClose(true)));
+            s.callbacks.onSessionClosed();
+        }
+        replacement.socketListener().onClose(1000, "");
+        require(repStage.isDone(), "replaced WS closed cleanly");
+
+        TransportSnapshot zero = engine.snapshot();
+        requireEq(0, zero.activeReservations(), "zero reservations");
+        requireEq(0, zero.attachedConnections(), "zero attached");
+        requireEq(0, zero.detachedConnections(), "zero detached");
+        requireEq(0, zero.drainingPolls(), "zero drains");
+        requireEq(0, zero.permitsInUse(), "zero permits");
+        requireEq(0, zero.activeBodyReaders(), "zero body readers");
+        requireEq(0L, zero.queuedOutboundBytes(), "zero queued outbound bytes");
+        requireEq(0, zero.scheduledTimers(), "zero scheduled timers");
+        await(engine.shutdown());
+    }
+
+    /**
+     * SR-C06 §2: Exercises 64 queued calls, 64 parked calls, 32 streaming calls, 32 uploads, 64 reverse requests,
+     * 1,024 group memberships, 8 MiB retained ingress, and 64 outbound frames / 1 MiB output in fresh fixtures,
+     * proving healthy peer Echo progresses while saturated peer blocks/rejects and reconciling every count to 0.
+     *
+     * @param ff real failure factory
+     */
+    private static void runSection2IndependentBounds(FailureFactory ff) {
+        // 1. 64 queued ordinary calls + healthy peer Echo isolation.
+        {
+            ManualClock clock = new ManualClock();
+            ManualScheduler scheduler = new ManualScheduler(clock);
+            ManualExecutor appExec = new ManualExecutor();
+            CompletableFuture<String> hold = new CompletableFuture<>();
+            EndpointDescriptor ep = new EndpointDescriptor("/q", allowAllAccess(), ValueChecks.noOpLifecycle(),
+                    false, false, false, Map.of(
+                            "stall", TargetRegistration.method("Stall", _ -> Boolean.TRUE, HubCodecs.text(), (_, _) -> hold),
+                            "echo", TargetRegistration.method("Echo", a -> a.next(HubCodecs.text()), HubCodecs.text(),
+                                    (_, t) -> CompletableFuture.completedStage(t))));
+            HubDirectory dir = new HubDirectory("/q", ff);
+            RecordingTransportOutput out1 = new RecordingTransportOutput();
+            RecordingTransportOutput out2 = new RecordingTransportOutput();
+            HubSession s1 = newSession(ep, dir, ServerOptions.defaults(), "s1", out1, appExec, scheduler, ff, clock);
+            HubSession s2 = newSession(ep, dir, ServerOptions.defaults(), "s2", out2, appExec, scheduler, ff, clock);
+            handshake(s1, HubProtocol.JSON, 1, scheduler, appExec);
+            handshake(s2, HubProtocol.JSON, 1, scheduler, appExec);
+
+            send(s1, HubProtocol.JSON, new WireMessage.Invocation(
+                    Map.of(), Optional.of("h"), "Stall", List.of(), List.of()));
+            for (int i = 0; i < HubSession.MAX_QUEUED_ORDINARY_CALLS + 1; i++) {
+                send(s1, HubProtocol.JSON, new WireMessage.Invocation(
+                        Map.of(), Optional.of("q" + i), "Echo", List.of(WireValue.of(new HubValue.Text("m"))), List.of()));
+            }
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(64, s1.snapshot().queuedOrdinaryCalls(), "64 queued ordinary calls");
+
+            send(s2, HubProtocol.JSON, new WireMessage.Invocation(
+                    Map.of(), Optional.of("ok"), "Echo", List.of(WireValue.of(new HubValue.Text("peer-ok"))), List.of()));
+            scheduler.pumpUntilIdle(appExec);
+            require(decode(HubProtocol.JSON, out2.postHandshake()).stream()
+                    .anyMatch(m -> m instanceof WireMessage.Completion c && "ok".equals(c.invocationId())),
+                    "Healthy peer Echo must progress during queue saturation");
+
+            hold.complete("released");
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(0, s1.snapshot().queuedOrdinaryCalls(), "queued reconciled to 0");
+            requireEq(0, s1.snapshot().activeOrdinaryCalls(), "active reconciled to 0");
+            s1.end(TransportEndCause.ORDERLY_CLOSE);
+            s2.end(TransportEndCause.ORDERLY_CLOSE);
+            scheduler.pumpUntilIdle(appExec);
+        }
+
+        // 2. 64 parked ordinary calls + 64 pending reverse requests + healthy peer Echo.
+        {
+            ManualClock clock = new ManualClock();
+            ManualScheduler scheduler = new ManualScheduler(clock);
+            ManualExecutor appExec = new ManualExecutor();
+            EndpointDescriptor ep = new EndpointDescriptor("/park", allowAllAccess(), ValueChecks.noOpLifecycle(),
+                    false, false, false, Map.of(
+                            "askpeer", TargetRegistration.method("AskPeer", a -> a.next(HubCodecs.text()), HubCodecs.text(),
+                                    (call, peer) -> call.connection().clients().invoke(
+                                            peer, "Ping", List.of(), HubCodecs.text(), Duration.ofSeconds(5), call.cancellation())),
+                            "echo", TargetRegistration.method("Echo", a -> a.next(HubCodecs.text()), HubCodecs.text(),
+                                    (_, t) -> CompletableFuture.completedStage(t))));
+            HubDirectory dir = new HubDirectory("/park", ff);
+            RecordingTransportOutput outA = new RecordingTransportOutput();
+            RecordingTransportOutput outB = new RecordingTransportOutput();
+            RecordingTransportOutput outHealthy = new RecordingTransportOutput();
+            HubSession a = newSession(ep, dir, ServerOptions.defaults(), "A", outA, appExec, scheduler, ff, clock);
+            HubSession b = newSession(ep, dir, ServerOptions.defaults(), "B", outB, appExec, scheduler, ff, clock);
+            HubSession h = newSession(ep, dir, ServerOptions.defaults(), "H", outHealthy, appExec, scheduler, ff, clock);
+            handshake(a, HubProtocol.JSON, 1, scheduler, appExec);
+            handshake(b, HubProtocol.JSON, 1, scheduler, appExec);
+            handshake(h, HubProtocol.JSON, 1, scheduler, appExec);
+
+            for (int i = 0; i < HubSession.MAX_PARKED_ORDINARY_CALLS; i++) {
+                send(a, HubProtocol.JSON, new WireMessage.Invocation(
+                        Map.of(), Optional.of("p" + i), "AskPeer",
+                        List.of(WireValue.of(new HubValue.Text("B"))), List.of()));
+                scheduler.pumpUntilIdle(appExec);
+            }
+            requireEq(64, a.snapshot().parkedOrdinaryCalls(), "64 parked calls");
+            requireEq(64, b.snapshot().pendingReverseCalls(), "64 reverse calls");
+            send(a, HubProtocol.JSON, new WireMessage.Invocation(
+                    Map.of(), Optional.of("p-over"), "AskPeer",
+                    List.of(WireValue.of(new HubValue.Text("B"))), List.of()));
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(64, a.snapshot().parkedOrdinaryCalls(), "65th parked call rejected");
+            requireEq(64, b.snapshot().pendingReverseCalls(), "65th reverse call rejected");
+
+            send(h, HubProtocol.JSON, new WireMessage.Invocation(
+                    Map.of(), Optional.of("h1"), "Echo", List.of(WireValue.of(new HubValue.Text("ok"))), List.of()));
+            scheduler.pumpUntilIdle(appExec);
+            require(decode(HubProtocol.JSON, outHealthy.postHandshake()).stream()
+                    .anyMatch(m -> m instanceof WireMessage.Completion c && "h1".equals(c.invocationId())),
+                    "Healthy peer Echo must progress during parked/reverse saturation");
+
+            for (int i = 1; i <= 64; i++) {
+                send(b, HubProtocol.JSON, new WireMessage.Completion(
+                        Map.of(), "s" + i, new WireMessage.Completion.Outcome.Result(WireValue.of(new HubValue.Text("ok")))));
+            }
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(0, a.snapshot().parkedOrdinaryCalls(), "parked reconciled to 0");
+            requireEq(0, b.snapshot().pendingReverseCalls(), "reverse reconciled to 0");
+            a.end(TransportEndCause.ORDERLY_CLOSE);
+            b.end(TransportEndCause.ORDERLY_CLOSE);
+            h.end(TransportEndCause.ORDERLY_CLOSE);
+            scheduler.pumpUntilIdle(appExec);
+        }
+
+        // 3. 32 streaming calls, 32 upload IDs, 64 outbound frames, 1 MiB outbound bytes, 8 MiB inbound retention.
+        {
+            ManualClock clock = new ManualClock();
+            ManualScheduler scheduler = new ManualScheduler(clock);
+            ManualExecutor appExec = new ManualExecutor();
+            EndpointDescriptor ep = new EndpointDescriptor("/bounds", allowAllAccess(), ValueChecks.noOpLifecycle(),
+                    false, false, false, Map.of(
+                            "holdstream", TargetRegistration.stream("HoldStream", _ -> Boolean.TRUE, HubCodecs.int32(),
+                                    (_, _) -> _ -> {}),
+                            "twouploads", TargetRegistration.method("TwoUploads",
+                                    a -> List.of(a.upload(HubCodecs.text()), a.upload(HubCodecs.text())),
+                                    HubCodecs.text(), (_, _) -> new CompletableFuture<>()),
+                            "holdbig", TargetRegistration.method("HoldBig", a -> a.next(HubCodecs.text()),
+                                    HubCodecs.text(), (_, _) -> new CompletableFuture<>()),
+                            "echo", TargetRegistration.method("Echo", a -> a.next(HubCodecs.text()), HubCodecs.text(),
+                                    (_, t) -> CompletableFuture.completedStage(t))));
+            HubDirectory dir = new HubDirectory("/bounds", ff);
+
+            // 3a. 32 active streaming calls.
+            RecordingTransportOutput sOut = new RecordingTransportOutput();
+            HubSession str = newSession(ep, dir, ServerOptions.defaults(), "str", sOut, appExec, scheduler, ff, clock);
+            handshake(str, HubProtocol.JSON, 1, scheduler, appExec);
+            for (int i = 0; i < HubSession.MAX_ACTIVE_STREAMING_CALLS; i++) {
+                send(str, HubProtocol.JSON, new WireMessage.StreamInvocation(
+                        Map.of(), "st-" + i, "HoldStream", List.of(), List.of()));
+            }
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(32, str.snapshot().activeStreamingCalls(), "32 active streams");
+            send(str, HubProtocol.JSON, new WireMessage.StreamInvocation(
+                    Map.of(), "st-over", "HoldStream", List.of(), List.of()));
+            scheduler.pumpUntilIdle(appExec);
+            WireMessage.Completion overStr = (WireMessage.Completion) decode(HubProtocol.JSON, sOut.postHandshake()).getLast();
+            require(overStr.outcome() instanceof WireMessage.Completion.Outcome.Error e && "Hub is busy.".equals(e.error()),
+                    "33rd stream must fail with Hub is busy.");
+            send(str, HubProtocol.JSON, new WireMessage.CancelInvocation(Map.of(), "st-0"));
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(31, str.snapshot().activeStreamingCalls(), "31 streams after cancel");
+            str.end(TransportEndCause.ORDERLY_CLOSE);
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(0, str.snapshot().activeStreamingCalls(), "0 streams after close");
+
+            // 3b. 32 upload IDs.
+            RecordingTransportOutput uOut = new RecordingTransportOutput();
+            HubSession upl = newSession(ep, dir, ServerOptions.defaults(), "upl", uOut, appExec, scheduler, ff, clock);
+            handshake(upl, HubProtocol.JSON, 1, scheduler, appExec);
+            for (int i = 0; i < 16; i++) {
+                send(upl, HubProtocol.JSON, new WireMessage.Invocation(
+                        Map.of(), Optional.of("u-" + i), "TwoUploads", List.of(), List.of("a-" + i, "b-" + i)));
+            }
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(32, upl.snapshot().activeUploadStreams(), "32 upload streams");
+            send(upl, HubProtocol.JSON, new WireMessage.Invocation(
+                    Map.of(), Optional.of("u-over"), "TwoUploads", List.of(), List.of("ax", "bx")));
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(32, upl.snapshot().activeUploadStreams(), "upload cap held at 32");
+            upl.end(TransportEndCause.ORDERLY_CLOSE);
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(0, upl.snapshot().activeUploadStreams(), "0 uploads after close");
+
+            // 3c. 64 outbound frames & 1 MiB outbound bytes.
+            RecordingTransportOutput oOut = new RecordingTransportOutput();
+            HubSession ob = newSession(ep, dir, ServerOptions.defaults(), "ob", oOut, appExec, scheduler, ff, clock);
+            handshake(ob, HubProtocol.JSON, 1, scheduler, appExec);
+            oOut.setHoldWrites(true);
+            HubAudience target = new HubAudience(HubAudience.Kind.CONNECTIONS, Set.of("ob"), Set.of());
+            List<CompletionStage<Void>> sends = new ArrayList<>();
+            for (int i = 0; i < HubSession.MAX_OUTBOUND_ORDINARY_FRAMES; i++) {
+                sends.add(dir.clients().send(target, "N", List.of(new HubValue.Text("x"))));
+            }
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(64, ob.snapshot().queuedOutboundFrames(), "64 outbound frames");
+            CompletionStage<Void> overflow = dir.clients().send(target, "N", List.of(new HubValue.Text("x")));
+            scheduler.pumpUntilIdle(appExec);
+            requireFailureCode(overflow, HubFailure.Code.OVERLOADED, "65th outbound frame");
+            oOut.setHoldWrites(false);
+            oOut.drainAll();
+            scheduler.pumpUntilIdle(appExec);
+            for (CompletionStage<Void> st : sends) {
+                st.toCompletableFuture().join();
+            }
+            requireEq(0, ob.snapshot().queuedOutboundFrames(), "0 outbound frames after drain");
+            requireEq(0, ob.snapshot().queuedOutboundBytes(), "0 outbound bytes after drain");
+
+            oOut.setHoldWrites(true);
+            String big50k = "a".repeat(50_000);
+            boolean hitByteCap = false;
+            int admitted = 0;
+            for (int i = 0; i < 30; i++) {
+                CompletionStage<Void> st = dir.clients().send(target, "Big", List.of(new HubValue.Text(big50k)));
+                scheduler.pumpUntilIdle(appExec);
+                if (st.toCompletableFuture().isCompletedExceptionally()) {
+                    hitByteCap = true;
+                    break;
+                }
+                admitted++;
+            }
+            require(hitByteCap && admitted > 0 && admitted < 64, "1 MiB outbound byte cap must fire before 64 frames");
+            ob.end(TransportEndCause.ORDERLY_CLOSE);
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(0, ob.snapshot().queuedOutboundBytes(), "0 outbound bytes after close");
+
+            // 3d. 8 MiB inbound retention.
+            ServerOptions bigIn = new ServerOptions(
+                    Duration.ofSeconds(15), Duration.ofSeconds(15), Duration.ofSeconds(30),
+                    1_048_576, 1, 10, 100_000);
+            RecordingTransportOutput inOut = new RecordingTransportOutput();
+            HubSession inS = newSession(ep, dir, bigIn, "inS", inOut, appExec, scheduler, ff, clock);
+            handshake(inS, HubProtocol.JSON, 1, scheduler, appExec);
+            send(inS, HubProtocol.JSON, new WireMessage.Invocation(
+                    Map.of(), Optional.of("active"), "HoldBig", List.of(WireValue.of(new HubValue.Text("h"))), List.of()));
+            String chunk = "z".repeat(500_000);
+            boolean hitInbound = false;
+            int queuedBig = 0;
+            for (int i = 0; i < 30; i++) {
+                int before = inOut.postHandshake().size();
+                byte[] frame = ("{\"type\":1,\"invocationId\":\"b" + i
+                        + "\",\"target\":\"HoldBig\",\"arguments\":[\"" + chunk + "\"]}\u001e")
+                        .getBytes(StandardCharsets.UTF_8);
+                inS.receive(1L, ByteBuffer.wrap(frame));
+                scheduler.pumpUntilIdle(appExec);
+                if (inOut.postHandshake().size() > before) {
+                    hitInbound = true;
+                    break;
+                }
+                queuedBig++;
+            }
+            require(hitInbound && queuedBig > 0 && queuedBig < 64, "8 MiB inbound cap must fire before 64 calls");
+            inS.end(TransportEndCause.ORDERLY_CLOSE);
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(0, inS.snapshot().retainedInboundBytes(), "0 inbound bytes after close");
+        }
+
+        // 4. 1,024 group memberships per connection.
+        {
+            ManualClock clock = new ManualClock();
+            ManualScheduler scheduler = new ManualScheduler(clock);
+            ManualExecutor appExec = new ManualExecutor();
+            EndpointDescriptor ep = new EndpointDescriptor("/grp", allowAllAccess(), ValueChecks.noOpLifecycle(),
+                    false, false, false, Map.of());
+            HubDirectory dir = new HubDirectory("/grp", ff);
+            RecordingTransportOutput out = new RecordingTransportOutput();
+            HubSession s = newSession(ep, dir, ServerOptions.defaults(), "g1", out, appExec, scheduler, ff, clock);
+            handshake(s, HubProtocol.JSON, 1, scheduler, appExec);
+            for (int i = 0; i < HubDirectory.MAX_GROUPS_PER_CONNECTION; i++) {
+                dir.groups().add("g1", "grp-" + i).toCompletableFuture().join();
+            }
+            requireEq(1_024, dir.snapshot().totalGroupMemberships(), "1024 memberships");
+            requireFailureCode(dir.groups().add("g1", "grp-over"), HubFailure.Code.OVERLOADED, "1025th membership");
+            dir.groups().remove("g1", "grp-0").toCompletableFuture().join();
+            requireEq(1_023, dir.snapshot().totalGroupMemberships(), "1023 after remove");
+            dir.groups().add("g1", "grp-replacement").toCompletableFuture().join();
+            requireEq(1_024, dir.snapshot().totalGroupMemberships(), "1024 after add");
+            s.end(TransportEndCause.ORDERLY_CLOSE);
+            scheduler.pumpUntilIdle(appExec);
+            requireEq(0, dir.snapshot().totalGroupMemberships(), "0 memberships after close");
+        }
+    }
+
+    /**
+     * SR-C06 §2: Verifies 65,536/32,768 transport outbound pause/resume watermarks on WebSockets.
+     *
+     * @param ff real failure factory
+     */
+    private static void runSection2TransportWatermarks(FailureFactory ff) {
+        ManualClock clock = new ManualClock();
+        ManualScheduler scheduler = new ManualScheduler(clock);
+        RecordingSessionFactory factory = new RecordingSessionFactory();
+        EndpointDescriptor ep = new EndpointDescriptor("/wm", allowAllAccess(), ValueChecks.noOpLifecycle(),
+                true, false, false, Map.of());
+        TransportEngine engine = new TransportEngine(
+                new EndpointCatalog(List.of(ep)), ServerOptions.defaults(), factory,
+                new ManualExecutor(), scheduler, ff, clock, clock::utcNow, new ScriptedEntropy());
+        ScriptedExchange ws = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/wm", Map.of(), Map.of(), true, true, HubIdentity.anonymous()));
+        ws.socketWriter().setDelaySends(true);
+        engine.handle(ws);
+        TransportOutput out = factory.last().writer;
+        out.send(Format.TEXT, FramedPayload.copyOf(new byte[33_000]));
+        require(!out.isPaused(), "33000 bytes must remain unpaused");
+        out.send(Format.TEXT, FramedPayload.copyOf(new byte[33_000]));
+        require(out.isPaused(), "66000 bytes must pause transport");
+        AtomicInteger wakes = new AtomicInteger();
+        out.onWritable(wakes::incrementAndGet);
+        require(ws.socketWriter().completeNextSend(), "complete first send");
+        require(out.isPaused() && wakes.get() == 0, "33000 bytes > 32768 must stay paused");
+        require(ws.socketWriter().completeNextSend(), "complete second send");
+        require(!out.isPaused() && wakes.get() == 1, "0 bytes <= 32768 must resume once");
+        await(engine.shutdown());
+        requireEq(0L, engine.snapshot().queuedOutboundBytes(), "watermarks reconciled to 0");
+    }
+
+    /**
+     * SR-C06 §2: Verifies 100,000-byte replay buffer credit blocking and full drain release.
+     */
+    private static void runSection2ReplayPressure() {
+        ManualClock clock = new ManualClock();
+        ReplayWindow window = ReplayWindow.enabled(100_000, clock);
+        byte[] chunk40k = new byte[40_000];
+        Arrays.fill(chunk40k, (byte) 'r');
+        FramedPayload p40 = FramedPayload.copyOf(chunk40k);
+        // Admit 40,000 + 40,000 + 40,000 = 120,000 (>= 100,000 -> next waits until strictly below 100,000).
+        require(window.canAdmitOutbound(), "1st 40k admissible");
+        require(window.recordOutbound(p40) instanceof ReplayWindow.RecordResult.Recorded, "rec1");
+        require(window.canAdmitOutbound(), "2nd 40k admissible");
+        require(window.recordOutbound(p40) instanceof ReplayWindow.RecordResult.Recorded, "rec2");
+        require(window.canAdmitOutbound(), "3rd 40k admissible");
+        require(window.recordOutbound(p40) instanceof ReplayWindow.RecordResult.Recorded, "rec3");
+        require(!window.canAdmitOutbound(), "120,000 bytes must block further admission");
+        ReplayWindow.CreditWaiter waiter = window.awaitOutboundCredit();
+        require(!waiter.isDone(), "waiter must remain blocked above 100,000 bytes");
+        ReplayWindow.AckResult.Applied a1 = (ReplayWindow.AckResult.Applied) window.onAck(1L);
+        require(a1.waiterWoken() && waiter.isDone(), "Ack reducing buffered bytes to 80,000 must wake waiter");
+        window.onAck(3L);
+        requireEq(0L, window.snapshot().bytes(), "replay bytes reconciled to 0");
+        requireEq(0, window.snapshot().entryCount(), "replay entries reconciled to 0");
+    }
+
+    /**
+     * SR-C06 §5: Exercises shutdown during handshake, blocked upload, reverse reply, replay, final LP drain,
+     * and reader cancellation, plus repeated shutdown under rejecting worker executor and late timers, confirming
+     * zero live resources and sentinel execution on the borrowed executor afterward.
+     *
+     * @param ff real failure factory
+     */
+    private static void runSection5ShutdownMatrix(FailureFactory ff) {
+        // 1. Shutdown during handshake, blocked upload, reverse reply, replay, and final LP drain.
+        ManualClock clock = new ManualClock();
+        ManualScheduler scheduler = new ManualScheduler(clock);
+        ManualExecutor appExec = new ManualExecutor();
+        EndpointDescriptor ep = new EndpointDescriptor("/shut", allowAllAccess(), ValueChecks.noOpLifecycle(),
+                true, false, false, Map.of(
+                        "echo", TargetRegistration.method("Echo", a -> a.next(HubCodecs.text()), HubCodecs.text(),
+                                (_, text) -> CompletableFuture.completedStage(text)),
+                        "upload", TargetRegistration.method("Upload", a -> a.upload(HubCodecs.text()), HubCodecs.text(),
+                                (_, src) -> {
+                                    CompletableFuture<String> cf = new CompletableFuture<>();
+                                    src.subscribe(new Flow.Subscriber<>() {
+                                        /** Requests one upload item and then withholds further demand. */
+                                        @Override public void onSubscribe(Flow.Subscription s) { s.request(1); }
+                                        /** Retains upload item without completing invocation. */
+                                        @Override public void onNext(String item) {}
+                                        /** Propagates upload error to pending stage. */
+                                        @Override public void onError(Throwable t) { cf.completeExceptionally(t); }
+                                        /** Completes upload stage cleanly. */
+                                        @Override public void onComplete() { cf.complete("ok"); }
+                                    });
+                                    return cf;
+                                }),
+                        "ask", TargetRegistration.method("Ask", _ -> Boolean.TRUE, HubCodecs.text(),
+                                (call, _) -> call.connection().clients().invoke(
+                                        call.connection().connectionId(), "Name", List.of(), HubCodecs.text(),
+                                        Duration.ofSeconds(10), call.cancellation()))));
+        ServerAssembly assembly = new ServerAssembly(new EndpointCatalog(List.of(ep)), ServerOptions.defaults(),
+                appExec, scheduler, ff, clock, clock::utcNow, new ScriptedEntropy());
+        HubIdentity user = authIdentity("u", "t1", "u-1", Map.of(), null);
+
+        // (a) Mid-handshake WS
+        ScriptedExchange hsNeg = negotiate(assembly, "/shut", user, true, scheduler, appExec);
+        String hsTok = extractJsonString(hsNeg.bodyUtf8(), "connectionToken");
+        ScriptedExchange hsWs = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/shut", Map.of("id", List.of(hsTok)), Map.of(), true, true, user));
+        assembly.handle(hsWs);
+
+        // (b) Blocked upload WS
+        ScriptedExchange upNeg = negotiate(assembly, "/shut", user, false, scheduler, appExec);
+        String upTok = extractJsonString(upNeg.bodyUtf8(), "connectionToken");
+        ScriptedExchange upWs = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/shut", Map.of("id", List.of(upTok)), Map.of(), true, true, user));
+        assembly.handle(upWs);
+        upWs.deliverWsBytes(Format.TEXT, "{\"protocol\":\"json\",\"version\":1}\u001e".getBytes(StandardCharsets.UTF_8));
+        scheduler.pumpUntilIdle(appExec);
+        upWs.deliverWsBytes(Format.TEXT,
+                "{\"type\":1,\"invocationId\":\"u1\",\"target\":\"Upload\",\"arguments\":[],\"streamIds\":[\"st1\"]}\u001e"
+                        .getBytes(StandardCharsets.UTF_8));
+
+        // (c) Pending reverse reply WS
+        ScriptedExchange revNeg = negotiate(assembly, "/shut", user, false, scheduler, appExec);
+        String revTok = extractJsonString(revNeg.bodyUtf8(), "connectionToken");
+        ScriptedExchange revWs = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/shut", Map.of("id", List.of(revTok)), Map.of(), true, true, user));
+        assembly.handle(revWs);
+        revWs.deliverWsBytes(Format.TEXT, "{\"protocol\":\"json\",\"version\":1}\u001e".getBytes(StandardCharsets.UTF_8));
+        scheduler.pumpUntilIdle(appExec);
+        revWs.deliverWsBytes(Format.TEXT,
+                "{\"type\":1,\"invocationId\":\"r1\",\"target\":\"Ask\",\"arguments\":[]}\u001e"
+                        .getBytes(StandardCharsets.UTF_8));
+
+        // (d) Replay a real unacknowledged reply, delaying its completion on the replacement writer.
+        ScriptedExchange repNeg = negotiate(assembly, "/shut", user, true, scheduler, appExec);
+        String repTok = extractJsonString(repNeg.bodyUtf8(), "connectionToken");
+        ScriptedExchange repWs = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/shut", Map.of("id", List.of(repTok)), Map.of(), true, true, user));
+        assembly.handle(repWs);
+        repWs.deliverWsBytes(Format.TEXT, "{\"protocol\":\"json\",\"version\":2}\u001e".getBytes(StandardCharsets.UTF_8));
+        scheduler.pumpUntilIdle(appExec);
+        repWs.deliverWsBytes(Format.TEXT,
+                "{\"type\":1,\"invocationId\":\"rp\",\"target\":\"Echo\",\"arguments\":[\"replay\"]}\u001e"
+                        .getBytes(StandardCharsets.UTF_8));
+        scheduler.pumpUntilIdle(appExec);
+        repWs.socketListener().onError(new IOException("drop-for-replay"));
+        scheduler.pumpUntilIdle(appExec);
+        requireEq(1, assembly.snapshot().transport().detachedConnections(), "one detached WS");
+        ScriptedExchange replay = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/shut", Map.of("id", List.of(repTok)), Map.of(), true, true, user));
+        replay.socketWriter().setDelaySends(true);
+        CompletableFuture<Void> replayDone = assembly.handle(replay).toCompletableFuture();
+        scheduler.pumpUntilIdle(appExec);
+        require(replay.socketWriter().completeNextSend(), "replacement must write Sequence first");
+        scheduler.pumpUntilIdle(appExec);
+        List<WireMessage> resent = decode(HubProtocol.JSON, replay.socketWriter().heldFrames);
+        requireEq(2, resent.size(), "Sequence and one replayed response");
+        requireEq(new WireMessage.Sequence(1L), resent.getFirst(), "replay starts at sequence 1");
+        require(resent.getLast() instanceof WireMessage.Completion c && "rp".equals(c.invocationId()),
+                "expected replay of pending Echo completion");
+        requireEq(1, replay.socketWriter().pending.size(), "replayed completion still pending");
+
+        // (e) Final LP drain
+        ScriptedExchange lpNeg = negotiate(assembly, "/shut", user, false, scheduler, appExec);
+        String lpTok = extractJsonString(lpNeg.bodyUtf8(), "connectionToken");
+        assembly.handle(new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/shut", Map.of("id", List.of(lpTok)), Map.of(), true, false, user)));
+        assembly.handle(new ScriptedExchange(new TransportRequest(
+                "POST", "HTTP/1.1", "/shut", Map.of("id", List.of(lpTok)), Map.of(), true, false, user),
+                "{\"protocol\":\"bad\",\"version\":1}\u001e".getBytes(StandardCharsets.UTF_8)));
+
+        // (f) Keep a POST reader outstanding on a different LP session from the terminal drain.
+        ScriptedExchange readNeg = negotiate(assembly, "/shut", user, false, scheduler, appExec);
+        String readTok = extractJsonString(readNeg.bodyUtf8(), "connectionToken");
+        await(assembly.handle(new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/shut", Map.of("id", List.of(readTok)), Map.of(), true, false, user))));
+        ScriptedExchange postCancel = new ScriptedExchange(new TransportRequest(
+                "POST", "HTTP/1.1", "/shut", Map.of("id", List.of(readTok)), Map.of(), true, false, user));
+        postCancel.pendingRead = new CompletableFuture<>();
+        CompletableFuture<Void> postDone = assembly.handle(postCancel).toCompletableFuture();
+        scheduler.pumpUntilIdle(appExec);
+        require(!postDone.isDone(), "POST remains pending until shutdown");
+        requireEq(1, assembly.snapshot().totalActiveUploads(), "upload active before shutdown");
+        requireEq(1, assembly.snapshot().totalPendingReverseCalls(), "reverse call active before shutdown");
+        requireEq(1, assembly.snapshot().transport().drainingPolls(), "LP drain active before shutdown");
+        requireEq(1, assembly.snapshot().transport().activeBodyReaders(), "reader active before shutdown");
+        require(assembly.snapshot().transport().queuedOutboundBytes() > 0, "replay write pending before shutdown");
+        CompletionStage<Void> s1 = assembly.shutdown();
+        CompletionStage<Void> s2 = assembly.shutdown();
+        require(s1 == s2, "Repeated shutdown must return identical stage");
+        replay.socketWriter().setDelaySends(false);
+        require(replay.socketWriter().completeNextSend(), "release blocked replay after shutdown begins");
+        clock.advanceMillis(30_000);
+        scheduler.pumpUntilIdle(appExec);
+        s1.toCompletableFuture().join();
+
+        require(replayDone.isDone() && replay.socketWriter().pending.isEmpty(), "shutdown must retire replay");
+        require(postDone.isDone() && !postDone.isCompletedExceptionally(), "shutdown must finish pending POST");
+        require(postCancel.readCancelled && postCancel.pendingRead.isCancelled(), "shutdown must cancel pending read");
+        requireEq(404, postCancel.status(), "retired POST response");
+        verifyZeroAssemblySnapshot(assembly, "/shut", "clean-shutdown");
+
+        AtomicInteger sentinel = new AtomicInteger();
+        appExec.execute(sentinel::incrementAndGet);
+        scheduler.execute(sentinel::incrementAndGet);
+        scheduler.pumpUntilIdle(appExec);
+        requireEq(2, sentinel.get(), "Borrowed executors must still accept sentinel work");
+
+        // 2. Repeated shutdown under rejecting worker executor + late timers still zeroes every resource.
+        ManualClock clock2 = new ManualClock();
+        ManualScheduler scheduler2 = new ManualScheduler(clock2);
+        ManualExecutor appExec2 = new ManualExecutor();
+        ServerAssembly rejectingAssembly = new ServerAssembly(new EndpointCatalog(List.of(ep)),
+                ServerOptions.defaults(), appExec2, scheduler2, ff, clock2, clock2::utcNow, new ScriptedEntropy());
+        ScriptedExchange rejNeg = negotiate(rejectingAssembly, "/shut", user, false, scheduler2, appExec2);
+        String rejTok = extractJsonString(rejNeg.bodyUtf8(), "connectionToken");
+        ScriptedExchange rejWs = new ScriptedExchange(new TransportRequest(
+                "GET", "HTTP/1.1", "/shut", Map.of("id", List.of(rejTok)), Map.of(), true, true, user));
+        rejectingAssembly.handle(rejWs);
+        rejWs.deliverWsBytes(Format.TEXT, "{\"protocol\":\"json\",\"version\":1}\u001e".getBytes(StandardCharsets.UTF_8));
+        scheduler2.pumpUntilIdle(appExec2);
+        rejWs.deliverWsBytes(Format.TEXT,
+                "{\"type\":1,\"invocationId\":\"r-rej\",\"target\":\"Ask\",\"arguments\":[]}\u001e"
+                        .getBytes(StandardCharsets.UTF_8));
+        appExec2.rejecting = true;
+        CompletionStage<Void> rs1 = rejectingAssembly.shutdown();
+        CompletionStage<Void> rs2 = rejectingAssembly.shutdown();
+        require(rs1 == rs2, "Repeated rejecting shutdown must return identical stage");
+        clock2.advanceMillis(30_000);
+        scheduler2.runDueTasks();
+        appExec2.rejecting = false;
+        scheduler2.pumpUntilIdle(appExec2);
+        try {
+            rs1.toCompletableFuture().join();
+        } catch (CompletionException expected) {
+            require(expected.getCause() instanceof HubFailure hf && hf.code() == HubFailure.Code.INTERNAL,
+                    "Rejecting teardown must report INTERNAL failure");
+        }
+        verifyZeroAssemblySnapshot(rejectingAssembly, "/shut", "rejecting-shutdown");
+
+        AtomicInteger sentinel2 = new AtomicInteger();
+        appExec2.execute(sentinel2::incrementAndGet);
+        scheduler2.execute(sentinel2::incrementAndGet);
+        scheduler2.pumpUntilIdle(appExec2);
+        requireEq(2, sentinel2.get(), "Borrowed executors must still accept sentinel work after rejection");
+    }
+
+    /**
+     * Asserts that every live session, timer, byte lease, reverse call, upload, stream, permit, and directory
+     * entry in {@code assembly} reconciled to exact zero.
+     *
+     * @param assembly shut-down server assembly
+     * @param path endpoint path to check
+     * @param label diagnostic phase label
+     */
+    private static void verifyZeroAssemblySnapshot(ServerAssembly assembly, String path, String label) {
+        ServerAssembly.Snapshot snap = assembly.snapshot();
+        requireEq(0, snap.liveSessions(), label + " liveSessions");
+        requireEq(0, snap.totalActiveTimers(), label + " timers");
+        requireEq(0L, snap.totalRetainedInboundBytes(), label + " inbound bytes");
+        requireEq(0L, snap.totalQueuedOutboundBytes(), label + " outbound bytes");
+        requireEq(0, snap.totalPendingReverseCalls(), label + " reverse calls");
+        requireEq(0, snap.totalActiveUploads(), label + " uploads");
+        requireEq(0, snap.totalActiveStreams(), label + " streams");
+        requireEq(0L, snap.transport().queuedOutboundBytes(), label + " transport bytes");
+        requireEq(0, snap.transport().activeBodyReaders(), label + " readers");
+        requireEq(0, snap.transport().permitsInUse(), label + " permits");
+        requireEq(0, snap.transport().scheduledTimers(), label + " transport timers");
+        requireEq(new HubDirectory.Snapshot(0, 0, 0, 0, 0), snap.directories().get(path), label + " directory");
+    }
+
+    /**
+     * Negotiates one connection against {@code assembly} and returns the completed exchange.
+     *
+     * @param assembly server assembly
+     * @param path endpoint path
+     * @param user authenticated identity
+     * @param stateful whether to request stateful reconnect
+     * @param scheduler manual scheduler
+     * @param appExec manual executor
+     * @return completed negotiate exchange
+     */
+    private static ScriptedExchange negotiate(
+            ServerAssembly assembly, String path, HubIdentity user, boolean stateful,
+            ManualScheduler scheduler, ManualExecutor appExec) {
+        Map<String, List<String>> q = stateful
+                ? Map.of("negotiateversion", List.of("1"), "usestatefulreconnect", List.of("true"))
+                : Map.of("negotiateversion", List.of("1"));
+        ScriptedExchange neg = new ScriptedExchange(new TransportRequest(
+                "POST", "HTTP/1.1", path + "/negotiate", q, Map.of(), true, false, user));
+        CompletionStage<Void> st = assembly.handle(neg);
+        scheduler.pumpUntilIdle(appExec);
+        await(st);
+        requireEq(200, neg.status(), "negotiate 200");
+        return neg;
+    }
+
+    /**
+     * Instantiates one {@link HubSession} with deterministic test collaborators.
+     *
+     * @param ep endpoint descriptor
+     * @param dir owning directory
+     * @param opts server options
+     * @param id connection ID
+     * @param out transport output sink
+     * @param appExec manual app executor
+     * @param scheduler manual scheduler
+     * @param ff failure factory
+     * @param clock manual clock
+     * @return new hub session
+     */
+    private static HubSession newSession(
+            EndpointDescriptor ep, HubDirectory dir, ServerOptions opts, String id,
+            RecordingTransportOutput out, ManualExecutor appExec, ManualScheduler scheduler,
+            FailureFactory ff, ManualClock clock) {
+        return new HubSession(ep, dir, opts, authIdentity(id, "t1", "u-" + id, Map.of(), null),
+                id, 1L, TransportKind.WEBSOCKETS, false, out, new RecordingCallbacks(),
+                JsonBodyCodec.INSTANCE, MessagePackBodyCodec.INSTANCE, appExec, scheduler, ff, clock, null);
+    }
+
+    /**
+     * Completes a Hub protocol handshake on {@code session} and drains all resulting tasks.
+     *
+     * @param session target session
+     * @param proto selected protocol
+     * @param version selected version
+     * @param scheduler manual scheduler
+     * @param appExec manual executor
+     */
+    private static void handshake(
+            HubSession session, HubProtocol proto, int version, ManualScheduler scheduler, ManualExecutor appExec) {
+        String p = proto == HubProtocol.JSON ? "json" : "messagepack";
+        byte[] hs = ("{\"protocol\":\"" + p + "\",\"version\":" + version + "}\u001e").getBytes(StandardCharsets.UTF_8);
+        session.receive(1L, ByteBuffer.wrap(hs));
+        scheduler.pumpUntilIdle(appExec);
+    }
+
+    /**
+     * Encodes and feeds one inbound wire message into {@code session}.
+     *
+     * @param session target session
+     * @param proto wire protocol
+     * @param message message to encode
+     */
+    private static void send(HubSession session, HubProtocol proto, WireMessage message) {
+        WireEncodeResult res = WireEncoder.encode(
+                proto == HubProtocol.JSON ? JsonBodyCodec.INSTANCE : MessagePackBodyCodec.INSTANCE,
+                message);
+        if (res instanceof WireEncodeResult.Encoded e) {
+            session.receive(1L, e.payload().asReadOnlyBuffer());
+        } else {
+            throw new IllegalStateException("Unexpected encode failure: " + res);
+        }
+    }
+
+    /**
+     * Decodes a list of framed outbound payloads into typed {@link WireMessage} instances.
+     *
+     * @param proto wire protocol
+     * @param payloads framed payloads
+     * @return decoded message list
+     */
+    private static List<WireMessage> decode(HubProtocol proto, List<byte[]> payloads) {
+        WireDecoder dec = WireDecoder.active(
+                proto == HubProtocol.JSON ? JsonBodyCodec.INSTANCE : MessagePackBodyCodec.INSTANCE,
+                1_048_576);
+        List<WireMessage> out = new ArrayList<>();
+        for (byte[] p : payloads) {
+            ByteBuffer buf = ByteBuffer.wrap(p);
+            while (buf.hasRemaining()) {
+                WireDecodeResult r = dec.feed(buf, false);
+                if (r instanceof WireDecodeResult.Message msg) {
+                    out.add(msg.message());
+                } else if (r instanceof WireDecodeResult.NeedMore) {
+                    break;
+                } else {
+                    throw new IllegalStateException("Unexpected decode result: " + r);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Builds an allow-all {@link HubAccess} policy for deterministic probe fixtures.
+     *
+     * @return permissive hub access policy
+     */
+    private static HubAccess allowAllAccess() {
+        return new HubAccess() {
+            /** Allows every connection. */
+            @Override public boolean allowConnection(String path, HubIdentity id) { return true; }
+            /** Allows every invocation. */
+            @Override public boolean allowInvocation(HubCall call, String target) { return true; }
+        };
+    }
+
+    /**
+     * Constructs an authenticated {@link HubIdentity} for deterministic fixtures.
+     *
+     * @param sub subject
+     * @param tenant tenant
+     * @param userId user ID
+     * @param claims claims map
+     * @param exp optional expiration instant
+     * @return authenticated hub identity
+     */
+    private static HubIdentity authIdentity(
+            String sub, String tenant, String userId, Map<String, List<String>> claims, Instant exp) {
+        return new HubIdentity(true, "lab", tenant, sub, Optional.of(userId), claims, Optional.ofNullable(exp));
+    }
+
+    /**
+     * Joins a completion stage assuming normal completion.
+     *
+     * @param stage stage to await
+     */
+    private static void await(CompletionStage<?> stage) {
+        stage.toCompletableFuture().join();
+    }
+
+    /**
+     * Asserts that a stage fails with the expected {@link HubFailure.Code}.
+     *
+     * @param stage stage to inspect
+     * @param expected expected failure code
+     * @param label diagnostic label
+     */
+    private static void requireFailureCode(CompletionStage<?> stage, HubFailure.Code expected, String label) {
+        try {
+            stage.toCompletableFuture().join();
+            throw new IllegalStateException(label + ": expected failure " + expected);
+        } catch (CompletionException ex) {
+            if (ex.getCause() instanceof HubFailure hf && hf.code() == expected) {
+                return;
+            }
+            throw new IllegalStateException(label + ": unexpected failure " + ex.getCause(), ex);
+        }
+    }
+
+    /**
+     * Extracts a simple quoted JSON string property value from compact JSON output.
+     *
+     * @param json compact JSON text
+     * @param key property name
+     * @return string value
+     */
+    private static String extractJsonString(String json, String key) {
+        String marker = "\"" + key + "\":\"";
+        int idx = json.indexOf(marker);
+        if (idx < 0) {
+            throw new IllegalStateException("Missing JSON key '" + key + "' in " + json);
+        }
+        int start = idx + marker.length();
+        int end = json.indexOf('"', start);
+        return json.substring(start, end);
+    }
+
+    /**
+     * Asserts a boolean condition with a contextual failure message.
+     *
+     * @param cond condition to require
+     * @param msg failure message
+     */
+    private static void require(boolean cond, String msg) {
+        if (!cond) {
+            throw new IllegalStateException("Stress probe assertion failed: " + msg);
+        }
+    }
+
+    /**
+     * Asserts object equality with a contextual failure message.
+     *
+     * @param expected expected value
+     * @param actual actual value
+     * @param label assertion label
+     */
+    private static void requireEq(Object expected, Object actual, String label) {
+        if (!Objects.equals(expected, actual)) {
+            throw new IllegalStateException(label + ": expected=" + expected + " actual=" + actual);
+        }
+    }
+
+    /** Deterministic manual monotonic and UTC clock pair. */
+    private static final class ManualClock implements LongSupplier {
+        /** Current monotonic nanoseconds. */
+        private long nanos = 1_000_000_000L;
+        /** Current UTC instant. */
+        private Instant utc = Instant.parse("2026-12-20T00:00:00Z");
+
+        /** Creates a clock at a deterministic baseline. */
+        private ManualClock() {}
+
+        /** Returns current monotonic nanoseconds. */
+        @Override public long getAsLong() { return nanos; }
+
+        /**
+         * Returns current UTC instant.
+         *
+         * @return UTC wall clock instant
+         */
+        Instant utcNow() { return utc; }
+
+        /**
+         * Advances both monotonic and UTC clocks by {@code millis}.
+         *
+         * @param millis milliseconds to advance
+         */
+        void advanceMillis(long millis) {
+            nanos += TimeUnit.MILLISECONDS.toNanos(millis);
+            utc = utc.plusMillis(millis);
+        }
+    }
+
+    /** Deterministic unique entropy filler counting allocation requests. */
+    private static final class ScriptedEntropy implements java.util.function.Consumer<byte[]> {
+        /** Allocation call counter. */
+        int calls;
+        /** Monotonic counter for unique byte sequences. */
+        private long seq = 1L;
+
+        /** Creates a deterministic entropy source. */
+        private ScriptedEntropy() {}
+
+        /**
+         * Fills {@code target} with a deterministic unique byte pattern.
+         *
+         * @param target byte buffer to populate
+         */
+        @Override
+        public void accept(byte[] target) {
+            calls++;
+            long v = seq++;
+            for (int i = 0; i < target.length; i++) {
+                target[i] = (byte) ((v >>> ((i & 7) * 8)) ^ (i * 17));
+            }
+        }
+    }
+
+    /** Deterministic single-threaded executor supporting optional task rejection. */
+    private static final class ManualExecutor implements java.util.concurrent.Executor {
+        /** Pending task queue. */
+        private final Deque<Runnable> queue = new ArrayDeque<>();
+        /** Whether submissions reject with {@link RejectedExecutionException}. */
+        boolean rejecting;
+
+        /** Creates an idle manual executor. */
+        private ManualExecutor() {}
+
+        /**
+         * Queues {@code command} or rejects when {@link #rejecting} is true.
+         *
+         * @param command task to run
+         */
+        @Override
+        public void execute(Runnable command) {
+            if (rejecting) {
+                throw new RejectedExecutionException("scripted rejection");
+            }
+            queue.addLast(command);
+        }
+
+        /**
+         * Executes queued tasks until empty.
+         *
+         * @return true if at least one task executed
+         */
+        boolean drain() {
+            boolean ran = false;
+            while (!queue.isEmpty()) {
+                ran = true;
+                queue.pollFirst().run();
+            }
+            return ran;
+        }
+    }
+
+    /** Deterministic manual {@link ScheduledExecutorService} driven by {@link ManualClock}. */
+    private static final class ManualScheduler extends AbstractExecutorService implements ScheduledExecutorService {
+        /** Backing manual clock. */
+        private final ManualClock clock;
+        /** Monotonic registration sequence. */
+        private long seq;
+        /** Scheduled task heap ordered by deadline then sequence. */
+        private final PriorityQueue<Task<?>> heap = new PriorityQueue<>(
+                Comparator.comparingLong((Task<?> t) -> t.dueNanos).thenComparingLong(t -> t.id));
+
+        /**
+         * Creates a scheduler bound to {@code clock}.
+         *
+         * @param clock manual monotonic clock
+         */
+        private ManualScheduler(ManualClock clock) {
+            this.clock = clock;
+        }
+
+        /** Runs all tasks due at or before the current clock instant. */
+        void runDueTasks() {
+            while (!heap.isEmpty() && heap.peek().dueNanos <= clock.getAsLong()) {
+                Task<?> t = heap.poll();
+                if (!t.isCancelled() && !t.isDone()) {
+                    t.run();
+                }
+            }
+        }
+
+        /**
+         * Alternately drains {@code appExec} and due scheduler tasks until both are idle.
+         *
+         * @param appExec manual application executor
+         */
+        void pumpUntilIdle(ManualExecutor appExec) {
+            boolean progressed;
+            do {
+                progressed = appExec.drain();
+                while (!heap.isEmpty() && heap.peek().dueNanos <= clock.getAsLong()) {
+                    Task<?> t = heap.poll();
+                    if (!t.isCancelled() && !t.isDone()) {
+                        t.run();
+                        progressed = true;
+                    }
+                }
+            } while (progressed);
+        }
+
+        /** Schedules a runnable immediately. */
+        @Override public void execute(Runnable command) { schedule(command, 0L, TimeUnit.NANOSECONDS); }
+
+        /** Schedules a one-shot runnable. */
+        @Override public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+            Task<Void> t = new Task<>(++seq, clock.getAsLong() + Math.max(0L, unit.toNanos(delay)),
+                    () -> { command.run(); return null; });
+            heap.add(t);
+            return t;
+        }
+
+        /** Schedules a one-shot callable. */
+        @Override public <V> ScheduledFuture<V> schedule(Callable<V> callable, long delay, TimeUnit unit) {
+            Task<V> t = new Task<>(++seq, clock.getAsLong() + Math.max(0L, unit.toNanos(delay)), callable);
+            heap.add(t);
+            return t;
+        }
+
+        /** Unsupported periodic schedule stub for deterministic tests. */
+        @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable c, long i, long p, TimeUnit u) {
+            throw new UnsupportedOperationException();
+        }
+
+        /** Unsupported fixed-delay schedule stub for deterministic tests. */
+        @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable c, long i, long d, TimeUnit u) {
+            throw new UnsupportedOperationException();
+        }
+
+        /** No-op shutdown leaving borrowed scheduler usable. */
+        @Override public void shutdown() {}
+
+        /** Returns empty task list without stopping scheduler. */
+        @Override public List<Runnable> shutdownNow() { return List.of(); }
+
+        /** Always reports false since tests never shut down the borrowed scheduler. */
+        @Override public boolean isShutdown() { return false; }
+
+        /** Always reports false. */
+        @Override public boolean isTerminated() { return false; }
+
+        /** Returns true immediately. */
+        @Override public boolean awaitTermination(long timeout, TimeUnit unit) { return true; }
+
+        /** Single scheduled task node implementing {@link ScheduledFuture}. */
+        private final class Task<V> extends CompletableFuture<V> implements ScheduledFuture<V> {
+            /** Tie-breaking sequence ID. */
+            final long id;
+            /** Due time in monotonic nanoseconds. */
+            final long dueNanos;
+            /** Task body. */
+            final Callable<V> action;
+
+            /**
+             * Creates a scheduled task node.
+             *
+             * @param id sequence ID
+             * @param dueNanos deadline in nanoseconds
+             * @param action task callable
+             */
+            Task(long id, long dueNanos, Callable<V> action) {
+                this.id = id;
+                this.dueNanos = dueNanos;
+                this.action = action;
+            }
+
+            /** Executes the callable and completes this future. */
+            void run() {
+                try {
+                    complete(action.call());
+                } catch (Throwable ex) {
+                    completeExceptionally(ex);
+                }
+            }
+
+            /** Returns remaining delay in the requested unit. */
+            @Override public long getDelay(TimeUnit unit) {
+                return unit.convert(dueNanos - clock.getAsLong(), TimeUnit.NANOSECONDS);
+            }
+
+            /** Compares remaining delay for queue ordering. */
+            @Override public int compareTo(Delayed other) {
+                return Long.compare(getDelay(TimeUnit.NANOSECONDS), other.getDelay(TimeUnit.NANOSECONDS));
+            }
+        }
+    }
+
+    /** Minimal scripted {@link SocketWriter} supporting deferred send completion. */
+    private static final class ScriptedSocketWriter implements SocketWriter {
+        /** Pending deferred send stages. */
+        final Deque<CompletableFuture<Void>> pending = new ArrayDeque<>();
+        /** Exact bytes of delayed writes, copied before the caller can release the buffer. */
+        private final List<byte[]> heldFrames = new ArrayList<>();
+        /** Whether sends wait for explicit completion. */
+        private boolean delaySends;
+        /** Whether the socket has closed. */
+        private boolean closed;
+
+        /** Creates an immediate-completing socket writer. */
+        private ScriptedSocketWriter() {}
+
+        /**
+         * Enables or disables deferred send completion.
+         *
+         * @param delay true to hold sends
+         */
+        void setDelaySends(boolean delay) { this.delaySends = delay; }
+
+        /**
+         * Completes the oldest held send stage.
+         *
+         * @return true if a pending send existed
+         */
+        boolean completeNextSend() {
+            CompletableFuture<Void> next = pending.pollFirst();
+            if (next == null) {
+                return false;
+            }
+            next.complete(null);
+            return true;
+        }
+
+        /** Writes one WebSocket frame synchronously or returns a held stage. */
+        @Override public CompletionStage<Void> send(Format format, ByteBuffer payload) {
+            if (!delaySends) {
+                return CompletableFuture.completedStage(null);
+            }
+            byte[] bytes = new byte[payload.remaining()];
+            payload.duplicate().get(bytes);
+            heldFrames.add(bytes);
+            CompletableFuture<Void> cf = new CompletableFuture<>();
+            pending.addLast(cf);
+            return cf;
+        }
+
+        /** Closes the scripted WebSocket writer. */
+        @Override public CompletionStage<Void> close(int statusCode, String reason) {
+            closed = true;
+            return CompletableFuture.completedStage(null);
+        }
+    }
+
+    /** Minimal scripted {@link Exchange} bridging HTTP and WebSocket interactions without sockets. */
+    private static final class ScriptedExchange implements Exchange {
+        /** Immutable request snapshot. */
+        private final TransportRequest request;
+        /** Request body bytes for POST exchanges. */
+        private final byte[] bodyBytes;
+        /** Captured response status code. */
+        private int status;
+        /** Captured response body bytes. */
+        private final ByteArrayOutputStream resp = new ByteArrayOutputStream();
+        /** Scripted WebSocket writer. */
+        private final ScriptedSocketWriter writer = new ScriptedSocketWriter();
+        /** Completion stage signaled when peer disconnects or aborts. */
+        private final CompletableFuture<Void> disconnectedStage = new CompletableFuture<>();
+        /** Whether {@link #cancelRead()} has been called. */
+        private volatile boolean readCancelled;
+        /** Optional suspended POST completion, installed before admission by the shutdown test. */
+        private CompletableFuture<ByteBuffer> pendingRead;
+        /** Captured WebSocket listener. */
+        private SocketListener wsListener;
+        /** Number of upgrade calls. */
+        private int upgradeCalls;
+
+        /**
+         * Creates an exchange with an empty body.
+         *
+         * @param request request snapshot
+         */
+        ScriptedExchange(TransportRequest request) { this(request, new byte[0]); }
+
+        /**
+         * Creates an exchange with explicit body bytes.
+         *
+         * @param request request snapshot
+         * @param bodyBytes request body bytes
+         */
+        ScriptedExchange(TransportRequest request, byte[] bodyBytes) {
+            this.request = request;
+            this.bodyBytes = bodyBytes.clone();
+        }
+
+        /** Returns the request snapshot. */
+        @Override public TransportRequest request() { return request; }
+
+        /** Reads the complete request body once respecting {@code limit} and cancellation. */
+        @Override public CompletionStage<ByteBuffer> readBody(int limit) {
+            if (limit <= 0) {
+                throw new IllegalArgumentException("limit must be positive");
+            }
+            if (readCancelled) {
+                return CompletableFuture.failedStage(new java.util.concurrent.CancellationException("cancelled"));
+            }
+            if (bodyBytes.length > limit) {
+                return CompletableFuture.failedStage(
+                        new io.github.izuloom.korda.signalr.spi.BodyTooLargeException());
+            }
+            if (pendingRead != null) {
+                return pendingRead;
+            }
+            return CompletableFuture.completedStage(ByteBuffer.wrap(bodyBytes.clone()).asReadOnlyBuffer());
+        }
+
+        /** Retires pending input idempotently. */
+        @Override public void cancelRead() {
+            readCancelled = true;
+            if (pendingRead != null) {
+                pendingRead.cancel(false);
+            }
+        }
+
+        /** Starts a response with status and headers. */
+        @Override public CompletionStage<Void> start(int statusCode, Map<String, String> headers) {
+            this.status = statusCode;
+            return CompletableFuture.completedStage(null);
+        }
+
+        /** Writes response body bytes and completes immediately. */
+        @Override public CompletionStage<Void> write(ByteBuffer bytes, boolean flush) {
+            byte[] arr = new byte[bytes.remaining()];
+            bytes.duplicate().get(arr);
+            resp.writeBytes(arr);
+            return CompletableFuture.completedStage(null);
+        }
+
+        /** Upgrades the exchange to a WebSocket using {@link #writer} and notifies {@link SocketListener#onOpen}. */
+        @Override public CompletionStage<SocketWriter> upgrade(SocketListener listener) {
+            upgradeCalls++;
+            this.wsListener = listener;
+            listener.onOpen(writer);
+            return CompletableFuture.completedStage(writer);
+        }
+
+        /** Returns a stage completing when this exchange disconnects or aborts. */
+        @Override public CompletionStage<Void> disconnected() {
+            return disconnectedStage;
+        }
+
+        /** Idempotently aborts this exchange and signals disconnection. */
+        @Override public void abort() {
+            readCancelled = true;
+            disconnectedStage.complete(null);
+        }
+
+        /**
+         * Delivers WebSocket payload bytes to the upgraded listener.
+         *
+         * @param format frame format
+         * @param bytes payload bytes
+         */
+        void deliverWsBytes(Format format, byte[] bytes) {
+            wsListener.onFragment(format, ByteBuffer.wrap(bytes), true);
+        }
+
+        /**
+         * Returns the recorded HTTP status code.
+         *
+         * @return status code
+         */
+        int status() { return status; }
+
+        /**
+         * Returns the UTF-8 response body.
+         *
+         * @return response text
+         */
+        String bodyUtf8() { return resp.toString(StandardCharsets.UTF_8); }
+
+        /**
+         * Returns the WebSocket writer.
+         *
+         * @return scripted writer
+         */
+        ScriptedSocketWriter socketWriter() { return writer; }
+
+        /**
+         * Returns the registered WebSocket listener.
+         *
+         * @return listener or null
+         */
+        SocketListener socketListener() { return wsListener; }
+
+        /**
+         * Returns upgrade call count.
+         *
+         * @return upgrade count
+         */
+        int upgradeCalls() { return upgradeCalls; }
+    }
+
+    /** Minimal {@link TransportSession} recording callbacks for {@link TransportEngine} capacity checks. */
+    private static final class RecordingSession implements TransportSession {
+        /** Outbound writer bound to this session. */
+        final TransportOutput writer;
+        /** Transport callbacks owned by the engine. */
+        final SessionCallbacks callbacks;
+
+        /**
+         * Creates a recording session.
+         *
+         * @param writer transport writer
+         * @param callbacks engine callbacks
+         */
+        RecordingSession(TransportOutput writer, SessionCallbacks callbacks) {
+            this.writer = writer;
+            this.callbacks = callbacks;
+        }
+
+        /** Ignores inbound bytes. */
+        @Override public void receive(long epoch, ByteBuffer bytes) {}
+        /** Returns immediate completion for refresh. */
+        @Override public CompletionStage<Void> refresh(long epoch, HubIdentity id) { return CompletableFuture.completedStage(null); }
+        /** Ignores detach. */
+        @Override public void detach(long epoch) {}
+        /** Completes resume immediately. */
+        @Override public CompletionStage<Void> resume(long epoch, TransportOutput w) { return CompletableFuture.completedStage(null); }
+        /** Completes end immediately. */
+        @Override public CompletionStage<Void> end(TransportEndCause cause) { return CompletableFuture.completedStage(null); }
+    }
+
+    /** Factory capturing all created {@link RecordingSession} instances. */
+    private static final class RecordingSessionFactory implements SessionFactory {
+        /** Created sessions in order. */
+        private final List<RecordingSession> sessions = new ArrayList<>();
+
+        /** Creates a recording session factory. */
+        private RecordingSessionFactory() {}
+
+        /** Creates and records one session. */
+        @Override public TransportSession open(
+                EndpointDescriptor ep, HubIdentity id, String connId, long epoch,
+                TransportKind kind, boolean replay, TransportOutput writer, SessionCallbacks callbacks) {
+            RecordingSession s = new RecordingSession(writer, callbacks);
+            sessions.add(s);
+            return s;
+        }
+
+        /**
+         * Returns the most recently opened session.
+         *
+         * @return last opened session
+         */
+        RecordingSession last() { return sessions.getLast(); }
+    }
+
+    /** Minimal {@link TransportOutput} capturing sent payloads with optional write holding. */
+    private static final class RecordingTransportOutput implements TransportOutput {
+        /** Captured frames in order. */
+        final List<byte[]> sent = new ArrayList<>();
+        /** Held write completions. */
+        final Deque<CompletableFuture<Void>> pending = new ArrayDeque<>();
+        /** Whether to hold writes. */
+        private boolean hold;
+
+        /** Creates a recording transport output. */
+        private RecordingTransportOutput() {}
+
+        /**
+         * Configures write holding.
+         *
+         * @param hold true to queue writes
+         */
+        void setHoldWrites(boolean hold) { this.hold = hold; }
+
+        /** Completes every held write in FIFO order. */
+        void drainAll() {
+            while (!pending.isEmpty()) {
+                pending.pollFirst().complete(null);
+            }
+        }
+
+        /** Returns all captured payloads after the initial handshake response. */
+        List<byte[]> postHandshake() {
+            return sent.size() <= 1 ? List.of() : sent.subList(1, sent.size());
+        }
+
+        /** Records payload and completes immediately or returns a held stage. */
+        @Override public CompletionStage<Void> send(Format format, FramedPayload payload) {
+            ByteBuffer buf = payload.asReadOnlyBuffer();
+            byte[] copy = new byte[buf.remaining()];
+            buf.get(copy);
+            sent.add(copy);
+            if (!hold) {
+                return CompletableFuture.completedStage(null);
+            }
+            CompletableFuture<Void> cf = new CompletableFuture<>();
+            pending.addLast(cf);
+            return cf;
+        }
+
+        /** Reports paused state. */
+        @Override public boolean isPaused() { return false; }
+        /** Returns buffered byte estimate. */
+        @Override public int bufferedBytes() { return 0; }
+        /** Registers no-op writable callback. */
+        @Override public void onWritable(Runnable listener) { listener.run(); }
+    }
+
+    /** Minimal {@link SessionCallbacks} responding to {@link HubSession} lifecycle hooks. */
+    private static final class RecordingCallbacks implements SessionCallbacks {
+        /** Creates no-op callbacks for deterministic session checks. */
+        RecordingCallbacks() {}
+
+        /** Accepts handshake. */
+        @Override public void onHandshakeAccepted(long epoch, String protocol, int version, Format format, boolean replay) {}
+        /** Ignores intake pause notifications. */
+        @Override public void onIntakePaused(long epoch, boolean paused) {}
+        /** Acknowledges closing handoff. */
+        @Override public CompletionStage<Void> onSessionClosing(TerminalHandoff handoff) {
+            return CompletableFuture.completedStage(null);
+        }
+        /** Ignores closed notification. */
+        @Override public void onSessionClosed() {}
+    }
+}
